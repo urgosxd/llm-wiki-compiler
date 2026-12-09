@@ -437,13 +437,14 @@ async function resolveLinkWrites(
 }
 
 /**
- * The whole index, as genesis receives it: each page and the links its CURRENT body resolves to.
+ * The whole index, as reconciliation receives it: each page and the links its CURRENT body resolves to.
  *
- * This is the ONE read of the read model the feature permits (T9's condition (b)), and it lives here
- * because the resolver owns the rule it applies: the source of every target is
- * {@link resolvedTargets}, the same extraction and the same index filter the deltas use. The emitter
- * is therefore never asked a second time how a mention resolves, and genesis cannot disagree with
- * the deltas about what an edge is.
+ * This is the SECOND read of the read model the feature permits (T9's genesis was the first, and the
+ * Manager's ruling in the feature document governs both: ALLOWED as a backstop, FORBIDDEN as the
+ * mechanism that keeps the log true — that is T11), and it lives here because the resolver owns the
+ * rule it applies: the source of every target is {@link resolvedTargets}, the same extraction and the
+ * same index filter the deltas use. The emitter is therefore never asked a second time how a mention
+ * resolves, and reconciliation cannot disagree with the deltas about what an edge is.
  *
  * The body is the write-decision baseline, `page.originalBody ?? page.body` — the text the Stack's
  * rows hold right now, before this run stores anything. That is what makes genesis COMPOSE with the
@@ -850,12 +851,12 @@ const pageIdOf = (page: PageInfo): string => `concepts/${page.slug}`;
  * When the caller supplies a {@link PageTopologyEmitter}, a row sink AND a batch transaction, this
  * function opens the batch itself around BOTH stages and the sink is WRAPPED: on each stored page the
  * wrapper appends that page's facts through the port and then writes the page. The reason the
- * transaction moves here is GENESIS: a page nothing rewrote has no sink call, so the backfill of the
- * pages no run has ever stated has no write to hang off, and it must still ride the same transaction
- * as the writes (binding rule 5). One transaction is opened, the ambient scope carries it, the
- * backfill appends first and the deltas follow, so everything this phase states commits or rolls back
- * with the pages that phase writes. `pageStoreOptions` is given NO transaction in that branch: the
- * batch is already ambient, and passing it again would open a second transaction.
+ * transaction moves here is RECONCILIATION: a page nothing rewrote has no sink call, so no run has
+ * any write to hang the repair of a page the log is wrong about off, and it must still ride the same
+ * transaction as the writes (binding rule 5). One transaction is opened, the ambient scope carries it,
+ * the reconciliation appends first and the deltas follow, so everything this phase states commits or
+ * rolls back with the pages that phase writes. `pageStoreOptions` is given NO transaction in that
+ * branch: the batch is already ambient, and passing it again would open a second transaction.
  *
  * TWO ABSENCES, ONE MEANING. No port, or no sink, or no transaction, and this function behaves
  * exactly as it did before: a file-backed run resolves no port (its Stack is not a Stack), so its
@@ -900,9 +901,9 @@ export async function resolveAndApplyLinks(
   await transaction(async () => {
     const { writes, deltas, pages } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate,
       curatedStore, { created: new Set(newSlugs) });
-    // BEFORE the writes: genesis states where the pages ARE, so the deltas that follow describe only
-    // what this run moved, and a page this run creates is declared once rather than twice.
-    await topology.genesis({ pages });
+    // BEFORE the writes: reconciliation states where the pages ARE, so the deltas that follow describe
+    // only what this run moved, and a page this run creates is declared once rather than twice.
+    await topology.reconcile({ pages });
     await applyCompilePageWritesLocked(root, writes, pageStoreOptions(emittingSink(sink, topology, deltas), remover));
   });
 }

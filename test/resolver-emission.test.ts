@@ -349,7 +349,14 @@ it.skipIf(!reachable)(
     );
 
     expect(write.body).toContain("[[beta|Beta Concept]] again.");
-    expect(await countEvents(), "no fact changed, so no fact is written").toBe(before);
+    // THIS ASSERTS A BACKSTOP REPAIR, NOT A DELTA: the log still holds alpha→beta as WITHDRAWN,
+    // because the case above withdrew it and this suite's sink CAPTURES writes instead of storing
+    // them, so the fixture source still reports the link the log says is gone. What the REWRITE states
+    // is therefore nothing — and that is the rule this case pins — while reconciliation states the one
+    // fact the log was missing. Isolating or reordering this suite must break here, visibly.
+    const rows = await rowsSince(before);
+    expect(rows.filter((row) => row.metadata.genesis !== true), "no fact changed, so no fact is written").toEqual([]);
+    expect(rows.map((row) => row.eventType), "reconciliation re-established the edge the log held as withdrawn").toEqual(["LinkEstablished"]);
   },
 );
 
@@ -365,7 +372,12 @@ it.skipIf(!reachable)("emits no edge for a target the resolver's index does not 
 
   expect(stored.map((write) => write.slug)).toEqual(["alpha"]);
   expect(stored[0]?.body).toContain("ghost-page");
-  await expectNoFact(before);
+  // THIS ASSERTS A BACKSTOP REPAIR, NOT A DELTA: the log still holds alpha→beta as CURRENT, because
+  // nothing withdrew it, while this index no longer holds `beta` at all — so reconciliation closes the
+  // edge the log was still carrying. The resolver's own delta states nothing, which is the rule here.
+  const rows = await rowsSince(before);
+  expect(rows.filter((row) => row.metadata.genesis !== true), "the resolver's own delta states nothing").toEqual([]);
+  expect(rows.map((row) => [row.eventType, row.streamKey]), "a target the index does not hold is not an edge").toEqual([["LinkWithdrawn", wikiEdgeStreamKey("alpha", "beta")]]);
 });
 
 it.skipIf(!reachable)("declares a page this run created, before the links it establishes", async () => {

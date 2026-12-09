@@ -99,7 +99,13 @@ import {
   type StreamKind,
 } from "@repo/foundation/graph-events";
 
-import { wikiEdgeStreamKey, wikiNodeStreamKey, wikiPageId } from "./page-topology-identity.js";
+import { pageDirectoryFromPageId, slugFromPageId } from "../../utils/page-id.js";
+import {
+  WIKI_PAGE_DIRECTORY,
+  wikiEdgeStreamKey,
+  wikiNodeStreamKey,
+  wikiPageId,
+} from "./page-topology-identity.js";
 
 /**
  * The six event names spec S4 states, in the order S4 states them.
@@ -309,28 +315,97 @@ export function wikiTopologyFact(input: WikiTopologyInput): WikiTopologyFact {
 }
 
 /**
- * Fold a Stack's whole wiki log into the highest version each stream holds.
+ * One edge stream as this Stack's log last stated it.
  *
- * One pass, for the reason the header states: `stream_version` is contiguous per stream while `seq`
- * gaps, so the answer is a MAX per stream and the read is this Stack's `wiki` log from the start.
+ * The endpoints travel as SLUGS because the emitter builds a withdrawal fact from them through
+ * {@link wikiTopologyFact}, which takes slugs and derives the ids. `valid` is the direction of the
+ * LAST fact the stream holds: a stream whose newest event is `LinkEstablished` currently holds its
+ * edge, and one whose newest event is `LinkWithdrawn` does not. That is exactly the question
+ * reconciliation asks of the log, and it is why a version map alone cannot answer it.
+ */
+export interface WikiEdgeStreamState {
+  /** The linking page's slug. */
+  readonly fromSlug: string;
+  /** The linked page's slug. */
+  readonly toSlug: string;
+  /** True when the stream's newest fact is `LinkEstablished`. */
+  readonly valid: boolean;
+}
+
+/**
+ * A Stack's wiki log folded once: the version map, plus the current state of every edge stream.
+ *
+ * IT IS STILL A MAP, and that is deliberate rather than convenient: the version fold is what
+ * {@link appendWikiTopology}'s cursor consumes, three callers already read it as a `Map`, and a
+ * caller that only wants versions must not have to learn a second shape. The edge state rides
+ * beside those entries as {@link WikiLogFold.edges}, filled by the SAME single pass — so a caller
+ * that needs both questions answered pays one read, never two.
+ */
+export interface WikiLogFold extends ReadonlyMap<string, number> {
+  /** The edges this Stack's log holds a stream for, by stream key, at their last-stated direction. */
+  readonly edges: ReadonlyMap<string, WikiEdgeStreamState>;
+}
+
+/**
+ * The edge state one event states, when it states one.
+ *
+ * A node fact states no edge, and only the two S4 link names move an edge's direction. An event
+ * whose payload names a page of another directory is not an edge of this wiki graph — the same
+ * guard `topology-projection.ts` applies before it stores a row — so it is ignored here rather
+ * than folded into a set reconciliation would then try to withdraw.
+ *
+ * @param event - One stored wiki event.
+ * @returns The edge it states, or undefined when it states none.
+ */
+function edgeStateOf(event: StoredEvent<unknown>): WikiEdgeStreamState | undefined {
+  if (event.eventType !== "LinkEstablished" && event.eventType !== "LinkWithdrawn") {
+    return undefined;
+  }
+  const { fromPageId, toPageId } = event.payload as LinkEstablishedPayload;
+  const fromSlug = slugFromPageId(fromPageId);
+  const toSlug = slugFromPageId(toPageId);
+  const endpoints = [fromPageId, toPageId].every(
+    (pageId) => pageDirectoryFromPageId(pageId) === WIKI_PAGE_DIRECTORY,
+  );
+  if (!endpoints || fromSlug === "" || toSlug === "") return undefined;
+  return { fromSlug, toSlug, valid: event.eventType === "LinkEstablished" };
+}
+
+/**
+ * Fold a Stack's whole wiki log once: the highest version each stream holds, and every edge's
+ * last-stated direction.
+ *
+ * ONE PASS, and it answers both questions a reconciliation needs: `stream_version` is contiguous per
+ * stream while `seq` gaps, so the version is a MAX per stream; and the newest fact of an edge stream
+ * is the last one in `seq` order that carries a higher version, so the direction is the LAST-WINS
+ * answer. The read is this Stack's `wiki` log from the start and there is no second one.
+ *
  * A stream with no rows is ABSENT from the map rather than present as zero, so "no history" and
  * "history at version zero" cannot be confused; the append treats absence as "start at 1".
  *
  * @param store - The event store.
  * @param stackId - The Stack whose log is folded.
- * @returns The highest version per stream key, frozen to keep the fold a reading.
+ * @returns The highest version per stream key, carrying each edge stream's last-stated state.
  */
 export async function loadWikiStreamVersions(
   store: EventStore,
   stackId: string,
-): Promise<ReadonlyMap<string, number>> {
+): Promise<WikiLogFold> {
   const events = await store.readFrom(stackId, WIKI_TOPOLOGY_GRAPH_KIND, REPLAY_START);
   const versions = new Map<string, number>();
+  const edges = new Map<string, WikiEdgeStreamState>();
   for (const event of events) {
+    // `leading` means this event is the NEWEST fact seen so far for its stream. A stream's versions
+    // are written in order, but the fold states the rule instead of relying on it: only the newest
+    // version may decide an edge's direction, so a replay that returned rows out of order would
+    // still fold to the same answer.
     const seen = versions.get(event.streamKey) ?? 0;
+    if (event.streamVersion < seen) continue;
     if (event.streamVersion > seen) versions.set(event.streamKey, event.streamVersion);
+    const edge = edgeStateOf(event);
+    if (edge !== undefined) edges.set(event.streamKey, edge);
   }
-  return versions;
+  return Object.assign(versions, { edges }) as WikiLogFold;
 }
 
 /** One unit of emission: the facts that became true together, and the provenance they share. */

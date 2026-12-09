@@ -70,50 +70,72 @@
  * `ConceptDeprecated` and `SourceAttached`, the two DECLARED-not-PRODUCED S4 entries: the wiki
  * compile has no deprecation action to observe, and source attribution is provenance rather than
  * topology (see T8's record in the feature document). This port carries page links, a declaration,
- * a merge and a genesis backfill, and nothing else.
+ * a merge and a reconciliation backstop, and nothing else.
  *
- * ## GENESIS: the ONE legitimate read of the read model, and why it is necessary
+ * ## RECONCILIATION: the second permitted read of the read model, and a BACKSTOP only
  *
  * Everything else this file states is bounded by the pages a run REWROTE, so a page nothing rewrote
- * states nothing and a Stack that has just started emitting holds a log that describes only part of
- * its topology (the limitation T7 measured and the feature document records as L10). Genesis closes
- * that gap: given the resolver's whole index it states, ONCE, the `ConceptDeclared` of every page
- * whose NODE STREAM HAS NO HISTORY and the `LinkEstablished` of every link that page's CURRENT body
- * resolves to.
+ * states nothing about itself and a Stack that has just started emitting holds a log that describes
+ * only part of its topology (the limitation T7 measured and the feature document records as L10).
+ * Generation writes a page body BEFORE the resolver reads it, so a link generation typed into — or
+ * dropped from — a page that already has history is never a delta of that resolver pass either.
  *
- * THAT READ IS NECESSARY AND IT IS THE ONLY ONE. A backfill of facts that were never observed can
- * only come from the state they are a backfill OF, and that state is the page tables -- there is no
- * other source, and inventing one (a marker, a snapshot table) would be a second read model. So the
- * links arrive here already resolved by the resolver (which owns that rule, S6) and this file reads
- * ONLY the log to decide which pages have been stated. No second genesis-shaped read exists
- * anywhere in this feature: after genesis every page has node history, so the only facts that can
- * follow are DELTAS observed by a run, and a replay is therefore a function of the LOG and of
- * nothing else. Determinism AFTER genesis depends only on the log; determinism OF genesis depends on
- * the read model, which is exactly why every fact it states is flagged.
+ * {@link emitReconcile} closes both: given the resolver's whole index it compares the edges the log
+ * CURRENTLY holds against the edges the index's baseline bodies resolve to, and states the
+ * difference. Nodes are unchanged from genesis: a `ConceptDeclared` only for a page whose node stream
+ * has no history. Edges are the new part, and they include a page that VANISHED from the index — its
+ * outgoing edges are withdrawn here, because a deleted page states no event of its own
+ * (`ConceptDeprecated` has no producer, F5) and reconciliation is the only thing that can close them.
  *
- * Each genesis fact carries `metadata.genesis = true` (see `topology-events.ts`'s `metadataOf`), so a
- * probe can always tell a fact BACKFILLED from the tables from a fact OBSERVED in a run. Without
+ * THAT READ IS NECESSARY AND IT IS THE SECOND ONE THIS FEATURE PERMITS. A statement about edges that
+ * were never observed can only come from the state it is a statement of, and that state is the page
+ * tables — there is no other source, and inventing one (a marker, a snapshot table) would be a third
+ * read model. The links arrive here already resolved by the resolver (which owns that rule, S6) and
+ * this file reads ONLY the log to decide what the log already says.
+ *
+ * THE MANAGER'S RULING, recorded here because it governs what this capability may ever become: this
+ * is a REPAIR NET, NOT THE FIX. Reconciliation reads the current page state, so if it were the
+ * mechanism that kept the log true the feature would invert — after the flip the read model would be
+ * the source of truth and the log a derived transcript needing repair on every run, which is the
+ * opposite of the objective (S1), and no diff would reveal it because the diff compares exactly
+ * those two sides. It is therefore ALLOWED as a backstop and FORBIDDEN as the mechanism of record,
+ * and the source defect is T11: the resolver's delta must reconcile the whole page against the edges
+ * the log already states for it, so the stage that owns the gate's verdict states the fact at the
+ * source. **Every future read of the read model inside this feature is a reportable event** — reported
+ * before it ships, never introduced as an implementation detail.
+ *
+ * Each backfilled fact carries `metadata.genesis = true` (see `topology-events.ts`'s `metadataOf`), so
+ * a probe can always tell a fact BACKFILLED from the tables from a fact OBSERVED in a run. Without
  * that flag the two would be indistinguishable in the log, and "which facts did we ever actually
- * see happen" would stop being answerable.
+ * see happen" would stop being answerable. The flag name is T9's and is kept: it names the
+ * provenance, not the capability.
  *
  * THE FLAG IS DECIDED PER PAGE, AND THAT IS WHAT KEEPS IT HONEST. The resolver's index is built
- * AFTER the run wrote its pages, so a page this run CREATED is in the genesis population: genesis
- * must still cover it (its initial links are nowhere else in the log), but nothing about that page
- * was read out of an older table state — this run wrote its body, in the transaction these facts
- * join. So genesis states a created page's facts WITHOUT the flag (as the run's own observations)
- * and everything else WITH it. A flag that were true for observed facts could not answer "was this
- * fact seen, or reconstructed", which is the whole reason condition (b) exists. The two populations
- * leave as two appends in the SAME scope; the fallback rule is unchanged, so a created page is still
- * declared exactly once per run — by genesis, never twice.
+ * AFTER the run wrote its pages, so a page this run CREATED is in the reconcile population: it must
+ * still be covered (its initial links are nowhere else in the log), but nothing about that page was
+ * read out of an older table state — this run wrote its body, in the transaction these facts join. So
+ * a created page's facts leave WITHOUT the flag (they are the run's own observations) and every other
+ * page's WITH it (its content really was read out of the tables a previous run wrote). The two
+ * populations leave as two appends in the SAME scope; the suppression rule is unchanged, so a created
+ * page is still declared exactly once per run.
  *
- * ## Why genesis is idempotent at the STREAM level, and why a race is never absorbed
+ * WHAT "UNSTATED" MEANS HERE, AND WHY IT IS NOT NARROWED TO "NO STREAM HISTORY": the establish rule
+ * is "the log does not CURRENTLY hold this edge", never "this edge has no stream history". A narrower
+ * rule would stay silent on a link generation RE-TYPED after a withdrawal — the log says gone while
+ * the page links there — which is an F6-class hole of exactly the kind this pass exists to close, and
+ * the Manager's ruling is that nothing in T10 is narrowed to buy silence. So re-establishment is
+ * covered deliberately, at the cost of one repair fact in a synthetic Stack whose log and pages
+ * disagree (see `test/resolver-emission.test.ts`, whose captured-not-stored sink produces exactly that
+ * state).
  *
- * A second genesis pass emits NOTHING, and the reason is a fact about the LOG: `cursor` (the fold's
- * next-version map, seeded from the per-stream MAX) already holds this node's stream, which is true
- * exactly when the node has been declared -- by an earlier genesis, or by an observing run. No count
- * of rows, no "already backfilled" marker and no state outside the log is involved, which is also
- * why a page that appears LATER is still picked up by the next pass instead of being silently
- * skipped by a marker whose invalidation nobody wrote.
+ * ## Why reconciliation is idempotent at the STREAM level, and why a race is never absorbed
+ *
+ * A run over a Stack already in sync emits ZERO facts, and the reason is a fact about the LOG: every
+ * node the index holds is already declared (the fold's `cursor` has its node stream), and the set of
+ * edges the index resolves and the set the log currently holds are the SAME set, so both differences
+ * are empty. No count of rows, no "already reconciled" marker and no state outside the log is
+ * involved, which is also why a page that appears LATER is still picked up by the next pass instead
+ * of being silently skipped by a marker whose invalidation nobody wrote.
  *
  * A `23505`/`ConcurrencyError` from the append is NOT caught here and NOT read as "already stated".
  * A conflict means two writers raced on one stream, and the loser's fold could not see the winner's
@@ -121,23 +143,23 @@
  * that disagrees with the topology. So the error SURFACES to the caller, and the transaction it rode
  * fails whole. There is no `try`/`catch` around the append in this file, deliberately.
  *
- * ## Condition (c): the selection is ONE query, and its bound is REPORTED rather than hidden
+ * ## Condition (c): the reconciliation is SET-BASED, and its cost is REPORTED rather than hidden
  *
- * "Which pages have no node stream history" is answered from the SAME fold this scope loads for the
- * version cursor -- one `readFrom` over this Stack's `wiki` log, loaded at most once per emission
- * scope and never once per page. Genesis therefore issues NO extra statement of its own: a run with
- * a port folds the log once (the same fold T7 needs) and asks it a second question. The rejected
- * alternative is a per-page `readStream`, which is one statement per page (N+1) and which the
- * `folds the log once` case in `test/resolver-emission.test.ts` already pins on the sibling path.
+ * The fold is the SAME `readFrom` this scope loads for its version cursor — one pass, loaded at most
+ * once per emission scope and never once per page — and it now also carries each edge stream's
+ * last-stated direction. Reconciliation is then two IN-MEMORY set differences against the resolver's
+ * index: `index \\ log` establishes, `log \\ index` withdraws, and whatever remains is ONE append per
+ * provenance population. There is no query per page and no query of its own: a run with a port issues
+ * ONE log-reading statement for the whole reconciliation, whatever the index holds.
  *
- * THE BOUND IS NOT SUBLINEAR, and it is reported as a number rather than smoothed: the fold returns
- * every `wiki` event this Stack holds, so its cost grows with the LOG (and its rows fetched are the
- * log's rows, not zero), while a set-difference semi-join against `graph_events` would return ZERO
- * rows in the steady state but cost an index probe per candidate page. Both are linear in something;
- * neither is O(log). A per-Stack "genesis done" marker WOULD be O(1) and is deliberately NOT
- * shipped: a marker cannot be invalidated for a page that appears later (an OKF import that emitted
- * nothing, F4), so it would silently defeat the recovery genesis exists to provide. That trade is
- * the Manager's decision, not this module's, and the measured numbers are in the feature document.
+ * THE BOUND IS LINEAR IN THE LOG PLUS THE PAGE SET, and it is reported as a number rather than
+ * smoothed: the fold returns every `wiki` event this Stack holds (so it grows with the LOG), and the
+ * two set differences scan every page of the index and its links (so they grow with the PAGE SET).
+ * Neither is sublinear, and a per-Stack "already reconciled" marker is deliberately NOT shipped: a
+ * marker cannot be invalidated for a page that appears later (an OKF import that emitted nothing,
+ * F4), which would silently defeat the recovery this pass exists to provide. The measured numbers are
+ * in the feature document, beside T9's genesis measurement, because T10 changed the per-run cost of
+ * an emitting run and nobody should read the earlier figure as still current.
  */
 import type { DatabaseHandle } from "@repo/foundation";
 import {
@@ -147,16 +169,17 @@ import {
 
 import type {
   PageTopologyEmitter,
-  PageTopologyGenesis,
   PageTopologyMerge,
   PageTopologyPageFacts,
+  PageTopologyReconcile,
 } from "../../trust/page-apply.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
-import { wikiNodeStreamKey } from "./page-topology-identity.js";
+import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
   appendWikiTopology,
   loadWikiStreamVersions,
   wikiTopologyFact,
+  type WikiLogFold,
   type WikiTopologyFact,
   type WikiTopologyInput,
 } from "./topology-events.js";
@@ -170,7 +193,7 @@ import {
  */
 export interface PageTopologyEmissionOptions {
   /** The fold loader; defaults to {@link loadWikiStreamVersions}. */
-  readonly loadVersions?: (store: EventStore, stackId: string) => Promise<ReadonlyMap<string, number>>;
+  readonly loadVersions?: (store: EventStore, stackId: string) => Promise<WikiLogFold>;
 }
 
 /**
@@ -180,9 +203,9 @@ export interface PageTopologyEmissionOptions {
  * PRESENCE answers "this stream was ever written" (by a committed fact) and its VALUE answers "what
  * version must the next fact take". A stream this scope appends to acquires the key too, which is
  * exactly what makes a second question -- "has this node been stated, committed or pending?" --
- * answerable inside the SAME transaction. Genesis needs that second question to hold for a node it
- * declared a moment ago, and the deltas of the same run need it to keep from re-declaring what
- * genesis just declared.
+ * answerable inside the SAME transaction. Reconciliation needs that second question to hold for a
+ * node it declared a moment ago, and the deltas of the same run need it to keep from re-declaring what
+ * reconciliation just declared.
  */
 interface FoldedLog {
   /**
@@ -197,23 +220,34 @@ interface FoldedLog {
    * version 2`. A stream is never present at zero, so `has` is the "ever stated" test.
    */
   readonly cursor: Map<string, number>;
+  /**
+   * Every edge the log holds a stream for, at the direction its newest fact stated.
+   *
+   * It rides the SAME fold as the cursor — one read, never two — and it is what makes
+   * reconciliation a set difference instead of a query per page: the log's current edges are read
+   * once and then compared in memory against the index.
+   */
+  readonly edges: WikiLogFold["edges"];
 }
 
 /**
- * Fold one Stack's wiki log into the cursor this emission scope writes through.
+ * Fold one Stack's wiki log into the cursor and edge state this emission scope works from.
  *
  * @param load - The fold loader, the real one or a caller's measured wrapper.
  * @param store - The event store.
  * @param stackId - The Stack whose log is folded.
- * @returns The cursor, seeded one past the highest version each stream holds.
+ * @returns The cursor, seeded one past the highest version each stream holds, and the edge state.
  */
 async function foldOf(
-  load: (store: EventStore, stackId: string) => Promise<ReadonlyMap<string, number>>,
+  load: (store: EventStore, stackId: string) => Promise<WikiLogFold>,
   store: EventStore,
   stackId: string,
 ): Promise<FoldedLog> {
-  const highest = await load(store, stackId);
-  return { cursor: new Map([...highest].map(([key, version]) => [key, version + 1])) };
+  const fold = await load(store, stackId);
+  return {
+    cursor: new Map([...fold].map(([key, version]) => [key, version + 1])),
+    edges: fold.edges,
+  };
 }
 
 /**
@@ -256,7 +290,7 @@ export function createPageTopologyEmitter(
     async (request: PageTopologyPageFacts) => await emitPageFacts(scope, request),
     {
       merge: async (request: PageTopologyMergeRequest) => await emitMergedFact(scope, request),
-      genesis: async (request: PageTopologyGenesisRequest) => await emitGenesis(scope, request),
+      reconcile: async (request: PageTopologyReconcileRequest) => await emitReconcile(scope, request),
     },
   );
 }
@@ -279,8 +313,8 @@ interface EmissionScope {
 /** The merge a caller asks for, as T8's port carries it. */
 type PageTopologyMergeRequest = Parameters<PageTopologyMerge>[0];
 
-/** The index a genesis caller hands over, as this port carries it. */
-type PageTopologyGenesisRequest = Parameters<PageTopologyGenesis>[0];
+/** The index a reconciliation caller hands over, as this port carries it. */
+type PageTopologyReconcileRequest = Parameters<PageTopologyReconcile>[0];
 
 /**
  * Append one scope's facts inside the ambient page batch transaction.
@@ -313,45 +347,113 @@ async function appendFacts(
 }
 
 /**
- * State the topology of every page this Stack's log has never stated.
+ * Reconcile this Stack's log against the resolver's index, in ONE pass and TWO set differences.
  *
- * The selection is the fold this scope already holds -- no statement of its own, and never one per
- * page -- and it is asked a question about STREAM HISTORY, not about a count: a node whose stream the
- * fold (or this transaction) holds has been declared and is skipped. That is the whole of the
- * idempotency rule, and it is why a second pass states nothing.
+ * The log's side is the fold this scope already holds — no statement of its own, and never one per
+ * page. The index's side is the caller's list of pages and the links each baseline body resolves to.
+ * Reconciliation is then:
  *
- * Ordering is per page, in the index order the caller supplied: the declaration first, then the links
- * that page's current body resolves to. Nothing is sorted, because the page order is the resolver's
- * and re-sorting it here would be a second answer to a question this module did not ask.
+ * - NODES, unchanged from T9: a `ConceptDeclared` only for a page whose node stream has no history.
+ * - EDGES ESTABLISHED: `index \\ log`, i.e. every edge the index resolves that the log does not
+ *   currently hold. Walking the index in order keeps a page's declaration ahead of its edges.
+ * - EDGES WITHDRAWN: `log \\ index`, i.e. every edge the log currently holds that the index no
+ *   longer resolves. That set includes a page that VANISHED from the index: nothing states an event
+ *   for a deleted page (`ConceptDeprecated` has no producer, F5), so this is the only thing that can
+ *   close its outgoing edges.
+ *
+ * Whatever remains is ONE append per provenance population, so a run over a Stack already in sync
+ * writes NOTHING — and that is the whole idempotency rule. It is asked at the STREAM level (`has`
+ * here means "this stream has been stated, committed or pending in this transaction"), never as a
+ * count of rows.
+ *
+ * Ordering is the caller's index order, so nothing is re-sorted here: the page order is the
+ * resolver's, and re-sorting it would be a second answer to a question this module did not ask. The
+ * withdrawals follow, in the log's own order, because that is the only order that set has.
  *
  * @param scope - The emission scope.
  * @param request - The resolver's whole index, with the links each page currently resolves to.
  */
-async function emitGenesis(
+async function emitReconcile(
   scope: EmissionScope,
-  request: PageTopologyGenesisRequest,
+  request: PageTopologyReconcileRequest,
 ): Promise<void> {
-  // An empty index has nothing to state, and the fold is a full log read: not even loading it.
+  // An empty index has nothing to reconcile, and the fold is a full log read: not even loading it.
   if (request.pages.length === 0) return;
   const folded = await scope.versions();
-  const backfilled: WikiTopologyFact[] = [];
-  const observed: WikiTopologyFact[] = [];
-  for (const page of request.pages) {
-    if (alreadyStated(folded, page.slug)) continue;
-    // PROVENANCE IS DECIDED PER PAGE, never per append. Genesis COVERS a page this run created — its
-    // initial links are nowhere else in the log — but it does not CLAIM it: the body was written by
-    // this run inside the transaction these facts join, so what is stated about it is OBSERVED. Every
-    // other page it covers is stated from tables a previous run wrote, and carries the flag.
-    const facts = page.created ? observed : backfilled;
-    facts.push(wikiTopologyFact({ type: "ConceptDeclared", slug: page.slug }));
-    for (const to of page.links) {
-      facts.push(wikiTopologyFact({ type: "LinkEstablished", from: page.slug, to }));
-    }
-  }
+  const wanted = edgesResolvedBy(request.pages);
+  const { backfilled, observed } = reconcileFacts(request.pages, folded, wanted);
   // Two appends, ONE scope: the same fold, the same instant and the same ambient transaction, so the
   // versions continue across them and a run over a mixed Stack stays one atomic statement of it.
-  await appendFacts(scope, folded, backfilled, "genesis (backfilled)", true);
-  await appendFacts(scope, folded, observed, "genesis (observed)", false);
+  await appendFacts(scope, folded, backfilled, "reconciliation (backfilled)", true);
+  await appendFacts(scope, folded, observed, "reconciliation (observed)", false);
+}
+
+/**
+ * The edge stream keys the resolver's index resolves: the `index` side of both set differences.
+ *
+ * @param pages - The index.
+ * @returns Every edge the index currently states, by the identity module's stream key.
+ */
+function edgesResolvedBy(pages: PageTopologyReconcileRequest["pages"]): ReadonlySet<string> {
+  const wanted = new Set<string>();
+  for (const page of pages) {
+    for (const to of page.links) wanted.add(wikiEdgeStreamKey(page.slug, to));
+  }
+  return wanted;
+}
+
+/**
+ * What reconciliation has to state, split by the provenance population each fact belongs to.
+ *
+ * The two set differences, in one pass each: `index \\ log` per page (its declaration and every link
+ * the log does not CURRENTLY hold) and `log \\ index` over the log's own edge state (every currently
+ * held edge the index no longer resolves, including a vanished page's). A page the run CREATED feeds
+ * the observed population — its body was written by this run — and every other page the backfilled
+ * one, because its content was read out of tables a previous run wrote.
+ *
+ * @param pages - The index.
+ * @param folded - The scope's fold, for stream history and the log's current edges.
+ * @param wanted - The edges the index resolves.
+ * @returns The facts of each population, in the order they must be registered.
+ */
+function reconcileFacts(
+  pages: PageTopologyReconcileRequest["pages"],
+  folded: FoldedLog,
+  wanted: ReadonlySet<string>,
+): { readonly backfilled: WikiTopologyFact[]; readonly observed: WikiTopologyFact[] } {
+  const backfilled: WikiTopologyFact[] = [];
+  const observed: WikiTopologyFact[] = [];
+  for (const page of pages) pageFacts(page, folded, page.created ? observed : backfilled);
+  for (const [key, edge] of folded.edges) {
+    // A VANISHED page has no other way to close its edges: nothing states an event for a deleted page.
+    if (!edge.valid || wanted.has(key)) continue;
+    backfilled.push(wikiTopologyFact({ type: "LinkWithdrawn", from: edge.fromSlug, to: edge.toSlug }));
+  }
+  return { backfilled, observed };
+}
+
+/**
+ * One page's declaration and its unstated links, pushed into ITS provenance population.
+ *
+ * @param page - The index entry.
+ * @param folded - The scope's fold.
+ * @param facts - The population this page's facts belong to.
+ */
+function pageFacts(
+  page: PageTopologyReconcileRequest["pages"][number],
+  folded: FoldedLog,
+  facts: WikiTopologyFact[],
+): void {
+  if (!alreadyStated(folded, page.slug)) {
+    facts.push(wikiTopologyFact({ type: "ConceptDeclared", slug: page.slug }));
+  }
+  for (const to of page.links) {
+    // `index \ log`: an edge the log already holds CURRENTLY is not re-stated, which is what keeps a
+    // steady-state run silent. An edge the log holds as withdrawn is re-established here, because
+    // "the log says gone" and "the page links there" must not be allowed to disagree.
+    if (folded.edges.get(wikiEdgeStreamKey(page.slug, to))?.valid === true) continue;
+    facts.push(wikiTopologyFact({ type: "LinkEstablished", from: page.slug, to }));
+  }
 }
 
 /**
@@ -407,8 +509,8 @@ function factsOf(
   folded: FoldedLog,
 ): WikiTopologyFact[] {
   const inputs: WikiTopologyInput[] = [];
-  // The fold answers both "committed" and "stated a moment ago by this transaction's genesis",
-  // which is what keeps a page genesis just declared from being declared AGAIN by its own rewrite.
+  // The fold answers both "committed" and "stated a moment ago by this transaction's reconcile",
+  // which is what keeps a page reconciliation just declared from being declared AGAIN by its rewrite.
   if (request.created && !alreadyStated(folded, request.slug)) {
     inputs.push({ type: "ConceptDeclared", slug: request.slug });
   }

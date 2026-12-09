@@ -110,12 +110,14 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T1 | S5, D2, D3 | worker | done | none | pending close-out | Canonicalisation of the wiki node identity, with a test that fails if two aliases of one concept yield two stream keys. No wiring into the write path yet. |
 | T2 | S3, S8, D5 | worker | done | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
 | T3 | S4, D4 | worker | done | none | pending close-out | Event vocabulary and the emitter for the six S4 types: payload shapes, keys derived through the T1 module, per-stream versions folded from the log, appended through `EventStore.append` into a caller-supplied transaction. No wiring into the compile yet. |
-| T4 | S1, S3, S7, D1, D5 | worker | partial | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
+| T4 | S1, S3, S7, D1, D5 | worker | done | none | ba44e5b6 | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. S7 is now SATISFIED: the diff is EMPTY in BOTH directions across every measured population — single compile, after ADD, after REMOVE, replay/rebuild, genesis-only, generation-typed, generation-dropped. The two generation populations were the measured gap this row reported `partial` for; T10 (the closure that states what the generation stage changed) is the BACKSTOP that closed them, and T11 is the STILL-OPEN source fix in the emitter. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
 | T7 | S6, D4 | worker | done | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
 | T8 | S4, S5 | worker | done | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
 | T9 | S7, D1 | worker | done | none | pending close-out | First-emission completeness (GENESIS), in the SAME transaction: every page in the resolver's index with NO node stream history gets its ConceptDeclared and its CURRENT out-links stated once, so the log covers the whole topology rather than only the pages this run rewrote. BINDING: (a) idempotency is proven at the STREAM level, not by a count — a second genesis pass must emit nothing, and a 23505/ConcurrencyError may be read as "already stated" ONLY when the stream demonstrably has prior history, never for a real race, with both pinned by test; (b) genesis reads the current page links, and that is the ONE legitimate read of the read model in this feature — it is marked with a genesis flag in the event metadata so a fact backfilled from the tables is always distinguishable from a fact observed in a run, and determinism after genesis depends only on the log; (c) the "pages with no stream history" selection is ONE query, never N+1 per page, and must stop being O(all pages) once the Stack has history, measured and quoted on a Stack large enough to show the delta — if it cannot be bounded, that is reported, not shipped as an every-run full scan. |
-| T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T9. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
+| T10 | S6, S7, D1 | worker | done | none | pending close-out | Backstop only, NOT the fix: reconcile the log against the resolver's index every run — one fold, one anti-join per direction, establish unstated edges and withdraw stated-but-gone ones (including a vanished page's), idempotent in steady state, provenance per page. The source defect is T11, which must close before any flip. |
+| T11 | S6, S7 | worker | pending | none | pending close-out | Close the source defect T10 is only a net for: make the RESOLVER's delta reconcile the whole page against the edges the LOG already states for it, instead of the before/after of its own rewrite, so a link the generation stage typed (or dropped) is stated at the source by the stage that owns the gate's verdict. Must close before any flip. |
+| T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T11. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
 ## Log
 
@@ -936,3 +938,160 @@ and my `inBatch` copied from `test/genesis-emission.test.ts`, reshaped into `inT
 `.fallowrc` edit. NOT run: the whole suite, and `pnpm run typecheck:tests` (pre-existing red, F2).
 
 The T4 row is `partial` from the evidence above and its commit stays `pending close-out`.
+
+**CLOSURE (after T10).** The Lead re-verified the feature at the commit that holds this projection work,
+`ba44e5b6`, with their own run of `test/genesis-emission.test.ts test/topology-projection-diff.test.ts
+test/resolver-emission.test.ts` — `29 passed` — and the two populations this entry reported as the gap now
+measure EMPTY with the SAME setup and the SAME real compile:
+
+```
+[topology-diff] generation-typed link: pages.links=2 | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] generation-dropped link: pages.links=0 | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+```
+
+Every other population above is still `0 | 0`. The two cases were not weakened: their setup, their corpus and
+their diff query are unchanged and only the EXPECTATION is flipped — the same assertions now demand an empty
+diff instead of naming the missing row — so they stand as the regression pins for F6, and T10 is what makes
+them pass. S7 was reported `partial` while it was partial and is now `done` on observed evidence, never on a
+narrowed criterion: the WHOLE-Stack comparison, both directions, no exclusion list, is empty on every
+population measured — single compile, after ADD, after REMOVE, replay/rebuild, genesis-only, generation-typed
+and generation-dropped. The T4 row is `done` with `Commit: ba44e5b6`; T10 is the BACKSTOP that closed the
+generation populations and T11 remains the STILL-OPEN source fix in the emitter.
+
+### L14 — T10 executed: reconciliation replaces genesis, F6 is CLOSED by a repair net, and the source defect is named as T11 (S6, S7, D1)
+
+**The Manager's ruling first, because it governs what T10 is.** T10 is a REPAIR NET, NOT THE FIX. Reconciliation reads
+the current page state, so if it were the mechanism that kept the log true the feature would invert: after the flip the
+read model would be the source of truth and the log a derived transcript needing repair every run — the opposite of S1 —
+and no diff would reveal it, because the diff compares exactly those two sides. So reconciliation is ALLOWED as a
+backstop and FORBIDDEN as the mechanism of record, and the source defect is T11: the resolver's own delta must reconcile
+a page against the edges the LOG states for it, so the stage that owns the gate's verdict states the fact at the source.
+This is the SECOND read of the read model this feature permits (T9's genesis was the first); it was reported before
+shipping, and **every future read of the read model inside this feature is a reportable event**.
+
+**Why T11 and not "generation states its own links".** The link gate is the sole authority on which links exist: it
+judges the model's inline links and the resolver's together, immediately before `finalizeWiki` writes. An emitter in
+the GENERATION stage would state links the gate may then demote — facts about edges that never existed. Reconciling
+against the gate-approved body keeps ONE authority and needs no second emitter.
+
+**What was built.** `emitReconcile` replaces `emitGenesis` on the same port capability (`reconcile`, renamed from
+`genesis`; no call site moved, the field name is the only change on the trust side) and stays where T9 put it: before the
+writes, inside the caller's batch transaction. Nodes are unchanged — `ConceptDeclared` only for a page whose node stream
+has no history. Edges are the new part, and they are SET-BASED, in two in-memory differences against ONE fold:
+`index \ log` establishes (per page, in index order, so a declaration stays ahead of its edges) and `log \ index`
+withdraws (in the log's own order). A page that VANISHED from the index is covered by the second difference without
+being named specially, which is the only thing that can close its edges: nothing states an event for a deleted page
+(`ConceptDeprecated` has no producer, F5). Provenance is per page, as T9 established: a page this run CREATED leaves
+WITHOUT `metadata.genesis` (the run observed it), every other page WITH it (its content was read out of the tables);
+withdrawals are always backfilled, because the page they are about is not one this run created.
+
+**The fold moved, and only its SHAPE.** `topology-events.ts`'s `loadWikiStreamVersions` now returns a `WikiLogFold` — the
+version `Map` it always was, plus `edges`: per edge stream, the endpoint slugs and whether the stream's NEWEST fact is
+`LinkEstablished`. One `readFrom`, both questions, no second log read and no query per page; the injected fold loader
+kept its name and its `Map` contract, so no caller or test changed shape. `topology-emission.ts`'s `FoldedLog` carries
+that edge state beside the version cursor it already had.
+
+**"Unstated" is `the log does not currently hold this edge`, NEVER `this edge has no stream history`** — stated in the
+module header because the narrower rule is tempting and wrong: it would stay silent on a link generation RE-TYPED after
+a withdrawal (the log says gone, the page links there), which is an F6-class hole of exactly the kind this pass exists to
+close. The Manager's ruling is that nothing in T10 is narrowed to buy silence.
+
+**F6 IS CLOSED, and here is the measurement in the place it was measured.** `test/topology-projection-diff.test.ts`'s two
+gap cases were flipped to assert EMPTY (same setup, same real compile, opposite expectation) and KEPT as the regression
+pins. Before T10 the same case printed:
+
+```
+[topology-diff] generation-typed link: [{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/gamma-topic"}]
+[topology-diff] generation-dropped link: [{"direction":"log_not_in_pages","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]
+```
+
+After T10, in both directions, with the population each side holds:
+
+```
+[topology-diff] before the gap: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] generation-typed link: pages.links=2 edge(s), page_links=2 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] generation-dropped link: pages.links=0 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+```
+
+and the case also asserts the ROWS the log gained, so it cannot pass on a log that says nothing: `LinkEstablished
+alpha→beta`, `LinkEstablished alpha→gamma` (the second run's index), `LinkWithdrawn alpha→beta`,
+`LinkWithdrawn alpha→gamma` (the third run's). So F6 is CLOSED BY RECONCILIATION, not deferred — with the standing
+caveat the ruling states: the log is kept true by a net until T11 moves that duty to the stage that owns the verdict.
+
+**Condition 2 — zero facts in steady state, and exactly the missing directions, MEASURED.** In `test/genesis-emission.test.ts`:
+an in-sync pass over a 200-page Stack with a 399-row log emits **0 facts**, one statement, and the same corpus after a
+drift of one dropped and one added edge emits exactly **2 facts** — `LinkEstablished(gen-p001→gen-p003)` and
+`LinkWithdrawn(gen-p000→gen-p001)` — then 0 again. The two REAL gap populations are pinned one case each with exact
+counts: a link generation typed into a page with history → exactly ONE `LinkEstablished` at version 1, flagged genesis,
+and silence afterwards; a page that vanished from the index → exactly ONE `LinkWithdrawn` at version 2, flagged genesis.
+A run that both reconciles and rewrites states three facts with NO stream stated twice (one backfilled establishment, one
+declaration of the page that appeared, one observed edge), which is the no-double-state pin.
+
+**Condition 3 — the cost, as a BOUND, beside T9's claim (which this task changes).** Reconciliation adds NO statement of its
+own: it asks the SAME fold T9 already needed, so per EMITTING run the bound is **linear in the LOG plus the PAGE SET** —
+the fold returns the Stack's wiki log (rows grow with the LOG) and the two set differences scan every index page and its
+links (work grows with the PAGE SET). Measured on 200 pages with a 399-row log, warmed once and the second reading
+reported: in-sync pass **1 statement, 0 facts, 14.9 ms** | shipped fold **1 statement, 399 rows, 4.5 ms** | rejected
+per-page probe **200 statements, 227.8 ms** | rejected set-difference semi-join **1 statement, 0 rows returned, 2.9 ms**.
+On a ~3x longer log (1399 rows) the same fold reads **1 statement, 1399 rows, 11.9 ms**. Read next to T9's claim: T9
+reported 1 statement / 399 rows / 3.0 ms for the genesis SELECTION; T10 keeps that one statement and adds the in-memory
+set work over the page set, so the per-run cost of an emitting run is now log + pages, and nobody should read the earlier
+figure as still current. Neither is sublinear, no marker is shipped (a marker cannot be invalidated for a page that
+appears later, F4), and the millisecond figures are one run each — statement and fact counts are the deterministic ones.
+Honest note: the 14.9 ms includes the two row-count statements the measurement wrapper issues on the harness connection;
+the pass itself is the fold (4.5 ms) plus in-memory set operations.
+
+**One correction OUTSIDE the original surfaces, authorized, and what it cost.** `test/resolver-emission.test.ts` failed 2 of
+9 after T10 (`expected 5 to be 4`, `expected 6 to be 5`) and reported to the Lead before shipping. The cause is not a
+defect: that suite never clears its log between cases and its sink CAPTURES writes instead of storing them, so by case 3
+the log holds `alpha→beta` as WITHDRAWN while the fixture source still reports the link, and case 4's index holds only
+`alpha` while the log still holds `alpha→beta` as current. Both are exactly the states reconciliation exists to repair.
+No design that closes the DROPPED-link direction of F6 can keep case 4 silent (the two are the same shape), and the only
+way to keep case 3 silent — narrowing establish to "no stream history" — is the F6-class hole the ruling forbids. The
+Lead authorized option A: correct the two cases to the truth, never the truth to the tests. Each now asserts **zero
+OBSERVED facts** (the DELTA states nothing, which is the rule the case always had) **plus the exact backfilled row** the
+backstop added, and each carries a comment saying "this asserts a BACKSTOP repair, not a delta: the log still holds X
+because <reason>", so reordering or isolating the suite breaks visibly. NO production code was changed to satisfy a test.
+
+**Why the port's capability was renamed.** `genesis` described a one-time backfill of pages with no history; the call now
+reconciles the whole index against the log on every run, so the name described a rule that no longer binds. The field,
+the type (`PageTopologyReconcile`), the implementation and the two call sites are all inside this task's surfaces; the
+fact-level `metadata.genesis` flag keeps its name because it names PROVENANCE, which is unchanged.
+
+**RED before GREEN, observed.** Two mutations, each restored byte-exactly (`sha256sum -c` OK):
+
+1. Reconciliation with NO edge work (both differences neutered: no establishments, no withdrawals): `15 failed` across the
+   two suites — including the two new gap cases failing on empty results (`expected [] to deeply equal ['LinkEstablished']`,
+   `expected [] to deeply equal ['LinkWithdrawn']`), the vanished-page case, the provenance case, and the measurement case
+   (`expected [Array(200)] to have a length of 399 but got 200`). The diff suite printed the pre-T10 gap back, in the other
+   direction: `pages_not_in_log=1 | rows=[{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]`.
+2. Withdrawals removed only (establishments kept): `1 failed | 7 passed`, and the printed rows are the measured gap in the
+   direction this task exists to close — `log_not_in_pages=2 | rows=[{"direction":"log_not_in_pages","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"},{"direction":"log_not_in_pages","fromPageId":"concepts/alpha-topic","toPageId":"concepts/gamma-topic"}]`.
+
+Restored: `Test Files 2 passed (2) · Tests 20 passed (20)`. Said plainly: the in-sync "zero facts" case passes vacuously
+under mutation 1 (it asserts an ABSENCE); the rule it pins is that the SECOND pass of the reconciled Stack adds nothing,
+which mutation 1 cannot violate because it adds nothing ever. Its mutation-RED is the older `alreadyStated` mutation
+recorded in L12.
+
+**Validation, quoted.** `test/genesis-emission.test.ts` + `test/topology-projection-diff.test.ts`:
+`Test Files 2 passed (2) · Tests 20 passed (20)`, with the diff output above. `test/concept-merged-emission.test.ts` +
+`test/resolver-emission.test.ts` + `test/compile-write.test.ts`: `Test Files 3 passed (3) · Tests 22 passed (22)`.
+`corepack pnpm exec tsc --noEmit`: exit 0. `pnpm run lint`: "ESLint ratchet: 2461 files scanned; 550 baseline violations
+in 392 files across 417 rule/file entries; no regression" — reached after the two test files were compacted back under the
+399-code-line budget (`genesis-emission.test.ts` 467 → 393, `topology-projection-diff.test.ts` 392) with no suppression,
+no ignore comment and no baseline refresh. `bash scripts/fallow-ci.sh`: "Fallow CI: 0 dead-code, 0 complexity, 0
+duplication introduced since d5173379 (verdict pass; 2 dead-code … inherited, not counted)" — reached after it reported
+`emitReconcile` as a high-complexity function (13 cyclomatic, 18 cognitive, 42 lines, CRAP 49.5), split into
+`emitReconcile` / `edgesResolvedBy` / `reconcileFacts` / `pageFacts` with no `.fallowrc` change. NOT run: the whole suite,
+and `pnpm run typecheck:tests` (pre-existing red, F2).
+
+**What T11 and T5 must know, and two honest limits.** (1) A run whose index does NOT hold the whole corpus now WITHDRAWS
+the edges of the pages it does not hold — that is the vanished-page rule working, and it is correct only because a real
+resolution's index is the whole corpus; a partial index passed to the port would close real edges. (2) Reconciliation
+does not retire a VANISHED page's NODE: `ConceptDeprecated` still has no producer (F5), so the projection keeps the node
+while its edges are closed. That is why the diff compares EDGES, and the node half remains F5's hole, not this task's.
+(3) After the flip, T11 must move the establish/withdraw comparison into the resolver's own delta; until then, a link
+generation types into a page is stated one run LATE (on the next resolution), which is the price of a net rather than a
+source fix and must be stated as such if anyone asks about latency.
+
+The T10 row is `done` from the evidence above and its commit stays `pending close-out`.

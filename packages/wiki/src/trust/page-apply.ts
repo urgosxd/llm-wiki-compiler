@@ -167,28 +167,40 @@ export interface PageTopologyIndexEntry {
 }
 
 /**
- * State the topology of every page this Stack's log has never stated (GENESIS).
+ * Reconcile this Stack's log against the whole index: a BACKSTOP, never the mechanism of record.
  *
- * WHY THIS CAPABILITY EXISTS, AND WHY IT IS A SEPARATE ONE. Emission from a rewrite is bounded by
- * the set of pages the run REWROTE, so a page nothing rewrote states nothing and a Stack that has
- * just started emitting has a log that describes only part of its topology. Genesis is the
- * backfill that closes that: given the resolver's whole index it declares every page whose NODE
- * STREAM HAS NO HISTORY and states that page's CURRENT out-links, once.
+ * WHY THIS CAPABILITY EXISTS, AND WHAT IT MAY NEVER BECOME. Emission from a rewrite is bounded by the
+ * set of pages the run REWROTE, so a page nothing rewrote states nothing about itself, and a link the
+ * GENERATION stage typed into (or dropped from) a page with history is not a delta of the resolver's
+ * own read-modify-write either. Reconciliation closes both by comparing the edges the log currently
+ * holds against the edges the index's current bodies resolve to, and stating the difference —
+ * including withdrawing the outgoing edges of a page that VANISHED from the index, which nothing else
+ * can do because a deleted page states no event of its own.
+ *
+ * THAT READ IS THE SECOND ONE THIS FEATURE PERMITS, and the ruling attached to it is binding: it is
+ * ALLOWED as a repair net and FORBIDDEN as the mechanism that keeps the log true. If reconciliation
+ * were the mechanism, the feature would invert — the read model would become the source of truth and
+ * the log a derived transcript repaired on every run (the opposite of S1) — and no diff would reveal
+ * it, because the diff compares exactly those two sides. The source defect is T11: the resolver's own
+ * delta must reconcile a page against the edges the LOG states for it, so the stage that owns the
+ * gate's verdict states the fact at the source. Every future read of the read model inside this
+ * feature is a reportable event.
  *
  * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index, the
  * links each page currently resolves to and whether this run CREATED each page -- it holds all three,
  * and it must not be asked twice how a mention resolves. The implementation decides WHICH of those
- * pages the log has never stated, and that decision is a question about the LOG (stream history),
- * never about a count of rows and never about a flag this side could invent. PROVENANCE is the
- * caller's answer travelling with each entry: genesis COVERS a created page (nothing else in the log
- * states its initial links) but does not CLAIM it, so its facts are stated as the run's own
- * observations rather than as a backfill. See {@link PageTopologyIndexEntry.created}.
+ * facts the log is missing, and that is a question about the LOG (stream history and the edges it
+ * currently holds), never about a count of rows and never about a flag this side could invent.
+ * PROVENANCE is the caller's answer travelling with each entry: reconciliation COVERS a created page
+ * but does not CLAIM it, so its facts are stated as the run's own observations rather than as a
+ * backfill. See {@link PageTopologyIndexEntry.created}.
  *
  * THE CONTRACT IS THE PLACEMENT, like {@link PageTopologyEmitter}'s: an implementation is invoked
- * INSIDE the page batch's transaction, so the backfilled facts commit or roll back with the pages
- * they describe. Absent on the file backend, where there is no log to backfill.
+ * INSIDE the page batch's transaction and BEFORE the run's rewrites are applied, so the facts commit
+ * or roll back with the pages they describe and the deltas that follow state only what the run moved.
+ * Absent on the file backend, where there is no log.
  */
-export type PageTopologyGenesis = (request: {
+export type PageTopologyReconcile = (request: {
   /** Every page the resolver's index holds, with the links its current body resolves to. */
   readonly pages: readonly PageTopologyIndexEntry[];
 }) => Promise<void>;
@@ -209,10 +221,11 @@ export type PageTopologyGenesis = (request: {
  * binding rule 5 forbids.
  *
  * CALLABLE for a rewrite's facts, and carrying {@link merge} for the orphaning of a superseded
- * alias page and {@link PageTopologyGenesis} for the one-time backfill of pages no run has ever
- * stated. The call shape is kept because five call sites already hand this port to stages that
+ * alias page and {@link PageTopologyReconcile} for the reconciliation of the whole index against the
+ * log. The call shape is kept because five call sites already hand this port to stages that
  * only ever state a rewrite; the other two are SEPARATE capabilities on the same port rather than
- * fields of the request, so nothing that states a rewrite has to know a merge or a genesis exists.
+ * fields of the request, so nothing that states a rewrite has to know a merge or a reconciliation
+ * exists.
  *
  * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
  * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
@@ -232,14 +245,12 @@ export interface PageTopologyEmitter {
    */
   readonly merge: PageTopologyMerge;
   /**
-   * State the whole index's topology where the log holds none of it yet.
+   * Reconcile the whole index against the log, before this resolution's rewrites are applied.
    *
-   * Called ONCE per resolution, before the rewrites of that resolution are applied, so the
-   * backfill states what the pages held BEFORE the run changed them and the run's own facts then
-   * describe only what it changed. The two compose: genesis plus the deltas equal the pages' link
-   * sets after the run.
+   * A BACKSTOP: it keeps the log from staying wrong about what the log itself never observed. The
+   * mechanism that must keep it true is the delta (T11), never this call.
    */
-  readonly genesis: PageTopologyGenesis;
+  readonly reconcile: PageTopologyReconcile;
 }
 
 /**

@@ -632,7 +632,7 @@ it.skipIf(!reachable)(
 );
 
 it.skipIf(!reachable)(
-  "MEASURES the ONE gap this phase's log still has, in BOTH directions: what GENERATION changed is never stated",
+  "diffs EMPTY when GENERATION types a link into a page with history, and when it DROPS one (F6 stays closed)",
   async () => {
     await compileCorpus(FIRST_BODIES);
     await rebuild();
@@ -640,31 +640,29 @@ it.skipIf(!reachable)(
 
     // (a) The generated body ALREADY CARRIES the link. Generation stores it with that link set, and
     // the resolver's read-modify-write starts FROM that body, so its delta is empty and no event is
-    // ever appended: `pages.links` gains an edge the log does not hold.
+    // appended by it: the edge can only be stated by the reconciliation T10 added. This was the
+    // `pages_not_in_log` half of the measured gap and it is now EMPTY — kept as the regression pin.
     expect((await compileCorpus(TYPED_LINK_BODIES)).errors).toEqual([]);
-    const added = await topologyDiff();
-    console.log(`[topology-diff] generation-typed link: ${JSON.stringify(added)}`);
-    expect(added).toEqual([{
-      direction: "pages_not_in_log",
-      fromPageId: wikiPageId("alpha-topic"),
-      toPageId: wikiPageId("gamma-topic"),
-    }]);
+    await rebuild();
+    await expectEmptyDiff("generation-typed link", 2);
 
     // (b) The mirror, on the next run: the new body carries NEITHER link, so GENERATION drops one and
-    // the log goes on stating it. The same comparison, the other direction.
+    // the log goes on stating it until reconciliation withdraws it. The other half of the gap, and it
+    // is EMPTY too.
     expect((await compileCorpus(DROPPED_LINK_BODIES)).errors).toEqual([]);
-    const removed = await topologyDiff();
-    console.log(`[topology-diff] generation-dropped link: ${JSON.stringify(removed)}`);
-    expect(removed).toEqual([{
-      direction: "log_not_in_pages",
-      fromPageId: wikiPageId("alpha-topic"),
-      toPageId: wikiPageId("beta-topic"),
-    }]);
+    await rebuild();
+    await expectEmptyDiff("generation-dropped link", 0);
 
-    // And the log really holds only what the RESOLVER saw: run 1's one edge, and nothing at all about
-    // either later change. That is the whole diagnosis, in one assertion.
-    expect((await logEdges()).map((row) => [row.eventType, row.fromPageId, row.toPageId]))
-      .toEqual([["LinkEstablished", wikiPageId("alpha-topic"), wikiPageId("beta-topic")]]);
+    // And the log really holds what reconciliation stated: run 1's edge, the one the second run's
+    // index held and the log did not, and the two withdrawals the third run's index no longer held.
+    // Asserting the ROWS — not just the empty diff — is what keeps this from passing on a log that
+    // says nothing at all.
+    expect((await logEdges()).map((row) => [row.eventType, row.fromPageId, row.toPageId])).toEqual([
+      ["LinkEstablished", wikiPageId("alpha-topic"), wikiPageId("beta-topic")],
+      ["LinkEstablished", wikiPageId("alpha-topic"), wikiPageId("gamma-topic")],
+      ["LinkWithdrawn", wikiPageId("alpha-topic"), wikiPageId("beta-topic")],
+      ["LinkWithdrawn", wikiPageId("alpha-topic"), wikiPageId("gamma-topic")],
+    ]);
   },
   180_000,
 );
