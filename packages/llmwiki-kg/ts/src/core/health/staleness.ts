@@ -9,7 +9,7 @@
  * What fed an extraction IS recorded: `kg_evidence` keeps the document and chunk each candidate
  * came from — `candidate_kind`, `document_id`, `chunk_id`, `chunk_index`, `char_start`,
  * `char_end`, with the kind constrained to `('entity','relationship')` (`db/schema.sql:680-701`,
- * the CHECK at `:605`) — and ingest writes those rows
+ * the CHECK at `:697`) — and ingest writes those rows
  * (`routes/ingest/persist-classification.ts:96-118`). A relationship candidate's source document
  * is therefore known.
  *

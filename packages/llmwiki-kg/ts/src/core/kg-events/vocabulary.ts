@@ -5,7 +5,8 @@
  *
  * ## Why the payload carries the FACTS and never the merged result
  *
- * `graph_events` is the source of truth for the KG's graph, so the log has to be readable on its
+ * `graph_events` IS TO BECOME the source of truth for the KG's graph — today the tables are, and
+ * this feature's shadow phase is the step before the flip — so the log has to be readable on its
  * own: an event states what one document asserted, and the read model is a FOLD of those
  * assertions. `NodeCorroborated` therefore carries the confidence the source stated and the
  * description candidate it proposed — not the bumped confidence and not the winning description.

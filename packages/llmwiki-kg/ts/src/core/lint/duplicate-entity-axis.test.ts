@@ -43,13 +43,13 @@ const PINNED_AXIS = "A7-duplicate-entity";
 const PINNED_REASON =
   "an exact duplicate entity is unrepresentable under the unique identity constraint, so no " +
   "query over stored rows can find one. The constraint is `unique_identity_per_stack UNIQUE " +
-  "(stack_id, identity_key)` (db/schema.sql:524-525), and the `fill_identity_key` trigger " +
-  "(db/schema.sql:572-574) sets that key to `lower(btrim(name))` whenever a writer leaves it " +
-  "empty (db/schema.sql:550-559), so two entities whose names differ only by case or " +
+  "(stack_id, identity_key)` (db/schema.sql:531-532), and the `fill_identity_key` trigger " +
+  "(db/schema.sql:626-627) sets that key to `lower(btrim(name))` whenever a writer leaves it " +
+  "empty (db/schema.sql:607-608), so two entities whose names differ only by case or " +
   "surrounding whitespace cannot both exist in one Stack: the second row is refused by " +
   "PostgreSQL before any reader could count the pair. The only duplicate this schema CAN " +
   "represent is a disambiguated homonym — two rows sharing a folded name while carrying " +
-  "distinct identity keys — and db/schema.sql:519-521 records that as the deliberate fix " +
+  "distinct identity keys — and db/schema.sql:526-528 records that as the deliberate fix " +
   "rather than a defect, because `unique (stack_id, name)` merged homonyms and the identity " +
   "key replaced it. Counting those would report a design decision as a defect and would " +
   "still never report the exact duplication this check names. A count of zero here would " +
@@ -83,7 +83,7 @@ describe("A7 — a duplicate entity is unrepresentable, so the record refuses", 
     expect(record.reason).toContain("unique_identity_per_stack UNIQUE (stack_id, identity_key)");
     expect(record.reason).toContain("fill_identity_key");
     expect(record.reason).toContain("lower(btrim(name))");
-    expect(record.reason).toContain("db/schema.sql:519-521");
+    expect(record.reason).toContain("db/schema.sql:526-528");
     expect(record.reason).toContain("claim a search that could not have found anything");
   });
 });

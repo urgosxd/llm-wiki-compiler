@@ -9,7 +9,7 @@
  * what fed an extraction". That is false. `kg_evidence` (`db/schema.sql:680-701`) carries
  * `candidate_kind`, `candidate_ref`, `document_id`, `chunk_id`, `chunk_index`, `char_start` and
  * `char_end`, its `candidate_kind` is constrained to `('entity','relationship')`
- * (`db/schema.sql:605`), and ingest writes a row per (candidate, source span)
+ * (`db/schema.sql:697`), and ingest writes a row per (candidate, source span)
  * (`routes/ingest/persist-classification.ts:96-118`). So the document and chunk a RELATIONSHIP
  * candidate came from are recorded.
  *

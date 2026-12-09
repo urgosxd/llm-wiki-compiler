@@ -68,15 +68,15 @@ S19. Binding rule 11, verbatim:
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1-S19 | Writer | This document: the header, Specs S1-S19 verbatim, the task rows and the Boundaries section | pending close-out |
-| T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | pending close-out (done: 16 cases green, 6 rules mutation-pinned — L3) |
-| T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out (done: fork refused on both tables, 8/8 green + DB-measured key parity, casing class pinned — L4-L6) |
-| T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out (done: all 16 pinned cases fold to their expectation, R1-R6 each red under a naive fold, replay byte-identical and version-idempotent — L7; the one `typecheck:kg` diagnostic this feature introduced is fixed, the gate is now per-task — L8) |
-| T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out (done: emission landed and 19 new cases green, `kg-events/` 121/121, gate 1 is 182 files / 1416 tests / 0 failed, and the independent verifier returned NO BLOCKER with all eight claims confirmed; its one requested probe — the seed read across a committed stream — is added and mutation-pinned; two advisories handed to T6/T9 — L9-L11) |
-| T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | pending close-out (done: `EXCEPT` 0/0 on all four B2 surfaces and replay-twice byte-identical over a 48-event corpus in `pg_temp`, with the comparator proven able to fail per surface and no production file touched — L12) |
-| T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | pending close-out |
-| T8 | S6 | Writer | Checkpoints, for derived projections only | pending close-out |
-| T9 | S1, S18, S19 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending close-out |
+| T1 | S1-S19 | Writer | This document: the header, Specs S1-S19 verbatim, the task rows and the Boundaries section | f27dc3e8 |
+| T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | d4f020c4 (done: 16 cases green, 6 rules mutation-pinned — L3) |
+| T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | 02030ea3 (done: fork refused on both tables, 8/8 green + DB-measured key parity, casing class pinned — L4-L6) |
+| T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | 13738558 (done: all 16 pinned cases fold to their expectation, R1-R6 each red under a naive fold, replay byte-identical and version-idempotent — L7; the one `typecheck:kg` diagnostic this feature introduced is fixed, the gate is now per-task — L8) |
+| T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | 139e0fe2 (done: emission landed and 19 new cases green, `kg-events/` 121/121, gate 1 is 182 files / 1416 tests / 0 failed, and the independent verifier returned NO BLOCKER with all eight claims confirmed; its one requested probe — the seed read across a committed stream — is added and mutation-pinned; two advisories handed to T6/T9 — L9-L11) |
+| T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | 06f3095b (done: `EXCEPT` 0/0 on all four B2 surfaces and replay-twice byte-identical over a 48-event corpus in `pg_temp`, with the comparator proven able to fail per surface and no production file touched — L12) |
+| T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | blocked — no commit (S13's one writer against four other writers whose facts S3's vocabulary cannot state: a source-less description, source-less backfeed corroboration, a hard DELETE, and the classification columns no event carries) |
+| T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows the flip, and is not blocked on a vocabulary decision) |
+| T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 
 ## Boundaries
 
@@ -85,9 +85,11 @@ Spec above.
 
 B1. **The shadow-diff population is the document-extraction write path.** `EXCEPT` is measured
 on a corpus where these are the only writers: `core/document-consolidation.ts`
-(`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`, `registerDocumentRow`,
-`forgetDocumentRows`), `core/graph-support.ts`'s attribution inserts, and
-`core/source-forget.ts`'s retirement. Every other writer in the tree —
+(`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`, `registerDocumentRow`) and
+`core/graph-support.ts`'s attribution inserts. **The forget path is excluded** (`forgetDocumentRows`,
+`core/source-forget.ts`), measured in L9 item 3: it DELETEs rows, while `NodeRetired`/`EdgeRetired`
+close validity and leave the subject marked, so a hard delete has no event in S3's vocabulary and a
+retirement emitted there would state a fact that is not what happened. Every other writer in the tree —
 `routes/ingest/persist-classification.ts`, `routes/reclassify/*`,
 `routes/synthesize/description.ts`, backfeed approval — writes KV rows the log does not carry
 yet, so it is outside the population and named as a follow-up. A diff over a corpus those paths
@@ -790,3 +792,232 @@ this task's two files are still UNTRACKED. No commit was made; T6's row stays `p
 
 **T7 is unblocked on S9's terms**: both `EXCEPT` directions empty on all four B2 surfaces and replay
 twice byte-identical, measured above.
+
+L13. **T9 done: the engineering record, the citation repairs T10 handed over, and B1 reconciled with
+what L9 measured** (S1, S18, S19). No behaviour changed: the diff is one new `.md` file, four files
+whose ONLY changed bytes are citation digits, and this document. `docs/README.md`, every source under
+`packages/foundation/`, `db/schema.sql`, both baselines and every other task's row are byte-untouched
+(`git status --short` below). Nothing pushed, nothing merged, no branch deleted (S18), and every gate
+below was run on this tree and quoted (S19).
+
+**The record: `docs/kg-event-sourced-graph.md` (new; 252 lines after L15's follow-up-5 clause, 244
+after L14's correction round, 218 as first written).** Written in the voice of its
+sibling — plain repo-facing `.md`, claims stated as measurements, limits named as limits — and it
+does NOT restate `docs/graph-event-store.md`: it points at that page for the store's two time axes,
+stream-encoder and barriers and records only the KG dimension's own state. Its seven sections answer
+the seven things the Lead asked for, in order: (1) what exists now — shadow-phase emission, the SQL
+path unchanged with the events appended on the caller's `tx`, the nine-event vocabulary, the pure
+`kgGraphProjector` (`name: "kg-graph"`), and the emitter's per-transaction version seeding with the
+mutant that proves it; (2) reads still answer from `ontology_entities`/`ontology_relationships` and
+the log has ONE consumer, a measurement in a test; (3) the acceptance criterion quoted as the suite
+prints it — eight zeros on four surfaces, replay-twice byte-identical including a mid-log resume,
+and the `1/1`, `1/1`, `0/1`, `0/1` non-vacuity case — with the corpus stated as one Stack and four
+documents, deterministic and not a fuzz, and B2's excluded columns stated as invisible to the diff;
+(4) the `real`-against-float64 caveat with `0.44999998807907104` live against `0.45` folded and the
+`::real` cast on both sides, stated as a red a reader can produce by omitting the cast; (5) the two
+vocabulary gaps and why the answer was payload fields, with `EdgeTypeClassified`/`EdgeTypeRejected`
+named as an unauthorized Spec change; (6) why the flip is not in this branch — S13's one-writer rule
+against the five PRODUCTION writers, two of whose facts the vocabulary cannot state, one of which is
+a coverage gap instead, and S7's scope stated as B1's population. **That sixth row group was WRONG as
+first written and L14 corrects it**: it claimed `routes/ingest/persist-classification.ts` writes the
+verdict columns, and it does not. (7) six named follow-ups, each one sentence and checkable.
+
+**The index row, and the table that is not there.** `docs/graph-event-store.md`'s follow-up 1 says
+`docs/README.md` "carries the engineering-records table this file belongs in". MEASURED: it does not.
+`docs/README.md` on this tree is 66 lines of workflow prose — `When docs must change`, `Where changes
+belong`, two numbered checklists — with no table at all and no `| \`file\` |` row anywhere. So NO row
+was added and NO table was invented: creating one is a decision about that file, not a citation
+repair, and it is recorded as the new record's follow-up 6 rather than taken here. The sibling's
+follow-up 1 is therefore stale about the table's existence, which is reported rather than edited
+(that file is outside this task's surfaces).
+
+**The citation repairs, digits only, every anchor read before its number was written.** Four files,
+and each new number was opened in `db/schema.sql` at write time rather than taken from the handoff:
+`core/lint/axis-identity.ts` — `519-521`→`526-528` (the homonym comment, read at 526-528),
+`524-525`→`531-532` (`alter table … add constraint unique_identity_per_stack` at 531 with
+`unique (stack_id, identity_key);` at 532), `572-574`→`626-627` (`create trigger fill_identity_key
+before insert` at 626, its `on ontology_entities …` at 627), `550-559`→`607-608` (the
+`if new.identity_key is null or btrim(new.identity_key) = '' then` guard at 607 and
+`new.identity_key := lower(btrim(new.name));` at 608). Its verbatim pin in
+`core/lint/duplicate-entity-axis.test.ts` moved in the SAME act, as its header demands, including the
+`toContain("db/schema.sql:519-521")` clause. And the two bare `:605` citations for the
+`candidate_kind` CHECK — `core/health/staleness.ts:12` and `core/health/report-scope-truth.test.ts:12`
+— are now `:697`, which is `constraint valid_evidence_candidate_kind check (candidate_kind in
+('entity', 'relationship')),`. "Digits only" is measured, not promised: normalizing every digit run to
+`N` and sha256-ing the WHOLE file gives an identical digest before and after for all four
+(`1203dea346c45217`, `f6307e1e07653a7a`, `21231ca5771dd639`, `759b20c07db73302`), and `git diff -U0`
+shows no changed line that is not a citation.
+
+Each re-pointed sentence was checked for TRUTH, not just numbering, and every one still holds: the
+homonym comment is the deliberate-fix record 526-528 names; the constraint at 531-532 is the one that
+refuses the second row; 607-608 is the derivation the sentence describes; 697 is the CHECK.
+**One nuance is recorded in the record and NOT reworded into the served string** (rewording a served
+string is outside this task's authority): the `fill_identity_key` trigger is `before insert` only now,
+and an UPDATE that changes or clears `identity_key` is refused by `identity_key_is_fixed`
+(`schema.sql:665-669`) instead of filled, so "whenever a writer leaves it empty" is exact for an
+INSERT and silent about an UPDATE. The claim the sentence exists to support — two entities whose
+names differ only by case or surrounding whitespace cannot both exist in one Stack — is unaffected.
+
+**Four MORE places carry the same four stale anchors, and they are outside this task's surfaces
+so they are reported and untouched**: `core/lint/duplicate-entity-axis.ts:9-10` (`524-525`,
+`572-574`), `testing/kg-axis-suite.ts:26` (`572-574`), `core/identity/block-entity-name.ts:8`
+(`524-525`, `:610`) and `docs/kg-mcp.md:207` (`519-521`). They are comments rather than served
+strings, so no pin fails on them and nothing was red; all four are named in the record's follow-up 5
+with their measured current locations, so the re-point is a one-line-each follow-up instead of a
+rediscovery.
+
+**B1 reconciled with L9, exactly one edit.** `forgetDocumentRows` and `core/source-forget.ts` are
+removed from the population's writer list and the exclusion is stated in the section's own voice with
+its reason: the forget path DELETEs, `NodeRetired`/`EdgeRetired` close validity and leave the subject
+marked, so a hard delete has no event in S3's vocabulary and a retirement there would state a fact
+that is not what happened. No Spec, no other task row and no other Boundary changed.
+
+**TDD: not applicable, and stated rather than routed around.** This task changes no behaviour: it adds
+a record and changes citation digits in a doc comment and a served string. The one test-visible
+surface — the verbatim pin that exists precisely so a served-string edit cannot pass silently — was
+edited with its string and observed green along with the served-prose pins. No test was invented to
+pretend at a RED.
+
+**Gates, every one run on this tree** (T9's contract, in order): `vitest run …/core/` → **183 files,
+1422 tests, 0 failed**; `vitest run …/routes/` (the WHOLE tree, per L10) → **102 passed | 3 skipped
+files, 614 passed | 4 skipped tests, 0 failed**; focused first, `vitest run` on the two repaired
+surfaces + `core/health/` → 13 files, 118 tests, 0 failed; `tsc --noEmit` exit 0; `typecheck:kg` exit
+1 with EXACTLY the two inherited foundation diagnostics (`event-store.ts:452`, `replay.ts:200`) and
+zero from any file this task touched; `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet **2480 files, no
+regression**; `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0 duplication
+introduced — with L3's standing caveat that `--changed-since` reads git, so the new UNTRACKED `.md`
+is outside that comparison (the four tracked `.ts` files are inside it). No commit was made; T9's row
+stays `pending close-out`.
+
+L14. **T9 correction round: the verifier's blocker was real, so the flip row group is now MEASURED,
+and two probes pin what prose got wrong** (S1; S7's scope; S13's record; S18, S19 unchanged). The
+diff is one record, one comment line, two new test files and this entry: no production behaviour, no
+gate relaxed, nothing staged, committed, pushed or merged.
+
+**The blocker, reproduced before it was accepted.** `docs/kg-event-sourced-graph.md` said
+`routes/ingest/persist-classification.ts` writes "the verdict columns, re-judging after the fact" and
+needs "an edge verdict event". Its ONLY two writes are `:200-215` (`update ontology_entities set
+classification_state, canonical_type, support_state, jev_choice, jev_confidence, jev_top_probability,
+jev_model, catalog_version, classifier_version, jev_classified_at, classification_updated_at`) and
+`:241-252` (the same set plus `compatibility`, on `ontology_relationships`), and neither names
+`ontology_verdict`, `ontology_rejection_reason` or `ontology_offending_type`. A production scan of
+all 349 non-test/source files finds `core/document-consolidation.ts` as the only file whose write
+statements name a verdict column at all, and that one states the edge's class on the edge event
+itself — the payload field L7 already carries. So the row asserted the opposite of the tree: the
+edge-verdict gap is exercised by NOBODY, while the classification columns the writer really rewrites
+are carried by NO event and are outside B2's surface anyway. The correction is a
+words-plus-assertions change, not a wording change.
+
+**What the record now says, and what it now claims.** The flip table was rewritten column by column
+against each file it names (`document-consolidation.ts` rows + verdict columns + the only emitter;
+`consolidation.ts:150,175,228` confidence/description with no document; `synthesize/description.ts:193`
+a source-less description; `persist-classification.ts:200-215,241-252` the classification columns,
+labelled a COVERAGE gap; `source-forget.ts` composed by `forgetDocumentRows` a hard DELETE). The
+"three facts" sentence became: two present-tense VOCABULARY gaps that block the flip, one COVERAGE
+gap, plus the hard DELETE carried by follow-up 1. **S7's scope is now stated as the deliverable**:
+"S7 is not met over this table's population; it is met over B1's population" — in the header's second
+sentence, again at the head of the criterion section, and again in the flip section, instead of a
+retrofitted "the log can carry it" caveat. `kg-events/vocabulary.ts:8`'s comment now reads
+"`graph_events` IS TO BECOME the source of truth … today the tables are", because the present tense
+was false. Follow-up 1 gained the fact the verifier asked for: **`EdgeRetired` has no producer
+anywhere**, so S14's pair is emitted one half at a time — re-typing opens the new stream correctly
+and never closes the old one.
+
+**`kg-events/shadow-diff-boundary.test.ts` (new, 1 case, green).** Ingests two nodes through the
+existing shadow driver, calls `forgetDocumentRows(tx, stackId, "kg-shadow/<stack>/origin.md")`, and
+prints what it measured: `shadow-diff: events=6 nodes=2 edges=0 entity-attribution=2
+edge-attribution=0`, `nodes: log-not-in-table=2 table-not-in-log=0`, `entity-attribution:
+log-not-in-table=2 table-not-in-log=0`, `shadow-diff: empty=false`. Asserted: entities `2 → 0`, the
+log's LENGTH unchanged, the event TYPES unchanged, zero events ending in `Retired`, `empty === false`
+and `nodes.logNotInTable.count === 2`. Its header states its purpose: it stays green until the
+vocabulary gains a delete event and is the alarm on the day the log starts carrying the forget path.
+
+**`kg-events/verdict-writers.test.ts` (new, 5 cases, green).** Scans `packages/llmwiki-kg/ts/src`
+and pins: (a) the PRODUCTION writer set — `consolidation.ts`, `document-consolidation.ts`,
+`source-forget.ts`, `persist-classification.ts`, `synthesize/description.ts` — with non-vacuity
+(> 300 files scanned, writer set non-empty); (b) the six `*-harness.ts` files the suffix rule
+excludes FROM THE WRITER SET, pinned by name so the exclusion is not a hole (21 harness files exist;
+six write these tables — `health-harness.ts`, `aks-harness.ts`, `prune-harness.ts`,
+`pages-harness.ts`, `quarantine-harness.ts`, `schema-open-classification-harness.ts` — and two of
+them mention `ontology_verdict`, which is exactly why the claim is scoped to production); (c) no
+production file but `core/document-consolidation.ts` names any of the three verdict columns in a
+write statement; (d) `persist-classification.ts`'s two statements name `classification_state` and
+NONE of the three verdict columns — the blocker's claim, now an assertion; (e) `vocabulary.ts`
+declares no field for a classification column, which is the coverage gap measured rather than
+described.
+
+**Both probes proven able to fail, by two mutations, each restored byte-for-byte.** (1) Remove
+`core/consolidation.ts` from `PRODUCTION_WRITERS`: red on exactly that case,
+`expected [ 'core/consolidation.ts', …(4) ] to deeply equal [ …(4) ]`. (2) Invert case (d) to assert
+the classification statements DO contain `ontology_verdict` — the blocker's original claim: red on
+exactly that case, `expected 'update ontology_entities\n    set cla…' to contain 'ontology_verdict'`.
+The file's sha256 is `9e5841a3…8fd59a` before and after both mutations, and the suite is green again
+5/5. No other case moved under either mutant.
+
+**Gates, every one run on this tree**: `vitest run …/core/` → **185 files, 1428 tests, 0 failed** (was
+183/1422: the two new files, 6 cases); `vitest run …/routes/` (whole tree) → **102 passed | 3 skipped
+files, 614 passed | 4 skipped tests, 0 failed**; `tsc --noEmit` exit 0; `typecheck:kg` exit 1 with
+EXACTLY the two inherited foundation diagnostics (`event-store.ts:452`, `replay.ts:200`) and zero from
+anything this round touched; `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet **2482 files, no
+regression**; `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0 duplication
+introduced. No commit was made; T9's row stays `pending close-out`.
+
+L15. **T9 close-out: every commit cell carries its real SHA, T7 and T8 state why they carry none,
+and the verdicts are recorded with what is NOT verified** (S18, S19; the record itself is S1). Docs
+only: this entry, the Tasks table's Commit cells, and one clause in the record's follow-up 5. No
+source, no probe, no Spec, no Boundary and no task row's Work, Specs or Route cell changed — `awk`
+over the Specs, Route and Work columns before and after reports them IDENTICAL, and the only rows
+that differ are the Commit cells.
+
+**The Commit column, filled from `git log a75a7ae0..HEAD` in order and nothing else.** T1 `f27dc3e8`
+(docs(odd): add the kg-event-sourced-graph feature document), T2 `d4f020c4` (test(kg): pin the graph
+merge rules against the current write path), T3 `02030ea3` (fix(kg): fix the identity key at
+declaration and derive it in one place), T4 `13738558` (feat(kg): add the KG event vocabulary and the
+pure graph projector), T5 `139e0fe2` (feat(kg): emit KG events beside the current write path), T6
+`06f3095b` (test(kg): measure the shadow projection against the live tables). **T9 is `this commit`**
+— it is the docs-only close-out, no SHA for it can exist before it is made, and that form is
+sanctioned for exactly this case; no SHA was invented. **T7 is `blocked — no commit`** with S13's
+reason recorded in the cell: one writer per projection against four other writers whose facts S3's
+vocabulary cannot state (a source-less description, source-less backfeed corroboration, a hard
+DELETE, and the classification columns no event carries). **T8 is `pending — ordering`**: S6's phase 4
+follows the flip and is NOT blocked on a vocabulary decision, and the cell says so; nothing else in
+this document implies otherwise, and no row was restructured.
+
+**The verdict history, as it happened.** T3: two rounds, both findings closed by reproducing them
+first (the negative cases were pinned by `not null` rather than by the guard; the derivation trimmed
+Unicode whitespace where `btrim` trims ASCII spaces), verdict `no blocker` in both re-checks. T5:
+`no blocker` on eight independently confirmed claims, with the one concurrency finding NARROWED by
+measurement — the typed `ConcurrencyError` covers a race on a stream version, while the entity-row
+`23505` race a realistic concurrent ingest hits is pre-existing and unchanged. The whole-feature pass
+returned **`blocker`** on ONE false row of the record's flip table
+(`routes/ingest/persist-classification.ts` does not write the verdict columns); the row group was
+retracted and measured in `docs/kg-event-sourced-graph.md:182-186` and the two probes were added, and
+the re-check then returned **`no blocker`** — the feature verdict is `no blocker` on the second pass,
+which is a correction observed, not a first-time pass.
+
+**What is NOT verified, stated exactly.** (a) `pnpm run typecheck:tests` is RED on
+`packages/wiki/src/ingest/web-error-redaction.test.ts` — pre-existing, not this feature's (S17), and
+`test-typecheck-baseline.json` was never touched; the ratchet's per-file report attributes no
+diagnostic to anything this feature wrote. (b) `pnpm run typecheck:kg` EXITS 1 on two diagnostics
+INHERITED from `main` — `packages/foundation/src/graph-events/event-store.ts:452` (TS2375) and
+`replay.ts:200` (TS2379) — and `git diff a75a7ae0 -- packages/foundation/` is empty, so they predate
+this branch and S15 forbids touching them. **That gate must therefore be read as a diagnostic LIST,
+never as an exit code**: green means "exactly those two, and zero from our files", which is what
+every round above reports. (c) `fallow:ci` compares via `--changed-since` against git, so brand-new
+UNTRACKED files are outside its comparison until they are committed — which is why each task's entry
+says which files the gate could and could not see at the time.
+
+**The verifier's four remaining advisories, recorded as LIMITS and not as defects.** (1) The
+writer-scan regex in `kg-events/verdict-writers.test.ts` matches unqualified table names, so a
+`public.`-qualified write would not be seen; no such writer exists today, so the record's claim holds
+and the probe's guarantee is "every writer is spelled like today's five" — now written into the
+record's follow-up 5, where a future reader will meet it (2) The `core/consolidation.ts` row in the
+flip table omits `updated_at` from its column list: cosmetic, and the row's claim does not rest on it.
+(3) `EdgeRetired` has no producer anywhere, so S14's second half is unproduced — follow-up 1.
+(4) Four `db/schema.sql` anchors remain stale outside this task's surfaces — follow-up 5.
+
+**The feature head before this close-out is `06f3095b`, and this entry's commit is `this commit`.**
+L14's closing sentence ("T9's row stays `pending close-out`") described the tree at that moment and is
+superseded here; the row now reads `this commit`.
