@@ -49,6 +49,7 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | 76e88173 (done; README row still due) |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | 343e99a6 (done) |
 | T7 | S3, S5 | Writer | The two stream-identity defects T4 measured: the JSON-array key encoding (an edge with no polarity or modality could not be stored) and `graph_kind` in stream uniqueness, with their database tests, their corpus cases and the record's closed follow-ups | b7226522 + 07eff667 + e7c93c48 (done) |
+| T8 | S5 | Writer | Convergence: the migration stops assuming `create table if not exists` reaches an existing table, re-converges the stream-version constraint in a catalog-guarded `do` block in both files, and the record states what a constraint-blind `--check` cannot see | c1146d75 + pending close-out (record commit) |
 
 Slice boundaries, recorded because the delivery rule asks for them: T1 landed alone as
 `63476068` (the migration and its registration). T2 landed as `262a33ab` (the contract, its
@@ -238,9 +239,9 @@ compatibility shim for existing keys, per the user's standing decision that data
   on the same four columns, so each graph continues its own versions instead of the wiki event being
   refused as a gap on the kg stream.
 - Stated consequence, not papered over: `create table if not exists` cannot alter an existing table,
-  so a database created by an earlier revision of the migration keeps the narrower constraint. No
-  data migration is written — the data does not matter, and a shim would have to invent what an
-  existing key meant under the older identity definition — so the path is a fresh volume.
+  so a database created by an earlier revision of the migration keeps the narrower constraint. **That
+  was the state after this slice and it is no longer the state of the tree**: the path was a fresh
+  volume, and T8 below replaces it with a catalog-guarded convergence block, measured.
 - The corpus states the pair the old key forbade: the wiki event reuses the kg node's identity string
   at stream version 1, `replay.test.ts` folds both graphs over it and observes the same key holding
   `node.declared` in one graph and `page.compiled` in the other, and
@@ -265,6 +266,79 @@ install and stays as the deliberate keep decision recorded above.
 
 The suite was re-run in full AFTER the dedup refactor `fallow:ci` forced (a 12-line clone group inside
 `replay-checkpoint.test.ts`), so the counts above belong to the final tree.
+
+### T8 (`c1146d75`, record pending close-out): the migration converges the constraint
+
+**The defect in one sentence:** `create table if not exists` does nothing to a table that already
+exists -- no constraint, no index, no column, and no warning -- so the earlier revision's narrower
+`graph_events_stream_version_key` survived under this branch's four-column declaration, and the file
+never converged an existing database at all. The same file name therefore described two different
+schemas, and an append sharing one identity across both graphs failed on the database nobody could
+tell was divergent.
+
+**What changed**, in `migration_graph_events.sql` AND its `schema.sql` GROUP 18 mirror: a
+catalog-guarded `do` block after the table creation drops `graph_events_stream_version_key` if it
+exists and adds `graph_events_graph_stream_version_key` only when `pg_constraint` says it is absent
+(`add constraint` has no `if not exists`, and a bare one fails `42710` on a fresh database, where the
+`create table` has just added it). Same name, same four columns, same order -- `event-store.ts` keys
+its `23505` translation on that name. Both headers were rewritten so the block explains itself
+instead of looking like belt-and-braces, including what the drop-then-add costs: it fails on rows that
+violate the four-column key, and this feature's data does not matter, so a database in that state is
+a database to recreate rather than a reason for a permanent divergence.
+
+**Which revision the "previous" database came from.** The delegated instruction named `c86867eb` as
+the previous commit, and that is not the revision holding the obsolete constraint:
+`git show c86867eb:packages/llmwiki-kg/db/schema.sql` already carries
+`graph_events_graph_stream_version_key`, because `07eff667` changed the key before that docs commit.
+The divergence exists only in a database built by `07eff667^` (`b7226522`), which is what the
+measurement below used after `git show` confirmed both files' constraint at that revision.
+
+**Measurement** -- one throwaway `pgvector:pg16` container (removed afterwards) holding two
+databases: `oldrev`, built by the OLD revision's own runner from `git archive b7226522`, and `fresh`,
+built from a clean database by the current runner.
+
+| Step | Observed |
+| --- | --- |
+| old revision's declaration (`07eff667^`, both files) | `constraint graph_events_stream_version_key unique (stack_id, stream_kind, stream_key, stream_version)` |
+| `oldrev` as built | `graph_events_event_id_key | UNIQUE (event_id)`, `graph_events_pkey | PRIMARY KEY (stack_id, seq)`, `graph_events_stream_version_key | UNIQUE (stack_id, stream_kind, stream_key, stream_version)`; the declared four-column key ABSENT |
+| `--check` on `oldrev` BEFORE converging | exit 0 and GREEN on the divergence: `policies: 48` / `schema parity: 469 declared columns all present.` / `schema parity: ok` / `ok: every tenant table enforces row-level security.` |
+| one `./scripts/apply-schemas.sh` pass | exit 0, ends `done.` |
+| `oldrev` after the pass | `graph_events_event_id_key | UNIQUE (event_id)`, `graph_events_graph_stream_version_key | UNIQUE (stack_id, graph_kind, stream_kind, stream_key, stream_version)`, `graph_events_pkey | PRIMARY KEY (stack_id, seq)`; a count over both names returns `graph_events_graph_stream_version_key\|1` and nothing for the obsolete name |
+| catalogue versus `fresh` | 181 `public`+`wiki` constraints and 123 indexes on each side; `diff` empty on both |
+| SECOND pass on the same database | exit 0; 0 `ERROR` lines in 248 stderr lines; the only `graph_events` notices are `relation "graph_events" already exists, skipping` and `constraint "graph_events_stream_version_key" for relation "graph_events" does not exist, skipping`; catalogue identical to the pass before |
+| obsolete key re-added by hand (the "both" state), one pass | converged: only the declared key remains, catalogue identical to `fresh` |
+
+**What the gate cannot see, and why no gate was added.** `./scripts/apply-schemas.sh --check` asks
+four questions -- the `pg_policies` count, tenant-table registration, row-level security, and columns
+-- and reads no constraint anywhere: `scripts/schema-parity-check.ts:51-52` states the omission
+itself, its only database query selects from `information_schema.columns` (`:574-580`), and its
+declaration parser deliberately skips table-level items (`:110-119`, `:324-329`), so the declared
+constraint never even enters the declared surface. What a constraint-blind check cannot see:
+a constraint that is entirely absent; one that exists under another name; one whose COLUMN LIST
+changed -- exactly this divergence, where every table and every column are present and the check is
+green; a duplicated constraint; or a constraint a migration never re-applied. `test/dimensions/db-parity-migration.test.ts:301-311`
+does read `pg_constraint` and is no substitute: both databases it compares are built from the CURRENT
+tree's files, so it observes mirror drift and never a file replayed over a database an earlier
+revision built. Recorded as follow-up 4 in `docs/graph-event-store.md`. **No check was changed and
+none was added**: whether `--check` should read `pg_constraint`, and how it would normalise
+`pg_get_constraintdef` output, is a review decision, not a task of this slice.
+
+**Verification (final tree, every command run by hand)**
+
+| Command | Observed |
+| --- | --- |
+| `./scripts/apply-schemas.sh --check` on the fresh database of the throwaway container | exit 0 -- `policies: 48`, `469 declared columns all present`, `schema parity: ok`, every tenant table enforces row-level security |
+| `pnpm --filter @repo/foundation test` | 817 files: 813 passed, 4 skipped; 4964 tests: 4959 passed, 5 skipped, **0 failed**; 533.95 s |
+| `pnpm exec vitest run packages/foundation/test/graph-events/` | 10 files, 75 tests, all passed -- the store suites replay the schema files this task changed |
+| `pnpm run lint` | 2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression |
+| `pnpm run fallow:ci` | pass -- 0 dead-code, 0 complexity, 0 duplication introduced since `d5173379` |
+
+**Not verified, said plainly:** no test replays a previous revision of a schema file against a
+database, so this convergence block has the measurement above as its evidence and none from the
+suite. Adding one means freezing an old migration the way
+`test/fixtures/wiki-schema-pre-db-parity.sql` freezes the wiki schema, which is a decision of its own
+and not part of this task. And `--check` cannot see the object this task converges, so its green is
+not evidence that the constraint is right -- the catalogue queries above are.
 
 ## Log
 

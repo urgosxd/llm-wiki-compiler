@@ -6,11 +6,50 @@ Nothing here is a proposal. It records what is in the tree at this branch, and t
 
 ## It is additive, and it is not the source of truth yet
 
-The migration is `packages/llmwiki-kg/db/migration_graph_events.sql`, registered in `SCHEMA_FILES` and `REQUIRED_TENANT_TABLES`. It creates two tables and nothing else: no existing table is dropped, altered, backfilled or migrated, and re-running it is a no-op except for one intended consequence stated below.
+The migration is `packages/llmwiki-kg/db/migration_graph_events.sql`, registered in `SCHEMA_FILES` and `REQUIRED_TENANT_TABLES`. It creates two tables and nothing else: no existing table is dropped, altered, backfilled or migrated, and re-running it is a no-op except for two intended consequences stated below — an earlier revision's UPDATE policy and write privileges are revoked, and the stream-version **constraint** is converged onto the declared shape.
 
 **`graph_events` is not the source of truth for either graph.** `public.ontology_entities`, `public.ontology_relationships`, `wiki.pages` and `wiki.curated_links` are still what reads answer from. The log is written beside those tables, and a dimension starts *reading* history through it as a separate change, per dimension, once it says so. So today the log is a record with a producer and no consumer of record: a fact can be in the log and not in a projection only if a caller wrote it there and did not write the projection, which is exactly the thing spec S8's single transaction prevents.
 
 That is why the feature is additive: it can be reverted by not reading the log, without a data migration back.
+
+## An existing database converges onto the declaration — and the gate does not check that
+
+`create table if not exists` does **nothing** to a table that already exists: no column, no constraint, no index, and no warning. So this feature's one shape change — per-stream version uniqueness, from `(stack_id, stream_kind, stream_key, stream_version)` to `(stack_id, graph_kind, stream_kind, stream_key, stream_version)` — left every database built by the earlier revision of the migration carrying the narrower key while a fresh database got the four-column one. Two different schemas, one file name, and silence about the difference.
+
+So `migration_graph_events.sql` re-converges it, and its `schema.sql` GROUP 18 mirror does the same: a catalog-guarded `do` block drops the obsolete `graph_events_stream_version_key` where it exists and adds `graph_events_graph_stream_version_key` only when `pg_constraint` says it is absent — `add constraint` has no `if not exists` form, so a bare one fails on a fresh database where the `create table` has just added it. Both halves are no-ops where their object never existed, so every intermediate state converges: obsolete only, declared only, both, or neither, and a second run changes nothing.
+
+It is a drop followed by an add, so it **would fail on rows that violate the four-column key**. This feature's data does not matter — the standing ruling recorded in `odd/tasks/graph-event-store.md` is that it can be dropped — so converging is correct here, and a database in that state is a database to recreate rather than a permanent divergence. A database that only ever satisfied the narrow key cannot be in that state anyway: a set unique on fewer columns is unique on more of them.
+
+**Measured on a throwaway `pgvector:pg16` container** (removed afterwards), a database built by the revision before the constraint changed (`07eff667^`), then one `./scripts/apply-schemas.sh` pass:
+
+| Step | Catalogue |
+| --- | --- |
+| as built | `graph_events_stream_version_key` → `UNIQUE (stack_id, stream_kind, stream_key, stream_version)`; no `graph_events_graph_stream_version_key` at all |
+| after one pass | `graph_events_graph_stream_version_key` → `UNIQUE (stack_id, graph_kind, stream_kind, stream_key, stream_version)`; obsolete absent; the declared name counted `1` |
+| against a fresh database from `schema.sql` | all 181 `public`+`wiki` constraints and all 123 indexes identical, line for line |
+| second pass, same database | exit `0`, zero `ERROR` lines, catalogue identical; the only notices are `relation "graph_events" already exists, skipping` and `constraint "graph_events_stream_version_key" for relation "graph_events" does not exist, skipping` |
+| obsolete constraint re-added by hand (the "both" state) | one pass drops it and leaves the declared one, count `1` |
+
+### What the gate cannot see — follow-up 4, recorded and not fixed here
+
+`./scripts/apply-schemas.sh --check` answers four questions: the `pg_policies` count, tenant-table registration, row-level security on every registered tenant table, and **columns**. It reads no constraint, anywhere:
+
+- `scripts/schema-parity-check.ts:51-52` says so in its own header: *"Does NOT catch: a wrong column TYPE, a missing or different DEFAULT, a changed NULLABILITY, a missing INDEX, a missing CONSTRAINT …"*.
+- `scripts/schema-parity-check.ts:574-580` — the file's only database query selects `table_schema` and `column_name` from `information_schema.columns`, and nothing else.
+- `scripts/schema-parity-check.ts:110-119` with `:324-329` — the **declaration** side skips table-level items on purpose: a `create table` body entry opening with `constraint`, `primary`, `unique`, `check`, `foreign`, `exclude` or `like` is not a column, so the declared constraint never even enters the declared surface.
+
+A **constraint-blind** check therefore cannot see: a `unique`, `check`, `foreign key` or `primary key` that is entirely absent; one that exists under a different name; one whose **column list changed** — exactly this feature's divergence, where the table and every column are present and the check is green; a duplicated constraint; or any constraint a migration never re-applied because the file had already run. Measured on the divergent database above, *before* the converging pass, `--check` printed:
+
+```text
+policies: 48
+schema parity: 469 declared columns all present.
+schema parity: ok
+ok: every tenant table enforces row-level security.
+```
+
+That is a green over the exact divergence this branch converges: this repository's "a green that did not run" failure mode, inside the gate the project relies on. It is why the convergence lives in the migration instead of in an assumption that the gate would notice — and why adding a constraint half to `--check` is a **review decision**, deliberately not taken in this change (follow-up 4 below).
+
+`test/dimensions/db-parity-migration.test.ts:301-311` does read `pg_constraint`, and it is no substitute: the databases it compares are both built from the **current** tree's files, so it observes mirror drift and never a file replayed over a database an earlier revision built.
 
 ## Two time axes, and why `seq` has gaps
 
@@ -101,9 +140,10 @@ are closed below rather than deleted.
    `| \`graph-event-store.md\` | What the shared, dimension-agnostic graph event log is today: the two time axes, stream identity, the append-only barriers, what a replay can answer, and what is not built yet. |`
 2. **`@repo/foundation` declares `postgres` as a devDependency** for `test/graph-events/event-store-harness.ts`, which builds the handle the way production does. The declaration and its `pnpm-lock.yaml` entry have to land together: with the manifest alone, `corepack pnpm install --frozen-lockfile` refuses with `ERR_PNPM_OUTDATED_LOCKFILE`, which is the command `AGENTS.md` documents as *the* install.
 3. **No per-dimension projector is wired.** Until one is, the checkpointed path is exercised only by the corpus suite — which is real evidence about the harness and no evidence about a dimension.
+4. **`--check` is constraint-blind.** `scripts/schema-parity-check.ts` compares declared **columns** against `information_schema.columns` (`scripts/schema-parity-check.ts:574-580`) and states the omission itself (`:51-52`); its declaration parser skips table-level items (`:110-119`, `:324-329`). What it cannot see: a missing, renamed, duplicated or differently-columned `unique` / `check` / `foreign key` / `primary key` — including the obsolete `graph_events_stream_version_key` this branch now converges, which measured green on `--check` while the four-column key was absent. Adding a constraint half to the check is a review decision: whether `--check` should read `pg_constraint`, and how it would normalise `pg_get_constraintdef` output, is one decision about one gate, not a footnote to this feature.
 
 ## Follow-ups closed on this branch
 
 **2. The `null` composite component is storable now.** It was not: the sentinel began with `U+0000`, Postgres refuses that character in a `text` value, and an edge stating neither polarity nor modality therefore could not be appended at all — measured as `invalid byte sequence for encoding "UTF8": 0x00` (SQLSTATE `22021`) from the stream-version probe `append` runs before its insert. The encoding is the JSON component array above: no reserved character, control characters escaped rather than refused, `null` as a literal. The case is now permanent corpus: `admiration-created` states an edge with `polarity: null` and `modality: null`, its key is `["ada lovelace","charles babbage","admired",null,null]`, it carries no raw control character, and the suite appends it, reads it back unchanged and folds it through the corpus projector. Collisions are pinned rather than argued: an empty component is refused where a `null` one is encoded, the string `"null"` derives a different key from `null`, and a component carrying the old separator (or a JSON boundary) cannot impersonate one.
 
-**3. `graph_kind` is part of stream uniqueness now.** It was not, so one identity could not be a kg node at version 1 and a wiki node at version 1 in one Stack. Measured before the fix: the application-side chain check refused the second append first (`stream "["ada lovelace"]" is at version 1 where the next event must be version 2`), and with that check bypassed the database refused it too — `duplicate key value violates unique constraint "graph_events_stream_version_key"`, `DETAIL: Key (stack_id, stream_kind, stream_key, stream_version)=(..., node, ada lovelace, 1) already exists`. The key is `(stack_id, graph_kind, stream_kind, stream_key, stream_version)`, its constraint is named `graph_events_graph_stream_version_key` and `append` keys its `23505` translation on that name, and the corpus states one identity at one version in both graphs while each graph folds its own chain. **One consequence is stated rather than papered over:** `create table if not exists` cannot alter a table that already exists, so a database created by an earlier revision of the migration keeps the narrower constraint. No data migration is written — this feature's data does not matter, and a shim would have to invent what an existing key meant under the older definition — so the path is a fresh volume.
+**3. `graph_kind` is part of stream uniqueness now.** It was not, so one identity could not be a kg node at version 1 and a wiki node at version 1 in one Stack. Measured before the fix: the application-side chain check refused the second append first (`stream "["ada lovelace"]" is at version 1 where the next event must be version 2`), and with that check bypassed the database refused it too — `duplicate key value violates unique constraint "graph_events_stream_version_key"`, `DETAIL: Key (stack_id, stream_kind, stream_key, stream_version)=(..., node, ada lovelace, 1) already exists`. The key is `(stack_id, graph_kind, stream_kind, stream_key, stream_version)`, its constraint is named `graph_events_graph_stream_version_key` and `append` keys its `23505` translation on that name, and the corpus states one identity at one version in both graphs while each graph folds its own chain. **One consequence stood here and is now closed:** this record said `create table if not exists` cannot alter an existing table, so the path for a database carrying the narrower key was a fresh volume. It is not any more — the migration converges the constraint, measured above in "An existing database converges onto the declaration".
