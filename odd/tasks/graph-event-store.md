@@ -44,7 +44,7 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | --- | --- | --- | --- | --- |
 | T1 | S1-S8 | Writer | This document, `packages/llmwiki-kg/db/migration_graph_events.sql` (both tables, constraints, indexes, tenancy) and its registration in `SCHEMA_FILES` + `REQUIRED_TENANT_TABLES` | 63476068 (done) |
 | T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | 262a33ab (done) |
-| T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | pending close-out (done) |
+| T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | b52f87e6 (done) |
 | T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | pending |
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | pending |
@@ -68,6 +68,21 @@ Measured on a throwaway container: at the base commit the application role ran `
 row read `tampered`; on this branch it gets `ERROR: permission denied for table graph_events`
 (42501) for both UPDATE and DELETE, and a role granted those two privileges back still gets
 `UPDATE 0` / `DELETE 0` with the row unchanged, because no policy permits either command.
+
+T3 also had to teach the RLS catalog control a second shape, because the control encoded one:
+`test/dimensions/kg-rls-tenant-catalog.test.ts` asserted that every `stack_id` relation carries an
+INSERT **and** an UPDATE policy, which an append-only log must not. The append-only relations are
+now DECLARED by name (`public.graph_events`, no pattern and no heuristic) and held to a stricter
+rule -- an INSERT policy, no UPDATE policy, no DELETE policy, and no UPDATE or DELETE privilege for
+`llmwiki_app` -- while every other relation keeps the original rule unchanged. The assertion was
+observed to fail with its own message before it passed: with an UPDATE policy present it reported
+"an append-only log must carry NO UPDATE policy ... its policy commands are [INSERT, SELECT,
+UPDATE]", and with the two privileges granted back it reported "llmwiki_app must not hold UPDATE".
+This follow-up commit closes that control; the file was restored byte-for-byte from a checksum. The
+only read-write capability the app role keeps on the log besides `append` is `nextval` on the
+identity sequence, which can create a `seq` gap (S4 says gaps are normal) and cannot rewrite or
+erase a row; `UPDATE`, `DELETE`, `TRUNCATE`, an upsert's DO UPDATE branch and `setval` are all
+refused.
 
 ## Log
 
