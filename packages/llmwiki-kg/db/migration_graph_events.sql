@@ -19,18 +19,38 @@
 -- Dimension-specific meaning lives in `payload` and in the consumers, never in the table's
 -- shape. A dimension that needs a new event type does not need a schema migration.
 --
--- ## Why the log is append-only by contract
+-- ## Why the log is append-only, and what actually enforces it
 --
 -- The log is the source of truth a read model is rebuilt FROM. An UPDATE would make the log
 -- disagree with the projection it produced and leave no evidence of the disagreement; a DELETE
--- would erase the only record that a fact was ever stated. So there is deliberately NO update
--- path and NO delete path in any writer, and the tenancy below grants no `DELETE` policy to
--- `graph_events` -- an unprivileged session can delete no row because no policy permits one.
--- The append-only guarantee is a CONTRACT here, not a trigger: an owner or superuser connection
--- can still run an UPDATE, exactly as it can against every other table in this schema.
+-- would erase the only record that a fact was ever stated. So a correction is a NEW event on the
+-- same stream at the next `stream_version`, or a new stream for a new identity. Nothing is
+-- rewritten.
 --
--- A correction is a NEW event on the same stream at the next `stream_version`, or a new stream
--- for a new identity. Nothing is rewritten.
+-- TWO INDEPENDENT BARRIERS hold that, at two different layers, and either one alone would be a
+-- single point of failure:
+--
+--   1. PRIVILEGE. This file revokes `update` and `delete` on `public.graph_events` from the
+--      application role, and the revoke is not decoration -- it is the only thing that can
+--      subtract. `migration_rls_tenancy.sql` runs BEFORE this file (it is earlier in the runner's
+--      list, and it is the file that creates the role), and it grants
+--      `select, insert, update, delete on all tables in schema public` plus the matching
+--      `alter default privileges` for tables created later. A table-level `grant select, insert`
+--      below therefore ADDS nothing to what the role already holds: in SQL, grants are additive
+--      and no grant can take a privilege away. The `revoke` is what removes the two write
+--      privileges the tenancy migration handed over.
+--
+--   2. POLICY. Row-level security is enabled and FORCED on this table and there is no UPDATE policy
+--      and no DELETE policy, so an unprivileged session that somehow still held the privilege
+--      would match no policy and reach no row. `graph_events` carries SELECT and INSERT policies
+--      only. That is why the policies are split rather than written as the customary single
+--      `FOR ALL` policy: a `FOR ALL` policy would re-permit the two commands this table must
+--      refuse.
+--
+-- Neither barrier reaches an owner or a superuser connection: an owner can grant itself back, and
+-- a superuser bypasses both privilege checks and row-level security. That is stated rather than
+-- hidden, and it is why the append-only guarantee is a property of the APPLICATION's access path
+-- (the role and the policies below) rather than of the table's storage.
 --
 -- ## Why `seq` may contain gaps, and why that is not a bug
 --
@@ -85,18 +105,27 @@
 -- 22P02 on `''::uuid` instead of failing closed, and a missing binding must reach no row.
 -- `FORCE` matters because some deployments connect as the table owner.
 --
--- `graph_events` carries three policies -- SELECT, INSERT, UPDATE -- and deliberately no DELETE:
--- the append-only half that a policy can enforce is the absence of the delete policy. It is split
--- that way rather than as the customary single `FOR ALL` policy for exactly that reason; the
--- predicate is the same in all three. `projection_checkpoints` carries the customary single
--- policy, because a checkpoint is a row that is meant to be overwritten.
+-- `graph_events` carries two policies -- SELECT and INSERT -- and neither an UPDATE nor a DELETE
+-- policy, deliberately: the append-only half that a policy can enforce is the ABSENCE of those two
+-- policies, which is why the set is split rather than written as the customary single `FOR ALL`
+-- policy. The predicate is the same in both, and a `FOR ALL` policy would re-permit every command
+-- this table must refuse. `projection_checkpoints` carries the customary single policy, because a
+-- checkpoint is a row that is meant to be overwritten.
+--
+-- A database migrated by an earlier revision of this file still carries
+-- `tenant_isolation_update on public.graph_events`. That policy is DROPPED below and never
+-- recreated, so re-running this file is what removes it -- `drop policy if exists` is the
+-- migration, and its absence of a matching `create` is the intent.
 --
 -- ## Additive only
 --
--- Two `create table if not exists`, their indexes, and `drop policy if exists` before each
--- `create policy`, so re-running this file is a no-op. No existing table is altered, dropped,
--- backfilled or migrated, and no data is rewritten -- registering it in the runner's list is what
--- gets it to a database that already exists.
+-- Two `create table if not exists`, their indexes, `drop policy if exists` before each
+-- `create policy` (and one that is only dropped), so re-running this file is a no-op. No existing
+-- table is altered, dropped, backfilled or migrated, and no data is rewritten -- registering it in
+-- the runner's list is what gets it to a database that already exists. The one non-idempotent
+-- CONSEQUENCE is intended and stated above: a database migrated by an earlier revision of this
+-- file loses its UPDATE policy and its two write privileges, because that IS this file's
+-- append-only guarantee.
 
 -- ------------------------------------------------------------
 -- The log
@@ -185,15 +214,12 @@ create policy tenant_isolation_insert on public.graph_events
     for insert
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
--- UPDATE is permitted by POLICY, because a correction may need to touch nothing and a policy
--- that refused every update would turn a mistaken write into an unrunnable repair. The
--- append-only rule is the writer's contract (no update path in code), stated where it belongs;
--- what no policy permits here is a DELETE.
+-- UPDATE is dropped and NOT recreated. The policy once lived here, reasoning that a correction
+-- might need to touch a row; that reasoning was wrong for this table -- a correction is a new
+-- event -- and the policy is now a capability nobody should hold. `drop policy if exists` removes
+-- it from a database that already has it and is a no-op on a fresh one, which is what makes this
+-- an idempotent migration instead of a second file.
 drop policy if exists tenant_isolation_update on public.graph_events;
-create policy tenant_isolation_update on public.graph_events
-    for update
-    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
-    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
 -- ------------------------------------------------------------
 -- Tenancy: the checkpoints
@@ -214,8 +240,25 @@ create policy tenant_isolation on public.projection_checkpoints
 -- relies on `alter default privileges` for later ones, which only covers a database whose objects
 -- are created by the same role that ran it. A table created later therefore grants for itself.
 --
--- `graph_events` is granted `SELECT` and `INSERT` only. The privilege is the other place the
--- append-only contract can be stated, and it is the strongest statement available in this schema;
--- `projection_checkpoints` is granted `UPDATE` because a checkpoint is overwritten by design.
+-- `projection_checkpoints` is granted `UPDATE` because a checkpoint is overwritten by design;
+-- `graph_events` is granted the two read/write privileges an append needs and nothing else.
+--
+-- THESE GRANTS SUBTRACT NOTHING, and reading them as the append-only barrier would be a mistake:
+-- the tenancy migration already gave this role `select, insert, update, delete` on every table in
+-- `schema public` (and the same four through `alter default privileges`), and SQL grants are
+-- additive -- granting `select, insert` to a role that holds all four is a no-op. The barrier is
+-- the `revoke` immediately below, which is the one statement in this file that can take a
+-- privilege away. It is guarded on the role's existence because this file must not fail on a
+-- database where the tenancy migration has not run yet (a fresh volume initialized from
+-- `schema.sql` alone); `revoke` of a privilege the role does not hold is a no-op in Postgres, so
+-- the guarded form is also idempotent.
 grant select, insert on public.graph_events to llmwiki_app;
 grant select, insert, update on public.projection_checkpoints to llmwiki_app;
+
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'llmwiki_app') then
+        execute 'revoke update, delete on public.graph_events from llmwiki_app';
+    end if;
+end
+$$;

@@ -27,7 +27,8 @@
     "#lint-verdict": "./src/lint-verdict.ts",
     "#contradiction-key": "./src/contradiction-key.ts",
     "#graph-events-stream-key": "./src/graph-events/stream-key.ts",
-    "#graph-events-upcast": "./src/graph-events/upcast.ts"
+    "#graph-events-upcast": "./src/graph-events/upcast.ts",
+    "#graph-events-store": "./src/graph-events/event-store.ts"
   },
   "engines": {
     "node": ">=24"

@@ -44,7 +44,7 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | --- | --- | --- | --- | --- |
 | T1 | S1-S8 | Writer | This document, `packages/llmwiki-kg/db/migration_graph_events.sql` (both tables, constraints, indexes, tenancy) and its registration in `SCHEMA_FILES` + `REQUIRED_TENANT_TABLES` | 63476068 (done) |
 | T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | 262a33ab (done) |
-| T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | in progress |
+| T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | pending close-out (done) |
 | T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | pending |
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | pending |
@@ -56,6 +56,18 @@ could not be halved honestly: a vocabulary without a producer or a consumer is a
 can use, and the surface test is what makes "no update and no delete" a checked fact instead of
 a sentence. T3 lands on its own commit, with the two SQL barriers that make the log append-only
 at the privilege layer.
+
+T3's evidence, recorded here because this document's Log is the user's verbatim record and this
+slice adds no entry to it: `createEventStore` appends on the caller's transaction (S8) and reads a
+stream or one graph's log; the version chain is checked in the transaction and a `23505` on
+`graph_events_stream_version_key` becomes `ConcurrencyError` (S5); `seq` gaps are preserved and
+`readFrom` takes an exclusive cursor (S4). The append-only guarantee is enforced twice in
+`migration_graph_events.sql` and its `schema.sql` mirror: no UPDATE policy exists any more, and
+`revoke update, delete on public.graph_events from llmwiki_app` runs guarded on the role's existence.
+Measured on a throwaway container: at the base commit the application role ran `UPDATE 1` and the
+row read `tampered`; on this branch it gets `ERROR: permission denied for table graph_events`
+(42501) for both UPDATE and DELETE, and a role granted those two privileges back still gets
+`UPDATE 0` / `DELETE 0` with the row unchanged, because no policy permits either command.
 
 ## Log
 

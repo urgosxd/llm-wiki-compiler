@@ -1271,12 +1271,18 @@ create policy tenant_isolation on relationship_source_documents
 -- invariant this block is made of -- identity, versioning, tenancy, ordering -- and then let the
 -- copies drift.
 --
--- APPEND-ONLY BY CONTRACT. No writer carries an update path or a delete path, `llmwiki_app` is
--- granted SELECT and INSERT only, and `graph_events` carries no DELETE policy, so an unprivileged
--- session can delete no row because no policy permits one. A correction is a NEW event at the next
--- `stream_version`, or a new stream for a new identity; nothing is rewritten. (The table owner can
--- still run an UPDATE, exactly as it can against every other table here -- which is why the
--- append-only half is stated in the grants and in the code, not left to a trigger.)
+-- APPEND-ONLY, BY TWO INDEPENDENT BARRIERS. No writer carries an update path or a delete path;
+-- `graph_events` carries SELECT and INSERT policies and neither an UPDATE nor a DELETE policy; and
+-- the guarded block at the end of this GROUP revokes `update` and `delete` from `llmwiki_app`. The
+-- revoke is the load-bearing half, not a tidy-up: `migration_rls_tenancy.sql` grants
+-- `select, insert, update, delete` on EVERY table in `schema public` (and the same four through
+-- `alter default privileges` for tables created later), SQL grants are additive, so no
+-- table-level `grant select, insert` here can subtract what those already gave. Only `revoke`
+-- can, and it is guarded because this file runs BEFORE the role exists. (The table owner can
+-- still grant itself back and a superuser bypasses privileges and row-level security alike, which
+-- is why the guarantee is a property of the application's access path -- role plus policies --
+-- rather than of the table's storage.) A correction is a NEW event at the next `stream_version`,
+-- or a new stream for a new identity; nothing is rewritten.
 --
 -- `seq` MAY CONTAIN GAPS AND THAT IS NOT A BUG. It is `bigint generated always as identity`: one
 -- global counter, consumed by INSERT and not transactional, so a rolled-back transaction's values
@@ -1297,10 +1303,11 @@ create policy tenant_isolation on relationship_source_documents
 -- `SCHEMA_FILES[0]`), and `migration_rls_tenancy.sql` -- which creates `llmwiki_app` and grants on
 -- every table in schema `public` -- runs after it. An unguarded `grant ... to llmwiki_app` here
 -- would fail on a fresh volume with `role "llmwiki_app" does not exist` and take the init script
--- down with it. So each grant is applied only where the role already exists: exact on a replay
--- against a migrated database, and deferred to the tenancy migration on a volume this file
--- initializes. Either order leaves `llmwiki_app` able to select and insert an event and to update a
--- checkpoint.
+-- down with it. So each grant -- and the revoke beside them, which is the append-only barrier the
+-- header describes -- is applied only where the role already exists: exact on a replay against a
+-- migrated database, and deferred to the tenancy migration on a volume this file initializes.
+-- Either order leaves `llmwiki_app` able to select and insert an event and to update a checkpoint,
+-- and unable to update or delete an event.
 create table if not exists public.graph_events (
     seq bigint generated always as identity,
     stack_id uuid not null references public.stacks(id) on delete cascade,
@@ -1366,15 +1373,13 @@ create policy tenant_isolation_insert on public.graph_events
     for insert
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
--- UPDATE is permitted by POLICY -- a policy that refused every update would turn a mistaken write
--- into an unrunnable repair -- while the append-only rule is the writer's contract, stated where it
--- belongs. What no policy permits here is a DELETE. `NULLIF` is not decoration: a setting explicitly
--- reset to the empty string would otherwise raise 22P02 on `''::uuid` instead of failing closed.
+-- UPDATE is dropped and NOT recreated: an event is never updated, so no policy may permit it. The
+-- two lines that once created this policy are gone on purpose -- `drop policy if exists` is what
+-- removes it from a database migrated by an earlier revision, and the missing `create` is the
+-- intent. What no policy permits here is a DELETE either; SELECT and INSERT are the whole set.
+-- `NULLIF` is not decoration: a setting explicitly reset to the empty string would otherwise raise
+-- 22P02 on `''::uuid` instead of failing closed.
 drop policy if exists tenant_isolation_update on public.graph_events;
-create policy tenant_isolation_update on public.graph_events
-    for update
-    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
-    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
 -- ------------------------------------------------------------
 -- Tenancy: the checkpoints
@@ -1392,14 +1397,18 @@ create policy tenant_isolation on public.projection_checkpoints
 -- ------------------------------------------------------------
 -- Grants
 -- ------------------------------------------------------------
--- The append-only contract's strongest statement in this schema: SELECT and INSERT on the log, and
--- UPDATE only on the checkpoints. Guarded as the GROUP 18 header explains -- the role is created by
--- `migration_rls_tenancy.sql`, which this file precedes.
+-- The append-only barrier itself: SELECT and INSERT on the log, UPDATE only on the checkpoints, and
+-- an explicit `revoke update, delete` on the log because the tenancy migration's grants (and its
+-- `alter default privileges`) hand this role all four on tables they never see, and no grant can
+-- take one back. Guarded as the GROUP 18 header explains -- the role is created by
+-- `migration_rls_tenancy.sql`, which this file precedes. `revoke` of a privilege the role does not
+-- hold is a no-op, so the statement is idempotent on a replay.
 do $$
 begin
     if exists (select 1 from pg_roles where rolname = 'llmwiki_app') then
         execute 'grant select, insert on public.graph_events to llmwiki_app';
         execute 'grant select, insert, update on public.projection_checkpoints to llmwiki_app';
+        execute 'revoke update, delete on public.graph_events from llmwiki_app';
     end if;
 end
 $$;

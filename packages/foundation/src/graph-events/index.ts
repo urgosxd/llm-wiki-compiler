@@ -31,8 +31,10 @@
  *
  * ## What is deliberately absent
  *
- * No store implementation (T3), no replay harness (T4) and no `update`/`delete` anywhere: the log
- * is append-only by contract, and `store.ts` explains why the type is where that contract lives.
+ * No replay harness (T4) and no `update`/`delete` anywhere: the log is append-only by contract, and
+ * `store.ts` explains why the type is where that contract lives. The STORE itself is published here
+ * (`createEventStore` and the two errors it raises) and its implementation lives in
+ * `event-store.ts`, one module with one reason to change -- the SQL.
  */
 export type {
   EventMetadata,
@@ -78,5 +80,20 @@ export type {
 /** What a derived projection is: a name, a starting state and one pure step per event. */
 export type { Projector } from "./projector.js";
 
-/** The append-only store surface. Declarations only; the implementation is T3. */
+/**
+ * The append-only store: the surface, its one implementation, and the refusals it raises.
+ *
+ * `EventStore` is a TYPE, so it travels through the relative specifier above every other type in
+ * this barrel does; `createEventStore` and the two error classes are VALUES, so they resolve through
+ * the interior `#graph-events-store` name for the reason the header states -- a relative
+ * `./event-store.js` would ask Node for a file that does not exist, and this package ships raw
+ * `.ts` with no `dist/` behind it.
+ *
+ * The three names are published together because they are one decision seen from three sides: the
+ * factory is the only way to obtain the surface, `ConcurrencyError` is the only race a caller may
+ * retry, and `EventAppendError` is the family of bugs it must not. A caller that had the factory and
+ * not the errors could not tell those two apart except by matching on a message.
+ */
 export type { EventStore } from "./store.js";
+export { ConcurrencyError, EventAppendError, createEventStore } from "#graph-events-store";
+export type { AppendRefusal } from "#graph-events-store";
