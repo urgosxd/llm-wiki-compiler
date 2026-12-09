@@ -48,7 +48,7 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | 343e99a6 (done) |
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | 76e88173 (done; README row still due) |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | 343e99a6 (done) |
-| T7 | S3, S5 | Writer | The two stream-identity defects T4 measured: the JSON-array key encoding (an edge with no polarity or modality could not be stored) and `graph_kind` in stream uniqueness, with their database tests, their corpus cases and the record's closed follow-ups | b7226522 + 07eff667 (done); record pending close-out |
+| T7 | S3, S5 | Writer | The two stream-identity defects T4 measured: the JSON-array key encoding (an edge with no polarity or modality could not be stored) and `graph_kind` in stream uniqueness, with their database tests, their corpus cases and the record's closed follow-ups | b7226522 + 07eff667 + e7c93c48 (done) |
 
 Slice boundaries, recorded because the delivery rule asks for them: T1 landed alone as
 `63476068` (the migration and its registration). T2 landed as `262a33ab` (the contract, its
@@ -189,7 +189,7 @@ work under this branch's message. The exact row text to add when that work lands
 | `apply-schemas.sh` then `apply-schemas.sh --check` on a throwaway `pgvector:pg16` (removed after) | apply ok; check ok -- policies 48, 469 declared columns all present, parity ok, every tenant table enforces row-level security |
 | `pnpm run typecheck:tests` | **fails on pre-existing debt, not on this slice**: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`. That file is untouched here; `test-typecheck-baseline.json` is unchanged (no diff). |
 
-### T7 (`b7226522`, `07eff667`, record pending close-out): the two stream-identity defects T4 measured
+### T7 (`b7226522`, `07eff667`, `e7c93c48`): the two stream-identity defects T4 measured
 
 Two slices, because they are two different defects with two different subjects: the ENCODING of a key
 and the COLUMNS the uniqueness constraint partitions on. Both were found by T4/T6 and recorded as
