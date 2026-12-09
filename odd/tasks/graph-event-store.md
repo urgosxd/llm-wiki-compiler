@@ -48,6 +48,7 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | 343e99a6 (done) |
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | 76e88173 (done; README row still due) |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | 343e99a6 (done) |
+| T7 | S3, S5 | Writer | The two stream-identity defects T4 measured: the JSON-array key encoding (an edge with no polarity or modality could not be stored) and `graph_kind` in stream uniqueness, with their database tests, their corpus cases and the record's closed follow-ups | b7226522 + 07eff667 (done); record pending close-out |
 
 Slice boundaries, recorded because the delivery rule asks for them: T1 landed alone as
 `63476068` (the migration and its registration). T2 landed as `262a33ab` (the contract, its
@@ -186,7 +187,81 @@ work under this branch's message. The exact row text to add when that work lands
 | `pnpm run fallow:ci` | pass -- 0 dead-code, 0 complexity, 0 duplication |
 | `pnpm --filter @repo/foundation test` | 815 files: 811 passed, 4 skipped; 4957 tests: 4952 passed, 5 skipped, **0 failed**; 560.63 s |
 | `apply-schemas.sh` then `apply-schemas.sh --check` on a throwaway `pgvector:pg16` (removed after) | apply ok; check ok -- policies 48, 469 declared columns all present, parity ok, every tenant table enforces row-level security |
-| `pnpm run typecheck:tests` | **fails on pre-existing debt, not on this slice**: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`. That file is untouched here and was last changed in `de346600`; no diagnostic names a file this slice added. |
+| `pnpm run typecheck:tests` | **fails on pre-existing debt, not on this slice**: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`. That file is untouched here; `test-typecheck-baseline.json` is unchanged (no diff). |
+
+### T7 (`b7226522`, `07eff667`, record pending close-out): the two stream-identity defects T4 measured
+
+Two slices, because they are two different defects with two different subjects: the ENCODING of a key
+and the COLUMNS the uniqueness constraint partitions on. Both were found by T4/T6 and recorded as
+follow-ups 2 and 3 of `docs/graph-event-store.md`; this closes both. No data migration and no
+compatibility shim for existing keys, per the user's standing decision that data does not matter here.
+
+**Slice (a) — the key is a JSON component array (`b7226522`, 9 files, +387/−122).**
+
+- RED, observed on the database before the fix: appending an edge whose `polarity` and `modality` are
+  both `null` failed with `invalid byte sequence for encoding "UTF8": 0x00`, SQLSTATE `22021`
+  (`where: 'unnamed portal parameter $3'`) from `lastStreamVersions`; a component carrying `U+0000`,
+  `U+001F`, a quote and a backslash failed with `InvalidStreamKeyError: stream key component
+  "identityKey" contains U+001F or U+0000, which the composite encoding reserves`; and seeding the
+  corpus with the null edge skipped all 8 replay tests on the same `22021`.
+- The encoder is now `JSON.stringify` of the normalized component tuple — trim, collapse whitespace
+  runs, lowercase per component, `null` kept as JSON `null` — with **one** encoder for both stream
+  kinds, so a node key is `["ada lovelace"]` and an edge key is
+  `["ada lovelace","analytical engine","designed","positive","asserted"]`. No character is
+  reserved; a control character is escaped, so the encoded key holds no raw control character and is
+  always a legal `text` value. The empty component is still refused with the typed error, because it
+  names no subject.
+- `stream-key.test.ts` was REWRITTEN rather than trimmed: every old rule survives in its new form
+  (normalization, the fixed point, direction, re-typing, null versus stated polarity/modality, the
+  empty component) and the old reserved-character cases became their opposite — a separator-bearing
+  component cannot forge a boundary, and the STRING `"null"` is not the absent component. New cases:
+  a nine-tuple collision set whose keys are pairwise distinct, and a component carrying `U+0000`,
+  `U+001F`, a quote and a backslash. `stream-identity-encoding.test.ts` is the database half: it
+  appends both and reads them back unchanged.
+- The corpus states the case that was unappendable (`admiration-created`, an edge with no polarity
+  and no modality, key `["ada lovelace","charles babbage","admired",null,null]`), and `replay.test.ts`
+  and `replay-checkpoint.test.ts` fold it (5 projected kg streams, not 4).
+
+**Slice (b) — `graph_kind` in stream uniqueness (`07eff667`, 7 files, +195/−39).**
+
+- RED, observed before the fix: the same identity at the same version under both graphs was refused
+  by the application-side chain check first — `EventAppendError: stream "["ada lovelace"]" is at
+  version 1 where the next event must be version 2; a stream is a sequence, so a version is never
+  skipped or repeated` — and the raw insert, measured with `psql` on a throwaway container, was
+  refused by the database with `ERROR:  duplicate key value violates unique constraint
+  "graph_events_stream_version_key"` / `DETAIL:  Key (stack_id, stream_kind, stream_key,
+  stream_version)=(<uuid>, node, ada lovelace, 1) already exists.` Bypassed, that `23505` reached the
+  caller as `ConcurrencyError`, i.e. "re-read a stream that never moved".
+- The constraint is `unique (stack_id, graph_kind, stream_kind, stream_key, stream_version)` in BOTH
+  `migration_graph_events.sql` and `schema.sql`, named `graph_events_graph_stream_version_key`, and
+  `event-store.ts` keys its `23505` translation on that name. The chain check in `append` partitions
+  on the same four columns, so each graph continues its own versions instead of the wiki event being
+  refused as a gap on the kg stream.
+- Stated consequence, not papered over: `create table if not exists` cannot alter an existing table,
+  so a database created by an earlier revision of the migration keeps the narrower constraint. No
+  data migration is written — the data does not matter, and a shim would have to invent what an
+  existing key meant under the older identity definition — so the path is a fresh volume.
+- The corpus states the pair the old key forbade: the wiki event reuses the kg node's identity string
+  at stream version 1, `replay.test.ts` folds both graphs over it and observes the same key holding
+  `node.declared` in one graph and `page.compiled` in the other, and
+  `stream-identity-uniqueness.test.ts` (2 tests) proves both rows exist and that the two version
+  chains are independent.
+- GREEN, after both slices: all 10 graph-event files, 75 tests.
+
+**Verification of this slice (final tree, every command run by hand)**
+
+| Command | Observed |
+| --- | --- |
+| `pnpm --filter @repo/foundation test` | 817 files: 813 passed, 4 skipped; 4964 tests: 4959 passed, 5 skipped, **0 failed**; 518.39 s |
+| `pnpm exec tsc --noEmit` | exit 0, no output |
+| `pnpm run lint` | 2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression |
+| `pnpm run fallow:ci` | pass — 0 dead-code, 0 complexity, 0 duplication introduced since `d5173379` |
+| `pnpm run build` | success — ESM and DTS builds; `dist/index.d.ts` 61.31 KB |
+| `apply-schemas.sh` then `apply-schemas.sh --check` on a throwaway `pgvector:pg16` (removed after) | apply ok; check ok — policies 48, 469 declared columns all present, parity ok, every tenant table enforces row-level security. Catalog confirms `graph_events_graph_stream_version_key | UNIQUE (stack_id, graph_kind, stream_kind, stream_key, stream_version)` |
+| `pnpm run typecheck:tests` | **fails on pre-existing debt, not on this slice**: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`. That file is untouched here; `test-typecheck-baseline.json` is unchanged. |
+
+`pnpm-lock.yaml` is untouched by this slice: its `postgres` entry is required for a frozen-lockfile
+install and stays as the deliberate keep decision recorded above.
 
 The suite was re-run in full AFTER the dedup refactor `fallow:ci` forced (a 12-line clone group inside
 `replay-checkpoint.test.ts`), so the counts above belong to the final tree.
