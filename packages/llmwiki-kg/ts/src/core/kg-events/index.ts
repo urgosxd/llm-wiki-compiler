@@ -11,8 +11,9 @@
  * else later. So the surface is published here and the module layout behind it stays an
  * implementation detail: `vocabulary.ts` (what a fact is), `streams.ts` (whose fact it is),
  * `envelope.ts` (how it is written), `emissions.ts` (which payload one write states), `emitter.ts`
- * (the version and the append), `state.ts` + `folds.ts` + `merges.ts` (what a fold does with it),
- * `canonical.ts` (how it is compared).
+ * (the version and the append), `state.ts` + `folds.ts` + `folds-writers.ts` + `merges.ts` (what a
+ * fold does with it), `canonical.ts` (how it is compared), and `writer-inventory.ts` (which writer
+ * states which fact, S20a).
  *
  * ## What is deliberately absent
  *
@@ -28,15 +29,24 @@ export type {
   AttachmentSubject,
   DocumentAttachedPayload,
   EdgeClaim,
+  EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
   EdgeSubject,
   JsonValue,
   KgClass,
+  KgClassification,
+  KgClassificationReadout,
+  KgEdgeClassification,
   KgEventPayload,
+  KgEventType,
+  KgProvenance,
+  NodeApprovedPayload,
+  NodeClassificationRecordedPayload,
   NodeCorroboratedPayload,
   NodeDeclaredPayload,
+  NodeDescriptionSynthesizedPayload,
   NodeRenamedPayload,
   NodeRetiredPayload,
   NodeSubject,
@@ -84,3 +94,11 @@ export { KG_PROJECTOR_NAME, applyKgEvent, kgGraphProjector } from "./projector.j
 
 export { canonicalJson, keyedGraphOf, keyedGraphOfRows } from "./canonical.js";
 export type { KeyedEdge, KeyedGraph, KeyedNode, ObservedEdge, ObservedNode } from "./canonical.js";
+
+export {
+  INVENTORIED_KINDS,
+  MINTED_KINDS,
+  UNPRODUCED_KINDS,
+  WRITER_INVENTORY,
+} from "./writer-inventory.js";
+export type { InventoryKind, KindSource, WriterInventoryRow } from "./writer-inventory.js";

@@ -29,13 +29,15 @@
  * on the state and in the canonical form for the same reason and is absent from the keyed surface
  * for the same one — the retirement columns are not among B2's. Both absences are stated rather than
  * discovered: a bug in a field nobody compares is invisible to a diff, and that is a limit of the
- * criterion, not of this module.
+ * criterion, not of this module. `provenance` and `classification` are the third and fourth: S20a's
+ * writers state them and B2 excludes their columns, so they are in the canonical form (replay
+ * determinism covers them) and not on the keyed surface.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import { deriveIdentityKey } from "../identity/key.js";
 import type { RejectionReason } from "../ontology.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
-import type { JsonValue } from "./vocabulary.js";
+import type { JsonValue, KgProvenance } from "./vocabulary.js";
 
 /** One node on B2's compared surface. No `id`, no clock, no tenant. */
 export interface KeyedNode {
@@ -257,6 +259,49 @@ function sortedMembers(members: ReadonlySet<string>): readonly string[] {
   return [...members].sort(compare);
 }
 
+/**
+ * One record's catalog decision, in a fixed field order, or `null` when none was recorded.
+ *
+ * The readout's keys are listed rather than sorted through {@link sortedJson}, because the shape is
+ * closed and a fixed order is what a byte comparison needs.
+ *
+ * @param classification - The decision the state holds, if any.
+ * @returns Its canonical form.
+ */
+function canonicalClassification(classification: KgEdgeState["classification"] | KgNodeState["classification"]) {
+  if (classification === null) return null;
+  const readout = classification.readout;
+  return {
+    state: classification.state,
+    canonicalType: classification.canonicalType,
+    supportState: classification.supportState,
+    compatibility: "compatibility" in classification ? classification.compatibility : null,
+    readout: {
+      choice: readout.choice,
+      confidence: readout.confidence,
+      topProbability: readout.topProbability,
+      model: readout.model,
+    },
+    catalogVersion: classification.catalogVersion,
+    classifierVersion: classification.classifierVersion,
+  };
+}
+
+/**
+ * One record's review markers, in a fixed field order, or `null` when its writer stated none.
+ *
+ * @param provenance - The markers the state holds, if any.
+ * @returns Its canonical form.
+ */
+function canonicalProvenance(provenance: KgProvenance | null) {
+  if (provenance === null) return null;
+  return {
+    verified: provenance.verified,
+    sourceKind: provenance.sourceKind,
+    pipeline: provenance.pipeline,
+  };
+}
+
 /** One node as the canonical form states it, with every field in a fixed position. */
 function canonicalNode(node: KgNodeState) {
   return {
@@ -271,6 +316,8 @@ function canonicalNode(node: KgNodeState) {
     offending: node.offending,
     documents: sortedMembers(node.documents),
     contributors: sortedMembers(node.contributors),
+    provenance: canonicalProvenance(node.provenance),
+    classification: canonicalClassification(node.classification),
     retired: node.retired,
   };
 }
@@ -292,6 +339,8 @@ function canonicalEdge(edge: KgEdgeState) {
     reason: edge.reason,
     offending: edge.offending,
     documents: sortedMembers(edge.documents),
+    provenance: canonicalProvenance(edge.provenance),
+    classification: canonicalClassification(edge.classification),
     retired: edge.retired,
   };
 }

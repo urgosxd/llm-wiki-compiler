@@ -106,14 +106,18 @@ export function streamOf(payload: KgEventPayload): KgStream {
   switch (payload.eventType) {
     case "NodeDeclared":
     case "NodeCorroborated":
+    case "NodeApproved":
     case "NodeRenamed":
     case "NodeTypeClassified":
     case "NodeTypeRejected":
     case "NodeRetired":
+    case "NodeDescriptionSynthesized":
+    case "NodeClassificationRecorded":
       return { streamKind: "node", streamKey: nodeKeyOf(payload.identityKey) };
     case "EdgeDeclared":
     case "EdgeCorroborated":
     case "EdgeRetired":
+    case "EdgeClassificationRecorded":
       return { streamKind: "edge", streamKey: edgeKeyOf(payload) };
     case "DocumentAttached":
       return streamOfSubject(payload.subject);

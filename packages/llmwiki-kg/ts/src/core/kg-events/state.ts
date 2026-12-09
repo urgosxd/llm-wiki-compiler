@@ -33,10 +33,19 @@
  * duplicate protection — it is REBUILD protection). Without it a second pass would bump every node
  * again and re-append every attribution, which reads as data rather than as an error and no later
  * rebuild repairs.
+ *
+ * ## Why the state carries two columns B2 does not compare
+ *
+ * `provenance` and `classification` are the facts the backfeed and classification writers state
+ * (S20a). B2's compared surface excludes those columns (`verified`, `source_kind`, `pipeline`,
+ * `classification_state`, …), and they are here anyway for the reason the flip exists: once the
+ * projector is the only writer, a column the state does not hold is a column a rebuild cannot write,
+ * whatever the diff does or does not compare. `canonical.ts` includes both, so replay determinism is
+ * stated over them too; the diff's silence about them is a limit of B2, not of this state.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import type { RejectionReason } from "../ontology.js";
-import type { JsonValue } from "./vocabulary.js";
+import type { JsonValue, KgClassification, KgEdgeClassification, KgProvenance } from "./vocabulary.js";
 
 /** One node, as the fold has it. Keyed by `identityKey`, which nothing after the declaration moves. */
 export interface KgNodeState {
@@ -53,6 +62,10 @@ export interface KgNodeState {
   readonly documents: ReadonlySet<string>;
   /** Documents that have already contributed, which is what R3 gates the bump on. */
   readonly contributors: ReadonlySet<string>;
+  /** The review markers a writer stated, or `null` when its row took the column defaults. */
+  readonly provenance: KgProvenance | null;
+  /** The catalog decision, or `null` while none was recorded. Its own axis, not the verdict's. */
+  readonly classification: KgClassification | null;
   readonly retired: boolean;
 }
 
@@ -73,6 +86,8 @@ export interface KgEdgeState {
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
   readonly documents: ReadonlySet<string>;
+  readonly provenance: KgProvenance | null;
+  readonly classification: KgEdgeClassification | null;
   readonly retired: boolean;
 }
 

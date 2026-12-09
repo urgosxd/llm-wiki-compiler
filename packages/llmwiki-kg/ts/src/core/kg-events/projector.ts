@@ -23,10 +23,10 @@
  *
  * ## Why the dispatch has no "unknown event" arm
  *
- * The payload is a closed union of the nine types S3 names. An event written by a schema version
- * ahead of this build is upcast into this vocabulary before a replay reaches it — the shared
- * package's upcast chain owns that refusal — so that a payload this module cannot name never arrives
- * here with a stream key already derived from it.
+ * The payload is a closed union: S3's ten event types plus the four S20d's writer inventory minted.
+ * An event written by a schema version ahead of this build is upcast into this vocabulary before a
+ * replay reaches it — the shared package's upcast chain owns that refusal — so that a payload this
+ * module cannot name never arrives here with a stream key already derived from it.
  */
 import type { StoredEvent } from "@repo/foundation/graph-events";
 import type { Projector } from "@repo/foundation/graph-events";
@@ -43,6 +43,12 @@ import {
   retireEdge,
   retireNode,
 } from "./folds.js";
+import {
+  approveNode,
+  recordEdgeClassification,
+  recordNodeClassification,
+  synthesizeDescription,
+} from "./folds-writers.js";
 import { initialKgState } from "./state.js";
 import type { KgGraphState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
@@ -99,6 +105,8 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return declareNode(state, payload);
     case "NodeCorroborated":
       return corroborateNode(state, payload);
+    case "NodeApproved":
+      return approveNode(state, payload);
     case "NodeRenamed":
       return renameNode(state, payload);
     case "NodeTypeClassified":
@@ -107,12 +115,18 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return rejectNode(state, payload);
     case "NodeRetired":
       return retireNode(state, payload);
+    case "NodeDescriptionSynthesized":
+      return synthesizeDescription(state, payload);
+    case "NodeClassificationRecorded":
+      return recordNodeClassification(state, payload);
     case "EdgeDeclared":
       return declareEdge(state, payload);
     case "EdgeCorroborated":
       return corroborateEdge(state, payload);
     case "EdgeRetired":
       return retireEdge(state, payload);
+    case "EdgeClassificationRecorded":
+      return recordEdgeClassification(state, payload);
     case "DocumentAttached":
       return attachDocument(state, payload);
     default:

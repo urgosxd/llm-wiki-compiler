@@ -14,6 +14,14 @@
  * `ontology_rejection_reason` or `ontology_offending_type`. A prose table read by a reviewer was
  * wrong about the presence of a column, so the claim now has an assertion behind it.
  *
+ * ## One case changed hands: the coverage gap is CLOSED (T10, S20a/S20d)
+ *
+ * Case (e) below used to assert that `vocabulary.ts` declared no field for a classification column,
+ * which was the second half of the corrected row: the columns this writer really rewrites were
+ * carried by NO event at all. T10 closed that gap by minting `NodeClassificationRecorded` and
+ * `EdgeClassificationRecorded`, so the case now pins the closure instead of the gap — the same alarm
+ * firing in the other direction, which is what it was written for.
+ *
  * ## What the population is, and why the harness files are excluded by name
  *
  * The scan walks `packages/llmwiki-kg/ts/src` and skips three kinds of file: `*.test.ts`, anything
@@ -25,6 +33,13 @@
  * how that exclusion stays visible instead of becoming a hole. A new harness that starts writing
  * these tables fails {@link it} below, which is the review moment.
  *
+ * ## Why the scan itself is imported
+ *
+ * `writer-scan.ts` holds the walk and the write-statement pattern, because S20a's inventory
+ * (`writer-inventory.test.ts`) asks the same population the same question. A second transcription
+ * here would be a second definition of "what counts as a write", and the two would drift exactly
+ * like two copies of a merge rule. Every assertion below is unchanged by that move.
+ *
  * ## Why the assertions are about FILES and not about lines
  *
  * The blocking question is "who else would have to emit an event before the flip", and the answer
@@ -32,17 +47,12 @@
  * exist because the wrong claim was about a column list: that is the granularity a reviewer needs
  * to check, so it is the granularity an assertion now covers.
  */
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-/** This package's source root: the population every case below scans. */
-const SRC_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-
-/** A write statement over the two KG graph tables, whatever its line breaks. */
-const WRITE = /(insert|update|delete)[ \t\n]+(into[ \t\n]+|from[ \t\n]+)?ontology_(entities|relationships)/g;
+import { KG_SRC_ROOT_DIR as SRC_ROOT, productionFiles, productionWriters, sourceFiles, writeStatements } from "./writer-scan.js";
 
 /** The verdict columns of both tables: the ones a verdict event (or a payload field) must carry. */
 const VERDICT_COLUMNS = ["ontology_verdict", "ontology_rejection_reason", "ontology_offending_type"];
@@ -66,44 +76,9 @@ const WRITING_HARNESSES = [
   "schema-open-classification-harness.ts",
 ];
 
-/** Every `.ts` file under the source root, as this package's own relative paths. */
-function sourceFiles(): readonly string[] {
-  const walk = (dir: string): readonly string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) return walk(full);
-      return entry.name.endsWith(".ts") ? [relative(SRC_ROOT, full).split(sep).join("/")] : [];
-    });
-  return walk(SRC_ROOT);
-}
-
-/**
- * The population a claim about PRODUCTION is made over: no suite, no `testing/` helper, no harness.
- *
- * The three exclusions are the three measured kinds of test support in this package; the harness
- * half is pinned against a concrete list by its own case below.
- */
-function productionFiles(): readonly string[] {
-  return sourceFiles().filter((file) => {
-    if (file.endsWith(".test.ts")) return false;
-    if (file.split("/").includes("testing")) return false;
-    return !file.endsWith("-harness.ts");
-  });
-}
-
 /** The files under a pinned prefix, for the narrow scans below. */
 function filesUnder(prefix: string): readonly string[] {
   return sourceFiles().filter((file) => file.startsWith(prefix));
-}
-
-/** The TEMPLATE BODIES of every write statement a file holds: from the keyword to its backtick. */
-function writeStatements(file: string): readonly string[] {
-  const text = readFileSync(join(SRC_ROOT, file), "utf8");
-  return [...text.matchAll(WRITE)].map((match) => {
-    const start = match.index;
-    const end = text.indexOf("`", start);
-    return text.slice(start, end === -1 ? start + 400 : end);
-  });
 }
 
 /** The files whose write statements name a given column. */
@@ -117,9 +92,8 @@ describe("S13's writer population, measured from the source", () => {
     // Non-vacuity: an empty or truncated walk cannot pass this, and the writer set cannot be empty
     // either — the corpus suites prove these files write before this case is reached.
     expect(scanned.length).toBeGreaterThan(300);
-    const writers = scanned.filter((file) => writeStatements(file).length > 0);
-    expect(writers.length).toBeGreaterThan(0);
-    expect(writers).toEqual(PRODUCTION_WRITERS);
+    expect(productionWriters().length).toBeGreaterThan(0);
+    expect(productionWriters()).toEqual(PRODUCTION_WRITERS);
   });
 
   it("the harness files the suffix rule excludes are exactly these, so the exclusion is pinned", () => {
@@ -143,15 +117,17 @@ describe("S13's writer population, measured from the source", () => {
     }
   });
 
-  it("the event vocabulary declares no field for a classification column — the coverage gap", () => {
-    // The OTHER half of the corrected row: the columns this writer really rewrites are carried by
-    // no event at all. Scoped to the vocabulary, because that is where an event would have to be
-    // declared; when one is, this case says so instead of the record staying quietly wrong.
+  it("the event vocabulary declares the classification columns, in the two kinds S20d minted", () => {
+    // The OTHER half of the corrected row: the columns this writer really rewrites were carried by
+    // no event at all when this case was written, and T10 minted the two kinds that carry them. A
+    // reader who deletes either kind finds this case red instead of the record staying quietly wrong.
     const vocabulary = readFileSync(
       join(SRC_ROOT, "core/kg-events/vocabulary.ts"),
       "utf8",
     );
-    expect(vocabulary).not.toContain("classification");
+    expect(vocabulary).toContain("NodeClassificationRecorded");
+    expect(vocabulary).toContain("EdgeClassificationRecorded");
+    expect(vocabulary).toContain("compatibility");
     expect(filesUnder("core/kg-events/")).toContain("core/kg-events/vocabulary.ts");
   });
 });

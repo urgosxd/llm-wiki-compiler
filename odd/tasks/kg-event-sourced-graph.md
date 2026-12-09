@@ -98,7 +98,7 @@ S20e. `packages/foundation/src/graph-events/` is out of bounds: if a gate can on
 | T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | superseded by T12 (S20 ruling, L16) — blocked state closed; the work is T12 |
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
-| T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | pending |
+| T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | pending close-out (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17) |
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers | pending |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 
@@ -145,6 +145,54 @@ and reports instead of adding DDL.
 
 B4. **Phase order is a gate, not a preference (S9).** T7 does not start until T6's `EXCEPT`
 (both directions empty) and replay-twice evidence are recorded in this document's Log.
+
+## Writer inventory
+
+S20a's mapping, measured statement by statement: every file in `packages/llmwiki-kg/ts/src` that
+writes `ontology_entities` or `ontology_relationships`, the fact its statements establish, and the
+event kind that states it. The population is not a list somebody remembered — it is
+`kg-events/writer-scan.ts`'s scan, the same one `verdict-writers.test.ts` pins, and the mapping is
+`kg-events/writer-inventory.ts`, which `writer-inventory.test.ts` compares against that scan, against
+the vocabulary's own union and against this table. "Existing" means S3's vocabulary already stated
+the fact and S20d reuses it; "new" means no existing kind states it, and the row says why in one
+sentence. The columns quoted are the ones each statement binds, minus the clock (`now()`,
+`last_seen_at`, `updated_at`, `jev_classified_at`, `classification_updated_at`).
+
+| Writer — the statement it runs (the columns it writes) | The fact it establishes | Kind that states it | Existing or new |
+| --- | --- | --- | --- |
+| `core/document-consolidation.ts` — the INSERT and the `on conflict … do update set` of both tables (`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`, `registerDocumentRow`) plus `core/graph-support.ts`'s attribution inserts | One document asserts a node and an edge: its declaration, its contribution, its ontology class, and that this document is a source of both | `NodeDeclared`, `NodeCorroborated`, `NodeTypeClassified`, `NodeTypeRejected`, `EdgeDeclared`, `EdgeCorroborated`, `DocumentAttached` | existing — the seven kinds of S3, and the only writer that emits them today (T5) |
+| `core/consolidation.ts` — `insertEntity`: `insert into ontology_entities (stack_id, name, type, description, confidence, verified, source_kind, pipeline) values (…, true, 'backfeed', 'human-review')` | An approved proposal DECLARES a node: its name, type, description, confidence and review markers, with no source document behind it | `NodeDeclared` with `documentId: null` and `provenance` | existing kind, extended payload — the fact is a declaration, so S20d reuses the declaration rather than minting a synonym for it |
+| `core/consolidation.ts` — `updateEntity`: `update ontology_entities set confidence = min(1.0, existing + 0.1), description = <candidate if non-empty and strictly longer>, verified = true …` | A reviewed proposal CONFIRMS an existing node: the confidence moves by `0.1` on every approval, the longer description wins, the row is marked verified | `NodeApproved` | **new** — `NodeCorroborated` carries R3's `+0.05` gated on a document that has not yet contributed; a different constant with a different gate is a second rule, and S5 forbids two rules inside one kind |
+| `core/consolidation.ts` — `absorbRelationship`, INSERT arm: `insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type, description, confidence, verified, source_kind, pipeline)` | An approved proposal DECLARES an edge slot, with its predicate as `type` and the review markers | `EdgeDeclared` with `documentId: null` and `provenance` | existing kind, extended payload |
+| `core/consolidation.ts` — `absorbRelationship`, `on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality) do update set confidence = greatest(stored, excluded), verified = true, description = case when excluded.confidence > stored.confidence then excluded.description else stored.description end` | A reviewed proposal CONFIRMS an edge slot that already exists | `EdgeCorroborated` with `documentId: null` and `provenance` | existing — the merge is `greatest(confidence)` plus "the description follows a strictly higher confidence", which is R1 and R2 character for character. `EdgeApproved` is REFUSED: a synonym for a fact an existing kind already states |
+| `routes/synthesize/description.ts` — `writeDescription`: `update ontology_entities set description = $1, updated_at = now()` | A compiled description REPLACED the stored one. No source document, no confidence, no length comparison | `NodeDescriptionSynthesized` | **new** — R4's candidate competes by length and `NodeCorroborated` carries a contributing document; this write competes with nothing and wins whatever it replaced |
+| `routes/ingest/persist-classification.ts` — `applyEntityDecision`: `update ontology_entities set classification_state, canonical_type, support_state, jev_choice, jev_confidence, jev_top_probability, jev_model, catalog_version, classifier_version …` | The catalog recorded its decision about a node, on its own axis | `NodeClassificationRecorded` | **new** — `classification_state` is not `ontology_verdict`, and no kind carries any of these columns (measured again as `verdict-writers.test.ts` cases (d) and (e)) |
+| `routes/ingest/persist-classification.ts` — `applyRelationDecision`: the same column set plus `compatibility`, addressed by `from_entity_id`, `to_entity_id` and `identity_key` | The catalog recorded its decision about one edge slot, including its endpoint compatibility | `EdgeClassificationRecorded` | **new** — the edge's column set is the node's PLUS `compatibility`, and the two statements address different records, which is why these are two kinds rather than one carrying a subject kind |
+| `core/source-forget.ts` — `retireGraphRowsOnlySupportedBy`: `delete from ontology_entities entity where <supported only by this source>` and `retireRelationshipsOnlySupportedBy`: `delete from ontology_relationships edge where …` | The source that ALONE supported these subjects is gone: their validity closes, and per S20c the rows, their attribution and their history stay. `retired_at` is the mark (`db/migration_kg_retirement.sql`), and `retirementClause()` already filters every read on `retired_at is null` | `NodeRetired`, `EdgeRetired` | existing — closing validity IS the fact S3 gives these two kinds. `NodeForgotten` / `EdgeForgotten` are REFUSED: the retirement migration records that there is no `retired_reason` column because the cause is the retraction's own record, so a `Forgotten` kind would restate the same fact. T11 replaces the DELETE with these two events; this task declares them and wires nothing |
+
+**What the mapping decides, in one place.** Four kinds were minted — `NodeApproved`,
+`NodeDescriptionSynthesized`, `NodeClassificationRecorded`, `EdgeClassificationRecorded` — and three
+hypotheses were refuted by measurement rather than by preference. `EdgeApproved` is refused because
+the backfeed edge arm's merge IS R1 and R2; the approval differs from a document's assertion in its
+provenance, which is a payload field (`documentId: null` plus `provenance`), not a rule.
+`NodeForgotten` / `EdgeForgotten` are refused because the forget closes validity, which
+`NodeRetired` / `EdgeRetired` already state, and the migration's own header settles that no reason
+column is needed beside them. And `EdgeTypeClassified` / `EdgeTypeRejected` are refused: **no writer
+of an edge verdict exists outside `core/document-consolidation.ts`**, and that one carries the edge's
+class inside `EdgeDeclared` / `EdgeCorroborated` (T4's payload field, asserted by
+`verdict-writers.test.ts` case (c): of the five production writers, only
+`core/document-consolidation.ts` names any of `ontology_verdict`, `ontology_rejection_reason` or
+`ontology_offending_type` in a write statement). Minting an edge verdict kind would therefore create
+a kind with no producer for a fact the log already states — the synonym S20d forbids. If a future
+writer ever refuses an edge on its own, that writer contradicts this paragraph and the inventory test
+is where it shows up.
+
+**What the log does not carry, stated rather than discovered.** The clock columns are excluded by
+B2's own list, and so are `verified`, `source_kind`, `pipeline`, `classification_state` and the rest
+of the catalog family: the first three are carried by `provenance` on the payloads whose writers
+state them (and the projection holds them, so the flip can write the column), while the catalog
+family is carried by the two classification kinds for the same reason even though B2 does not
+compare it. What no payload carries is `id` and the four clocks, because none of them is a fact.
 
 ## Log
 
@@ -1101,3 +1149,131 @@ that S20 unblocks.
 assertion and touches no test: it is a Spec append plus three task rows plus a Boundary amendment, and
 inventing a RED for it would be lifecycle theatre. Nothing was committed; the head stays `0638d341` and
 this document is the only changed file.
+
+L17. **T10 done: the writer inventory is a mapping, and the mapping is machine-checked** (S20a, S20d;
+S5 honoured in every refusal). Diff: ten tracked files inside `core/kg-events/` plus this document,
+and five new files there. **No writer was touched and no emission was wired** — `git status --short`
+names nothing under `core/document-consolidation.ts`, `core/consolidation.ts`, `core/source-forget.ts`,
+`routes/ingest/persist-classification.ts` or `routes/synthesize/description.ts`, and
+`packages/foundation/` is byte-untouched (S20e). T11 makes the forget speak and T12 the rest; this
+task only declares the vocabulary.
+
+**The five writers, read before a word was written about them, and what the measurement forced.** The
+statements and column lists are quoted in the `## Writer inventory` table above; the decisions they
+forced are:
+
+- **`core/consolidation.ts`'s `updateEntity`** computes `Math.min(1.0, Number(existing.confidence) +
+  0.1)` with `ENTITY_CONFIDENCE_BUMP = 0.1` and runs it on EVERY absorption, while R3 is `+0.05`
+  gated on a document that has not contributed. A different constant with a different gate is a second
+  rule, so `NodeApproved` is minted rather than smuggled into `NodeCorroborated`.
+- **`core/consolidation.ts`'s `absorbRelationship`** `on conflict … do update set confidence =
+  greatest(stored, excluded), description = case when excluded.confidence > stored.confidence then
+  excluded.description else stored.description end` is R1 and R2 character for character, so
+  `EdgeCorroborated` states it and `EdgeApproved` is REFUSED. The approval differs in its PROVENANCE,
+  which is a payload field: `documentId: null` plus `provenance`.
+- **Both backfeed INSERT arms** write `verified`, `source_kind = 'backfeed'`, `pipeline =
+  'human-review'` and name no document, so they reuse `NodeDeclared` / `EdgeDeclared` with
+  `documentId: null` and `provenance`. `documentId` therefore became `string | null` on the two
+  declarations and on `EdgeCorroborated`; `NodeCorroborated` KEEPS `string`, because no writer states a
+  node corroboration with no document and a nullable field would have invited a rule nobody has.
+- **`routes/synthesize/description.ts`'s `set description = $1, updated_at = now()`** has no document,
+  no confidence and no length comparison, so it is `NodeDescriptionSynthesized` and must not compete
+  by length as R4's candidate does.
+- **`routes/ingest/persist-classification.ts`'s two `apply*Decision` statements** write the catalog
+  columns and no verdict column (L14's blocker, re-measured), so they are
+  `NodeClassificationRecorded` / `EdgeClassificationRecorded`; the edge one is separate because its
+  column set adds `compatibility` and because the two statements address different records.
+- **`core/source-forget.ts`'s two DELETEs** state that the source which ALONE supported these subjects
+  is gone, which is closing VALIDITY — `NodeRetired` / `EdgeRetired`, reused. `NodeForgotten` /
+  `EdgeForgotten` are REFUSED, and the reason is quoted rather than invented:
+  `db/migration_kg_retirement.sql` says "There is no `retired_reason` column … a retirement's cause is
+  a source identity the retraction already records in its own row", and the same file names
+  `retired_at is null` as "the deciding predicate". `retirementClause()` (`core/retirement-filter.ts`)
+  is that fragment, and `grep -rl retirementClause` finds it spliced into 25 production files, so the
+  mark IS the projection's validity and the reading the brief asked to confirm is confirmed.
+- **Edge verdicts are closed explicitly.** Of the five production writers, only
+  `core/document-consolidation.ts` names `ontology_verdict`, `ontology_rejection_reason` or
+  `ontology_offending_type` in a write statement (T9's case (c), still green), and that one carries the
+  edge's class inside `EdgeDeclared` / `EdgeCorroborated`. No `EdgeTypeClassified` /
+  `EdgeTypeRejected` is minted: the fact is already stated, and a kind with no producer for a stated
+  fact is the synonym S20d forbids.
+
+**What the projection gained, and the limit that is stated instead of hidden.** `KgNodeState` and
+`KgEdgeState` each hold `provenance` and `classification`, the folds write them and `canonical.ts`
+includes them (so replay determinism covers them), while `keyedGraphOf` does NOT — B2's compared
+surface excludes those columns. That is a limit of the criterion, not of the state: once the projector
+is the only writer, a column the state does not hold is a column a rebuild cannot write.
+
+**The machine check, which is what makes this a mapping rather than a paragraph.**
+`writer-inventory.ts` holds the mapping as data and `writer-inventory.test.ts` compares it four ways:
+against `writer-scan.ts`'s production scan (a sixth writer reds it), against the vocabulary's own union
+through `KG_EVENT_SAMPLES` — a mapped type, so a kind added to `KgEventPayload` without a sample does
+not compile — against a pinned list of UNPRODUCED kinds (`NodeRenamed`, which no writer produces), and
+against this document's table. The scan moved to `writer-scan.ts` and `verdict-writers.test.ts` imports
+it, so the two suites cannot disagree about what a writer is; every assertion there is unchanged except
+the one case below.
+
+**RED, quoted, first run.** Two new suites written before any payload existed:
+
+```
+ FAIL  …/folds-writers.test.ts > the new kinds name the stream of their own subject > a node fact…
+TypeError: (0 , approvedNode) is not a function
+ Test Files  2 failed (2)
+      Tests  20 failed | 4 passed (24)
+```
+```
+Error: Cannot find module './writer-inventory.js' imported from '…/writer-inventory.test.ts'
+ Test Files  1 failed (1)
+      Tests  no tests
+```
+
+GREEN after the implementation: `vitest run …/kg-events/` → **13 files, 164 tests, 0 failed**. The
+first GREEN attempt was 3 of 31 red, both causes mine and both arithmetic rather than rule: the
+double-precision expectation for two stacked `+0.1` bumps, and fixtures that did not pass the review
+markers they were asserting. Both were fixed in the tests, not in the rule.
+
+**Eight mutations, one per minted kind and one per refusal, each restored byte-for-byte (sha256 quoted
+before → after by the script):**
+
+- M1 `APPROVAL_CONFIDENCE_BUMP` `0.1` → `0.05`: `expected 0.75 to be 0.7999999999999999`.
+- M2 `NodeDescriptionSynthesized` made conditional on length (R4 smuggled in): `expected 'a long
+  extraction description' to be 'short'`.
+- M3 `NodeApproved` stops recording the markers: `expected null to deeply equal { verified: true, …(2) }`.
+- M4 `NodeClassificationRecorded` records nothing: `expected undefined to be 'classified'`.
+- M5 `EdgeClassificationRecorded` records nothing: `expected undefined to be 'classified'`.
+- M6 `EdgeCorroborated` attributes a member for a `null` document: `expected [ 'no-document' ] to
+  deeply equal []`.
+- M7 one inventory writer renamed: `expected [ Array(5) ] to deeply equal [ 'core/consolidation.ts', …(4) ]`.
+- M8 one minted kind dropped from the inventory: `expected [ 'DocumentAttached', …(12) ] to deeply
+  equal [ 'DocumentAttached', …(13) ]` — the completeness check, not a sentence.
+
+**One case changed hands, and its header says so.** `verdict-writers.test.ts` case (e) used to assert
+that `vocabulary.ts` declares no field for a classification column — the coverage gap, pinned so the
+record could not stay quietly wrong. T10 closes that gap, so the case now pins the closure (the two
+kinds and `compatibility`). The alarm fired in the other direction, which is what it was built for.
+
+**Gates, every one run on this tree**: `vitest run …/kg-events/` → **13 files, 164 tests, 0 failed**;
+`vitest run …/core/` → **187 files, 1459 tests, 0 failed** (was 185/1428: the two new suites, 31
+cases); `vitest run …/routes/` (the whole tree) → **102 passed | 3 skipped files, 614 passed | 4
+skipped tests, 0 failed**; `tsc --noEmit` exit 0; `typecheck:kg` exit 1 with EXACTLY the two inherited
+foundation diagnostics (`event-store.ts:452`, `replay.ts:200`) and zero from anything this task
+touched — the first run DID red two of mine (`'approvedNodeConfidence' is declared but its value is
+never read` in `folds.ts`, an unused `join` import in the inventory suite), both removed rather than
+baselined; `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet **2487 files, no
+regression** (one `max-lines-per-function` violation in the new suite was split, not suppressed);
+`fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0 duplication introduced, with L3's
+standing caveat that `--changed-since` reads git and the five new files are still UNTRACKED, and the
+additional one that `.fallowrc.json` ignores `packages/llmwiki-kg/**` entirely.
+
+**What is NOT verified, stated exactly.** (a) Nothing emits the four new kinds yet, so the shadow diff
+over the five writers is still red for the four non-document writers: S7 is NOT met by this task and
+was not claimed — T12 is where it is measured. (b) `kg-events/shadow-diff-boundary.test.ts` stays green
+with `empty=false` and `nodes.logNotInTable=2` after a forget, which is the alarm L14 built and the
+state T11 must turn over. (c) B2's compared surface does not include `provenance` or any
+classification column, so the diff cannot measure the projection's fidelity for them — replay
+determinism can, and does. (d) `EdgeRetired` now has a producer in the doctrine (T11) but still none
+in the code, exactly as L14's follow-up 1 says.
+
+Nothing was committed: the head stays `8ece6443`, `packages/foundation/` and every other task's row are
+byte-untouched, and T10's row says `pending close-out`.

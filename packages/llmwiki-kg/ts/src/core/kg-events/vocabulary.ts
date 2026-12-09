@@ -1,7 +1,7 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/kg-events/vocabulary.ts
- * @description The KG's event vocabulary: the nine event types S3 names, the payload each one
- * carries, and the ontology class a row holds.
+ * @description The KG's event vocabulary: the event types S3 names, the four the writer inventory
+ * minted (S20d), the payload each one carries, and the ontology class a row holds.
  *
  * ## Why the payload carries the FACTS and never the merged result
  *
@@ -46,6 +46,46 @@
  *    (`EdgeTypeClassified` / `EdgeTypeRejected`) and is NOT this task's to make; T4's report names
  *    it.
  *
+ * ## The four kinds S20d minted, and the three facts it did NOT mint
+ *
+ * S20a makes every writer of `ontology_entities` / `ontology_relationships` state its fact; S20d
+ * forbids minting a kind for a fact an existing one already states. Applied literally, that mints
+ * four kinds and refuses three, and the refusals are the interesting half:
+ *
+ * - **Minted: `NodeApproved`.** The backfeed approval bumps a node by `0.1`, not by R3's `0.05`, and
+ *   is NOT gated on a new contributor. A different constant with a different gate is a different
+ *   rule, and carrying both in `NodeCorroborated` would be the second rule inside one kind that S5
+ *   forbids.
+ * - **Minted: `NodeDescriptionSynthesized`.** `routes/synthesize/description.ts` REPLACES the
+ *   description whatever its length and holds no confidence, so it must not compete by length as
+ *   R4's candidate does.
+ * - **Minted: `NodeClassificationRecorded` / `EdgeClassificationRecorded`.** The catalog decision is
+ *   its own axis (its columns are disjoint from the verdict's), and the edge's column set is the
+ *   node's PLUS `compatibility`, which is why they are two kinds rather than one carrying a subject
+ *   kind: `DocumentAttached` can be shared because it is one fact about either subject, and a
+ *   classification payload is a column set.
+ * - **REFUSED: `EdgeApproved`.** The backfeed edge arm's merge is `greatest(confidence)` plus
+ *   "the description follows a strictly higher confidence" — R1 and R2, character for character. So
+ *   `EdgeCorroborated` states it, with `documentId: null` and the review markers, and a synonym is
+ *   not minted. The asymmetry with `NodeApproved` is the rule working, not an oversight.
+ * - **REFUSED: `NodeForgotten` / `EdgeForgotten`.** `core/source-forget.ts` closes a subject's
+ *   VALIDITY, which is exactly what `NodeRetired` / `EdgeRetired` state, and
+ *   `db/migration_kg_retirement.sql` says there is no `retired_reason` column because the cause is
+ *   the retraction's own record. A separate kind would restate the same fact.
+ * - **REFUSED: `EdgeTypeClassified` / `EdgeTypeRejected`.** No writer in this package states an edge
+ *   verdict outside `core/document-consolidation.ts`, and that one carries the edge's class on
+ *   `EdgeDeclared` / `EdgeCorroborated` (the header's point 2 below). Minting a verdict kind with no
+ *   producer would be the synonym S20d forbids.
+ *
+ * ## Why a declaration can name NO document
+ *
+ * An approved proposal declares a node or an edge and writes `verified = true` with no source
+ * document: the reviewer is the provenance, not a file. `documentId: null` states that, and it is
+ * why the field is nullable rather than why a second declaration kind exists. Attribution is
+ * therefore the one thing a `null` document changes — the fold adds no member to `documents` — and
+ * the review markers travel in `provenance`, which the document path leaves absent because it names
+ * none of those columns and its rows take the column defaults.
+ *
  * ## What breaks silently without this module
  *
  * The envelope's `eventType` is derived from the payload it wraps (`envelope.ts`), so a body and its
@@ -56,6 +96,11 @@
 import type { EdgeIdentity } from "@repo/foundation/graph-events";
 
 import type { OntologyVerdict } from "../../schema.js";
+import type {
+  ClassificationState,
+  CompatibilityState,
+  SupportState,
+} from "../../schema-open-classification.js";
 import type { RejectionReason } from "../ontology.js";
 
 /**
@@ -84,6 +129,20 @@ export interface KgClass {
   readonly verdict: OntologyVerdict;
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
+}
+
+/**
+ * The provenance columns a writer stated EXPLICITLY, for the paths whose row is not a document's.
+ *
+ * Three columns no extraction statement names (`verified`, `source_kind`, `pipeline`), which is why
+ * a document's row carries their defaults. An absent `provenance` on a payload means "this writer
+ * stated none", not "these are the values": a rebuild writes the column defaults for an absent
+ * fact and these three values for a stated one.
+ */
+export interface KgProvenance {
+  readonly verified: boolean;
+  readonly sourceKind: string;
+  readonly pipeline: string;
 }
 
 /** The class a row holds when nothing refused it: the column default, and the common case. */
@@ -117,9 +176,14 @@ export interface NodeDeclaredPayload {
   /** The confidence this source stated. */
   readonly confidence: number;
   readonly properties: Readonly<Record<string, JsonValue>>;
-  /** The document that stated the declaration, so attribution is rebuildable. */
-  readonly documentId: string;
+  /**
+   * The document that stated the declaration, so attribution is rebuildable — or `null` when an
+   * approved proposal declared it and no document did.
+   */
+  readonly documentId: string | null;
   readonly class: KgClass;
+  /** The review markers, when the declaring writer named those columns instead of defaulting them. */
+  readonly provenance?: KgProvenance;
 }
 
 /**
@@ -136,7 +200,24 @@ export interface NodeCorroboratedPayload {
   readonly confidence: number;
   /** The description the corroborating source proposed, or `null` when it proposed none. */
   readonly description: string | null;
+  /** The document that corroborated it. A reviewed proposal states `NodeApproved`, not this. */
   readonly documentId: string;
+}
+
+/**
+ * `NodeApproved` — a reviewed proposal absorbed into an existing node.
+ *
+ * Carries the INCOMING confidence (recorded, like `NodeCorroborated`'s) and the description CANDIDATE;
+ * the fold applies the approval rule, which is `min(1.0, stored + 0.1)` on EVERY approval rather than
+ * R3's gated `+0.05`.
+ */
+export interface NodeApprovedPayload {
+  readonly eventType: "NodeApproved";
+  readonly identityKey: string;
+  readonly confidence: number;
+  readonly description: string | null;
+  /** Required here: the review markers are the fact this event exists to state. */
+  readonly provenance: KgProvenance;
 }
 
 /** `NodeRenamed` — the name moved; the identity did not (S3, S4). */
@@ -192,8 +273,10 @@ export interface EdgeDeclaredPayload extends EdgeClaim {
   readonly identityKey: string;
   readonly description: string | null;
   readonly confidence: number;
-  readonly documentId: string;
+  /** The declaring document, or `null` when an approved proposal declared the slot. */
+  readonly documentId: string | null;
   readonly class: KgClass;
+  readonly provenance?: KgProvenance;
 }
 
 /**
@@ -206,9 +289,11 @@ export interface EdgeCorroboratedPayload extends EdgeClaim {
   readonly eventType: "EdgeCorroborated";
   readonly confidence: number;
   readonly description: string | null;
-  readonly documentId: string;
+  /** The asserting document, or `null` when a reviewed proposal asserted it (the approved arm). */
+  readonly documentId: string | null;
   /** The class this assertion carries; see the header for why the edge side has no verdict event. */
   readonly class: KgClass;
+  readonly provenance?: KgProvenance;
 }
 
 /** `EdgeRetired` — the edge's validity closed, its row kept. */
@@ -244,15 +329,83 @@ export interface DocumentAttachedPayload {
   readonly documentId: string;
 }
 
+/**
+ * `NodeDescriptionSynthesized` — a compiled description REPLACED the stored one.
+ *
+ * Not a contribution and not a candidate: `routes/synthesize/description.ts` writes
+ * `set description = $1, updated_at = now()` with no confidence, no document and no length
+ * comparison, so the fold replaces the column whatever it held and however long the new text is.
+ */
+export interface NodeDescriptionSynthesizedPayload {
+  readonly eventType: "NodeDescriptionSynthesized";
+  readonly identityKey: string;
+  /** The text the model compiled. `""` is the writer's own empty result, and it replaces too. */
+  readonly description: string;
+}
+
+/** The classifier's readout for one row: `jev_*`, which no confidence column carries. */
+export interface KgClassificationReadout {
+  readonly choice: string | null;
+  readonly confidence: number | null;
+  readonly topProbability: number | null;
+  readonly model: string | null;
+}
+
+/**
+ * One catalog decision, as the two `apply*Decision` statements write it.
+ *
+ * Disjoint from {@link KgClass} on purpose: `classification_state` is NOT `ontology_verdict`, and
+ * the two axes are allowed to disagree (a rejected type can still be a classified row).
+ */
+export interface KgClassification {
+  readonly state: ClassificationState;
+  /** Set only while the state is `classified`, which is the table's own CHECK. */
+  readonly canonicalType: string | null;
+  readonly supportState: SupportState | null;
+  readonly readout: KgClassificationReadout;
+  readonly catalogVersion: string | null;
+  readonly classifierVersion: string | null;
+}
+
+/** An EDGE's catalog decision: the node's columns plus the endpoint-compatibility verdict. */
+export interface KgEdgeClassification extends KgClassification {
+  readonly compatibility: CompatibilityState | null;
+}
+
+/** `NodeClassificationRecorded` — the catalog decided about a node, after the fact. */
+export interface NodeClassificationRecordedPayload {
+  readonly eventType: "NodeClassificationRecorded";
+  readonly identityKey: string;
+  readonly classification: KgClassification;
+}
+
+/** `EdgeClassificationRecorded` — the same decision about one edge slot. */
+export interface EdgeClassificationRecordedPayload extends EdgeClaim {
+  readonly eventType: "EdgeClassificationRecorded";
+  readonly classification: KgEdgeClassification;
+}
+
 /** Every event body this graph writes. Closed: an unknown type is upcast, never folded. */
 export type KgEventPayload =
   | NodeDeclaredPayload
   | NodeCorroboratedPayload
+  | NodeApprovedPayload
   | NodeRenamedPayload
   | NodeTypeClassifiedPayload
   | NodeTypeRejectedPayload
   | NodeRetiredPayload
+  | NodeDescriptionSynthesizedPayload
+  | NodeClassificationRecordedPayload
   | EdgeDeclaredPayload
   | EdgeCorroboratedPayload
   | EdgeRetiredPayload
+  | EdgeClassificationRecordedPayload
   | DocumentAttachedPayload;
+
+/**
+ * One event type's name, as the payload union spells it.
+ *
+ * Derived, never listed: a constant list would be a second definition of the vocabulary, and the
+ * inventory's completeness check would then be a check of that list instead of this union.
+ */
+export type KgEventType = KgEventPayload["eventType"];

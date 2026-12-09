@@ -44,6 +44,16 @@ import type { KgClass } from "./vocabulary.js";
 export const NODE_CONFIDENCE_BUMP = 0.05;
 
 /**
+ * The bump an approved proposal adds to an existing node's confidence.
+ *
+ * A SECOND constant, not a second use of R3's: `core/consolidation.ts` computes
+ * `min(1.0, existing + 0.1)` and runs it on EVERY approval, with no contribution to gate it on. A
+ * rule with a different number and a different gate is a different fact, which is why it is stated
+ * by `NodeApproved` rather than by `NodeCorroborated` (S5, S20d).
+ */
+export const APPROVAL_CONFIDENCE_BUMP = 0.1;
+
+/**
  * R1 — the edge confidence after one more assertion: never lower than either side.
  *
  * @param stored - The confidence the row holds.
@@ -94,6 +104,20 @@ export function nodeDescription(stored: string | null, candidate: string | null)
   const base = stored ?? "";
   const incoming = candidate ?? "";
   return incoming !== "" && incoming.length > base.length ? incoming : base;
+}
+
+/**
+ * The node confidence after one approved proposal.
+ *
+ * Measured against `core/consolidation.ts`'s `updateEntity`: `Math.min(1.0, Number(confidence) +
+ * 0.1)`, ungated — the same double arithmetic, so the fold reproduces the number the writer handed
+ * Postgres rather than a rounded one.
+ *
+ * @param stored - The confidence the row holds.
+ * @returns `min(1.0, stored + 0.1)`.
+ */
+export function approvedNodeConfidence(stored: number): number {
+  return Math.min(1, stored + APPROVAL_CONFIDENCE_BUMP);
 }
 
 /**

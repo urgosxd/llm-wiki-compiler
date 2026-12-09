@@ -76,6 +76,30 @@ function classOf(record: KgNodeState | KgEdgeState): KgClass {
 }
 
 /**
+ * The attribution a declaration states: one member for a document, none for an approved proposal.
+ *
+ * @param documentId - The declaring document, or `null` when a reviewed proposal declared it.
+ * @returns The initial `documents` and `contributors` set.
+ */
+function declaredAttribution(documentId: string | null): ReadonlySet<string> {
+  return documentId === null ? new Set<string>() : new Set([documentId]);
+}
+
+/**
+ * The attribution one more assertion adds: a member for a document, nothing for an approval.
+ *
+ * @param documents - The attribution the record holds.
+ * @param documentId - The asserting document, or `null` when a reviewed proposal asserted it.
+ * @returns The set unchanged when the assertion named no document.
+ */
+function assertedAttribution(
+  documents: ReadonlySet<string>,
+  documentId: string | null,
+): ReadonlySet<string> {
+  return documentId === null ? documents : withMember(documents, documentId);
+}
+
+/**
  * `NodeDeclared` — the INSERT: the identity, its name, type, properties, provenance and class.
  *
  * @param state - The projection so far.
@@ -93,8 +117,10 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     confidence: payload.confidence,
     properties: payload.properties,
     ...classFields(payload.class),
-    documents: new Set([payload.documentId]),
-    contributors: new Set([payload.documentId]),
+    documents: declaredAttribution(payload.documentId),
+    contributors: declaredAttribution(payload.documentId),
+    provenance: payload.provenance ?? null,
+    classification: null,
     retired: false,
   };
   return { ...state, nodes: withNode(state.nodes, node) };
@@ -233,7 +259,9 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     description: payload.description,
     confidence: payload.confidence,
     ...classFields(payload.class),
-    documents: new Set([payload.documentId]),
+    documents: declaredAttribution(payload.documentId),
+    provenance: payload.provenance ?? null,
+    classification: null,
     retired: false,
   };
   return { ...state, edges: withEdge(state.edges, edge) };
@@ -266,7 +294,8 @@ export function corroborateEdge(
       edge.confidence,
       payload.confidence,
     ),
-    documents: withMember(edge.documents, payload.documentId),
+    documents: assertedAttribution(edge.documents, payload.documentId),
+    provenance: payload.provenance ?? edge.provenance,
   };
   return { ...state, edges: withEdge(state.edges, next) };
 }

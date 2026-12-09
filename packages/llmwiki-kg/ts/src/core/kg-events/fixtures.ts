@@ -1,7 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/kg-events/fixtures.ts
- * @description Event fixtures for the fold's own tests: the nine payloads with the defaults a case
- * does not state, and the two assemblers that make a stored event out of one.
+ * @description Event fixtures for the fold's own tests: the vocabulary's payloads with the defaults
+ * a case does not state, the two assemblers that make a stored event out of one, and the sample that
+ * covers every declared kind.
  *
  * ## Why this lives in `src/` and is still not production code
  *
@@ -31,14 +32,22 @@ import { ACCEPTED_CLASS, rejectedClass } from "./vocabulary.js";
 import type {
   DocumentAttachedPayload,
   EdgeClaim,
+  EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
   JsonValue,
   KgClass,
+  KgClassification,
+  KgEdgeClassification,
   KgEventPayload,
+  KgEventType,
+  KgProvenance,
+  NodeApprovedPayload,
+  NodeClassificationRecordedPayload,
   NodeCorroboratedPayload,
   NodeDeclaredPayload,
+  NodeDescriptionSynthesizedPayload,
   NodeRenamedPayload,
   NodeRetiredPayload,
   NodeTypeClassifiedPayload,
@@ -57,6 +66,16 @@ const FIXTURE_RECORDED_AT = "2024-01-01T00:00:00.000000+00:00";
 /** The document a fixture attributes an assertion to when the test does not name one. */
 export const FIRST_DOCUMENT = "doc-first";
 
+/**
+ * The review markers a backfeed approval writes: `verified = true`, `source_kind = 'backfeed'`,
+ * `pipeline = 'human-review'` — measured from `core/consolidation.ts`'s three statements.
+ */
+export const BACKFEED_PROVENANCE: KgProvenance = {
+  verified: true,
+  sourceKind: "backfeed",
+  pipeline: "human-review",
+};
+
 /** The node every fixture is about when the test does not name one. */
 const DEFAULT_IDENTITY = "alpha";
 
@@ -74,8 +93,10 @@ export interface NodeCard {
   readonly description?: string | null;
   readonly confidence?: number;
   readonly properties?: Readonly<Record<string, JsonValue>>;
-  readonly documentId?: string;
+  /** `null` is an approved proposal's declaration: no document stated it. */
+  readonly documentId?: string | null;
   readonly class?: KgClass;
+  readonly provenance?: KgProvenance;
 }
 
 /** What a corroboration fixture states. It has no name and no type: the declaration fixed them. */
@@ -96,8 +117,29 @@ export interface EdgeCard {
   readonly modality?: string | null;
   readonly description?: string | null;
   readonly confidence?: number;
-  readonly documentId?: string;
+  /** `null` is an approved proposal's assertion: no document stated it. */
+  readonly documentId?: string | null;
   readonly class?: KgClass;
+  readonly provenance?: KgProvenance;
+}
+
+/** What an approval fixture states. It has no name and no type: the declaration fixed them. */
+export interface ApprovalCard {
+  readonly identityKey?: string;
+  readonly confidence?: number;
+  readonly description?: string | null;
+}
+
+/** The document a card states, defaulting to the fixture's first document. */
+function documentOf(card: { readonly documentId?: string | null }): string | null {
+  return card.documentId === undefined ? FIRST_DOCUMENT : card.documentId;
+}
+
+/** The review markers as an optional payload field, absent when the card states none. */
+function provenanceField(card: { readonly provenance?: KgProvenance }): {
+  readonly provenance?: KgProvenance;
+} {
+  return card.provenance === undefined ? {} : { provenance: card.provenance };
 }
 
 /** The five identity components one edge card states, with the defaults applied. */
@@ -122,8 +164,9 @@ export function declaredNode(card: NodeCard = {}): NodeDeclaredPayload {
     description: card.description === undefined ? "" : card.description,
     confidence: card.confidence ?? 0.7,
     properties: card.properties ?? {},
-    documentId: card.documentId ?? FIRST_DOCUMENT,
+    documentId: documentOf(card),
     class: card.class ?? ACCEPTED_CLASS,
+    ...provenanceField(card),
   };
 }
 
@@ -186,8 +229,9 @@ export function declaredEdge(card: EdgeCard = {}): EdgeDeclaredPayload {
     identityKey: deriveIdentityKey({ name: predicate }),
     description: card.description === undefined ? "" : card.description,
     confidence: card.confidence ?? 0.7,
-    documentId: card.documentId ?? FIRST_DOCUMENT,
+    documentId: documentOf(card),
     class: card.class ?? ACCEPTED_CLASS,
+    ...provenanceField(card),
   };
 }
 
@@ -198,8 +242,9 @@ export function corroboratedEdge(card: EdgeCard = {}): EdgeCorroboratedPayload {
     eventType: "EdgeCorroborated",
     description: card.description === undefined ? "" : card.description,
     confidence: card.confidence ?? 0.7,
-    documentId: card.documentId ?? FIRST_DOCUMENT,
+    documentId: documentOf(card),
     class: card.class ?? ACCEPTED_CLASS,
+    ...provenanceField(card),
   };
 }
 
@@ -227,6 +272,113 @@ export function attachedEdge(card: EdgeCard = {}): DocumentAttachedPayload {
     documentId: card.documentId ?? "doc-extra",
   };
 }
+
+/** `NodeApproved`, carrying the proposal's confidence, its candidate and the review markers. */
+export function approvedNode(card: ApprovalCard = {}): NodeApprovedPayload {
+  return {
+    eventType: "NodeApproved",
+    identityKey: card.identityKey ?? DEFAULT_IDENTITY,
+    confidence: card.confidence ?? 0.7,
+    description: card.description === undefined ? "" : card.description,
+    provenance: BACKFEED_PROVENANCE,
+  };
+}
+
+/** `NodeDescriptionSynthesized`, the compiled text that replaces whatever the row holds. */
+export function synthesizedDescription(
+  card: { readonly identityKey?: string; readonly description?: string } = {},
+): NodeDescriptionSynthesizedPayload {
+  return {
+    eventType: "NodeDescriptionSynthesized",
+    identityKey: card.identityKey ?? DEFAULT_IDENTITY,
+    description: card.description ?? "compiled description",
+  };
+}
+
+/** The catalog decision a fixture states when the case does not name one. */
+const DEFAULT_CLASSIFICATION: KgClassification = {
+  state: "classified",
+  canonicalType: "Concept",
+  supportState: "supported",
+  readout: { choice: "Concept", confidence: 0.9, topProbability: 0.9, model: "jev-model" },
+  catalogVersion: "catalog-1",
+  classifierVersion: "classifier-1",
+};
+
+/**
+ * A decision with the defaults a case does not state.
+ *
+ * `stated.canonicalType` is checked with `=== undefined` rather than `??`, because an explicit `null`
+ * is a decision the case meant ("classified, no catalog type") and coalescing it would erase it.
+ *
+ * @param stated - The fields the case names.
+ * @returns The whole decision.
+ */
+function classificationFrom(stated: Partial<KgClassification> = {}): KgClassification {
+  const base = DEFAULT_CLASSIFICATION;
+  return {
+    state: stated.state ?? base.state,
+    canonicalType: stated.canonicalType === undefined ? base.canonicalType : stated.canonicalType,
+    supportState: stated.supportState === undefined ? base.supportState : stated.supportState,
+    readout: stated.readout ?? base.readout,
+    catalogVersion: stated.catalogVersion === undefined ? base.catalogVersion : stated.catalogVersion,
+    classifierVersion:
+      stated.classifierVersion === undefined ? base.classifierVersion : stated.classifierVersion,
+  };
+}
+
+/** `NodeClassificationRecorded`, the catalog's decision about a node. */
+export function classifiedNodeRecord(
+  card: { readonly identityKey?: string; readonly classification?: Partial<KgClassification> } = {},
+): NodeClassificationRecordedPayload {
+  return {
+    eventType: "NodeClassificationRecorded",
+    identityKey: card.identityKey ?? DEFAULT_IDENTITY,
+    classification: classificationFrom(card.classification),
+  };
+}
+
+/** `EdgeClassificationRecorded`, the same decision plus the edge's compatibility verdict. */
+export function classifiedEdgeRecord(
+  card: EdgeCard & { readonly classification?: Partial<KgEdgeClassification> } = {},
+): EdgeClassificationRecordedPayload {
+  const stated = card.classification;
+  return {
+    ...claimOf(card),
+    eventType: "EdgeClassificationRecorded",
+    classification: {
+      ...classificationFrom(stated),
+      compatibility: stated?.compatibility === undefined ? "compatible" : stated.compatibility,
+    },
+  };
+}
+
+/**
+ * One payload of EVERY kind the vocabulary declares, keyed by the discriminant.
+ *
+ * The mapped type is the point: a kind added to `KgEventPayload` without a sample here does not
+ * compile, and a sample whose body says another `eventType` does not compile either. So the inventory's
+ * completeness check reads a list the compiler keeps honest, instead of a hand-written array that
+ * could quietly stop covering the union.
+ */
+export const KG_EVENT_SAMPLES: {
+  readonly [K in KgEventType]: Extract<KgEventPayload, { readonly eventType: K }>;
+} = {
+  NodeDeclared: declaredNode({}),
+  NodeCorroborated: corroboratedNode({}),
+  NodeApproved: approvedNode({}),
+  NodeRenamed: renamedNode({}),
+  NodeTypeClassified: classifiedNode({}),
+  NodeTypeRejected: rejectedNode({}),
+  NodeRetired: retiredNode(),
+  NodeDescriptionSynthesized: synthesizedDescription({}),
+  NodeClassificationRecorded: classifiedNodeRecord({}),
+  EdgeDeclared: declaredEdge({}),
+  EdgeCorroborated: corroboratedEdge({}),
+  EdgeRetired: retiredEdge({}),
+  EdgeClassificationRecorded: classifiedEdgeRecord({}),
+  DocumentAttached: attachedNode({}),
+};
 
 /**
  * One stored event, at a version the caller chose.
