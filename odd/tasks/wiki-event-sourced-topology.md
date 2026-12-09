@@ -110,7 +110,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T1 | S5, D2, D3 | worker | done | none | pending close-out | Canonicalisation of the wiki node identity, with a test that fails if two aliases of one concept yield two stream keys. No wiring into the write path yet. |
 | T2 | S3, S8, D5 | worker | done | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
 | T3 | S4, D4 | worker | done | none | pending close-out | Event vocabulary and the emitter for the six S4 types: payload shapes, keys derived through the T1 module, per-stream versions folded from the log, appended through `EventStore.append` into a caller-supplied transaction. No wiring into the compile yet. |
-| T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
+| T4 | S1, S3, S7, D1, D5 | worker | partial | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
 | T7 | S6, D4 | worker | done | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
 | T8 | S4, S5 | worker | done | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
@@ -827,3 +827,112 @@ is exactly why the flag is decided per page, and why the created page's facts ca
 pre-existing page's facts carry it.
 
 The T9 row is `done` from the evidence above and its commit stays `pending close-out`.
+
+### L13 — T4 executed: the shadow projection and its diff, `partial` for ONE measured gap (S1, S3, S7, D1, D5)
+
+New `packages/wiki/src/dimensions/wiki/topology-projection.ts` and `test/topology-projection-diff.test.ts` (8 cases).
+NOTHING else was touched: the resolver, the emitter, `topology-events.ts`, `page-topology-identity.ts`, SQL,
+`scripts/**`, `packages/foundation/**`, `packages/llmwiki-kg/**`, the viewer and every existing test are
+unmodified, and the projection is not wired into the compile.
+
+Exports: `WikiPageLinkRow`, `WikiTopologyProjection`, `projectWikiTopology(store, stackId)` (the fold, no
+writes) and `rebuildWikiPageLinks(store, tx, stackId)` (the fold plus the table).
+
+**The seven calls taken inside the module**, each with its reason in the file header:
+
+1. The fold is the harness's `replayAll` over `readFrom(stackId, "wiki", REPLAY_START)`, and `seq` is treated
+   as an ORDER and never a count: the identity counter is not transactional, so gaps are normal after any
+   rollback and any arithmetic on `seq` would skip events after the first gap.
+2. Nodes and edges are the payload's qualified ids — `wikiPageId`'s output, produced once by the emitter — and
+   the module's own identity decision is a GUARD: an id whose directory is not `WIKI_PAGE_DIRECTORY` (read
+   from the identity module, never spelled) names no page of this table and is refused rather than written.
+3. A ZERO-LENGTH interval is not inserted: an end not strictly after its start asserts "valid for no time",
+   which is the same statement as "never existed", and `page_links_vigencia_check` refuses to store the
+   difference. An INVERTED interval (non-monotonic clocks across runs) is dropped by the same rule.
+4. The table holds the CURRENT interval, one row per edge: a re-establishment resets `valid_from` and clears
+   `valid_to`, and an edge that is already valid keeps the start it has.
+5. `ConceptMerged` RETIRES the alias node and closes every edge incident to it at the merge's instant, which is
+   what keeps the projection comparable with a page set where the alias is orphaned and therefore unlisted.
+6. Idempotency is delete-then-insert on the CALLER's transaction, safe because this projection is the table's
+   only writer, and chosen over an upsert because a rebuild must also REMOVE rows the log no longer produces.
+7. `ConceptDeprecated` and `SourceAttached` are ignored, deliberately and visibly: the first has no producer in
+   this feature and the second is provenance, not topology (F5).
+
+**The diff, quoted, in both directions — every measurement the task requires, all EMPTY:**
+
+```
+[topology-diff] single compile: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] before the change: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] after ADDING a link: pages.links=2 edge(s), page_links=2 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] after removing a link: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] genesis only: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+```
+
+Each line also states the POPULATION both sides hold, because an empty `EXCEPT` over two empty sets is not
+evidence: the query is one `EXCEPT` per direction over (i) every non-orphaned `concepts` page's `links` from
+`wiki.pages` and (ii) the projection's `valid_to is null` rows, with NO exclusion list, NO sampling and no
+"except genesis" clause. The corpora come from `compileAndReport` with only the model stubbed, so the facts are
+the real emitter's and `links` is the real writer's (`upsertStoredPage`). The ADDED link is established by the
+RESOLVER (a prose mention it wraps); the REMOVED one is a withdrawal the resolver itself decides (the gate
+refuses a mislabelled link), and the case asserts the closed interval (`valid_to` set, `valid_from < valid_to`)
+so the withdrawal path is proven to REACH the projection.
+
+Also proven, in the same file: replay-twice identity (two folds of one log are deeply equal, and a second
+rebuild leaves `wiki.page_links` byte-equal to the first); the zero-length skip (one emission scope, so both
+facts carry ONE instant — the projection stores NO row, absent and not null, and the same row inserted directly
+is REFUSED by the database with `23514`); the merge retirement (a second scope closes both incident intervals);
+the ambiguous case (two pages claiming one display name produce a projection IDENTICAL to the unambiguous
+equivalent — instants compared out because they are two runs' clocks — with `concepts/shared-name` asserted
+ABSENT from both the node set and the edge rows, each instance folding its OWN log); and the GENESIS-only case
+(three pages written by the real sink BEFORE any log entry, then one compile that rewrites none of them: the
+log's only edge fact is `genesis: true`, and the diff is empty — which is what T9 bought).
+
+**The ONE gap, MEASURED in both directions, and it is why this task is `partial`.** A link the GENERATION stage
+typed into a page that already has history is never stated, and neither is one that generation removed:
+
+```
+[topology-diff] generation-typed link: [{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/gamma-topic"}]
+[topology-diff] generation-dropped link: [{"direction":"log_not_in_pages","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]
+```
+
+Diagnosis, from the same case: the log holds exactly one edge fact after all three runs —
+`LinkEstablished(concepts/alpha-topic → concepts/beta-topic)` — because T7's delta is the before/after of the
+RESOLVER's own read-modify-write, and generation has already stored the new body by the time that phase reads
+it. A model-typed link is therefore in the "before" body (the delta is empty, nothing is appended), and a link
+generation dropped is likewise gone from "before" (no withdrawal is appended). This is L10's rewrite-set bound
+applied to CHANGED pages rather than only to untouched ones, and it is not a defect of the projection: the
+projection states exactly what the log holds. It is not fixed here either, because the emitter and the resolver
+are outside this task's surfaces. Named follow-up **F6**: state the generation-stage delta (or compare against
+the page's stored `links` at the next run's genesis) so the log covers the link set the compiler actually
+writes, not only the part the resolver moved.
+
+S7 is therefore proven for the topology the RESOLVER emits, and NOT in general; binding rule 6's answer is to
+report what differs rather than to narrow the criterion, which is what the two rows above are.
+
+**RED, observed — three mutations, each restored byte-exactly (`sha256sum -c` OK).**
+
+1. `rebuildWikiPageLinks`'s insert neutered (the fold still runs, the table stays empty): THREE cases failed with
+   the honest diff, `pages_not_in_log` 1 row —
+   `{"direction":"pages_not_in_log","from_page_id":"concepts/alpha-topic","to_page_id":"concepts/beta-topic"}` —
+   which is the "fails on an empty projection" RED this task names.
+2. The zero-length skip removed from `closeEdge`: the same-instant case failed with
+   `PostgresError: new row for relation "page_links" violates check constraint "page_links_vigencia_check"`,
+   SQLSTATE `23514` — the T2 advisory's failure, observed rather than assumed.
+3. The incident-edge loop removed from `retireNode`: the merge case failed with `true, true` where `false,
+   false` was expected — the edges stayed current under a node whose identity was superseded.
+
+The replay-twice, ambiguity and genesis-only cases have no single-switch mutation (each asserts an equality or
+an ABSENCE that the same code produces), and they are stated as such rather than dressed up as REDs.
+
+**Validation, quoted.** `test/topology-projection-diff.test.ts`: `Tests 8 passed (8)`, with the diff output
+above. `corepack pnpm exec tsc --noEmit`: exit 0. `pnpm run lint`: "ESLint ratchet: 2461 files scanned; 550
+baseline violations in 392 files across 417 rule/file entries; no regression" — reached after the ratchet
+refused the test file at "File has too many lines (406). Maximum allowed is 399", trimmed to 399 counted lines
+by inlining three one-row type aliases and compacting a statement, with no suppression, no ignore comment and no
+baseline refresh. `bash scripts/fallow-ci.sh`: "Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced
+since d5173379 (verdict pass; 2 dead-code … inherited, not counted)" — reached after it reported TWO clone
+groups of mine (the duplicated endpoint guards in `establishEdge`/`withdrawEdge`, merged into `wikiEdgeKey`;
+and my `inBatch` copied from `test/genesis-emission.test.ts`, reshaped into `inTenant` + `inBatch`), with no
+`.fallowrc` edit. NOT run: the whole suite, and `pnpm run typecheck:tests` (pre-existing red, F2).
+
+The T4 row is `partial` from the evidence above and its commit stays `pending close-out`.
