@@ -117,23 +117,46 @@
 -- recreated, so re-running this file is what removes it -- `drop policy if exists` is the
 -- migration, and its absence of a matching `create` is the intent.
 --
--- ## Additive only
+-- ## Additive only, plus the one object this file CONVERGES
 --
 -- Two `create table if not exists`, their indexes, `drop policy if exists` before each
 -- `create policy` (and one that is only dropped), so re-running this file is a no-op. No existing
--- table is altered, dropped, backfilled or migrated, and no data is rewritten -- registering it in
--- the runner's list is what gets it to a database that already exists. The one non-idempotent
+-- table is dropped, backfilled or migrated, and no data is rewritten -- registering it in the
+-- runner's list is what gets it to a database that already exists. The one non-idempotent
 -- CONSEQUENCE is intended and stated above: a database migrated by an earlier revision of this
 -- file loses its UPDATE policy and its two write privileges, because that IS this file's
 -- append-only guarantee.
 --
--- The stream-version constraint's COLUMNS changed on this branch (see the comment on it below), and
--- `create table if not exists` cannot reach a table that already exists: a database created by an
--- earlier revision of this file keeps the narrower `(stack_id, stream_kind, stream_key,
--- stream_version)` key, and an append that shares one identity across both graphs fails there with
--- `23505` on the old name. No data migration is written for it, deliberately -- this feature's data
--- does not matter, so the path is a fresh volume, not a shim that would have to invent what an
--- existing key meant under the older identity definition.
+-- ## Why the stream-version constraint is CONVERGED, not merely created
+--
+-- `create table if not exists` does NOTHING to a table that already exists. It adds no column, no
+-- constraint and no index, and it reports no warning, so a database created by an earlier revision
+-- of this file and a database created from this one can carry DIFFERENT constraints under the same
+-- file name and neither says so. That is not hypothetical: the stream-version constraint's columns
+-- changed on this branch, so a database from an earlier revision kept the narrower
+-- `(stack_id, stream_kind, stream_key, stream_version)` key while a fresh database got the
+-- four-column one -- and an append that shares one identity across both graphs failed on the old
+-- one with `23505` on the old name, months after the file was read as up to date. Silence about a
+-- divergence is the failure mode this repository documents as a green that did not run, and
+-- `scripts/apply-schemas.sh --check` does not close it: its parity half compares COLUMNS, never
+-- constraints (`scripts/schema-parity-check.ts`), so a constraint that never converged is reported
+-- as ok. The blind spot is recorded as a follow-up in `docs/graph-event-store.md`; until a check
+-- reads `pg_constraint`, converging here is the only thing that makes an existing database match
+-- the declaration.
+--
+-- The `do` block under the table does it in two catalog-guarded halves: it drops the obsolete
+-- `graph_events_stream_version_key` if it exists, and it adds the declared four-column
+-- `graph_events_graph_stream_version_key` only when `pg_constraint` says it is absent -- a bare
+-- `add constraint` fails on the second run, which is why the guard is a catalog read and not a
+-- `if not exists`. Both halves are no-ops where their object never existed, so the file stays safe
+-- to re-run any number of times and converges a database in either direction of the rename.
+--
+-- WHAT THIS COSTS, SAID PLAINLY: it is a `drop constraint` followed by an `add constraint`, so it
+-- FAILS on a database whose rows violate the four-column key. This repository's data does not
+-- matter -- the standing ruling recorded in `odd/tasks/graph-event-store.md` is that the data can
+-- be dropped -- so converging anyway is correct here, and a database in that state is a database
+-- to recreate rather than a reason for a permanent divergence. A database that only ever satisfied
+-- the narrow key cannot be in that state: a set unique on fewer columns is unique on more of them.
 
 -- ------------------------------------------------------------
 -- The log
@@ -175,13 +198,49 @@ create table if not exists public.graph_events (
     -- entity may carry ONE identity string at the SAME version, and each continues its own chain.
     -- The name is load-bearing twice -- `event-store.ts` keys its `23505` translation on it, and
     -- the application-side chain check partitions on these same four columns -- so renaming it
-    -- without that file is a bug, not a tidy-up.
+    -- without that file is a bug, not a tidy-up. Declared HERE and re-converged by the `do` block
+    -- immediately below, because `create table if not exists` cannot add a constraint to a table
+    -- that already exists (see this file's header).
     constraint graph_events_graph_stream_version_key
         unique (stack_id, graph_kind, stream_kind, stream_key, stream_version),
     constraint graph_events_graph_kind_check check (graph_kind in ('wiki', 'kg')),
     constraint graph_events_stream_kind_check check (stream_kind in ('node', 'edge')),
     constraint graph_events_stream_version_check check (stream_version >= 1),
     constraint graph_events_schema_version_check check (schema_version >= 1));
+
+-- ------------------------------------------------------------
+-- Converge the stream-version constraint onto the declared shape
+-- ------------------------------------------------------------
+-- This block is the reason an existing database ends up matching the declaration above, and it is
+-- not belt-and-braces: on a fresh database it is two catalog reads and two no-ops, and on a
+-- database carrying the earlier revision's constraint it is the only statement in the file that
+-- changes anything. The header states why `create table if not exists` cannot do this and what the
+-- drop-then-add costs.
+--
+-- `drop constraint if exists` and the `pg_constraint` guard are BOTH conditional on the catalog, so
+-- every ordering of the two constraints converges: obsolete only, declared only, both, or neither.
+-- The declared name and column order are the ones above, unchanged, because `event-store.ts` keys
+-- its `23505` translation on the name and its chain check on the same four columns.
+do $$
+begin
+    -- The earlier revision's key: three tenant/identity columns plus the version. Dropped where it
+    -- exists and a no-op where it never did, which is what makes a second run clean.
+    alter table public.graph_events drop constraint if exists graph_events_stream_version_key;
+
+    -- The declared key. `add constraint` has no `if not exists` form, so the guard is the catalog
+    -- read: without it this block fails with `42710 constraint ... already exists` on a fresh
+    -- database, where the `create table` above has just added it.
+    if not exists (
+        select 1 from pg_constraint
+        where conrelid = 'public.graph_events'::regclass
+          and conname = 'graph_events_graph_stream_version_key'
+    ) then
+        alter table public.graph_events
+            add constraint graph_events_graph_stream_version_key
+            unique (stack_id, graph_kind, stream_kind, stream_key, stream_version);
+    end if;
+end
+$$;
 
 -- Replay scans a Stack's own log for one graph in registration order, which is precisely
 -- `where stack_id = ... and graph_kind = ... order by seq` -- so the index carries the ordering

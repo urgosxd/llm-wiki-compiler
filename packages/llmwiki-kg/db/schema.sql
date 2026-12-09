@@ -1299,6 +1299,18 @@ create policy tenant_isolation on relationship_source_documents
 -- no checkpoint; a checkpoint exists for what CAN lag or be rebuilt -- a derived view, a search
 -- index, a metrics table.
 --
+-- THE STREAM-VERSION CONSTRAINT IS CONVERGED, NOT JUST CREATED, and the `do` block under the table
+-- is the reason this file and `migration_graph_events.sql` leave a database in the SAME shape when
+-- one of them is replayed over an older one. `create table if not exists` does nothing to a table
+-- that already exists and says nothing about it, so the earlier revision's narrower
+-- `(stack_id, stream_kind, stream_key, stream_version)` key survived under this file's four-column
+-- declaration invisibly. The block drops the obsolete name where it exists and adds the declared
+-- one only when `pg_constraint` says it is absent, so it is a no-op on the fresh volume this file
+-- initializes and the only converging statement on a database a previous revision built. The drop
+-- and re-add would fail on rows violating the four-column key, which this repository's data does
+-- not matter enough to preserve (see the migration's header). `scripts/apply-schemas.sh --check`
+-- cannot see any of this: it compares columns, never constraints.
+--
 -- WHY THE GRANTS BELOW ARE GUARDED, AND WHY GROUP 17 COULD OMIT THEIRS. This file runs FIRST (it is
 -- `SCHEMA_FILES[0]`), and `migration_rls_tenancy.sql` -- which creates `llmwiki_app` and grants on
 -- every table in schema `public` -- runs after it. An unguarded `grant ... to llmwiki_app` here
@@ -1329,12 +1341,37 @@ create table if not exists public.graph_events (
     -- so two writers racing on one stream cannot both win through a read-then-write check.
     -- `graph_kind` is part of the key because the two graphs are two identity spaces: one identity
     -- string may exist in both graphs at the same version, and each continues its own chain.
+    -- Declared HERE and re-converged by the `do` block below, because `create table if not exists`
+    -- cannot add it to a table that already exists.
     constraint graph_events_graph_stream_version_key
         unique (stack_id, graph_kind, stream_kind, stream_key, stream_version),
     constraint graph_events_graph_kind_check check (graph_kind in ('wiki', 'kg')),
     constraint graph_events_stream_kind_check check (stream_kind in ('node', 'edge')),
     constraint graph_events_stream_version_check check (stream_version >= 1),
     constraint graph_events_schema_version_check check (schema_version >= 1));
+
+-- Converge the stream-version constraint onto the declaration just above, so a database an earlier
+-- revision built ends up in the same shape as this file's own fresh volume. Both halves are
+-- guarded by the catalog, so every state converges and a second run changes nothing: the obsolete
+-- name is dropped where it exists, and the declared name is added only where `pg_constraint` says
+-- it is absent (`add constraint` has no `if not exists` form, and a bare one fails with `42710`
+-- here, where the `create table` above has just added it). The GROUP 18 header states why this is
+-- required rather than defensive, and what the drop-then-add costs.
+do $$
+begin
+    alter table public.graph_events drop constraint if exists graph_events_stream_version_key;
+
+    if not exists (
+        select 1 from pg_constraint
+        where conrelid = 'public.graph_events'::regclass
+          and conname = 'graph_events_graph_stream_version_key'
+    ) then
+        alter table public.graph_events
+            add constraint graph_events_graph_stream_version_key
+            unique (stack_id, graph_kind, stream_kind, stream_key, stream_version);
+    end if;
+end
+$$;
 
 -- Replay scans one Stack's log for one graph in registration order, which is exactly
 -- `where stack_id = ... and graph_kind = ... order by seq`, so the index carries the ordering
