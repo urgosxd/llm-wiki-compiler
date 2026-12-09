@@ -1,0 +1,424 @@
+/**
+ * @file The wiki dimension's topology EVENT VOCABULARY and its emitter: the six names spec S4
+ * states, one payload per event, the unversioned fact builder, the version fold, and the append
+ * that joins the caller's transaction.
+ *
+ * ## What this module decides, and the one thing it never decides
+ *
+ * It decides the SHAPE of a wiki topology fact: which stream kind it belongs to, which key that
+ * stream carries, which S4 name it is written as, and what its payload holds. It never decides WHEN
+ * a fact became true — that is the caller's domain judgment (S6: the link resolver emits, at the
+ * moment it resolves a mention to a destination). Nothing here reads a page, a body, a compile
+ * state or the clock: `occurredAt` and `jobId` arrive in the batch, because an emitter that stamped
+ * its own instant would make a replay depend on when the replay ran rather than on what happened.
+ *
+ * Nothing calls this module yet. T3 is the vocabulary plus the emitter, proven against a real
+ * `public.graph_events`; the wiring into the resolver seam is a later task, and the absence of a
+ * caller is why no behaviour of the compile changes here.
+ *
+ * ## Why every stream key comes from `page-topology-identity`
+ *
+ * S5 is blocking: two spellings of one identity would mint two half-histories that each look
+ * complete, and no projection diff could see the duplication because it is already in the key. So
+ * this module never re-derives a key from a template literal, and it does not import
+ * `nodeStreamKey`/`edgeStreamKey` at all: {@link wikiNodeStreamKey} and {@link wikiEdgeStreamKey}
+ * are the ONE derivation (the node's qualified page id, and the full five-component edge identity),
+ * and going through them is what keeps this vocabulary and the T1 canonicalisation from drifting.
+ *
+ * ## Why the payloads carry canonical page ids and never slugs
+ *
+ * A slug is half of an identity and a page id is the whole of it. A payload holding `networks`
+ * would oblige every reader to know which directory that slug is qualified by, and a second reader
+ * could reasonably choose a different directory — the identity decision S5 forbids making twice.
+ * So the builder derives `concepts/<slug>` through {@link wikiPageId} and stores THAT, which is the
+ * same spelling `wiki.curated_links.source_page_id`/`target_page_id` carry.
+ *
+ * The payloads carry no discriminant field: the event's name is `event_type`, a column the store
+ * indexes and the replay reads, and a copy inside the payload would be a second spelling of the
+ * same fact, free to disagree with the column it was written beside. The pairing of name and payload
+ * shape is exact because this module is the only producer of both.
+ *
+ * ## Why `ConceptMerged` is a stream of the ALIAS page, and not of the edge or the canonical page
+ *
+ * A reader will ask this, so it is answered here rather than left to be inferred.
+ *
+ * - NOT an edge. An edge stream's key is `(from, to, type, polarity, modality)`, so a merge event
+ *   would have to invent a merge relation type that no resolver ever produces. That edge would then
+ *   exist in the log and not in the resolver's topology, which is exactly the one-directional
+ *   difference S7's acceptance criterion refuses ("la topologia reconstruida tiene que ser identica
+ *   a la que el resolvedor produce hoy"). A merge is not an enlace between two concepts; it is the
+ *   end of one of them.
+ * - The ALIAS page's node stream. The compile already ORPHANS the superseded alias page rather than
+ *   deleting it (`orphanSupersededAliasPages`, D3), so the fact being recorded is that this page's
+ *   identity has been superseded. Replaying that node's stream therefore yields that node's WHOLE
+ *   history — declared, then merged away — with no need to find facts about it inside anyone else's
+ *   stream.
+ * - NOT the canonical page's stream, for the same reason inverted: the canonical node's history
+ *   would then hold a fact about a different page, and a replay reading one stream "for this node"
+ *   would have to inspect every payload to find out whether it belongs to the node it asked about.
+ *
+ * `SourceAttached` is a node fact on the page the source supports for the same structural reason:
+ * its subject is one page, and its payload adds only where the fact came from.
+ *
+ * ## Why the version fold is a MAX over `stream_version`, and why `seq` gaps do not touch it
+ *
+ * `seq` is a database-wide registration order and it GAPS: the identity counter is not
+ * transactional, so a rolled-back transaction's values are returned to nobody (spec S4 of the store
+ * contract). A `COUNT(*)` over a Stack's rows is therefore not a per-stream version and never was.
+ * `stream_version` is contiguous PER STREAM by the store's own chain rule — a new stream starts at 1
+ * and every later event is exactly one more — so the highest version a stream holds IS its next
+ * version minus one, whatever happened to `seq` in between. That is why this module folds a MAX and
+ * why the fold is one pass over the Stack's `wiki` log rather than one query per stream.
+ *
+ * ## Why the version cursor is MUTABLE, and why that is not an accident
+ *
+ * {@link appendWikiTopology} advances the map it is given. The map is the emitter session's cursor,
+ * not a value: the store's reads run on the store's own connection, so a fold cannot see rows this
+ * transaction has appended and not yet committed. A second batch in the SAME transaction must
+ * therefore continue from what the first batch assigned, or it would re-state version 1 for a stream
+ * that already holds an uncommitted 1 — which the store refuses as a version gap, correctly. An
+ * emitter that appends twice per transaction loads the fold once and passes the same map to both
+ * calls; a caller that needs the fold unchanged afterwards copies it (`new Map(fold)`).
+ *
+ * ## What the emitter does NOT do for its caller
+ *
+ * It does not pre-check a version against the database. The unique constraint on
+ * `(stack_id, graph_kind, stream_kind, stream_key, stream_version)` is the arbiter of two writers
+ * racing on one stream, and a read-then-write check here would be a race dressed as a rule: the
+ * store translates the conflict into `ConcurrencyError` and nothing above it needs to guess.
+ */
+import type { DatabaseHandle } from "@repo/foundation";
+import {
+  REPLAY_START,
+  SCHEMA_VERSION,
+  type EventMetadata,
+  type EventStore,
+  type GraphEventEnvelope,
+  type GraphKind,
+  type StoredEvent,
+  type StreamKind,
+} from "@repo/foundation/graph-events";
+
+import { wikiEdgeStreamKey, wikiNodeStreamKey, wikiPageId } from "./page-topology-identity.js";
+
+/**
+ * The six event names spec S4 states, in the order S4 states them.
+ *
+ * Frozen and spelled exactly as the spec spells them, because these strings are what
+ * `graph_events.event_type` holds: the column has no CHECK on the vocabulary, so this constant is
+ * the only place the vocabulary is stated and a typo here would be a silently new event type.
+ */
+export const WIKI_TOPOLOGY_EVENT_TYPES = Object.freeze([
+  "ConceptDeclared",
+  "ConceptMerged",
+  "ConceptDeprecated",
+  "LinkEstablished",
+  "LinkWithdrawn",
+  "SourceAttached",
+] as const);
+
+/** One of the six S4 event names, as the log stores it. */
+export type WikiTopologyEventType = (typeof WIKI_TOPOLOGY_EVENT_TYPES)[number];
+
+/**
+ * The graph this whole vocabulary belongs to.
+ *
+ * `graph_kind` discriminates the wiki log from the KG's in one table, and a wiki event written under
+ * the other label would be projected by the wrong replay. Module-private on purpose: the fold and
+ * the envelope both read it here, and an export with no consumer is a second name the next caller
+ * would take as the vocabulary's public shape before the wiring that needs it exists.
+ */
+const WIKI_TOPOLOGY_GRAPH_KIND: GraphKind = "wiki";
+
+/** A concept page came into existence. */
+export interface ConceptDeclaredPayload {
+  /** The page's canonical qualified id, e.g. `concepts/networks`. */
+  readonly pageId: string;
+}
+
+/** A concept page's identity was superseded by another page's. */
+export interface ConceptMergedPayload {
+  /** The page that was orphaned, whose stream carries this event. */
+  readonly aliasPageId: string;
+  /** The page that now owns the merged-away names. */
+  readonly canonicalPageId: string;
+}
+
+/** A concept page stopped being current without being merged into another. */
+export interface ConceptDeprecatedPayload {
+  /** The page's canonical qualified id. */
+  readonly pageId: string;
+}
+
+/** A resolved mention established a link edge. */
+export interface LinkEstablishedPayload {
+  /** The linking page's canonical qualified id. */
+  readonly fromPageId: string;
+  /** The linked page's canonical qualified id. */
+  readonly toPageId: string;
+}
+
+/** A previously established link edge stopped holding. */
+export interface LinkWithdrawnPayload {
+  /** The linking page's canonical qualified id. */
+  readonly fromPageId: string;
+  /** The linked page's canonical qualified id. */
+  readonly toPageId: string;
+}
+
+/** A source document is attributed to a concept page. */
+export interface SourceAttachedPayload {
+  /** The page's canonical qualified id. */
+  readonly pageId: string;
+  /** The source the page's content came from, as the compile names it. */
+  readonly sourceIdentity: string;
+}
+
+/** The body of any wiki topology event, narrowed by its `eventType`. */
+export type WikiTopologyPayload =
+  | ConceptDeclaredPayload
+  | ConceptMergedPayload
+  | ConceptDeprecatedPayload
+  | LinkEstablishedPayload
+  | LinkWithdrawnPayload
+  | SourceAttachedPayload;
+
+/**
+ * What a caller tells this module happened, in domain terms.
+ *
+ * It states page SLUGS and not page ids, because a slug is what the compile holds: the qualified id
+ * and the stream key are both derived here, through the one identity module, so no caller can spell
+ * either of them its own way.
+ */
+export type WikiTopologyInput =
+  | { readonly type: "ConceptDeclared"; readonly slug: string }
+  | { readonly type: "ConceptMerged"; readonly aliasSlug: string; readonly canonicalSlug: string }
+  | { readonly type: "ConceptDeprecated"; readonly slug: string }
+  | { readonly type: "LinkEstablished"; readonly from: string; readonly to: string }
+  | { readonly type: "LinkWithdrawn"; readonly from: string; readonly to: string }
+  | { readonly type: "SourceAttached"; readonly slug: string; readonly sourceIdentity: string };
+
+/**
+ * ONE unversioned fact: everything a domain input determines, and nothing a batch determines.
+ *
+ * Unversioned on purpose — the version belongs to the stream, not to the fact — so the same fact
+ * built twice is the same value, and the appended version is the caller's cursor's answer.
+ */
+export interface WikiTopologyFact {
+  /** Whether the subject is a node (a page) or an edge (a resolved link). */
+  readonly streamKind: StreamKind;
+  /** The stream's domain identity, as `page-topology-identity` derives it. */
+  readonly streamKey: string;
+  /** Which of the six S4 names this fact is written as. */
+  readonly eventType: WikiTopologyEventType;
+  /** The event body, carrying qualified page ids. */
+  readonly payload: WikiTopologyPayload;
+}
+
+/**
+ * A node fact on one page.
+ *
+ * @param eventType - The S4 name.
+ * @param slug - The page's slug.
+ * @param payload - The body, already carrying the qualified page id.
+ * @returns The unversioned fact.
+ */
+function nodeFact(
+  eventType: WikiTopologyEventType,
+  slug: string,
+  payload: WikiTopologyPayload,
+): WikiTopologyFact {
+  return { streamKind: "node", streamKey: wikiNodeStreamKey(slug), eventType, payload };
+}
+
+/**
+ * An edge fact on the wiki link edge `from -> to`.
+ *
+ * @param eventType - The S4 name.
+ * @param from - The linking page's slug.
+ * @param to - The linked page's slug.
+ * @param payload - The body, already carrying both qualified page ids.
+ * @returns The unversioned fact.
+ */
+function edgeFact(
+  eventType: WikiTopologyEventType,
+  from: string,
+  to: string,
+  payload: WikiTopologyPayload,
+): WikiTopologyFact {
+  return {
+    streamKind: "edge",
+    streamKey: wikiEdgeStreamKey(from, to),
+    eventType,
+    payload,
+  };
+}
+
+/**
+ * Build one unversioned fact from a domain input.
+ *
+ * The stream kind is the event's own subject, never the caller's choice: a declaration, a merge, a
+ * deprecation and a source attachment are facts about ONE page, while establishing and withdrawing a
+ * link are facts about one edge identity.
+ *
+ * @param input - What happened, in domain terms.
+ * @returns The fact: stream kind, stream key, S4 name and payload.
+ * @throws InvalidStreamKeyError when a slug names no page.
+ */
+export function wikiTopologyFact(input: WikiTopologyInput): WikiTopologyFact {
+  switch (input.type) {
+    case "ConceptDeclared":
+      return nodeFact(input.type, input.slug, { pageId: wikiPageId(input.slug) });
+    case "ConceptDeprecated":
+      return nodeFact(input.type, input.slug, { pageId: wikiPageId(input.slug) });
+    case "SourceAttached":
+      return nodeFact(input.type, input.slug, {
+        pageId: wikiPageId(input.slug),
+        sourceIdentity: input.sourceIdentity,
+      });
+    case "ConceptMerged":
+      return nodeFact(input.type, input.aliasSlug, {
+        aliasPageId: wikiPageId(input.aliasSlug),
+        canonicalPageId: wikiPageId(input.canonicalSlug),
+      });
+    case "LinkEstablished":
+      return edgeFact(input.type, input.from, input.to, {
+        fromPageId: wikiPageId(input.from),
+        toPageId: wikiPageId(input.to),
+      });
+    case "LinkWithdrawn":
+      return edgeFact(input.type, input.from, input.to, {
+        fromPageId: wikiPageId(input.from),
+        toPageId: wikiPageId(input.to),
+      });
+  }
+}
+
+/**
+ * Fold a Stack's whole wiki log into the highest version each stream holds.
+ *
+ * One pass, for the reason the header states: `stream_version` is contiguous per stream while `seq`
+ * gaps, so the answer is a MAX per stream and the read is this Stack's `wiki` log from the start.
+ * A stream with no rows is ABSENT from the map rather than present as zero, so "no history" and
+ * "history at version zero" cannot be confused; the append treats absence as "start at 1".
+ *
+ * @param store - The event store.
+ * @param stackId - The Stack whose log is folded.
+ * @returns The highest version per stream key, frozen to keep the fold a reading.
+ */
+export async function loadWikiStreamVersions(
+  store: EventStore,
+  stackId: string,
+): Promise<ReadonlyMap<string, number>> {
+  const events = await store.readFrom(stackId, WIKI_TOPOLOGY_GRAPH_KIND, REPLAY_START);
+  const versions = new Map<string, number>();
+  for (const event of events) {
+    const seen = versions.get(event.streamKey) ?? 0;
+    if (event.streamVersion > seen) versions.set(event.streamKey, event.streamVersion);
+  }
+  return versions;
+}
+
+/** One unit of emission: the facts that became true together, and the provenance they share. */
+export interface WikiTopologyBatch {
+  /** When the facts became true in the domain — the caller's instant, never this module's clock. */
+  readonly occurredAt: Date;
+  /** The compile or ingest job that produced them, or `null` when no job produced them. */
+  readonly jobId: string | null;
+  /**
+   * The emitter session's version cursor: the highest version folded or assigned per stream key.
+   *
+   * Advanced by {@link appendWikiTopology} after every fact, so a stream stated twice in one batch —
+   * or in two batches of the same transaction — continues instead of colliding.
+   */
+  readonly streamVersions: Map<string, number>;
+  /** The facts, in the order they should be registered. */
+  readonly facts: readonly WikiTopologyFact[];
+}
+
+/**
+ * The provenance set an event carries beside its payload.
+ *
+ * A `null` job is an absent provenance value, not a key holding null: `metadata` is what a read model
+ * is rebuilt from, and a key present with a null value is indistinguishable from a key somebody
+ * forgot to read.
+ *
+ * @param jobId - The producing job, or `null`.
+ * @returns The metadata object to store.
+ */
+function metadataOf(jobId: string | null): EventMetadata {
+  return jobId === null ? {} : { jobId };
+}
+
+/**
+ * Take the next version of a fact's stream, and advance the cursor past it.
+ *
+ * @param fact - The fact being appended.
+ * @param cursor - The emitter session's version map, mutated in place.
+ * @returns The version this fact is written at.
+ */
+function takeVersion(fact: WikiTopologyFact, cursor: Map<string, number>): number {
+  const version = cursor.get(fact.streamKey) ?? 1;
+  cursor.set(fact.streamKey, version + 1);
+  return version;
+}
+
+/**
+ * One envelope: the fact, plus what the batch and the store determine.
+ *
+ * @param fact - The fact.
+ * @param version - The version taken for its stream.
+ * @param batch - The batch it belongs to.
+ * @returns The envelope, ready to append.
+ */
+function envelopeOf(
+  fact: WikiTopologyFact,
+  version: number,
+  batch: WikiTopologyBatch,
+): GraphEventEnvelope<WikiTopologyPayload> {
+  return {
+    graphKind: WIKI_TOPOLOGY_GRAPH_KIND,
+    streamKind: fact.streamKind,
+    streamKey: fact.streamKey,
+    streamVersion: version,
+    eventType: fact.eventType,
+    schemaVersion: SCHEMA_VERSION,
+    jobId: batch.jobId,
+    payload: fact.payload,
+    metadata: metadataOf(batch.jobId),
+    occurredAt: batch.occurredAt,
+  };
+}
+
+/**
+ * Append one batch of wiki topology facts inside the caller's transaction.
+ *
+ * ONE `store.append` for the whole batch, on the `tx` the caller already holds: the events must
+ * commit or roll back with the projection they feed (binding rule 5), so this function opens no
+ * transaction and there is no outbox. The version of each fact is the cursor's next value for its
+ * stream, and the cursor advances as the batch is built, which is what makes two facts on one stream
+ * in one call become consecutive versions instead of a unique-constraint collision.
+ *
+ * An empty batch performs no write and returns no events: `store.append` refuses an empty batch by
+ * contract (it states nothing and would open no stream), and a compile that resolved nothing must
+ * not turn into a refusal.
+ *
+ * @param store - The event store.
+ * @param tx - The caller's transaction, already bound to a Stack.
+ * @param batch - The facts, the shared provenance, and the version cursor.
+ * @returns The stored events, with the values the rows own.
+ * @throws ConcurrencyError when another writer registered one of these stream versions first.
+ * @throws InvalidStreamKeyError before any statement, when a fact's slug names no page — which the
+ *   builder already refuses, so a batch cannot carry one.
+ */
+export async function appendWikiTopology(
+  store: EventStore,
+  tx: DatabaseHandle,
+  batch: WikiTopologyBatch,
+): Promise<readonly StoredEvent<WikiTopologyPayload>[]> {
+  if (batch.facts.length === 0) return [];
+  const events = batch.facts.map((fact) =>
+    envelopeOf(fact, takeVersion(fact, batch.streamVersions), batch),
+  );
+  return await store.append(tx, events);
+}

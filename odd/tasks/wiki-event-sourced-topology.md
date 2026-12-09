@@ -109,10 +109,12 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | --- | --- | --- | --- | --- | --- | --- |
 | T1 | S5, D2, D3 | worker | done | none | pending close-out | Canonicalisation of the wiki node identity, with a test that fails if two aliases of one concept yield two stream keys. No wiring into the write path yet. |
 | T2 | S3, S8, D5 | worker | done | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
-| T3 | S4, S6, D4 | worker | pending | none | pending close-out | Shadow emission inside the existing compile transaction at the resolver seam; the six event types of S4; reads unchanged, page bytes unchanged. |
+| T3 | S4, D4 | worker | done | none | pending close-out | Event vocabulary and the emitter for the six S4 types: payload shapes, keys derived through the T1 module, per-stream versions folded from the log, appended through `EventStore.append` into a caller-supplied transaction. No wiring into the compile yet. |
 | T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
-| T6 | S1-S8 | verify | pending | none | n/a (verdict) | Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
+| T7 | S6, D4 | worker | pending | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
+| T8 | S4, S5 | worker | pending | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
+| T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T8. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
 ## Log
 
@@ -326,3 +328,93 @@ T4's row gained the verifier's advisory in the same table shape, and stays `pend
 projection stamps `valid_to` from an event `occurred_at` equal to the row's `valid_from`, it must
 SKIP the interval rather than insert a zero-length one, or the apply fails loudly on
 `page_links_vigencia_check`.
+
+### L8 — the plan restructure, then T3 executed: the vocabulary and the emitter (S4, D4)
+
+**Restructure first, because T3 as written bundled three decisions.** The T3 row now carries only the
+vocabulary and the emitter. Two rows were APPENDED after T5 and before T6, with their ids, specs and
+text as directed: T7 (wire the emitter into the resolver seam, compute the delta from each rewritten
+page's BEFORE and AFTER bodies, ride the AMBIENT batch transaction, leave the file-backed path silent)
+and T8 (`ConceptMerged` where the compile orphans a superseded alias page, plus the written reason
+`ConceptDeprecated` and `SourceAttached` are deferred, with a named follow-up). T6's row was amended
+to begin "Run LAST, after T8." and stays last. No existing id was renumbered, deleted or reordered,
+and `## Specs` and D1-D6 are untouched.
+
+**T3 executed.** New pure module `packages/wiki/src/dimensions/wiki/topology-events.ts` and its
+colocated `topology-events.test.ts`. NOTHING imports it: no resolver, no compile pipeline, no SQL,
+and `page-topology-identity.ts` was read and not touched, so no behaviour anywhere changes in this
+task. Exports: `WIKI_TOPOLOGY_EVENT_TYPES` (frozen, S4's six names in S4's order), `WikiTopologyEventType`,
+`WIKI_TOPOLOGY_GRAPH_KIND`, the six payload interfaces and their union, `WikiTopologyInput` (slugs in,
+because a slug is what the compile holds), `WikiTopologyFact` (unversioned), `wikiTopologyFact`,
+`loadWikiStreamVersions`, `WikiTopologyBatch`, `appendWikiTopology`.
+
+RED was observed behaviourally, through the real suite, before the GREEN below — the in-batch
+increment removed from `takeVersion` and the module otherwise complete: `Tests 4 failed | 6 passed
+(10)`, and the two cases the task names failed by name, each with the store's own sentence:
+`EventAppendError: stream "["concepts/probe-pair-from-…","concepts/probe-pair-to-…","links-to",null,null]"
+is at version 1 where the next event must be version 2; a stream is a sequence, so a version is never
+skipped or repeated` (two facts on one stream in one batch) and the same for
+`["concepts/probe-chain-…"]` (a later batch of the same session), plus the six-fact case, whose
+`LinkEstablished`/`LinkWithdrawn` pair shares one edge stream. GREEN after restoring it: `Tests 10
+passed (10)` in that file. Said plainly: a SEPARATE module-absent RED was not observable, because the
+module and its test were authored in the same step; the removal above is the RED this task's TDD is
+evidenced by, and it is the one the assignment itself names as the acceptable behavioural RED.
+
+The six cases of the assignment, and where each is pinned: `streamKind`/`eventType`/`streamKey` per
+event against `wikiNodeStreamKey`/`wikiEdgeStreamKey` AND one node (`["concepts/identity-pin"]`) and
+one edge (`["concepts/identity-pin","concepts/identity-target","links-to",null,null]`) pinned to the
+literal encoded bytes, so the two cannot drift together silently; `graph_kind = "wiki"` for every
+appended row; a second batch on the same stream at version 2 AND two facts on one stream in one batch
+at 1 and 2; a re-used version refused **by the database** as `ConcurrencyError` (`sqlState` `23505`,
+`streamVersion` 1, one row left) — which needed a REAL race to be provable at all, see below;
+`loadWikiStreamVersions` returning the MAX per stream and ABSENT (not zero) for a stream with no rows;
+an empty batch writing nothing (row count unchanged); and the whole batch landing or none, proven by
+appending inside a caller transaction that is then rolled back, with the log unchanged. That last one
+is S8/binding-rule-5's proof that the emitter joins the caller's transaction.
+
+Why the collision case is a race and not a single-transaction attempt: `EventStore.append` reads the
+streams it is about to touch INSIDE the caller's transaction, so a version the same transaction
+already wrote is refused there as a version gap (`EventAppendError`) before any insert. The database
+is the arbiter only where that read cannot see the conflicting row, i.e. across two writers — so the
+case runs two real transactions under `llmwiki_app` with `app.stack_id` bound in each, holds the
+first uncommitted, and only commits once `pg_locks` shows the second WAITING (`locktype =
+'transactionid' and not granted`). It observed the wait in 45 ms; a wait that never happens throws,
+naming the race rather than passing slowly. The suite uses `createKgPostgresHarness` and `asAppRole`
+exactly as `test/dimensions/wiki-page-links-vigencia.test.ts` does, reads and counts on the bypassing
+connection, and never mocks the store.
+
+Four calls taken inside the module, each because the alternative is a decision made twice:
+
+1. **`ConceptMerged` is a NODE stream of the ALIAS page.** Not an edge: an edge stream's key needs a
+   relation type no resolver produces, so the log would hold an edge the resolver's topology does not
+   — the one-directional difference S7 refuses. Not the canonical page: that node's history would
+   then carry a fact about a different page, and "replay this node's stream" would stop being enough.
+   The alias page is the page whose identity the fact ENDS, which is also why the compile orphans it
+   rather than deleting it. Stated in the module header because a later reader will ask.
+2. **The version cursor is MUTABLE, and that is load-bearing.** The store's reads run on the store's
+   own connection, so a fold cannot see rows this transaction appended and has not committed: an
+   emitter that appended twice per transaction with a copied map would re-state version 1 and be
+   refused as a gap. The map therefore advances as the batch is built, which is the same mechanism
+   that makes two facts on one stream in one batch consecutive. A caller that wants the fold intact
+   afterwards copies it (`new Map(fold)`). **T7 reads this first.**
+3. **The fold is a MAX over `stream_version`, read once** with `readFrom(stackId, "wiki", REPLAY_START)`
+   — the published `"0"` rather than a literal of its own. `seq` gaps cannot move a per-stream version
+   because `stream_version` is contiguous per stream, so MAX is valid where COUNT over `seq` is not.
+   Absence from the map means "no history" and is treated as 1; a stream is never present as zero.
+4. **The payloads carry no discriminant and no slugs.** The name is `event_type`, a column; a copy in
+   the payload would be a second spelling free to disagree. The ids come from `wikiPageId`, so a
+   payload never holds the half-identity a slug is. `metadata` carries `jobId` when there is one and
+   OMITS the key when the batch's job is `null` — a key present with a null value is
+   indistinguishable from one somebody forgot to read.
+
+What the emitter cannot decide for its caller, which T7 inherits: when a fact happened (the caller's
+`occurredAt`), which facts the delta contains (BEFORE/AFTER bodies), whether a name resolved at all
+(an unresolved mention is not an edge, S6), and whether the compile is row-backed (the file-backed
+path must emit nothing, and `activePageBatchTransaction()` is how the ambient transaction is reached).
+It also cannot pre-check a version for anyone: the unique constraint arbitrates, deliberately.
+
+Validation, quoted: `corepack pnpm exec tsc --noEmit` exit 0; `pnpm run lint` — "ESLint ratchet: 2455
+files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression." The
+whole suite and `typecheck:tests` were NOT run (the latter is pre-existing red, F2), and the focused
+file is the only test run. `git status --short` shows this document plus the two new files and nothing
+else: no scratch path, no cache, no temp directory inside the worktree.
