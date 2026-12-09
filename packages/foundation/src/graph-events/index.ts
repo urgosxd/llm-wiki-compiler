@@ -1,7 +1,8 @@
 /**
  * @file packages/foundation/src/graph-events/index.ts
  * @description The one door to the shared graph event store contract: the event vocabulary, the one
- * stream-key derivation, the upcast chain, the projector interface and the store's surface.
+ * stream-key derivation, the upcast chain, the projector interface, the replay harness and the
+ * store's surface.
  *
  * ## Why a barrel, and why it is the only specifier a consumer needs
  *
@@ -31,10 +32,12 @@
  *
  * ## What is deliberately absent
  *
- * No replay harness (T4) and no `update`/`delete` anywhere: the log is append-only by contract, and
- * `store.ts` explains why the type is where that contract lives. The STORE itself is published here
- * (`createEventStore` and the two errors it raises) and its implementation lives in
- * `event-store.ts`, one module with one reason to change -- the SQL.
+ * No `update`/`delete` anywhere: the log is append-only by contract, and `store.ts` explains why the
+ * type is where that contract lives. There is no CHECKPOINT on the primary graph's projection
+ * either, and no outbox: spec S8 writes that projection in the appending transaction, and
+ * `replay.ts` explains why a checkpoint there could only ever disagree with the commit it rode in
+ * on. The STORE itself is published here (`createEventStore` and the two errors it raises) and its
+ * implementation lives in `event-store.ts`, one module with one reason to change -- the SQL.
  */
 export type {
   EventMetadata,
@@ -97,3 +100,21 @@ export type { Projector } from "./projector.js";
 export type { EventStore } from "./store.js";
 export { ConcurrencyError, EventAppendError, createEventStore } from "#graph-events-store";
 export type { AppendRefusal } from "#graph-events-store";
+
+/**
+ * The replay/rebuild harness: the pure fold, and the checkpointed wrapper a derived projection uses.
+ *
+ * Both names are VALUES, so they resolve through the interior `#graph-events-replay` name for the
+ * reason the header states -- this package ships raw `.ts` and a relative `./replay.js` would ask
+ * Node for a file that does not exist. The `REPLAY_START` cursor is published with them because a
+ * caller comparing a checkpoint against "nothing consumed" needs the value the harness itself uses
+ * rather than a `"0"` of its own.
+ */
+export { REPLAY_START, replayAll, replayFromCheckpoint } from "#graph-events-replay";
+export type {
+  CheckpointedProjection,
+  CheckpointedReplayOutcome,
+  CheckpointedReplayRequest,
+  ReplayOutcome,
+  ReplayRequest,
+} from "./replay.js";
