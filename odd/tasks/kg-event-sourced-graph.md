@@ -69,7 +69,7 @@ S19. Binding rule 11, verbatim:
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1-S19 | Writer | This document: the header, Specs S1-S19 verbatim, the task rows and the Boundaries section | pending close-out |
-| T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | pending close-out |
+| T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | pending close-out (done: 16 cases green, 6 rules mutation-pinned — L3) |
 | T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out |
 | T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out |
 | T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out |
@@ -135,3 +135,57 @@ L1. Original request, verbatim:
 L2. Binding rules 1-11 of the assignment, recorded as S9-S19 verbatim above, including the
 mandatory phase order, the identity blocker's priority, and the pre-existing
 `typecheck:tests` red that is not this feature's.
+
+L3. **T2 done: the merge-rule table is pinned against the behaviour that exists now** (S5, S8,
+S11). No production behaviour and no production rule changed: `document-consolidation.ts` is
+byte-identical to HEAD (`git diff --stat` empty, `git status --short` shows only the three new
+files). The table is DATA in `packages/llmwiki-kg/ts/src/core/kg-merge-rule-cases.ts` (one case =
+one WHOLE projection, on the columns the log must rebuild), observed only through
+`registerDocumentRow` → `consolidateEntityRows` → `consolidateRelationshipRowsDetailed`, and pinned
+by `kg-merge-rules-entities.test.ts` (R3, R4, R5-node: 10 cases) and
+`kg-merge-rules-relationships.test.ts` (R1, R2, R5-edge, R6: 6 cases). The table is imported by
+T4's projector tests as-is, which is why the module provisions no database at import time.
+
+Every rule is pinned by MUTATION, not by a passing assertion. One minimal mutation applied to
+`document-consolidation.ts`, the rule's own tests run by name, the failing assertion quoted, then
+the file restored byte-for-byte (verified each time):
+
+- **R1** `greatest(stored, excluded)` → `excluded.confidence`: red
+  `R1 — the edge confidence is the greater of the stored and the incoming one`, expected
+  `confidence: 0.9`, received `0.3`.
+- **R2** description case `>` → `>=`: red
+  `R2 — the description is replaced only by a STRICTLY higher confidence`, expected
+  `"stronger words"`, received `"equal words"`.
+- **R3** `ENTITY_CONFIDENCE_BUMP` `0.05` → `0.06`: red
+  `R3 — a second document bumps the node confidence by 0.05`, expected `confidence: 0.75`,
+  received `0.76` (it also reds the other node cases, whose whole-projection expectation carries
+the bumped confidence — expected, not a defect: every node case needs a NEW contribution for
+`updateEntity` to run at all).
+- **R4** `length > length` → `>=`: red `R4 — an equal-length description loses to the stored one`,
+  expected `"aaaaa"`, received `"bbbbb"`.
+- **R5** two fragments, so two mutations. (a) `staysAdmitted` `or` → `and`: red
+  `R5 — a stored node acceptance survives a later refusal` (the UPDATE is refused by
+  `ontology_rejection_reason_requires_rejected`: params `rejected` with a NULL reason) and
+  `R5 — a stored node refusal is upgraded when a later ingest admits the identity` (row stays
+  rejected). (b) `ACCEPTED_WINS_SET` `or` → `and` in all three cases: red
+  `R5 — a stored edge acceptance survives a later refusal` (same CHECK violation) and
+  `R5 — a stored edge refusal is upgraded…`; the two-refusals case stays green under this
+  mutation by construction (`rejected and rejected` is still `rejected`), which is stated instead
+  of being papered over — it is pinned against the *precedence* rule, not against this mutation.
+- **R6** `predicate = excluded.predicate` added to the `do update set`: red
+  `R6 — two predicates folding onto one slot keep the first, and report the absorbed one`,
+  expected `predicate: "deja sin efecto"`, received `"deja_sin_efecto"`.
+
+Gates observed: both new files 16/16 green; the five neighbouring suites 31/31 green;
+`tsc --noEmit` clean; `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` diagnostic (the new files add none —
+verified by injecting a deliberate error into the table module, which the ratchet reported against
+that file, and then removing it); `lint` ratchet 2453 files, no regression; `fallow:ci` against
+`d5173379` pass, with the caveat that `--changed-since` reads git, so the three UNTRACKED new
+files were not part of that comparison — the gate becomes meaningful for them at the commit.
+
+One rule-reading worth carrying into T4: through this write path `ConsolidationEntity.description`
+is declared `string` while the column is nullable, so R4's "a stored NULL reads as `""`" facet is
+reached through the one documented cast in `kg-merge-rule-cases.ts`. In the projector's
+`(state, event)` the state's description is nullable by construction, so the facet is unguarded
+there — the pinned expectation is that a corroboration of a NULL description leaves `""`.
