@@ -107,10 +107,10 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 
 | ID | Specs | Route | Status | Risk | Commit | Task |
 | --- | --- | --- | --- | --- | --- | --- |
-| T1 | S5, D2, D3 | worker | pending | none | pending close-out | Canonicalisation of the wiki node identity, with a test that fails if two aliases of one concept yield two stream keys. No wiring into the write path yet. |
+| T1 | S5, D2, D3 | worker | done | none | pending close-out | Canonicalisation of the wiki node identity, with a test that fails if two aliases of one concept yield two stream keys. No wiring into the write path yet. |
 | T2 | S3, S8, D5 | worker | pending | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
 | T3 | S4, S6, D4 | worker | pending | none | pending close-out | Shadow emission inside the existing compile transaction at the resolver seam; the six event types of S4; reads unchanged, page bytes unchanged. |
-| T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. |
+| T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
 | T6 | S1-S8 | verify | pending | none | n/a (verdict) | Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
@@ -155,3 +155,75 @@ Read at `a75a7ae0`, every claim resolved in the tree:
 - F2. `pnpm run typecheck:tests` is red on a PRE-EXISTING wiki diagnostic
   (`packages/wiki/src/ingest/web-error-redaction.test.ts`). Not this feature's; not fixed here, and
   `test-typecheck-baseline.json` is not touched (binding rule 9).
+- F3 (the Manager's "F2" — recorded as F3 because F2 above is the pre-existing typecheck debt). An
+  ambiguous alias is a regenerable FINDING, never a domain fact and never an event: it must surface
+  through the lint/finding layer, and it is deliberately NOT built in this slice.
+
+### L4 — T1 executed: the identity module, and the three calls it had to take (S5, D2, D3)
+
+New pure module `packages/wiki/src/dimensions/wiki/page-topology-identity.ts` plus its colocated
+`page-topology-identity.test.ts`; nothing consumes it yet (T3 does), and no existing file was touched.
+Exports: `WIKI_PAGE_DIRECTORY` (read off `CONCEPTS_DIR`, never a parameter), `wikiPageId` (through
+`qualifiedPageId`), `wikiNodeStreamKey`, `WIKI_LINK_EDGE_TYPE` = `"links-to"`,
+`wikiEdgeStreamKey`, `WikiPageAliasDeclaration`, `WikiIdentityCycleError`, `canonicalWikiSlug`,
+`canonicalWikiNodeStreamKey`.
+
+RED was observed twice: the module absent (`Cannot find module './page-topology-identity.js'`), then
+a first cut with no canonicalisation, which failed the S5 test exactly as S5 describes —
+`expected '["concepts/network science"]' to be '["concepts/networks"]'`, one concept with two
+identities. GREEN: 8/8 in that file; `tsc --noEmit` exit 0; `pnpm run lint` "2452 files scanned; 550
+baseline violations … no regression".
+
+Three calls taken here, each because the alternative was dead code or a spelling-dependent answer:
+
+1. **The own rule is checked on the name as given AND on the slug it forms.** Checking only the given
+   spelling made `canonicalWikiSlug("Networks", …)` resolve to the page that merely CLAIMS
+   `Networks`, while `canonicalWikiSlug("networks", …)` returned the page `networks` — one identity,
+   two answers depending on spelling. A page is its own identity in both spellings.
+2. **Intermediate designations are followed, and a ring is refused.** The spec's "if the slug a
+   declaration points at is itself only reachable as an alias of another page, follow it" cannot be
+   honoured while also stopping at every own slug, because an alias always designates a page — and
+   with own-wins at every hop a ring is UNREACHABLE, which would have left the cycle guard as code no
+   test can fail. So the walk follows designations and refuses re-entry, which makes
+   `WikiIdentityCycleError` provable with a fixture of two pages that each claim the other's name. A
+   page designating ITSELF is not a hop and resolves to itself, so a stored self-alias is not corrupt.
+3. **A nameless slug is refused with the store's own `InvalidStreamKeyError`.** A node identity is ONE
+   composite component, so the store's emptiness test cannot see an empty page-part behind the
+   `concepts/` prefix: `""` and `"   "` would both key to `["concepts/"]`. The same typed error is
+   therefore raised for the page-part, with the store's component name, and never caught here.
+
+Two pages claiming the SAME display name — CORRECTED in L5. This entry first recorded that such a
+name resolved to the first declaration in the given order. That was a winner chosen by READ ORDER,
+which this feature may not depend on, and it is replaced by the inherited rule: a display name two
+different pages claim designates NOTHING, which is `uniqueTitleMap`
+(`packages/wiki/src/compiler/link-anchoring.ts:225-242`) — see L5 for the rule, the pin and the
+follow-up it generates.
+
+### L5 — T1 corrected: an ambiguous name designates nothing, inherited from `uniqueTitleMap`
+
+Review found the defect: `aliasesByDisplayName` kept the FIRST declaration to claim a display name.
+That is a winner chosen by read order, and read order is what this feature may not depend on — the
+page set arrives from `listStoredPagesUnfiltered` and `readdir`, and a replay must derive the same
+key from the same log. The repository already answers this shape, so the answer is inherited, not
+invented: `uniqueTitleMap` (`packages/wiki/src/compiler/link-anchoring.ts:225-242`) deletes a title
+two pages declare, records it ambiguous, never re-admits it, and leaves the target OUT "because a
+wrong target is worse than a visibly unresolved one". `aliasesByDisplayName` now does exactly that —
+same page twice keeps its name, two different pages make the name designate nothing — and
+`canonicalWikiSlug` returns `null` for it in either declaration order. The walk treats such a name as
+a DEAD END, so a chain running into it also resolves to `null`; it is not a
+`WikiIdentityCycleError`, because a cycle is corrupt data while an ambiguity is a legitimate state.
+
+Ambiguity suppresses the DESIGNATION, never the NODE: a page that exists is a node in the log whether
+or not a name can designate it, and only the outgoing link resolves to nothing. That is pinned now
+rather than left to statement order — each claimant's own slug keeps its key in both orders, and no
+key is derivable from the disputed name in any spelling (`Shared Name`, `shared-name`, `Shared-Name`).
+
+RED before GREEN: the two ambiguity tests failed against the first-declaration rule —
+`expected 'alpha' to be null` for the disputed name and `expected 'alpha' to be null` for the chain
+into it — with 9 passing; after the change 13/13 pass, the original S5 two-aliases-one-key test
+unchanged. The cycle guard and its test are untouched.
+
+Recorded here, not built: F3 (the Manager's "F2") — an ambiguous alias is a regenerable FINDING and
+must surface through the lint/finding layer, never as a domain fact and never as an event. T4's row
+now names the test it owes where a log exists: a replay over a log built from the ambiguous case
+reproduces the identical topology, with the ambiguous name's key absent from the projection.
