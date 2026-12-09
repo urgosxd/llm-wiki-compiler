@@ -35,7 +35,7 @@ import { afterAll, expect, it } from "vitest";
 
 import { nodeStreamKey } from "@repo/foundation/graph-events";
 
-import { createClient, createDatabase } from "../../db.js";
+import { createDatabase } from "../../db.js";
 import type { Database } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { suiteDatabase } from "../../testing/suite-database.js";
@@ -64,9 +64,6 @@ const BETA = nodeStreamKey("beta");
 
 /** The document these events name. `graph_events.payload` is jsonb, so it constrains nothing. */
 const DOCUMENT = "document-under-test";
-
-/** The node both streams declare. */
-const ALPHA_NODE = node("Alpha");
 
 /** The class one accepted write states, as its own event (the write path always states one). */
 function classified(identityKey: string): KgEventPayload {

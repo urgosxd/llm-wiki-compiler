@@ -73,7 +73,7 @@ S19. Binding rule 11, verbatim:
 | T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out (done: fork refused on both tables, 8/8 green + DB-measured key parity, casing class pinned — L4-L6) |
 | T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out (done: all 16 pinned cases fold to their expectation, R1-R6 each red under a naive fold, replay byte-identical and version-idempotent — L7; the one `typecheck:kg` diagnostic this feature introduced is fixed, the gate is now per-task — L8) |
 | T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out (done: emission landed and 19 new cases green, `kg-events/` 121/121, gate 1 is 182 files / 1416 tests / 0 failed, and the independent verifier returned NO BLOCKER with all eight claims confirmed; its one requested probe — the seed read across a committed stream — is added and mutation-pinned; two advisories handed to T6/T9 — L9-L11) |
-| T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | pending close-out |
+| T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | pending close-out (done: `EXCEPT` 0/0 on all four B2 surfaces and replay-twice byte-identical over a 48-event corpus in `pg_temp`, with the comparator proven able to fail per surface and no production file touched — L12) |
 | T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | pending close-out |
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending close-out |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending close-out |
@@ -678,3 +678,115 @@ Gates, quoted from the final tree: `vitest run …/kg-events/` → **8 files, 12
 (118 before this file, 3 new); `vitest run …/core/` → **182 files, 1416 tests, 0 failed**; `lint` →
 `2478 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no
 regression`.
+
+L12. **T6 done: the log reproduces the tables — `EXCEPT` empty in both directions, replay twice
+byte-identical** (S7, S14, S16). Nothing was relaxed to reach green and no production file was
+touched: `git diff` over `kg-events/emitter.ts`, `folds.ts`, `merges.ts`, `projector.ts`, `state.ts`,
+`core/document-consolidation.ts`, `db/schema.sql` and `packages/foundation/` is EMPTY, so the corpus
+exposed no emitter defect and no projector defect to fix. The tracked diff is ONE file — four dead
+identifiers removed from `emitter-versions.test.ts` (see the T5 leftover below) — plus two new files
+in `kg-events/`.
+
+**The measurement.** `kg-events/shadow-diff.ts` is the harness, `shadow-diff.test.ts` the suite. One
+transaction per measurement: read the Stack's `kg` log through the store, fold with
+`kgGraphProjector` from `initialKgState()`, materialize the projection into four `pg_temp` tables
+(`on commit drop`, so B3/S16 owe no RLS policy and no `REQUIRED_TENANT_TABLES` entry), then `EXCEPT`
+in BOTH directions on B2's four surfaces — nodes keyed on `identity_key`, edges on
+`(from identity_key, to identity_key, type, polarity, modality)`, attribution on
+`(identity_key, document source_hash)`. Compared columns are B2's exactly; `id`, the four clock
+columns, `verified`, `proposed_type`, `classification_state`, `extracted_by_model`, `source_kind` and
+`pipeline` are excluded. A document id that names no row keeps an `unknown-document:<id>` key, so it
+appears as a difference instead of vanishing into a join. **Confidence is compared through `real` on
+both sides** — the temp column is declared `real`, the live column is cast `::real` — which is L11's
+advisory 1 answered without rounding by hand, dropping the column or widening the table.
+
+**The corpus** (deterministic, B1's population only: `registerDocumentRow` →
+`consolidateEntityRows` → `consolidateRelationshipRowsDetailed`; four documents, no clock, no random
+value):
+- `origin` — Alpha, Beta, Gamma (a description), Acme refused (`ALIEN` / `UNKNOWN_ENTITY_TYPE`), Zed
+  refused (`BLOB`), plus two edges Alpha→Beta: `RELATES_TO` ("relates to") and `DEJA_SIN_EFECTO`
+  ("deja sin efecto").
+- `corroborator` — a second source for Alpha (LONGER description, R4) and Beta; Gamma restated with
+  no description; Acme ADMITTED as `COMPANY` (refused→accepted, R5); Zed refused AGAIN with another
+  reason and type (the first refusal keeps its reason, R5); the `RELATES_TO` edge at 0.9 under a
+  different predicate (R1, R2 and the R6 collision) and the `DEJA_SIN_EFECTO` edge likewise.
+- `replayed` — `origin` re-stated: the same label is the same `stack_documents` row, so the entity
+  pass records no contribution, **no node event and no bump**, and exactly the two `EdgeCorroborated`
+  events the edge upsert makes.
+- `retyped` — Alpha/Beta again plus `OPPOSES` between them: a DIFFERENT `type`, therefore a NEW
+  stream by stream identity (S14), never an update.
+
+Measured inventory, pinned as constants: **48 events, 5 nodes, 3 edges, 12 node attributions, 5 edge
+attributions**.
+
+**The evidence, printed by the suite** (`vitest run …/kg-events/`):
+
+```
+shadow-diff: events=48 nodes=5 edges=3 entity-attribution=12 edge-attribution=5
+nodes: log-not-in-table=0 table-not-in-log=0
+edges: log-not-in-table=0 table-not-in-log=0
+entity-attribution: log-not-in-table=0 table-not-in-log=0
+edge-attribution: log-not-in-table=0 table-not-in-log=0
+shadow-diff: empty=true
+```
+
+Eight zeros on four surfaces. **Replay twice** (S7's stronger criterion): the same 48-event log
+folded twice from `initialKgState()` is byte-identical through `canonicalJson`, the result is not the
+empty state, a fold RESUMED from the midpoint lands on the same bytes, and the midpoint prefix alone
+does NOT — so the assertion is about continuing a fold, not about two empty states agreeing.
+
+**The comparison can fail, per surface** — committed as a case, not a one-off injection.
+`oneTamperedSubject` moves one node's confidence by `0.01`, appends `" tampered"` to one edge's
+predicate, and drops one attribution from each side; the suite asserts the diff reports exactly that:
+
+```
+shadow-diff: events=48 nodes=5 edges=3 entity-attribution=11 edge-attribution=4
+nodes: log-not-in-table=1 table-not-in-log=1
+  … confidence=0.81 …
+  … confidence=0.8 …
+edges: log-not-in-table=1 table-not-in-log=1
+  … predicate="relates to tampered" …
+  … predicate="relates to" …
+entity-attribution: log-not-in-table=0 table-not-in-log=1
+edge-attribution: log-not-in-table=0 table-not-in-log=1
+shadow-diff: empty=false
+```
+
+**RED, quoted, first run.** The suite's first execution failed 4 of 6 cases, and every failure was
+the harness's or the corpus's — not the measurement's: `TypeError: (0 , initialKgState) is not a
+function` (imported from `projector.js`, which does not publish it), `expected 41 to be 45`, and
+`expected [] to deeply equal [ …(2) ]`. The wrong count and the empty collision list were ONE corpus
+defect: `corroborator` never re-stated `Beta`, and the edge pass SKIPS an assertion whose endpoint
+the extraction did not emit (`if (fromId === undefined || toId === undefined) continue`), so both of
+that document's edges — and their support rows — were dropped silently. `Beta` was added and the
+measured count corrected to 48. Two facts worth carrying: an edge naming an unknown endpoint is
+dropped by the public write path without a word, and the expectation was wrong rather than the
+projection.
+
+**A T5 leftover this task's gate caught (L8's precedent applied).** `pnpm run typecheck:kg` reported
+FIVE diagnostics on the tree as handed over: the two inherited foundation ones (`event-store.ts:452`,
+`replay.ts:200`, S15) and TWO from `kg-events/emitter-versions.test.ts` — `createClient` and
+`ALPHA_NODE` declared and never read (TS6133), introduced by T5's last round, which ran vitest but not
+this gate. L8 already ruled that whichever task holds the file when the gate runs owns the fixture,
+so three dead identifiers were removed here (two in that file, and my own `createClient` in
+`shadow-diff.ts`): 1 insertion, 4 deletions, zero behaviour change, suite re-run green. Gate 5 now
+exits 1 with EXACTLY the two inherited foundation diagnostics — as green as S15 permits.
+
+**Excluded from the corpus, and why** (B1, L9 item 3): the forget path (`forgetDocumentRows`,
+`core/source-forget.ts`) DELETES rows while `NodeRetired`/`EdgeRetired` mean "closes validity", so the
+vocabulary cannot carry a hard delete and those writers are outside the compared population;
+`routes/ingest/persist-classification.ts`, `routes/reclassify/*`, `routes/synthesize/description.ts`
+and backfeed approval write KV rows the log does not carry yet, also outside B1 and named as the
+follow-up. A relationship pass holding NO document states nothing, so it is not in the corpus either.
+
+**Gates, every one run on the final tree**: `vitest run …/kg-events/` → 9 files, 127 tests, 0 failed;
+`vitest run …/core/` → 183 files, 1422 tests, 0 failed; `vitest run …/routes/` (the WHOLE tree, per
+L10's coverage lesson) → 102 passed | 3 skipped files, 614 passed | 4 skipped tests, 0 failed;
+`tsc --noEmit` exit 0; `typecheck:kg` exit 1 with exactly the two inherited diagnostics;
+`typecheck:tests` red ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts`
+(S17); `lint` ratchet 2480 files, no regression; `fallow:ci` against `d5173379` pass — 0 dead-code, 0
+complexity, 0 duplication introduced, with L3's standing caveat that `--changed-since` reads git and
+this task's two files are still UNTRACKED. No commit was made; T6's row stays `pending close-out`.
+
+**T7 is unblocked on S9's terms**: both `EXCEPT` directions empty on all four B2 surfaces and replay
+twice byte-identical, measured above.
