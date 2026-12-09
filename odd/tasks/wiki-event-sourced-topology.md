@@ -116,7 +116,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T8 | S4, S5 | worker | done | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
 | T9 | S7, D1 | worker | done | none | pending close-out | First-emission completeness (GENESIS), in the SAME transaction: every page in the resolver's index with NO node stream history gets its ConceptDeclared and its CURRENT out-links stated once, so the log covers the whole topology rather than only the pages this run rewrote. BINDING: (a) idempotency is proven at the STREAM level, not by a count — a second genesis pass must emit nothing, and a 23505/ConcurrencyError may be read as "already stated" ONLY when the stream demonstrably has prior history, never for a real race, with both pinned by test; (b) genesis reads the current page links, and that is the ONE legitimate read of the read model in this feature — it is marked with a genesis flag in the event metadata so a fact backfilled from the tables is always distinguishable from a fact observed in a run, and determinism after genesis depends only on the log; (c) the "pages with no stream history" selection is ONE query, never N+1 per page, and must stop being O(all pages) once the Stack has history, measured and quoted on a Stack large enough to show the delta — if it cannot be bounded, that is reported, not shipped as an every-run full scan. |
 | T10 | S6, S7, D1 | worker | done | none | pending close-out | Backstop only, NOT the fix: reconcile the log against the resolver's index every run — one fold, one anti-join per direction, establish unstated edges and withdraw stated-but-gone ones (including a vanished page's), idempotent in steady state, provenance per page. The source defect is T11, which must close before any flip. |
-| T11 | S6, S7 | worker | pending | none | pending close-out | Close the source defect T10 is only a net for: make the RESOLVER's delta reconcile the whole page against the edges the LOG already states for it, instead of the before/after of its own rewrite, so a link the generation stage typed (or dropped) is stated at the source by the stage that owns the gate's verdict. Must close before any flip. |
+| T11 | S6, S7 | worker | done | none | pending close-out | Close the source defect T10 is only a net for: make the RESOLVER's delta reconcile the whole page against the edges the LOG already states for it, instead of the before/after of its own rewrite, so a link the generation stage typed (or dropped) is stated at the source by the stage that owns the gate's verdict. Must close before any flip. CLOSED: each rewritten page's fact decision now compares the link set its FINAL, gate-approved body resolves to against the edges the LOG currently holds for it, and the page's previous body is an input only to the WRITE decision (`rewritePage`). A generation-typed link is therefore stated in the SAME run, unflagged, by the stage that owns the gate's verdict; the backstop keeps the pages nothing rewrites and is no longer why the source is complete. One comparison rule, one log state, two populations. L15 records the evidence and what moved. |
 | T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T11. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
 ## Log
@@ -1095,3 +1095,143 @@ generation types into a page is stated one run LATE (on the next resolution), wh
 source fix and must be stated as such if anyone asks about latency.
 
 The T10 row is `done` from the evidence above and its commit stays `pending close-out`.
+
+### L15 — T11 executed: the SOURCE compares against the LOG, and provenance proves it (S6, S7)
+
+**The defect, stated as it was measured.** The resolver's delta was the before/after of its OWN
+rewrite — `page.originalBody ?? page.body` against the body the link gate approved — and the
+generation stage has already STORED the run's new body by the time that phase reads the page. So a
+link generation typed into a page this run also rewrites sat on BOTH sides of the comparison: the
+difference was empty, nothing was stated by the source, and reconciliation reported it a run later,
+flagged as a backfill. The mirror held too: a link generation DROPPED from a rewritten page produced
+no withdrawal from the source, and the net withdrew it — plus, because the net had to read the
+`before` body the resolver also read, it stated a spurious withdrawal and a duplicate establishment
+alongside the real one.
+
+**The fix.** Each rewritten page's fact decision is now:
+
+- the edges the LOG currently holds for that page — from the fold the emission scope already loads,
+  advanced in place by every append the scope makes, so one log state answers every page — against
+- the edges the page's FINAL, gate-approved body resolves to, through the SAME `resolvedTargets`
+  (the extractor `pages.links` is filled with, filtered by the resolver's index) the write is made
+  from.
+
+`LinkEstablished` for approved-but-not-stated, `LinkWithdrawn` for stated-but-not-approved. The
+previous body is no longer an input to the fact decision at all; it remains the baseline for the
+WRITE decision in `rewritePage`, which is a different question and did not change.
+
+**What that buys, and the four consequences the module header now states.** A link the generation
+stage typed into a page the resolver rewrites is stated in the SAME run, by the delta, from the
+gate's verdict — the stage that owns the authority on which links exist. The reconcile backstop and
+the per-page emission now use ONE comparison rule (`resolved \ log` and `log \ resolved`) against one
+log state, and they differ only in which pages they own: a page this run rewrote arrives at
+reconciliation marked `rewritten: true` and its edges are the delta's; every other page, and every
+page that vanished, is the backstop's. **If the two ever disagreed about a page they both held, that
+would be a bug** — there is one rule, and the header says so. The link gate is still the sole
+authority (an emitter in the generation stage would state links the gate may then demote — facts
+about edges that never existed), which is exactly why emission lives in the resolver; and nothing is
+routed through generation.
+
+**The discriminating evidence is PROVENANCE, and it was RED first.** New cases in
+`test/resolver-emission.test.ts` drive a REAL compile (`compileAndReport` with only the model
+stubbed), because no direct-drive fixture can put generation before the resolver. Their corpus:
+compile 1 establishes `alpha→beta` from a prose mention; compile 2 has GENERATION type
+`[[gamma-topic|Gamma Topic]]` into alpha while the prose mention of Beta makes the resolver rewrite
+the SAME page. Against the before/after delta the run produced THREE facts, and the two that name
+gamma or the log's truth were BACKFILLED:
+
+```
+expected [ [ 'LinkEstablished', …(3) ], …(2) ] to deeply equal [ [ 'LinkEstablished', …(3) ] ]
+  [ "LinkEstablished", "concepts/alpha-topic", "concepts/gamma-topic", true   ],
+  [ "LinkWithdrawn",   "concepts/alpha-topic", "concepts/beta-topic",  true   ],
+  [ "LinkEstablished", "concepts/alpha-topic", "concepts/beta-topic",  false  ],
+vs
+  [ "LinkEstablished", "concepts/alpha-topic", "concepts/gamma-topic", false  ]
+```
+
+That array IS the defect: the edge the gate approved was stated by the NET (`true`), the net also
+withdrew an edge the page still holds, and the source restated an edge the log already had. After the
+fix the same compile adds exactly one row — `LinkEstablished alpha→gamma`, unflagged — and:
+
+- generation DROPPING the gamma link from a page the resolver rewrites adds exactly one row,
+  `LinkWithdrawn alpha→gamma`, unflagged;
+- a rewrite that keeps its link set in a Stack already in sync adds NOTHING of either provenance
+  (`rowsSince(afterDropped)` is `[]`);
+- a link GENERATION types into a page NOTHING rewrites is still stated by the backstop and IS flagged
+  (`["LinkEstablished", "concepts/beta-topic", "concepts/gamma-topic", true]`), which keeps the
+  boundary between the two mechanisms explicit rather than assumed;
+- the rendered artefact is untouched: `wiki.pages.links` for the typed run is
+  `["gamma-topic","beta-topic"]`, and the sink still receives byte-identical bodies with and without
+  a port (the existing case, unchanged).
+
+**T10 stays exactly what it was: the BACKSTOP.** It is no longer the reason the source is complete —
+the source completes itself for every page it rewrites — and it keeps the two populations nothing else
+can state: pages no run rewrote, and pages that VANISHED from the index. **The "one run late" limit
+recorded in L14 now has a narrower domain**: it no longer applies to pages the resolver rewrites (the
+run that types the link states it), and it still applies to pages nothing rewrites, which is the
+backstop's whole domain and its whole cost.
+
+**What moved in the tests, and what did not.** `test/resolver-emission.test.ts` (allowed surface)
+gained the five compile-level assertions above; two of its existing cases were corrected to the NEW
+truth, never weakened — `states the LOG's difference rather than the BODY's, on a rewrite that keeps
+its link set` (the re-establishment after a withdrawal is now the source's OBSERVATION, not a
+backfilled repair; the row set is the same one row) and `emits no edge for a target the resolver's
+index does not hold` (the same `LinkWithdrawn alpha→beta` row, now unflagged). `test/genesis-emission.test.ts`
+needed NO edit and none was made: its "does not double-state an edge when ONE run both reconciles and
+rewrites" case still holds because the final gate demotes beta's added link as `redundant`, so beta is
+not in the rewrite set and the backstop legitimately states its typed edge; its
+"reconciles a link GENERATION typed into a page that already has history" case is now the FLAGGED
+boundary pin, and the file passes 12/12 unchanged. `test/topology-projection-diff.test.ts` passes
+8/8 unchanged, including the two F6 regression pins and the direct-drive delta-form cases at
+`:500-501`, `:535-537` — which is what keeps the port's declared-delta form honest.
+
+**Two measured facts about the implementation, each pinned by an existing test.** The scope's log
+state must ADVANCE with its own appends (the store's read cannot see this transaction's rows):
+mutating `stateAppended` away made the projection suite's zero-length case fail with
+`expected undefined to be 'LinkWithdrawn'`, then was restored byte-exactly (`sha256sum -c` OK). And
+the backstop's skip of rewritten pages is pinned by the discriminating case itself: without it the
+net pre-empts the delta and the fact is flagged, which is the RED above.
+
+**The port grew one field and lost none.** `PageTopologyPageFacts.links` (the whole approved set) is
+what the resolver now supplies; `established`/`withdrawn` remain for the callers that drive the port
+with a DECLARED delta (the projection's direct-drive cases), and the emitter applies ONE rule to
+whichever it is handed — a declared delta is applied to the log's current state before the same
+comparison, so the two forms cannot disagree about what becomes a fact. `PageTopologyIndexEntry`
+gained `rewritten`. No call site moved, no seam was added, `topology-events.ts` was NOT touched
+(its published fold contract already carried the edge state T10 added), and no SQL, script, viewer,
+foundation, kg or existing-test file changed.
+
+**Validation, quoted.** `test/resolver-emission.test.ts test/genesis-emission.test.ts
+test/topology-projection-diff.test.ts test/concept-merged-emission.test.ts test/compile-write.test.ts`:
+`Test Files 5 passed (5) · Tests 44 passed (44)` in one run. Every topology-diff population, in both
+directions, unchanged and EMPTY:
+
+```
+[topology-diff] single compile: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] before the change: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] after ADDING a link: pages.links=2 edge(s), page_links=2 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] after removing a link: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] genesis only: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] before the gap: pages.links=1 edge(s), page_links=1 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] generation-typed link: pages.links=2 edge(s), page_links=2 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+[topology-diff] generation-dropped link: pages.links=0 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 | pages_not_in_log=0 | rows=[]
+```
+
+`corepack pnpm exec tsc --noEmit`: exit 0. `pnpm run lint`: "ESLint ratchet: 2461 files scanned; 550
+baseline violations in 392 files across 417 rule/file entries; no regression" — reached after the new
+compile block was compacted under the 399-code-line budget with no suppression and no baseline
+refresh. `bash scripts/fallow-ci.sh`: "Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced
+since d5173379 (verdict pass; 2 dead-code … inherited, not counted)" — reached after it reported ONE
+clone group (this file's `beforeEach`/`afterEach`/`afterAll` block after the env restore was added
+there, duplicated with `topology-projection-diff.test.ts`), fixed by moving the env restore into the
+compile helper instead of the hook, with no `.fallowrc` change and no ignore comment. The
+reconciliation measurement still reports `1 statement(s), 0 fact(s) emitted` on an in-sync pass and
+the drift pass still emits exactly its two facts. NOT run: the whole suite, and
+`pnpm run typecheck:tests` (pre-existing red, F2).
+
+**No F7 was added, because no residual was found.** Two candidates were checked and neither is one:
+a page whose planned write is SKIPPED states nothing and needs to state nothing, because the stored
+body — and therefore the topology — did not change; and the vanished-page/node half of the projection
+is already F5's hole, not a new one. One observation recorded without a follow-up id, since it is a
+test seam rather than a product gap: the port's declared-delta form (`established`/`withdrawn`) now
+has no production caller, and it is held in place by the projection's direct-drive cases.

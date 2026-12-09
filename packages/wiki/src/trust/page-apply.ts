@@ -106,20 +106,40 @@ export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
 /**
  * What one page's REWRITE made true, as the emitter is told it.
  *
- * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this
- * run CREATED, and which links its rewrite ESTABLISHES and WITHDRAWS. The lists hold bare
- * slugs of pages the resolver's own index resolved the mention to -- an unresolvable mention
- * is not an edge (S6) and never reaches this port.
+ * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this run
+ * CREATED, and which pages its FINAL, gate-approved body resolves a link to. An unresolvable
+ * mention is not an edge (S6) and never reaches this port.
+ *
+ * THE LINK SET IS THE WHOLE SET, never a delta against the page's previous body, and that is the
+ * point of this shape. Generation stores a page's new body BEFORE the resolver reads it, so a link
+ * generation typed into — or dropped from — a page is present on BOTH sides of a before/after
+ * comparison and would never be stated by the stage that owns the gate's verdict. The other side of
+ * the comparison is the LOG, which only the emitter holds, so the caller answers "what does the
+ * approved body link to" and the port answers "what does the log already hold". The previous body
+ * stays the baseline for the WRITE decision and is no longer an input to the FACT decision.
+ *
+ * `established`/`withdrawn` remain for a caller that drives the port with a DECLARED delta instead
+ * (the projection's direct-drive cases do), and they answer the same question: the emitter applies
+ * ONE rule to whichever form it is handed, comparing the set against the edges the log currently
+ * holds. A declared delta is applied to the log's state before that comparison, so the two forms
+ * cannot disagree about what becomes a fact.
  */
 export interface PageTopologyPageFacts {
   /** Bare slug of the page the facts are about. */
   readonly slug: string;
   /** Whether this run created the page, so its node is declared. */
   readonly created: boolean;
-  /** Slugs this page's rewrite started linking to, in body order. */
-  readonly established: readonly string[];
-  /** Slugs this page's rewrite stopped linking to, in body order. */
-  readonly withdrawn: readonly string[];
+  /**
+   * Every page slug the page's final, gate-approved body resolves a link to.
+   *
+   * Supplied by the resolver, which owns the resolution rule (S6). When present it is the ONLY
+   * input to the edge decision; `established`/`withdrawn` are then not read.
+   */
+  readonly links?: readonly string[];
+  /** Slugs a caller DECLARED this page's rewrite established, for the delta form of this request. */
+  readonly established?: readonly string[];
+  /** Slugs a caller DECLARED this page's rewrite withdrew, for the delta form of this request. */
+  readonly withdrawn?: readonly string[];
 }
 
 /**
@@ -164,6 +184,16 @@ export interface PageTopologyIndexEntry {
   readonly created: boolean;
   /** Bare slugs of the pages this page's current body resolves a link to. */
   readonly links: readonly string[];
+  /**
+   * Whether the resolver REWROTE this page in this run, so the source owns its edge facts.
+   *
+   * The reader of this flag is the reconciliation backstop, and the rule it implements is the whole
+   * boundary between the two mechanisms: a page whose final body this run decided states its own
+   * edges from that body, and a page nothing rewrote is the backstop's domain. Both compare the same
+   * resolved link set against the same log state, so if they ever disagree the disagreement is a bug
+   * rather than two policies. Set by the resolver; absent means "this run did not rewrite it".
+   */
+  readonly rewritten?: boolean;
 }
 
 /**
@@ -181,10 +211,11 @@ export interface PageTopologyIndexEntry {
  * ALLOWED as a repair net and FORBIDDEN as the mechanism that keeps the log true. If reconciliation
  * were the mechanism, the feature would invert — the read model would become the source of truth and
  * the log a derived transcript repaired on every run (the opposite of S1) — and no diff would reveal
- * it, because the diff compares exactly those two sides. The source defect is T11: the resolver's own
- * delta must reconcile a page against the edges the LOG states for it, so the stage that owns the
- * gate's verdict states the fact at the source. Every future read of the read model inside this
- * feature is a reportable event.
+ * it, because the diff compares exactly those two sides. The mechanism is the source: the resolver's
+ * delta now reconciles each page it REWRITES against the edges the LOG states for it, and states the
+ * difference itself (T11). That is why {@link PageTopologyIndexEntry.rewritten} exists: a page the
+ * run rewrote is the source's, and this backstop does not restate it. Every future read of the read
+ * model inside this feature is a reportable event.
  *
  * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index, the
  * links each page currently resolves to and whether this run CREATED each page -- it holds all three,
@@ -248,7 +279,8 @@ export interface PageTopologyEmitter {
    * Reconcile the whole index against the log, before this resolution's rewrites are applied.
    *
    * A BACKSTOP: it keeps the log from staying wrong about what the log itself never observed. The
-   * mechanism that must keep it true is the delta (T11), never this call.
+   * mechanism that keeps it true is the delta, which now compares each rewritten page's approved
+   * link set against the same log state — never this call.
    */
   readonly reconcile: PageTopologyReconcile;
 }

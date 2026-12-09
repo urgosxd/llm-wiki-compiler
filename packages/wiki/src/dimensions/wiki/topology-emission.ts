@@ -72,20 +72,45 @@
  * topology (see T8's record in the feature document). This port carries page links, a declaration,
  * a merge and a reconciliation backstop, and nothing else.
  *
+ * ## THE SOURCE: a page's delta compares the LOG, not the page's previous body (T11)
+ *
+ * The fact a page's rewrite states is the difference between the links its FINAL, gate-approved
+ * body resolves to and the edges the LOG currently holds for it. The page's previous body is not an
+ * input to that decision at all — it remains the baseline for the WRITE decision (`rewritePage`
+ * compares against it), which is a different question and did not change.
+ *
+ * That is what makes the generation stage's edits stateable in the run that made them. Generation
+ * stores a page's new body BEFORE the resolver reads it, so a before/after comparison has the
+ * model's typed link on BOTH sides: the difference is empty, and the edge would only be stated a run
+ * later, by the backstop. Comparing against the log instead states it in the SAME run, from the
+ * gate's verdict — and the LINK GATE remains the sole authority on which links exist, which is
+ * exactly why the emission lives in the resolver and not in the generation stage: an emitter there
+ * would state links the gate may then demote, i.e. facts about edges that never existed.
+ *
  * ## RECONCILIATION: the second permitted read of the read model, and a BACKSTOP only
  *
- * Everything else this file states is bounded by the pages a run REWROTE, so a page nothing rewrote
- * states nothing about itself and a Stack that has just started emitting holds a log that describes
- * only part of its topology (the limitation T7 measured and the feature document records as L10).
- * Generation writes a page body BEFORE the resolver reads it, so a link generation typed into — or
- * dropped from — a page that already has history is never a delta of that resolver pass either.
+ * The source states the pages a run REWROTE, so a page nothing rewrote states nothing about itself:
+ * a Stack that has just started emitting holds a log describing only part of its topology (the
+ * limitation T7 measured and the feature document records as L10). {@link emitReconcile} closes that
+ * by comparing the log against the resolver's whole index — the pages this run rewrote included,
+ * since reconciliation also covers their NODES — and stating the difference. Nodes are unchanged
+ * from genesis: a `ConceptDeclared` only for a page whose node stream has no history. Edges are the
+ * new part, and they include a page that VANISHED from the index — its outgoing edges are withdrawn
+ * here, because a deleted page states no event of its own (`ConceptDeprecated` has no producer, F5)
+ * and reconciliation is the only thing that can close them.
  *
- * {@link emitReconcile} closes both: given the resolver's whole index it compares the edges the log
- * CURRENTLY holds against the edges the index's baseline bodies resolve to, and states the
- * difference. Nodes are unchanged from genesis: a `ConceptDeclared` only for a page whose node stream
- * has no history. Edges are the new part, and they include a page that VANISHED from the index — its
- * outgoing edges are withdrawn here, because a deleted page states no event of its own
- * (`ConceptDeprecated` has no producer, F5) and reconciliation is the only thing that can close them.
+ * ONE COMPARISON RULE, ONE LOG STATE, TWO POPULATIONS. Reconciliation's rule is `resolved links \\
+ * log` and `log \\ resolved links`; the per-page delta's rule is the same, over the same fold. The
+ * only difference is WHICH PAGES each owns: a page this run rewrote arrives with
+ * `rewritten: true` and reconciliation leaves its edges to that page's own delta, while every other
+ * page — and every page that vanished — is the backstop's. If the two ever disagreed about a page
+ * they both held, that would be a bug in this file, not a policy.
+ *
+ * THE "ONE RUN LATE" LIMIT T10 RECORDED NOW HAS A NARROWER DOMAIN, and the feature document says
+ * so. A link generation typed into a page the resolver REWRITES is stated in the run that typed it.
+ * A link typed into a page NOTHING rewrites is still stated on a later run, because no stage of that
+ * run read the page: that page is the backstop's whole domain, and its latency is the backstop's
+ * whole cost.
  *
  * THAT READ IS NECESSARY AND IT IS THE SECOND ONE THIS FEATURE PERMITS. A statement about edges that
  * were never observed can only come from the state it is a statement of, and that state is the page
@@ -93,22 +118,23 @@
  * read model. The links arrive here already resolved by the resolver (which owns that rule, S6) and
  * this file reads ONLY the log to decide what the log already says.
  *
- * THE MANAGER'S RULING, recorded here because it governs what this capability may ever become: this
- * is a REPAIR NET, NOT THE FIX. Reconciliation reads the current page state, so if it were the
+ * THE MANAGER'S RULING, recorded here because it governs what this capability may ever become: it
+ * is a REPAIR NET, NOT THE MECHANISM. Reconciliation reads the current page state, so if it were the
  * mechanism that kept the log true the feature would invert — after the flip the read model would be
  * the source of truth and the log a derived transcript needing repair on every run, which is the
  * opposite of the objective (S1), and no diff would reveal it because the diff compares exactly
- * those two sides. It is therefore ALLOWED as a backstop and FORBIDDEN as the mechanism of record,
- * and the source defect is T11: the resolver's delta must reconcile the whole page against the edges
- * the log already states for it, so the stage that owns the gate's verdict states the fact at the
- * source. **Every future read of the read model inside this feature is a reportable event** — reported
+ * those two sides. It is therefore ALLOWED as a backstop and FORBIDDEN as the mechanism of record.
+ * The mechanism is the source — each rewritten page's delta against the log (T11) — and the
+ * placement of that comparison is what makes this file the one place the two answers cannot differ.
+ * **Every future read of the read model inside this feature is a reportable event** — reported
  * before it ships, never introduced as an implementation detail.
  *
  * Each backfilled fact carries `metadata.genesis = true` (see `topology-events.ts`'s `metadataOf`), so
  * a probe can always tell a fact BACKFILLED from the tables from a fact OBSERVED in a run. Without
  * that flag the two would be indistinguishable in the log, and "which facts did we ever actually
- * see happen" would stop being answerable. The flag name is T9's and is kept: it names the
- * provenance, not the capability.
+ * see happen" would stop being answerable — which is also how a fact stated by the SOURCE is told
+ * apart from one the net had to repair. The flag name is T9's and is kept: it names the provenance,
+ * not the capability.
  *
  * THE FLAG IS DECIDED PER PAGE, AND THAT IS WHAT KEEPS IT HONEST. The resolver's index is built
  * AFTER the run wrote its pages, so a page this run CREATED is in the reconcile population: it must
@@ -179,8 +205,8 @@ import {
   appendWikiTopology,
   loadWikiStreamVersions,
   wikiTopologyFact,
+  type WikiEdgeStreamState,
   type WikiLogFold,
-  type WikiTopologyFact,
   type WikiTopologyInput,
 } from "./topology-events.js";
 
@@ -225,18 +251,30 @@ interface FoldedLog {
    *
    * It rides the SAME fold as the cursor — one read, never two — and it is what makes
    * reconciliation a set difference instead of a query per page: the log's current edges are read
-   * once and then compared in memory against the index.
+   * once and then compared in memory against the index. It is MUTABLE and advanced by every append
+   * this scope makes, because the store's read cannot see this transaction's own rows: a scope that
+   * compared the second page against a log that predated the first page's facts would state facts
+   * the log already held, and no assertion about a single page would notice.
    */
-  readonly edges: WikiLogFold["edges"];
+  readonly edges: Map<string, WikiEdgeStreamState>;
+  /**
+   * The edges the log CURRENTLY holds, keyed by the linking page: the set every fact decision here
+   * is compared against.
+   *
+   * A derived index over {@link edges}, kept beside it and advanced by the same appends, so the
+   * per-page question ("what does the log hold for THIS page") is a lookup and never a scan of the
+   * whole log per page.
+   */
+  readonly held: Map<string, Set<string>>;
 }
 
 /**
- * Fold one Stack's wiki log into the cursor and edge state this emission scope works from.
+ * Fold one Stack's wiki log into the state this emission scope works from.
  *
  * @param load - The fold loader, the real one or a caller's measured wrapper.
  * @param store - The event store.
  * @param stackId - The Stack whose log is folded.
- * @returns The cursor, seeded one past the highest version each stream holds, and the edge state.
+ * @returns The cursor seeded one past the highest version each stream holds, and the edge state.
  */
 async function foldOf(
   load: (store: EventStore, stackId: string) => Promise<WikiLogFold>,
@@ -244,10 +282,47 @@ async function foldOf(
   stackId: string,
 ): Promise<FoldedLog> {
   const fold = await load(store, stackId);
-  return {
-    cursor: new Map([...fold].map(([key, version]) => [key, version + 1])),
-    edges: fold.edges,
-  };
+  const edges = new Map(fold.edges);
+  const held = new Map<string, Set<string>>();
+  for (const edge of edges.values()) if (edge.valid) holdEdge(held, edge.fromSlug, edge.toSlug);
+  return { cursor: new Map([...fold].map(([key, version]) => [key, version + 1])), edges, held };
+}
+
+/**
+ * Record one edge as currently held by the log, in the per-page index the fact decisions read.
+ *
+ * @param held - The per-page index.
+ * @param from - The linking page's slug.
+ * @param to - The linked page's slug.
+ */
+function holdEdge(held: Map<string, Set<string>>, from: string, to: string): void {
+  const edges = held.get(from) ?? new Set<string>();
+  held.set(from, edges);
+  edges.add(to);
+}
+
+/**
+ * Advance this scope's view of the log with the facts it just appended.
+ *
+ * ONE PLACE, and that is the whole reason it exists: reconciliation and the per-page delta must
+ * answer the log with ONE voice. The store's reads run on the store's own connection, so a fold
+ * cannot see rows this transaction appended and has not committed; a scope that did not advance its
+ * own state would let the first pass state an edge and the second pass state it AGAIN, at the next
+ * version, and every equality assertion about either pass alone would still hold.
+ *
+ * @param folded - The scope's fold.
+ * @param inputs - The facts, in domain terms, that were just appended.
+ */
+function stateAppended(folded: FoldedLog, inputs: readonly WikiTopologyInput[]): void {
+  for (const input of inputs) {
+    if (input.type !== "LinkEstablished" && input.type !== "LinkWithdrawn") continue;
+    const valid = input.type === "LinkEstablished";
+    folded.edges.set(wikiEdgeStreamKey(input.from, input.to), {
+      fromSlug: input.from, toSlug: input.to, valid,
+    });
+    if (valid) holdEdge(folded.held, input.from, input.to);
+    else folded.held.get(input.from)?.delete(input.to);
+  }
 }
 
 /**
@@ -319,20 +394,25 @@ type PageTopologyReconcileRequest = Parameters<PageTopologyReconcile>[0];
 /**
  * Append one scope's facts inside the ambient page batch transaction.
  *
+ * The facts enter the scope's LOG STATE here and nowhere else: after the append, the edges they
+ * moved are recorded in the same fold every later decision of this scope reads, so a page appended
+ * first is not stated again by a page appended second. See {@link stateAppended}.
+ *
  * @param scope - The emission scope.
- * @param folded - The scope's fold, for the version cursor.
- * @param facts - The facts to state; an empty set writes nothing.
+ * @param folded - The scope's fold, for the version cursor and the log's edge state.
+ * @param inputs - The facts to state, in domain terms; an empty list writes nothing.
  * @param subject - The page the facts are about, for the refusal message.
+ * @param genesis - Whether this batch was backfilled from the tables rather than observed.
  * @throws Error when no batch transaction is ambient, because the facts would commit alone.
  */
 async function appendFacts(
   scope: EmissionScope,
   folded: FoldedLog,
-  facts: readonly WikiTopologyFact[],
+  inputs: readonly WikiTopologyInput[],
   subject: string,
   genesis = false,
 ): Promise<void> {
-  if (facts.length === 0) return;
+  if (inputs.length === 0) return;
   const tx = activePageBatchTransaction();
   if (tx === undefined) {
     throw new Error(
@@ -342,24 +422,33 @@ async function appendFacts(
   }
   scope.occurredAt ??= new Date();
   await appendWikiTopology(scope.store, tx, {
-    occurredAt: scope.occurredAt, jobId: null, genesis, streamVersions: folded.cursor, facts,
+    occurredAt: scope.occurredAt, jobId: null, genesis, streamVersions: folded.cursor,
+    facts: inputs.map(wikiTopologyFact),
   });
+  stateAppended(folded, inputs);
 }
 
 /**
  * Reconcile this Stack's log against the resolver's index, in ONE pass and TWO set differences.
  *
  * The log's side is the fold this scope already holds — no statement of its own, and never one per
- * page. The index's side is the caller's list of pages and the links each baseline body resolves to.
+ * page. The index's side is the caller's list of pages and the links each of them resolves to: the
+ * APPROVED set for a page this run rewrote, and the body the rows hold for every other page.
  * Reconciliation is then:
  *
- * - NODES, unchanged from T9: a `ConceptDeclared` only for a page whose node stream has no history.
+ * - NODES: a `ConceptDeclared` only for a page whose node stream has no history.
  * - EDGES ESTABLISHED: `index \\ log`, i.e. every edge the index resolves that the log does not
  *   currently hold. Walking the index in order keeps a page's declaration ahead of its edges.
  * - EDGES WITHDRAWN: `log \\ index`, i.e. every edge the log currently holds that the index no
  *   longer resolves. That set includes a page that VANISHED from the index: nothing states an event
  *   for a deleted page (`ConceptDeprecated` has no producer, F5), so this is the only thing that can
  *   close its outgoing edges.
+ *
+ * THE REWRITTEN PAGES' EDGES ARE NOT ITS BUSINESS, and that exclusion is the boundary rather than
+ * an optimisation: the SOURCE states them, from the very same comparison against the very same log
+ * state, one stage later. If the two ever disagreed about a page they both held, that would be a BUG
+ * in this file — there is one rule, `resolved links \\ log` and `log \\ resolved links`, and the
+ * two mechanisms differ only in which pages they own.
  *
  * Whatever remains is ONE append per provenance population, so a run over a Stack already in sync
  * writes NOTHING — and that is the whole idempotency rule. It is asked at the STREAM level (`has`
@@ -371,7 +460,7 @@ async function appendFacts(
  * withdrawals follow, in the log's own order, because that is the only order that set has.
  *
  * @param scope - The emission scope.
- * @param request - The resolver's whole index, with the links each page currently resolves to.
+ * @param request - The resolver's whole index, with the links each page resolves to.
  */
 async function emitReconcile(
   scope: EmissionScope,
@@ -411,6 +500,11 @@ function edgesResolvedBy(pages: PageTopologyReconcileRequest["pages"]): Readonly
  * the observed population — its body was written by this run — and every other page the backfilled
  * one, because its content was read out of tables a previous run wrote.
  *
+ * THE REWRITTEN PAGES ARE THE SOURCE'S, in both directions: their own delta states their edges, so
+ * the backstop skips them by the FROM page — the subject of an edge fact — while still declaring
+ * their nodes above. A page that VANISHED is never rewritten, so the withdrawal sweep still closes
+ * everything a run can no longer see.
+ *
  * @param pages - The index.
  * @param folded - The scope's fold, for stream history and the log's current edges.
  * @param wanted - The edges the index resolves.
@@ -420,14 +514,17 @@ function reconcileFacts(
   pages: PageTopologyReconcileRequest["pages"],
   folded: FoldedLog,
   wanted: ReadonlySet<string>,
-): { readonly backfilled: WikiTopologyFact[]; readonly observed: WikiTopologyFact[] } {
-  const backfilled: WikiTopologyFact[] = [];
-  const observed: WikiTopologyFact[] = [];
+): { readonly backfilled: WikiTopologyInput[]; readonly observed: WikiTopologyInput[] } {
+  const backfilled: WikiTopologyInput[] = [];
+  const observed: WikiTopologyInput[] = [];
+  // The pages whose edges this run's own delta states. An edge fact's subject is the FROM page, so
+  // skipping by it is what keeps the log from hearing one page's edges twice.
+  const sourced = new Set(pages.filter((page) => page.rewritten === true).map((page) => page.slug));
   for (const page of pages) pageFacts(page, folded, page.created ? observed : backfilled);
   for (const [key, edge] of folded.edges) {
     // A VANISHED page has no other way to close its edges: nothing states an event for a deleted page.
-    if (!edge.valid || wanted.has(key)) continue;
-    backfilled.push(wikiTopologyFact({ type: "LinkWithdrawn", from: edge.fromSlug, to: edge.toSlug }));
+    if (!edge.valid || wanted.has(key) || sourced.has(edge.fromSlug)) continue;
+    backfilled.push({ type: "LinkWithdrawn", from: edge.fromSlug, to: edge.toSlug });
   }
   return { backfilled, observed };
 }
@@ -442,32 +539,45 @@ function reconcileFacts(
 function pageFacts(
   page: PageTopologyReconcileRequest["pages"][number],
   folded: FoldedLog,
-  facts: WikiTopologyFact[],
+  facts: WikiTopologyInput[],
 ): void {
-  if (!alreadyStated(folded, page.slug)) {
-    facts.push(wikiTopologyFact({ type: "ConceptDeclared", slug: page.slug }));
-  }
+  if (!alreadyStated(folded, page.slug)) facts.push({ type: "ConceptDeclared", slug: page.slug });
+  // The page this run REWROTE states its own edges, from this same comparison, one stage later: the
+  // delta is the source and this pass is the net, so the net does not speak for it.
+  if (page.rewritten === true) return;
+  const held = folded.held.get(page.slug);
   for (const to of page.links) {
-    // `index \ log`: an edge the log already holds CURRENTLY is not re-stated, which is what keeps a
+    // `index \\ log`: an edge the log already holds CURRENTLY is not re-stated, which is what keeps a
     // steady-state run silent. An edge the log holds as withdrawn is re-established here, because
     // "the log says gone" and "the page links there" must not be allowed to disagree.
-    if (folded.edges.get(wikiEdgeStreamKey(page.slug, to))?.valid === true) continue;
-    facts.push(wikiTopologyFact({ type: "LinkEstablished", from: page.slug, to }));
+    if (held?.has(to) === true) continue;
+    facts.push({ type: "LinkEstablished", from: page.slug, to });
   }
 }
 
 /**
- * State what one page's rewrite made true.
+ * State what one page's rewrite made true: its declaration, and the difference between the links its
+ * APPROVED body resolves and the edges the LOG currently holds for it.
  *
- * A rewrite that changed nothing is not a topology event, so the log is not even folded for it.
+ * THE LOG IS THE OTHER SIDE, and that is T11. The page's previous body is an input to the WRITE
+ * decision (`rewritePage` compares against it) and to nothing here: generation has already stored
+ * the run's new body by the time the resolver reads it, so a before/after comparison cannot see a
+ * link generation typed into — or dropped from — the page it just rewrote. Comparing the approved
+ * set against the log states that link in the SAME run, from the gate's verdict, which is the
+ * authority on which links exist.
+ *
+ * A rewrite whose approved link set matches the log states nothing, and the fold it is compared
+ * against is the scope's ONE fold — loaded at most once per run, however many pages it visits, and
+ * never once per page.
  *
  * @param scope - The emission scope.
- * @param request - The page, and what its rewrite changed.
+ * @param request - The page, and the link set its approved body resolves.
  */
 async function emitPageFacts(scope: EmissionScope, request: PageTopologyPageFacts): Promise<void> {
-  const nothingHappened =
-    !request.created && request.established.length === 0 && request.withdrawn.length === 0;
-  if (nothingHappened) return;
+  const declared = request.created;
+  const deltaForm =
+    (request.established?.length ?? 0) > 0 || (request.withdrawn?.length ?? 0) > 0;
+  if (!declared && !deltaForm && request.links === undefined) return;
   const folded = await scope.versions();
   await appendFacts(scope, folded, factsOf(request, folded), `"${request.slug}"`);
 }
@@ -486,39 +596,61 @@ async function emitMergedFact(
   request: PageTopologyMergeRequest,
 ): Promise<void> {
   const folded = await scope.versions();
-  const fact = wikiTopologyFact({
-    type: "ConceptMerged",
-    aliasSlug: request.aliasSlug,
-    canonicalSlug: request.canonicalSlug,
-  });
-  await appendFacts(scope, folded, [fact], `"${request.aliasSlug}"`);
+  await appendFacts(
+    scope, folded,
+    [{ type: "ConceptMerged", aliasSlug: request.aliasSlug, canonicalSlug: request.canonicalSlug }],
+    `"${request.aliasSlug}"`,
+  );
+}
+
+/**
+ * The link set a page's fact decision compares against the log.
+ *
+ * ONE FORM IS THE RULE. When the caller supplies the approved link set (the resolver always does),
+ * that set IS the answer. A caller that drives the port with a DECLARED delta instead is answering
+ * the same question from the other end — the edges the log holds, plus what its rewrite established
+ * and minus what it withdrew — so the two forms cannot disagree about what becomes a fact.
+ *
+ * @param request - The page's facts request.
+ * @param held - The edges the log currently holds for this page.
+ * @returns The links the page ends with, as the comparison's left side.
+ */
+function approvedLinks(request: PageTopologyPageFacts, held: ReadonlySet<string>): ReadonlySet<string> {
+  if (request.links !== undefined) return new Set(request.links);
+  const approved = new Set(held);
+  for (const to of request.established ?? []) approved.add(to);
+  for (const to of request.withdrawn ?? []) approved.delete(to);
+  return approved;
 }
 
 /**
  * The facts one page's rewrite makes true, in the order they became true.
  *
- * Declaration first (the node exists before it links anywhere), then what the rewrite
- * established, then what it withdrew.
+ * Declaration first (the node exists before it links anywhere), then what the approved body
+ * established, then what it withdrew — `approved \\ log` and `log \\ approved`, against the one log
+ * state every fact decision in this scope reads.
  *
- * @param request - The page, and what its rewrite changed.
- * @param folded - The scope's fold, asked whether this node has been stated at all.
+ * @param request - The page, and the links its approved body resolves.
+ * @param folded - The scope's fold: has this node been stated, and what edges does the log hold.
  * @returns The unversioned facts; empty when nothing is left to state.
  */
 function factsOf(
   request: PageTopologyPageFacts,
   folded: FoldedLog,
-): WikiTopologyFact[] {
+): WikiTopologyInput[] {
   const inputs: WikiTopologyInput[] = [];
   // The fold answers both "committed" and "stated a moment ago by this transaction's reconcile",
   // which is what keeps a page reconciliation just declared from being declared AGAIN by its rewrite.
   if (request.created && !alreadyStated(folded, request.slug)) {
     inputs.push({ type: "ConceptDeclared", slug: request.slug });
   }
-  for (const to of request.established) {
-    inputs.push({ type: "LinkEstablished", from: request.slug, to });
+  const held = folded.held.get(request.slug) ?? new Set<string>();
+  const approved = approvedLinks(request, held);
+  for (const to of approved) {
+    if (!held.has(to)) inputs.push({ type: "LinkEstablished", from: request.slug, to });
   }
-  for (const to of request.withdrawn) {
-    inputs.push({ type: "LinkWithdrawn", from: request.slug, to });
+  for (const to of held) {
+    if (!approved.has(to)) inputs.push({ type: "LinkWithdrawn", from: request.slug, to });
   }
-  return inputs.map(wikiTopologyFact);
+  return inputs;
 }

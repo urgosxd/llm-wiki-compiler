@@ -384,17 +384,17 @@ export async function resolveLinks(
 }
 
 /**
- * Compute this run's rewrites, and — when the run emits topology — the delta of each one.
+ * Compute this run's rewrites, and — when the run emits topology — what each one's final body says.
  *
- * The delta is read off the SAME read-modify-write the caller is about to apply: every page
- * here has a BEFORE body (what the index read, or the pre-overlay body the curated links
- * replaced) and an AFTER body about to be written, and their link sets differ exactly by what
- * was withdrawn and what was established. That is the "replaced completely on each compilation"
- * shape `pages.links` has, derived without a log scan and without reading `wiki.page_links`.
+ * WHAT THIS PHASE ANSWERS, and what it deliberately does not: the link set the gate-approved body
+ * resolves to. The other half of a topology fact — what the LOG already holds — belongs to the
+ * emitter, which is the only side that can read the log, so the difference is taken there. That
+ * split is T11: comparing the approved body against the PREVIOUS body cannot see a link generation
+ * typed or dropped, because generation has already stored the new body by the time this reads it.
  *
  * The extraction is {@link extractWikilinkSlugs}, the very function `buildPage` populates
- * `pages.links` with, so the comparison is over what the row writer WOULD record rather than a
- * rival reading of the markdown.
+ * `pages.links` with, so the fact is about what the row writer WOULD record rather than a rival
+ * reading of the markdown, and it needs no log scan and no read of `wiki.page_links`.
  *
  * @param root - Absolute project root the reads are confined under.
  * @param env - Environment naming the Stack this resolution reads candidates from.
@@ -404,8 +404,8 @@ export async function resolveLinks(
  * @param gate - What the final gate judges against, and where its counts go.
  * @param curatedStore - The run's curated-link store, or undefined for the file one.
  * @param topology - The emission scope, when this run emits; absent means collect nothing.
- * @returns The rewrites, one delta per rewritten page, and — when `topology` was supplied — the
- *   whole index as genesis receives it.
+ * @returns The rewrites, what each rewritten page's approved body links to, and — when `topology`
+ *   was supplied — the whole index as reconciliation receives it.
  */
 async function resolveLinkWrites(
   root: string,
@@ -418,13 +418,13 @@ async function resolveLinkWrites(
   topology?: { readonly created: ReadonlySet<string> },
 ): Promise<LinkResolution> {
   const titleIndex = await buildTitleIndex(root, source);
-  if (titleIndex.length === 0) return { writes: [], deltas: new Map(), pages: [] };
+  if (titleIndex.length === 0) return { writes: [], rewrites: new Map(), pages: [] };
   await restoreCuratedLinks(root, scopedPages(titleIndex, changedSlugs, newSlugs), curatedStore);
   const bodies = collectFinalBodies(titleIndex, changedSlugs, newSlugs);
   // The INDEX inside `known`, and not the gate's wider page set: an edge joins two pages this
   // resolver can read and rewrite, because those are the pages whose bodies this phase is about.
   const emission = topology === undefined ? undefined : {
-    created: topology.created, deltas: new Map<string, PageLinkDelta>(),
+    created: topology.created, rewrites: new Map<string, PageLinkFacts>(),
     known: new Set(titleIndex.map((page) => page.slug)),
   };
   const writes = await gateFinalBodies(
@@ -433,31 +433,41 @@ async function resolveLinkWrites(
   if (writes.length > 0) {
     output.status("🔗", output.dim(`Resolved links in ${writes.length} page(s)`));
   }
-  return { writes, deltas: emission?.deltas ?? new Map(), pages: indexTopology(titleIndex, emission) };
+  return { writes, rewrites: emission?.rewrites ?? new Map(), pages: indexTopology(titleIndex, emission) };
 }
 
 /**
- * The whole index, as reconciliation receives it: each page and the links its CURRENT body resolves to.
+ * The whole index, as reconciliation receives it: each page and the links its FINAL body resolves to.
  *
  * This is the SECOND read of the read model the feature permits (T9's genesis was the first, and the
  * Manager's ruling in the feature document governs both: ALLOWED as a backstop, FORBIDDEN as the
- * mechanism that keeps the log true — that is T11), and it lives here because the resolver owns the
- * rule it applies: the source of every target is {@link resolvedTargets}, the same extraction and the
- * same index filter the deltas use. The emitter is therefore never asked a second time how a mention
+ * mechanism that keeps the log true), and it lives here because the resolver owns the rule it
+ * applies: the source of every target is {@link resolvedTargets}, the same extraction and the same
+ * index filter the deltas use. The emitter is therefore never asked a second time how a mention
  * resolves, and reconciliation cannot disagree with the deltas about what an edge is.
  *
- * The body is the write-decision baseline, `page.originalBody ?? page.body` — the text the Stack's
- * rows hold right now, before this run stores anything. That is what makes genesis COMPOSE with the
- * deltas instead of duplicating them: genesis states where the pages are, and the run then states
- * only what it moved. A run that emits nothing reads nothing: no emission, no index snapshot.
+ * TWO POPULATIONS, ONE RULE. A page this run REWROTE carries the link set its gate-approved body
+ * resolves, and is marked {@link PageTopologyIndexEntry.rewritten}: the source states its edges and
+ * the backstop must not restate them. Every other page carries the baseline body the rows hold, and
+ * is the backstop's domain. Both sides of the comparison are therefore the SAME resolved link set
+ * against the SAME log state — that is the one comparison rule — and the only difference between the
+ * two mechanisms is which of them owns a page. A run that emits nothing reads nothing: no emission,
+ * no index snapshot.
  *
  * @param titleIndex - Every page the resolver can see.
- * @param known - The slugs the index holds, or undefined when this run emits nothing.
+ * @param emission - The run's created set, its per-page approved link sets, and the index's slugs.
  * @returns One entry per page; empty when the run emits nothing.
  */
-function indexTopology(titleIndex: readonly PageInfo[], emission?: { readonly created: ReadonlySet<string>; readonly known: ReadonlySet<string> }): PageTopologyIndexEntry[] {
+function indexTopology(titleIndex: readonly PageInfo[], emission?: { readonly created: ReadonlySet<string>; readonly rewrites: ReadonlyMap<string, PageLinkFacts>; readonly known: ReadonlySet<string> }): PageTopologyIndexEntry[] {
   if (emission === undefined) return [];
-  return titleIndex.map((page) => ({ slug: page.slug, created: emission.created.has(page.slug), links: [...resolvedTargets(page.originalBody ?? page.body, emission.known)] }));
+  return titleIndex.map((page) => {
+    const rewrite = emission.rewrites.get(page.slug);
+    // A rewritten page's OWN entry: the body this run is about to write, and the flag that keeps the
+    // backstop off its edges. The approved link set is the same one its facts are stated from, so
+    // reconciliation and the delta answer the log with one voice.
+    if (rewrite !== undefined) return { slug: page.slug, created: rewrite.created, links: rewrite.links ?? [], rewritten: true };
+    return { slug: page.slug, created: emission.created.has(page.slug), links: [...resolvedTargets(page.originalBody ?? page.body, emission.known)] };
+  });
 }
 
 /**
@@ -617,20 +627,31 @@ function linkBody(
 }
 
 /**
- * What one rewrite establishes and withdraws, AS THE PORT RECEIVES IT.
+ * What one rewrite makes true, AS THE PORT RECEIVES IT.
  *
- * The delta is not a second shape beside the port's: two shapes would be two places to add a fact
- * to, and the resolver would be free to describe one thing while the port was told another.
+ * The page, whether this run created it, and the WHOLE link set its final, gate-approved body
+ * resolves to. One shape, not two: the port's request is the only place a fact can be added to, and
+ * a delta here beside a set there would let this phase describe one thing while the port was told
+ * another.
+ *
+ * THE LINK SET IS NOT A DELTA AGAINST THE PREVIOUS BODY, and that is what T11 changed. Generation
+ * stores a page's new body before this phase reads it, so a link generation typed into — or dropped
+ * from — a page that this run rewrites sits on BOTH sides of a before/after comparison: the
+ * difference is empty and the source would state nothing about it, leaving the reconciliation
+ * backstop to say it a run late. The other side of the comparison is the LOG, which only the emitter
+ * holds, so this phase answers "what does the approved body link to" and the port answers "what does
+ * the log already hold". The previous body keeps its one remaining job: it is the baseline
+ * {@link rewritePage} decides the WRITE against.
  *
  * `created` is the caller's declaration and not something this module can see: every page the
  * resolver reads was already written by the run's generation stage, so a page that did not exist
  * before this compile is indistinguishable from one that did -- except by the run's own record of
  * what it created.
  */
-type PageLinkDelta = Parameters<PageTopologyEmitter>[0];
+type PageLinkFacts = Parameters<PageTopologyEmitter>[0];
 
-/** Everything one link-resolution pass answers: the rewrites, their deltas, and the index snapshot. */
-type LinkResolution = { readonly writes: CompilePageWrite[]; readonly deltas: ReadonlyMap<string, PageLinkDelta>; readonly pages: readonly PageTopologyIndexEntry[] };
+/** Everything one link-resolution pass answers: the rewrites, their facts, and the index snapshot. */
+type LinkResolution = { readonly writes: CompilePageWrite[]; readonly rewrites: ReadonlyMap<string, PageLinkFacts>; readonly pages: readonly PageTopologyIndexEntry[] };
 
 /**
  * The page slugs a body links to, as the ROW WRITER would record them.
@@ -674,36 +695,29 @@ function pageSlugOfTarget(target: string): string | null {
 }
 
 /**
- * The topology delta of one rewrite: what its AFTER body establishes, and what its BEFORE body
- * withdrew.
+ * The facts one rewrite makes true: the link set its AFTER body resolves, as the log's comparison
+ * input.
  *
- * THE BEFORE BODY IS THE WRITE-DECISION BASELINE, `page.originalBody ?? page.body`, the same text
- * {@link rewritePage} compares against — so a link the curated overlay restored is an
- * establishment rather than an invisible no-change. There is NO created-page exception: this phase
- * states what RESOLUTION changed, and a created page's generated body is already in `page.body`
- * because generation wrote it before this phase ran. Treating it as empty instead re-states every
- * link of a page the run reports as created, on every run — and the run's created set is not only
- * its new concepts, the compile folds its seed slugs into it for inbound resolution
- * (`finalizeWiki`), so a seeded page that already existed would re-establish its whole out-link
- * set on every compile.
+ * THE AFTER BODY IS THE GATE-APPROVED ONE, and it is the whole set — never a difference against the
+ * before body, which is T11's defect (see {@link PageLinkFacts}). There is NO created-page
+ * exception: a created page's generated body is already in `page.body` because generation wrote it
+ * before this phase ran, and treating it as empty re-states every link of a page the run reports as
+ * created on every run. The resolver's index filter still decides which targets are edges at all
+ * (S6): a target that names no page of this wiki is dropped here, not in the emitter.
  *
  * @param page - The page being rewritten.
  * @param linked - The AFTER body the gate approved.
  * @param known - The slugs the resolver's index holds.
  * @param created - Whether this run created the page.
- * @returns The delta, possibly empty when the link set did not change.
+ * @returns The request the port receives, once per rewritten page.
  */
-function linkDeltaOf(
+function linkFactsOf(
   page: PageInfo,
   linked: string,
   known: ReadonlySet<string>,
   created: boolean,
-): PageLinkDelta {
-  const before = resolvedTargets(page.originalBody ?? page.body, known);
-  const after = resolvedTargets(linked, known);
-  const gained = [...after].filter((slug) => !before.has(slug));
-  const lost = [...before].filter((slug) => !after.has(slug));
-  return { slug: page.slug, created, established: gained, withdrawn: lost };
+): PageLinkFacts {
+  return { slug: page.slug, created, links: [...resolvedTargets(linked, known)] };
 }
 
 /**
@@ -726,7 +740,7 @@ async function gateFinalBodies(
   bodies: ReadonlyMap<string, FinalBody>,
   gate: LinkGateOptions | undefined,
   rowBacked: boolean,
-  emission?: { readonly created: ReadonlySet<string>; readonly deltas: Map<string, PageLinkDelta>; readonly known: ReadonlySet<string> },
+  emission?: { readonly created: ReadonlySet<string>; readonly rewrites: Map<string, PageLinkFacts>; readonly known: ReadonlySet<string> },
 ): Promise<CompilePageWrite[]> {
   if (bodies.size === 0) return [];
   const pages = await linkPageSetFor(root, env, titleIndex, gate?.pageContent, rowBacked);
@@ -739,9 +753,9 @@ async function gateFinalBodies(
     if (!write) continue;
     writes.push(write);
     if (emission === undefined) continue;
-    emission.deltas.set(
+    emission.rewrites.set(
       page.slug,
-      linkDeltaOf(page, validated.body, emission.known, emission.created.has(page.slug)),
+      linkFactsOf(page, validated.body, emission.known, emission.created.has(page.slug)),
     );
   }
   return writes;
@@ -858,6 +872,13 @@ const pageIdOf = (page: PageInfo): string => `concepts/${page.slug}`;
  * rolls back with the pages that phase writes. `pageStoreOptions` is given NO transaction in that
  * branch: the batch is already ambient, and passing it again would open a second transaction.
  *
+ * RECONCILIATION FIRST IS ALSO THE PROVENANCE RULE. The backstop states the pages nothing rewrote,
+ * and it is handed the approved link set of every page this run DID rewrite behind
+ * {@link PageTopologyIndexEntry.rewritten} so that it leaves those alone: the page's own delta then
+ * states them, from the same comparison against the same log state, as an OBSERVATION of this run
+ * rather than as a backfill. Whichever pass ran first would state a shared page; only this order
+ * states it at the source.
+ *
  * TWO ABSENCES, ONE MEANING. No port, or no sink, or no transaction, and this function behaves
  * exactly as it did before: a file-backed run resolves no port (its Stack is not a Stack), so its
  * sink is never wrapped and nothing is emitted — not even the link extraction, which is skipped
@@ -892,19 +913,20 @@ export async function resolveAndApplyLinks(
   // batch for genesis to join: both fall through to the unchanged path below.
   if (sink === undefined || topology === undefined || transaction === undefined) {
     const emitting = sink !== undefined && topology !== undefined;
-    const { writes, deltas } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate, curatedStore,
+    const { writes, rewrites } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate, curatedStore,
       emitting ? { created: new Set(newSlugs) } : undefined);
-    const writing = emitting ? emittingSink(sink, topology, deltas) : sink;
+    const writing = emitting ? emittingSink(sink, topology, rewrites) : sink;
     await applyCompilePageWritesLocked(root, writes, pageStoreOptions(writing, remover, transaction));
     return;
   }
   await transaction(async () => {
-    const { writes, deltas, pages } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate,
+    const { writes, rewrites, pages } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate,
       curatedStore, { created: new Set(newSlugs) });
-    // BEFORE the writes: reconciliation states where the pages ARE, so the deltas that follow describe
-    // only what this run moved, and a page this run creates is declared once rather than twice.
+    // BEFORE the writes: reconciliation states where the pages ARE, and it leaves each rewritten
+    // page's edges to that page's own delta — the same comparison, stated by the stage that owns the
+    // verdict. A page this run creates is still declared once rather than twice.
     await topology.reconcile({ pages });
-    await applyCompilePageWritesLocked(root, writes, pageStoreOptions(emittingSink(sink, topology, deltas), remover));
+    await applyCompilePageWritesLocked(root, writes, pageStoreOptions(emittingSink(sink, topology, rewrites), remover));
   });
 }
 
@@ -912,22 +934,23 @@ export async function resolveAndApplyLinks(
  * Wrap a row sink so each page's topology facts are appended immediately BEFORE its bytes.
  *
  * The facts are emitted first and the page is written second, inside the caller's already-open
- * batch: a failure in either leaves neither. A page with no delta — rewritten because its prose
- * changed while its link set did not — emits nothing, because no fact about it changed.
+ * batch: a failure in either leaves neither. The port receives the page's APPROVED link set, and
+ * the emitter decides the difference against the log — so a rewrite that changes the prose but not
+ * the link set emits nothing, and a link generation typed into the body emits its fact here.
  *
  * @param sink - The row writer the batch already called.
  * @param emitter - The topology port this run resolved.
- * @param deltas - One delta per rewritten page.
+ * @param rewrites - One entry per rewritten page, carrying its final resolved link set.
  * @returns A sink with the same contract and the same bytes.
  */
 function emittingSink(
   sink: PageSink,
   emitter: PageTopologyEmitter,
-  deltas: ReadonlyMap<string, PageLinkDelta>,
+  rewrites: ReadonlyMap<string, PageLinkFacts>,
 ): PageSink {
   return async (request) => {
-    const delta = deltas.get(request.slug);
-    if (delta !== undefined) await emitter(delta);
+    const rewrite = rewrites.get(request.slug);
+    if (rewrite !== undefined) await emitter(rewrite);
     await sink(request);
   };
 }

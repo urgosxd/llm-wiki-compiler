@@ -38,12 +38,16 @@ import os from "os";
 import path from "path";
 
 import { sql, type SQL } from "drizzle-orm";
-import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { DatabaseHandle } from "@repo/foundation";
 
-import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
+import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
 import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
+import { captureProcessIo } from "./fixtures/process-io.js";
+import { stubCompileProvider } from "./fixtures/compile-provider.js";
+import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
+import { saveSourceDocument } from "../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import {
   resolveAndApplyLinks,
   type ResolverPage,
@@ -183,6 +187,23 @@ async function run(options: RunOptions): Promise<StoredWrite[]> {
  */
 async function onHarness<T>(query: SQL): Promise<T[]> {
   return (await db.execute(query)) as unknown as T[];
+}
+
+/**
+ * One page as the COMPILER stored it: the rendered body, and the `links` it derived from that body.
+ *
+ * Read on the harness connection, so this is the artefact itself rather than a tenant's view of it.
+ *
+ * @param slug - The page's slug.
+ * @returns Its stored body and its rendered link list.
+ */
+async function storedPage(slug: string): Promise<{ readonly body: string; readonly links: readonly string[] }> {
+  const found = await onHarness<{ body: string; links: string[] }>(sql`
+    select body, links from wiki.pages where stack_id = ${stackId}::uuid and slug = ${slug}
+  `);
+  const pageRow = found[0];
+  if (pageRow === undefined) throw new Error(`the compiler stored no page ${slug}`);
+  return pageRow;
 }
 
 /** Every event this Stack's log holds, in registration order. */
@@ -335,7 +356,7 @@ it.skipIf(!reachable)("emits LinkWithdrawn for a link the rewrite removed", asyn
 });
 
 it.skipIf(!reachable)(
-  "emits NOTHING for a page rewritten with the same link set, and still writes the page",
+  "states the LOG's difference rather than the BODY's, on a rewrite that keeps its link set",
   async () => {
     // The body changes -- a later SECTION's unlinked mention of the target's title is wrapped --
     // while the set of links the page holds is identical before and after: `beta` then, `beta`
@@ -349,14 +370,16 @@ it.skipIf(!reachable)(
     );
 
     expect(write.body).toContain("[[beta|Beta Concept]] again.");
-    // THIS ASSERTS A BACKSTOP REPAIR, NOT A DELTA: the log still holds alpha→beta as WITHDRAWN,
-    // because the case above withdrew it and this suite's sink CAPTURES writes instead of storing
-    // them, so the fixture source still reports the link the log says is gone. What the REWRITE states
-    // is therefore nothing — and that is the rule this case pins — while reconciliation states the one
-    // fact the log was missing. Isolating or reordering this suite must break here, visibly.
+    // THE SOURCE STATES IT, because the log is the other side of the comparison and the log is wrong:
+    // the case above withdrew alpha→beta while this suite's sink CAPTURES writes instead of storing
+    // them, so the fixture source still reports the link the log says is gone. The before/after body
+    // comparison would say "nothing changed" — the previous body is no longer an input — and
+    // reconciliation would report it as a BACKFILL. It is neither: the page's own approved body says
+    // the edge holds, this run says so, and the fact is an OBSERVATION. Isolating or reordering this
+    // suite must break here, visibly.
     const rows = await rowsSince(before);
-    expect(rows.filter((row) => row.metadata.genesis !== true), "no fact changed, so no fact is written").toEqual([]);
-    expect(rows.map((row) => row.eventType), "reconciliation re-established the edge the log held as withdrawn").toEqual(["LinkEstablished"]);
+    expect(rows.filter((row) => row.metadata.genesis === true), "the source states it, so nothing is backfilled").toEqual([]);
+    expect(rows.map((row) => row.eventType), "the log held the edge as withdrawn; the approved body holds it").toEqual(["LinkEstablished"]);
   },
 );
 
@@ -372,12 +395,11 @@ it.skipIf(!reachable)("emits no edge for a target the resolver's index does not 
 
   expect(stored.map((write) => write.slug)).toEqual(["alpha"]);
   expect(stored[0]?.body).toContain("ghost-page");
-  // THIS ASSERTS A BACKSTOP REPAIR, NOT A DELTA: the log still holds alpha→beta as CURRENT, because
-  // nothing withdrew it, while this index no longer holds `beta` at all — so reconciliation closes the
-  // edge the log was still carrying. The resolver's own delta states nothing, which is the rule here.
+  // And the edge the log still held is withdrawn BY THE SOURCE: the approved body resolves no link to
+  // `beta`, the log says the edge holds, so the difference is a withdrawal this run OBSERVED.
   const rows = await rowsSince(before);
-  expect(rows.filter((row) => row.metadata.genesis !== true), "the resolver's own delta states nothing").toEqual([]);
-  expect(rows.map((row) => [row.eventType, row.streamKey]), "a target the index does not hold is not an edge").toEqual([["LinkWithdrawn", wikiEdgeStreamKey("alpha", "beta")]]);
+  expect(rows.map((row) => [row.eventType, row.streamKey, row.metadata.genesis ?? false]), "a target the index does not hold is not an edge")
+    .toEqual([["LinkWithdrawn", wikiEdgeStreamKey("alpha", "beta"), false]]);
 });
 
 it.skipIf(!reachable)("declares a page this run created, before the links it establishes", async () => {
@@ -484,3 +506,163 @@ it.skipIf(!reachable)("hands the sink byte-identical bodies with and without a p
   // wrapper, because the wrapper sits on the trust path's own write seam.
   expect(emitted).toEqual(plain);
 });
+
+/**
+ * ## T11's discriminating cases: a REAL compile, where GENERATION runs before the resolver
+ *
+ * The cases above drive the resolution seam directly, and no fixture of theirs can reproduce the
+ * defect: a link the MODEL typed is inside the page body GENERATION stored, before the resolver
+ * reads that page. Only a compile has those two stages in that order, so only a compile can ask
+ * whether the SOURCE states that link or the reconciliation backstop has to.
+ *
+ * THE EVIDENCE IS PROVENANCE, and it is the one thing that tells the two mechanisms apart in the
+ * log: a fact the run OBSERVED carries no `metadata.genesis`, and a fact BACKFILLED from the tables
+ * does. So every assertion below is about `(eventType, endpoints, flag)` — never about a row count
+ * that both mechanisms could satisfy.
+ */
+
+/** The three concepts a compile case stages, in the resolver's index order. */
+const TOPICS = ["Alpha Topic", "Beta Topic", "Gamma Topic"] as const;
+
+/** The opaque marker each source document carries, so extraction routes on the SOURCE, not a title. */
+const markerOf = (title: string): string => `${title.toUpperCase()} SOURCE`;
+
+/** The source identity one concept's document is saved under. */
+const sourceOf = (title: string): string => `https://example.test/${title.replace(" ", "-").toLowerCase()}`;
+
+/** The environment a compile runs with: this Stack, and a stubbed model. */
+const COMPILE_ENV: NodeJS.ProcessEnv = {
+  AKS_DATABASE_URL: DATABASE_URL, AKS_STACK_ID: stackId,
+  LLMWIKI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "offline-key", LLMWIKI_EMBEDDINGS: "off",
+};
+
+/** One instance of the corpus: what each concept's page should say. */
+type Bodies = Readonly<Record<string, string>>;
+
+/** The instance every compile case starts from: ONE edge, which the RESOLVER establishes. */
+const BASE_BODIES: Bodies = { "Alpha Topic": "Alpha Topic mentions Beta Topic in passing. ^[alpha.md]", "Beta Topic": "Beta Topic stands alone. ^[beta.md]", "Gamma Topic": "Gamma Topic stands alone. ^[gamma.md]" };
+
+/** GENERATION types a link to gamma into alpha, which the resolver ALSO rewrites (the prose beta). */
+const TYPED_BODIES: Bodies = { ...BASE_BODIES, "Alpha Topic": "Alpha Topic cites [[gamma-topic|Gamma Topic]] here and mentions Beta Topic in passing. ^[alpha.md]" };
+
+/** GENERATION drops alpha's gamma link, and the resolver still rewrites the page for the prose beta. */
+const DROPPED_BODIES: Bodies = { ...BASE_BODIES, "Alpha Topic": "Alpha Topic stands alone now and mentions Beta Topic in passing. ^[alpha.md]" };
+
+/** The link set of {@link DROPPED_BODIES} again, with different prose: the run rewrites, the set holds. */
+const SAME_LINKS_BODIES: Bodies = { ...BASE_BODIES, "Alpha Topic": "Alpha Topic stands alone and mentions Beta Topic again in passing. ^[alpha.md]" };
+
+/** GENERATION types a link into a page NOTHING rewrites, which is the backstop's own domain. */
+const BACKSTOP_BODIES: Bodies = { ...BASE_BODIES, "Beta Topic": "Beta Topic cites [[gamma-topic|Gamma Topic]] here. ^[beta.md]" };
+
+/** Every table a compile writes into, children first, so nothing outlives what it references. */
+const STACK_TABLES = ["public.graph_events", "wiki.page_links", "wiki.category_members", "wiki.categories", "wiki.curated_links", "wiki.pages", "wiki.fenced_block_chunks", "wiki.fenced_blocks", "wiki.removed_fenced_blocks", "wiki.source_compile_state", "wiki.source_documents", "wiki.compile_config"];
+
+/** Empty this Stack, so a compile case starts from a corpus IT created. */
+async function clearStack(): Promise<void> {
+  await db.transaction(async (tx) => { for (const table of STACK_TABLES) await tx.execute(sql.raw(`delete from ${table} where stack_id = '${stackId}'`)); });
+}
+
+/** The concept a source marker extracts, which is the only thing the extraction prompt identifies. */
+function topicOf(system: string): string {
+  return TOPICS.find((title) => system.includes(markerOf(title))) ?? TOPICS[0];
+}
+
+/** The title the generation prompt says it is writing about. */
+function writingAbout(system: string): string {
+  return /Concept to write about: "([^"]+)"/.exec(system)?.[1] ?? "";
+}
+
+/**
+ * Stage one instance of the corpus and compile it through the PUBLIC entry point.
+ *
+ * `isNew` is the model's own report, and it is the one thing that decides whether the run treats a
+ * page as created. The first compile of a case creates its pages; every later one reports them as
+ * existing, which is what makes a later run's facts answerable about OBSERVATION rather than about
+ * creation.
+ *
+ * @param bodies - What each concept's page should say.
+ * @param isNew - Whether the model reports the extracted concepts as new.
+ */
+async function compileCorpus(bodies: Bodies, isNew: boolean): Promise<void> {
+  for (const title of TOPICS) {
+    await saveSourceDocument(db, stackId, { title, source: sourceOf(title), document: `# ${title}\n\n${markerOf(title)}: ${bodies[title]}\n` });
+  }
+  vi.stubEnv("LLMWIKI_PROVIDER", "anthropic"); vi.stubEnv("ANTHROPIC_API_KEY", "offline-key"); vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
+  stubCompileProvider({
+    extraction: (system) => JSON.stringify({ concepts: [{ concept: topicOf(system), summary: "Summary.", is_new: isNew }] }),
+    body: (system) => bodies[writingAbout(system)] ?? "",
+  });
+  captureProcessIo();
+  try {
+    expect((await compileAndReport(root, { env: COMPILE_ENV, embeddings: false })).errors).toEqual([]);
+  } finally {
+    // Restored so this file's own output reaches the reporter instead of the compile's capture, and
+    // so no following case inherits this one's environment.
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }
+}
+
+/** One edge fact, reduced to what T11 discriminates on: its endpoints and its PROVENANCE. */
+type EdgeFact = readonly [eventType: string, from: string, to: string, backfilled: boolean];
+
+/**
+ * The EDGE facts a case added, in registration order, with `backfilled` read off `metadata.genesis`.
+ *
+ * @param before - The event count the case started from.
+ * @returns One entry per link fact; node facts are not what these cases discriminate on.
+ */
+async function addedEdges(before: number): Promise<readonly EdgeFact[]> {
+  return (await rowsSince(before)).filter((row) => row.streamKind === "edge")
+    .map((row) => [row.eventType, String(row.payload.fromPageId), String(row.payload.toPageId), row.metadata.genesis === true] as const);
+}
+
+it.skipIf(!reachable)(
+  "states a link GENERATION typed into a page it also rewrites AT THE SOURCE, unflagged (T11)",
+  async () => {
+    await clearStack();
+    await compileCorpus(BASE_BODIES, true);
+    // The state the discriminating run starts from: three pages declared and ONE edge, which the
+    // resolver established from a prose mention. Nothing here is T11's business.
+    const afterBase = await countEvents();
+    expect(await addedEdges(0)).toEqual([["LinkEstablished", wikiPageId("alpha-topic"), wikiPageId("beta-topic"), false]]);
+
+    await compileCorpus(TYPED_BODIES, false);
+    // GENERATION stored the gamma link and the resolver rewrote the page for the prose mention. The
+    // ONE fact this run can truthfully state is the edge the GATE approved and the LOG did not hold,
+    // and it is an OBSERVATION of this run — not a backfill of the tables, which is what the flag
+    // would say and what the before/after delta used to leave to reconciliation.
+    expect(await addedEdges(afterBase)).toEqual([["LinkEstablished", wikiPageId("alpha-topic"), wikiPageId("gamma-topic"), false]]);
+    // The write decision and the rendered artefact are untouched: the compiler still derives the
+    // same `pages.links` from the same bytes, and T11 moved only what the FACT decision compares to.
+    expect((await storedPage("alpha-topic")).links).toEqual(["gamma-topic", "beta-topic"]);
+
+    const afterTyped = await countEvents();
+    await compileCorpus(DROPPED_BODIES, false);
+    // The mirror: generation dropped the gamma link, the gate approved a body without it, and the log
+    // still said the edge was there. Same run, same source, and again unflagged.
+    expect(await addedEdges(afterTyped)).toEqual([["LinkWithdrawn", wikiPageId("alpha-topic"), wikiPageId("gamma-topic"), false]]);
+
+    const afterDropped = await countEvents();
+    await compileCorpus(SAME_LINKS_BODIES, false);
+    // The link set did not change, so a run over a Stack already in sync states NOTHING of either
+    // provenance: no re-establishment, no withdrawal, no backfilled repair.
+    expect(await rowsSince(afterDropped), "an in-sync run states no fact").toEqual([]);
+  },
+  240_000,
+);
+
+it.skipIf(!reachable)(
+  "leaves the pages nothing rewrites to the backstop, whose fact IS flagged (T11's boundary)",
+  async () => {
+    await clearStack();
+    await compileCorpus(BASE_BODIES, true);
+    const before = await countEvents();
+    await compileCorpus(BACKSTOP_BODIES, false);
+
+    // Beta's typed link is stated by RECONCILIATION, because this run rewrote no body that carries it:
+    // the fact is BACKFILLED and flagged. That is the boundary T11 draws, and it does not erase it.
+    expect(await addedEdges(before)).toEqual([["LinkEstablished", wikiPageId("beta-topic"), wikiPageId("gamma-topic"), true]]);
+  },
+  240_000,
+);
