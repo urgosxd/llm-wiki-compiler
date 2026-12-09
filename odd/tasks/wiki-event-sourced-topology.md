@@ -108,9 +108,9 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | ID | Specs | Route | Status | Risk | Commit | Task |
 | --- | --- | --- | --- | --- | --- | --- |
 | T1 | S5, D2, D3 | worker | done | none | pending close-out | Canonicalisation of the wiki node identity, with a test that fails if two aliases of one concept yield two stream keys. No wiring into the write path yet. |
-| T2 | S3, S8, D5 | worker | pending | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
+| T2 | S3, S8, D5 | worker | done | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
 | T3 | S4, S6, D4 | worker | pending | none | pending close-out | Shadow emission inside the existing compile transaction at the resolver seam; the six event types of S4; reads unchanged, page bytes unchanged. |
-| T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. |
+| T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
 | T6 | S1-S8 | verify | pending | none | n/a (verdict) | Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
@@ -227,3 +227,102 @@ Recorded here, not built: F3 (the Manager's "F2") — an ambiguous alias is a re
 must surface through the lint/finding layer, never as a domain fact and never as an event. T4's row
 now names the test it owes where a log exists: a replay over a log built from the ambiguous case
 reproduces the identical topology, with the ambiguous name's key absent from the projection.
+
+### L6 — T2 executed: `wiki.page_links` exists in both build paths (S3, S8, D5)
+
+New `packages/wiki/src/dimensions/wiki/migration_wiki_page_links.sql`, mirrored statement for
+statement at the END of `packages/wiki/src/dimensions/wiki/schema.sql`, and APPENDED to both arrays
+in `scripts/apply-schemas.sh` — `SCHEMA_FILES` after the `migration_graph_events.sql` entry and
+`REQUIRED_TENANT_TABLES` after `wiki.kg_extracted_chunks`. No existing entry was reordered,
+re-sorted or reformatted, and `LEGACY_TENANT_TABLES_EXEMPT` is untouched (D5). No TypeScript reads
+or writes this table yet: T2 is the DDL only, and `wiki.pages` keeps its single writer.
+
+The shape is the Lead's direction verbatim: `(stack_id, from_page_id, to_page_id)` as the primary
+key, `valid_from` defaulting to `now()`, `valid_to` nullable with
+`page_links_vigencia_check` (`valid_to is null or valid_to > valid_from`), and
+`idx_wiki_page_links_target` on `(stack_id, to_page_id)` as the counterpart of
+`idx_wiki_curated_links_target`. Both id columns carry `concepts/<slug>`, the same spelling
+`wiki.curated_links.source_page_id`/`target_page_id` carry, and the file says so. The row is the
+CURRENT state — a withdrawal sets `valid_to`, a re-establishment resets `valid_from` and clears
+`valid_to` — and that choice is stated in both copies, because it is the one a later reader will
+question: a row per validity interval would be a second copy of the log, hence a second authority.
+
+RLS is `enable` AND `force` with `tenant_isolation` carrying BOTH `using` and `with check`, copied
+from `wiki.curated_links` rather than from `wiki.pages` (S8) — measured on a scratch database built
+from the runner: `page_links | rls=t force=t`, one `ALL` policy whose `qual` and `with_check` are
+both `(stack_id = (NULLIF(current_setting('app.stack_id'::text, true), ''::text))::uuid)`, and
+SELECT/INSERT/UPDATE/DELETE all true for `llmwiki_app`. The grant is written in the file because a
+table created after `migration_rls_tenancy.sql` must grant for itself.
+
+RED was a real failing check, not a narrative: `db-parity-migration` was 9/9 green before the
+change (quoted in the task's evidence), and after adding the DDL to `schema.sql` ALONE it failed
+with `wiki.page_links` under `missing` for dimension `tables` — the fresh install had the table and
+the migration path did not, which is the drift this task exists to close. GREEN: the same file 9/9
+after the migration file and both registrations landed, `kg-rls-tenant-catalog` 6/6,
+`kg-rls-write-refusal` 8/8 (its derived population now includes `wiki.page_links`, so the generic
+cross-tenant and unbound INSERT probes cover it), `tenant-registration-coverage` 2/2, `tsc --noEmit`
+exit 0, `pnpm run lint` "2452 files scanned; 550 baseline violations … no regression", and
+`./scripts/apply-schemas.sh --check` against a scratch database built by the runner itself:
+"policies: 49", "schema parity: 474 declared columns all present", "ok: every tenant table enforces
+row-level security." The scratch database was dropped afterwards.
+
+One measured detail worth keeping: on a fresh build the runner reports
+`relation "page_links" already exists, skipping` when it reaches the migration, which is the mirror
+being a no-op exactly as intended rather than a second creation.
+
+### L7 — independent verification of T2: `no blocker`, and the probe test it required
+
+The verifier returned `no blocker` on T2 and named ONE durable gap: `grep -rn
+"vigencia\|page_links" test/ scripts/ --include=*.ts` matched NOTHING, so the primary key, the
+vigencia rule and the policy's two halves rested only on `db-parity-migration`'s catalogue
+comparison — and that comparison reads a frozen fixture against `schema.sql`, so a rule deleted from
+BOTH copies at once moves both sides by the same amount and is invisible to it. The verifier never
+writes, so the probe test is committed with this work unit.
+
+New `test/dimensions/wiki-page-links-vigencia.test.ts` (6 cases, 305 lines) pins it against a real
+database, on the shared `createKgPostgresHarness` and the `asAppRole` discipline of
+`kg-rls-write-refusal.test.ts` rather than a second harness: the catalogue reads take the two halves
+of `tenant_isolation` (exactly one row, `cmd = ALL`, `qual` and `with_check` non-null and EQUAL —
+equality and not text, because Postgres deparses the predicate and a formatting assertion would
+break on an engine upgrade) and the two `pg_class` flags; the write probes run as `llmwiki_app` with
+`app.stack_id` bound in the SAME transaction, and every rejection asserts the row count for that
+Stack BEFORE and AFTER, unchanged. The file records why the catalogue half is the load-bearing one: a
+relation with RLS enabled and NO policy refuses every write with the same `42501` a correct policy
+produces, so "the write was refused" cannot distinguish governed from ungoverned.
+
+RED was mutation, and it was observed four times through the real test — the per-run database is
+rebuilt from the registered SQL files on every run, so the mutation was applied to the copies it
+reads, with a byte-exact backup taken first (`sha256sum` recorded) and verified restored afterwards:
+
+1. `constraint page_links_vigencia_check` removed from both copies → 2 failed | 4 passed, and the
+   failure names the rule: "must be REFUSED (valid_to must be strictly after valid_from) —
+   /page_links_vigencia_check/ must hold — and was ACCEPTED". Both the zero-length and the inverted
+   interval cases failed; the primary key case still passed, so the two rules are pinned separately.
+2. `drop policy if exists tenant_isolation …; create policy …` removed from both copies (RLS left
+   enabled and forced) → 5 failed | 1 passed, starting with "wiki.page_links must have exactly one
+   policy: expected [] to deeply equal [ 'tenant_isolation' ]" — and every write probe then failed
+   with `42501 new row violates row-level security policy`, which is the very conflation the
+   catalogue case exists to break. That measurement is why assertion 1 is not behavioural.
+3. `alter table wiki.page_links force row level security;` removed from both copies → 1 failed | 5
+   passed: "wiki.page_links: RLS must be FORCED or the policies do not bind the owner: expected false
+   to be true", and every WRITE probe still passed — the flag is invisible to behaviour, which is the
+   whole reason it is read from the catalogue.
+4. `primary key (stack_id, from_page_id, to_page_id)` removed from both copies → 1 failed | 5 passed,
+   naming the key: "must be REFUSED (one row per (stack, from, to); a re-establishment rewrites the
+   row) — /page_links_pkey/ must hold — and was ACCEPTED".
+5. Both files restored from backup, `sha256sum -c` OK on both, and the file passes 6/6 — re-run
+   together with `kg-rls-write-refusal` as 14/14 in one command.
+
+So each of the four asserted rules (policy halves, enabled+forced, vigencia, primary key) was
+mutation-RED-pinned by its own mutation, and each mutation failed only the case that names it. Two
+are labelled rather than claimed: assertion 4 — "a rejected write leaves the table unchanged" — is
+an invariant carried by `expectRefused` for every rejection, and its failure mode (a refusal that
+still wrote) was NOT synthesised, so it is GREEN-observed only; and the `enabled` half of assertion 2
+was never mutated on its own, though dropping the whole `enable` statement would remove the table
+from the derived population of the sibling suite rather than fail it, which is why this file reads
+both flags by name instead of deriving them.
+
+T4's row gained the verifier's advisory in the same table shape, and stays `pending`: where the
+projection stamps `valid_to` from an event `occurred_at` equal to the row's `valid_from`, it must
+SKIP the interval rather than insert a zero-length one, or the apply fails loudly on
+`page_links_vigencia_check`.

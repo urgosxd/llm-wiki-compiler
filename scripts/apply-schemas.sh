@@ -272,6 +272,16 @@ readonly SCHEMA_FILES=(
   # file the runner never applies is a deployment with no event store at all -- and, for this
   # one, no `--check` coverage of the tenancy on the project's only append-only log.
   "packages/llmwiki-kg/db/migration_graph_events.sql"
+  # The wiki TOPOLOGY projection: `wiki.page_links`, one row per (stack, from, to) with its
+  # validity. A new TABLE that references `public.stacks` (created by the KG schema, first above)
+  # and grants to `llmwiki_app` (created by the tenancy migration, earlier), so it needs both and
+  # depends on nothing else. It touches no table any entry above creates, so the "last on purpose"
+  # claims above keep their meaning -- and it is ALSO mirrored into `wiki/schema.sql`, which is what
+  # a fresh volume actually executes, with the two copies compared by
+  # `test/dimensions/db-parity-migration.test.ts`. Registered rather than mirrored-only because an
+  # operator file the runner never applies is a deployment whose topology table does not exist at
+  # all, which a projection would discover only when it tried to write.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_page_links.sql"
 )
 
 # Tenant-isolated relations a complete database must expose. Used by --check to
@@ -375,6 +385,12 @@ readonly REQUIRED_TENANT_TABLES=(
   "wiki.derived_artifact"
   "wiki.ingest_job"
   "wiki.kg_extracted_chunks"
+  # The wiki topology projection. Its rows are one Stack's own concept-to-concept links with the
+  # instants they became and stopped being valid, so a missing policy is a cross-tenant read of
+  # another Stack's graph -- and, worse, a cross-tenant REWRITE: a session that could write this
+  # table unbound could withdraw another tenant's edges. Absent from this list, `--check` could
+  # never fail on it, whatever its row-level security said.
+  "wiki.page_links"
 )
 
 # Tenant tables DECLARED legacy or foreign: present in a database, absent from `SCHEMA_FILES` and
