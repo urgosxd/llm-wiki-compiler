@@ -119,7 +119,11 @@ it("hands the projector exactly two arguments per event", async () => {
 });
 
 it("never folds an event of the other graph kind, which sits inside the window", async () => {
-  const kg = await replayAll(store, traceProjector(), {
+  const kgWindow = await replayAll(store, traceProjector(), {
+    stackId: seeded.stackId,
+    graphKind: CORPUS_GRAPH_KIND,
+  });
+  const kg = await replayAll(store, corpusProjector(), {
     stackId: seeded.stackId,
     graphKind: CORPUS_GRAPH_KIND,
   });
@@ -128,9 +132,11 @@ it("never folds an event of the other graph kind, which sits inside the window",
     graphKind: "wiki",
   });
 
-  expect(kg.state.seqs).not.toContain(seeded.otherGraphSeq);
-  expect(Number(seeded.otherGraphSeq)).toBeLessThan(Number(kg.lastSeq));
-  expect(Object.keys(wiki.state.lastEventType)).toEqual([CORPUS_STREAMS.enginePage]);
+  expect(kgWindow.state.seqs).not.toContain(seeded.otherGraphSeq);
+  expect(Number(seeded.otherGraphSeq)).toBeLessThan(Number(kgWindow.lastSeq));
+  expect(Object.keys(wiki.state.lastEventType)).toEqual([CORPUS_STREAMS.ada]);
+  expect(wiki.state.lastEventType[CORPUS_STREAMS.ada]).toBe("page.compiled");
+  expect(kg.state.lastEventType[CORPUS_STREAMS.ada]).toBe("node.declared");
 });
 
 it("tolerates the seq gap a rolled-back append leaves, and folds every committed event", async () => {

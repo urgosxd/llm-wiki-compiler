@@ -126,6 +126,14 @@
 -- CONSEQUENCE is intended and stated above: a database migrated by an earlier revision of this
 -- file loses its UPDATE policy and its two write privileges, because that IS this file's
 -- append-only guarantee.
+--
+-- The stream-version constraint's COLUMNS changed on this branch (see the comment on it below), and
+-- `create table if not exists` cannot reach a table that already exists: a database created by an
+-- earlier revision of this file keeps the narrower `(stack_id, stream_kind, stream_key,
+-- stream_version)` key, and an append that shares one identity across both graphs fails there with
+-- `23505` on the old name. No data migration is written for it, deliberately -- this feature's data
+-- does not matter, so the path is a fresh volume, not a shim that would have to invent what an
+-- existing key meant under the older identity definition.
 
 -- ------------------------------------------------------------
 -- The log
@@ -162,9 +170,14 @@ create table if not exists public.graph_events (
     constraint graph_events_pkey primary key (stack_id, seq),
     constraint graph_events_event_id_key unique (event_id),
     -- The optimistic-concurrency mechanism (S5). A duplicate version is refused HERE, so two
-    -- writers racing on one stream cannot both win through an application-side check.
-    constraint graph_events_stream_version_key
-        unique (stack_id, stream_kind, stream_key, stream_version),
+    -- writers racing on one stream cannot both win through an application-side check. `graph_kind`
+    -- is part of the key because the two graphs are two identity spaces: a wiki page and a kg
+    -- entity may carry ONE identity string at the SAME version, and each continues its own chain.
+    -- The name is load-bearing twice -- `event-store.ts` keys its `23505` translation on it, and
+    -- the application-side chain check partitions on these same four columns -- so renaming it
+    -- without that file is a bug, not a tidy-up.
+    constraint graph_events_graph_stream_version_key
+        unique (stack_id, graph_kind, stream_kind, stream_key, stream_version),
     constraint graph_events_graph_kind_check check (graph_kind in ('wiki', 'kg')),
     constraint graph_events_stream_kind_check check (stream_kind in ('node', 'edge')),
     constraint graph_events_stream_version_check check (stream_version >= 1),

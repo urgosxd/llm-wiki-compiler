@@ -1327,8 +1327,10 @@ create table if not exists public.graph_events (
     constraint graph_events_event_id_key unique (event_id),
     -- Optimistic concurrency per stream (S5): the second writer of a version loses to the DATABASE,
     -- so two writers racing on one stream cannot both win through a read-then-write check.
-    constraint graph_events_stream_version_key
-        unique (stack_id, stream_kind, stream_key, stream_version),
+    -- `graph_kind` is part of the key because the two graphs are two identity spaces: one identity
+    -- string may exist in both graphs at the same version, and each continues its own chain.
+    constraint graph_events_graph_stream_version_key
+        unique (stack_id, graph_kind, stream_kind, stream_key, stream_version),
     constraint graph_events_graph_kind_check check (graph_kind in ('wiki', 'kg')),
     constraint graph_events_stream_kind_check check (stream_kind in ('node', 'edge')),
     constraint graph_events_stream_version_check check (stream_version >= 1),

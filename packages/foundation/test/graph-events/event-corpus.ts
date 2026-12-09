@@ -29,13 +29,15 @@
  *   foreign row sat at the end of the log, and a replay that forgot to filter is only caught when
  *   the row is in the middle.
  *
- * ## Why the other graph does not reuse a kg stream key
+ * ## Why the other graph REUSES a kg stream key
  *
- * The uniqueness spec S5 and the schema implement is `(stack_id, stream_kind, stream_key,
- * stream_version)` -- `graph_kind` is NOT in it. So the same identity cannot be a kg node at
- * version 1 and a wiki node at version 1 in one Stack: the second insert is a stream-version
- * conflict. The wiki event therefore names a different identity, and the isolation it proves is the
- * filter's, not a second identity space's.
+ * The uniqueness the schema implements is `(stack_id, graph_kind, stream_kind, stream_key,
+ * stream_version)`, so `graph_kind` is part of the stream's identity: the two graphs are two
+ * identity spaces even though they share this log. The wiki event therefore reuses the SAME identity
+ * string as a kg node, at the SAME stream version -- the pair proves the two spaces coexist rather
+ * than demonstrating that a fixture can avoid the collision. Under the previous key, which omitted
+ * `graph_kind`, this pairing was unwritable: the second append was refused as a version conflict,
+ * and the isolation it proves is now the key's, not a filter's alone.
  *
  * ## The null composite component is stated here ON PURPOSE
  *
@@ -88,8 +90,6 @@ export const CORPUS_IDENTITIES = {
     polarity: null,
     modality: null,
   },
-  /** The other graph's subject. Deliberately not a kg identity -- see the header on S5. */
-  enginePage: "Analytical Engine",
 } as const;
 
 /** The stream keys the contract's own builders derive from {@link CORPUS_IDENTITIES}. */
@@ -99,7 +99,6 @@ export const CORPUS_STREAMS = {
   collaboration: edgeStreamKey(CORPUS_IDENTITIES.collaboration),
   correspondence: edgeStreamKey(CORPUS_IDENTITIES.correspondence),
   admiration: edgeStreamKey(CORPUS_IDENTITIES.admiration),
-  enginePage: nodeStreamKey(CORPUS_IDENTITIES.enginePage),
 } as const;
 
 /** One corpus event: the label that says which fact it is, and the envelope that states it. */
@@ -211,7 +210,7 @@ export function buildEventCorpus(): EventCorpus {
       eventType: "edge.retired",
     }),
   ].map((event, index) => atSecond(event, index));
-  const wiki = corpusEvent("engine-page-compiled", CORPUS_STREAMS.enginePage, 1, {
+  const wiki = corpusEvent("ada-page-compiled", CORPUS_STREAMS.ada, 1, {
     graphKind: "wiki",
     eventType: "page.compiled",
   });

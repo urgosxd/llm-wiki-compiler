@@ -21,9 +21,9 @@
  * table, so the privilege layer and the policy layer each refuse on their own.
  *
  * **A concurrent append loses to the database, not to a check here.** The unique constraint on
- * `(stack_id, stream_kind, stream_key, stream_version)` is the arbiter (spec S5); this file
- * translates its SQLSTATE `23505` into {@link ConcurrencyError} and does not pre-check whether the
- * version is taken, because a read-then-write check is a race dressed as a rule.
+ * `(stack_id, graph_kind, stream_kind, stream_key, stream_version)` is the arbiter (spec S5); this
+ * file translates its SQLSTATE `23505` into {@link ConcurrencyError} and does not pre-check whether
+ * the version is taken, because a read-then-write check is a race dressed as a rule.
  *
  * ## Why the version chain IS checked here, when the duplicate is not
  *
@@ -33,6 +33,12 @@
  * continue them -- `1` for a stream that does not exist yet, `previous + 1` within the batch. The
  * read is one statement for the whole batch and it runs inside the caller's transaction, which is
  * what makes it agree with the unique constraint's own view.
+ *
+ * The chain is per `(stack, graph_kind, stream_kind, stream_key)`, the same four columns the
+ * constraint partitions on, because the two graphs are two identity spaces: a wiki page and a kg
+ * entity may legitimately carry one identity string, and each continues its own versions. Checking
+ * `(stream_kind, stream_key)` alone would refuse the wiki event as a gap on the kg stream, which is
+ * the application-side half of the defect the constraint's columns fix.
  *
  * ## Why `sql` fragments rather than string concatenation
  *
@@ -81,7 +87,7 @@ import type {
 const UNIQUE_VIOLATION = "23505";
 
 /** The constraint spec S5 makes the arbiter of two racing appends. */
-const STREAM_VERSION_CONSTRAINT = "graph_events_stream_version_key";
+const STREAM_VERSION_CONSTRAINT = "graph_events_graph_stream_version_key";
 
 /**
  * The columns every read hands back, in the one place they are named.
@@ -277,15 +283,17 @@ async function boundStackId(tx: DatabaseHandle): Promise<string> {
 /**
  * The map key for one stream, in a form no two streams can share.
  *
- * NUL cannot appear in a Postgres `text` value, so it is the one separator that cannot be smuggled
- * in through a stream key and split the wrong way later.
+ * The three dimensions a stream is identified by are encoded as a JSON array, the same shape the
+ * stream key itself uses, so the separator cannot be forged by a value and the pair
+ * `("a", "b")` -- graph and stream kind -- cannot be read two ways.
  *
+ * @param graphKind - Which graph the stream belongs to.
  * @param streamKind - Whether the subject is a node or an edge.
  * @param streamKey - The stream's domain identity.
- * @returns A key unique to the pair.
+ * @returns A key unique to the triple.
  */
-function streamIdentity(streamKind: StreamKind, streamKey: string): string {
-  return `${streamKind}\u0000${streamKey}`;
+function streamIdentity(graphKind: GraphKind, streamKind: StreamKind, streamKey: string): string {
+  return JSON.stringify([graphKind, streamKind, streamKey]);
 }
 
 /**
@@ -304,17 +312,26 @@ async function lastStreamVersions<TPayload>(
   stackId: string,
   events: readonly GraphEventEnvelope<TPayload>[],
 ): Promise<ReadonlyMap<string, number>> {
+  const graphs = textArray(events.map((event) => event.graphKind));
   const kinds = textArray(events.map((event) => event.streamKind));
   const keys = textArray(events.map((event) => event.streamKey));
-  const rows = await tx.execute<{ stream_kind: StreamKind; stream_key: string; last_version: number }>(
-    sql`select stream_kind, stream_key, max(stream_version) as last_version
+  const rows = await tx.execute<{
+    graph_kind: GraphKind;
+    stream_kind: StreamKind;
+    stream_key: string;
+    last_version: number;
+  }>(
+    sql`select graph_kind, stream_kind, stream_key, max(stream_version) as last_version
         from public.graph_events
         where stack_id = ${stackId}
-          and (stream_kind, stream_key) in (select * from unnest(${kinds}, ${keys}))
-        group by stream_kind, stream_key`,
+          and (graph_kind, stream_kind, stream_key) in (select * from unnest(${graphs}, ${kinds}, ${keys}))
+        group by graph_kind, stream_kind, stream_key`,
   );
   return new Map(
-    rows.map((row) => [streamIdentity(row.stream_kind, row.stream_key), row.last_version]),
+    rows.map((row) => [
+      streamIdentity(row.graph_kind, row.stream_kind, row.stream_key),
+      row.last_version,
+    ]),
   );
 }
 
@@ -352,7 +369,7 @@ function assertVersionsContinue<TPayload>(
 ): void {
   const next = new Map(lastVersions);
   for (const event of events) {
-    const identity = streamIdentity(event.streamKind, event.streamKey);
+    const identity = streamIdentity(event.graphKind, event.streamKind, event.streamKey);
     const expected = (next.get(identity) ?? 0) + 1;
     if (event.streamVersion !== expected) {
       throw new EventAppendError("version-gap", {

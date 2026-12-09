@@ -43,7 +43,6 @@ it("derives every stream key through the contract's builders", () => {
   expect(CORPUS_STREAMS.collaboration).toBe(edgeStreamKey(CORPUS_IDENTITIES.collaboration));
   expect(CORPUS_STREAMS.correspondence).toBe(edgeStreamKey(CORPUS_IDENTITIES.correspondence));
   expect(CORPUS_STREAMS.admiration).toBe(edgeStreamKey(CORPUS_IDENTITIES.admiration));
-  expect(CORPUS_STREAMS.enginePage).toBe(nodeStreamKey(CORPUS_IDENTITIES.enginePage));
   expect(CORPUS_STREAMS.ada).toBe('["ada lovelace"]');
   expect(CORPUS_STREAMS.collaboration).toBe(
     '["ada lovelace","charles babbage","collaborated with","positive","asserted"]',
@@ -83,14 +82,16 @@ it("states each stream's versions as an unbroken chain from one", () => {
   expect(versions.size).toBe(6);
 });
 
-it("assigns the other graph kind to a stream of its own, so the filter can be observed", () => {
+it("states one identity string in BOTH graphs at the same stream version", () => {
   const other = EVENT_CORPUS.otherGraphKind[0]?.envelope;
-  const kgKeys = CORPUS_COMMITTED.map((event) => event.envelope.streamKey);
+  const kgAda = CORPUS_COMMITTED.filter((event) => event.envelope.streamKey === CORPUS_STREAMS.ada);
 
   expect(other?.graphKind).toBe("wiki");
-  expect(kgKeys).not.toContain(other?.streamKey);
+  expect(other?.streamKey).toBe(CORPUS_STREAMS.ada);
+  expect(other?.streamVersion).toBe(1);
+  expect(kgAda.map((event) => event.envelope.streamVersion)).toEqual([1]);
+  expect(kgAda.every((event) => event.envelope.graphKind === "kg")).toBe(true);
   expect(EVENT_CORPUS.otherGraphKind).toHaveLength(1);
-  expect(CORPUS_COMMITTED.every((event) => event.envelope.graphKind === "kg")).toBe(true);
 });
 
 it("builds the same corpus every time it is asked", () => {
