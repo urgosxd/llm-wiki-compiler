@@ -2019,6 +2019,7 @@ async function finalizeWiki(
     await resolveAndApplyLinks(
       root, env, allChangedSlugs, allNewSlugs, resolverSource, seams.sink, seams.remover,
       seams.transaction, linkGateFor(seams, totals?.linkCounts), seams.curatedLinks,
+      seams.topologyEmission,
     );
     // Resolution adds links for titles it recognises; repair fixes links the
     // model already wrote against a page whose slug is longer than the name it

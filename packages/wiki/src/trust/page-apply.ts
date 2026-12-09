@@ -104,6 +104,40 @@ export type PageRemovalLedger = (request: {
 export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
+ * Append the wiki TOPOLOGY facts one page's rewrite makes true, then the page is written.
+ *
+ * Declared HERE beside {@link PageSink} and {@link PageBatchTransaction}, and for the same
+ * reason: the resolver depends on this module and the trust path must stay usable with no
+ * database at all. The row owner supplies the implementation (`createPageTopologyEmitter`,
+ * which holds the Stack and the handle), and nothing on this side learns where a fact is
+ * stored -- a fact store, a log, and a table are all invisible from here.
+ *
+ * THE CONTRACT IS THE PLACEMENT, not only the shape: an implementation is invoked INSIDE the
+ * page batch's transaction, immediately BEFORE the page it describes is stored, so the facts
+ * commit or roll back with that page. An implementation that opened a transaction of its own
+ * would let the log hold a fact about a page that was never written, which is the split
+ * binding rule 5 forbids.
+ *
+ * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this
+ * run CREATED, and which links its rewrite ESTABLISHES and WITHDRAWS. The lists hold bare
+ * slugs of pages the resolver's own index resolved the mention to -- an unresolvable mention
+ * is not an edge (S6) and never reaches this port.
+ *
+ * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
+ * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
+ */
+export type PageTopologyEmitter = (request: {
+  /** Bare slug of the page the facts are about. */
+  slug: string;
+  /** Whether this run created the page, so its node is declared. */
+  created: boolean;
+  /** Slugs this page's rewrite started linking to, in body order. */
+  established: readonly string[];
+  /** Slugs this page's rewrite stopped linking to, in body order. */
+  withdrawn: readonly string[];
+}) => Promise<void>;
+
+/**
  * Clean up the rows a RETRACTED source still owns that are NOT pages.
  *
  * S3 says the blocks die "in the same transaction as its pages", and S4 that the page body, the

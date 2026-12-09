@@ -48,6 +48,8 @@ import type { PageBatchTransaction, SourceRetractionCleanup } from "../../trust/
 import { createResolverPageSource } from "./page-scan-source.js";
 import type { ResolverPageSource } from "../../compiler/resolver.js";
 import type { PageRemovalLedger, PageRemover, PageSink } from "../../trust/page-apply.js";
+import type { PageTopologyEmitter } from "../../trust/page-apply.js";
+import { createPageTopologyEmitter } from "./topology-emission.js";
 import { readStateClassified, writeState, type StateStatus } from "../../utils/state.js";
 import type { WikiState } from "../../utils/types.js";
 import { readStateClassifiedFromRows, writeWikiStateToRows } from "./wiki-state-source.js";
@@ -425,6 +427,19 @@ export interface PageSeams {
    * ABSENT on the file backend, which has no block index and no retraction route.
    */
   sourceCleanup?: SourceRetractionCleanup;
+  /**
+   * Append the run's wiki TOPOLOGY facts, beside the page write that makes them true.
+   *
+   * Resolved HERE, beside the sink and the transaction, because it is the same decision: a fact
+   * about a page must commit or roll back with that page, so a run that writes rows for pages and
+   * keeps no topology anywhere would leave the log describing a wiki nobody wrote. The resolver
+   * receives it as a structural function type and never learns what a database is.
+   *
+   * ABSENT for the `file` mode, and that absence is the mechanism rather than a gap: a project
+   * with no Stack has no log, and a run that resolves no port emits nothing (S7 keeps its bytes
+   * byte-identical).
+   */
+  topologyEmission?: PageTopologyEmitter;
   /** Enumerate concept pages for link RESOLUTION (a different shape than `scan`). */
   resolver?: ResolverPageSource;
   /**
@@ -515,6 +530,7 @@ export function resolvePageSeams(
     retractedSources: createRetractedSourceReader(db as never, resolved.stackId),
     sourceCleanup: createSourceRetractionCleanup(resolved.stackId),
     resolver: createResolverPageSource(db as never, resolved.stackId),
+    topologyEmission: createPageTopologyEmitter(db as never, resolved.stackId),
     transaction: createPageBatchTransaction(db as never, resolved.stackId),
     curatedLinks: createRowCuratedLinkStore(db as never, resolved.stackId),
     categories: createRowCategoryStore(db as never, resolved.stackId),

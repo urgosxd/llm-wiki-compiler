@@ -112,7 +112,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T3 | S4, D4 | worker | done | none | pending close-out | Event vocabulary and the emitter for the six S4 types: payload shapes, keys derived through the T1 module, per-stream versions folded from the log, appended through `EventStore.append` into a caller-supplied transaction. No wiring into the compile yet. |
 | T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
-| T7 | S6, D4 | worker | pending | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
+| T7 | S6, D4 | worker | done | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
 | T8 | S4, S5 | worker | pending | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
 | T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T8. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
@@ -418,3 +418,97 @@ files scanned; 550 baseline violations in 392 files across 417 rule/file entries
 whole suite and `typecheck:tests` were NOT run (the latter is pre-existing red, F2), and the focused
 file is the only test run. `git status --short` shows this document plus the two new files and nothing
 else: no scratch path, no cache, no temp directory inside the worktree.
+
+### L9 — T7 executed: the resolver emits inside the caller's transaction, and the two defects that surfaced (S6, D4)
+
+New `packages/wiki/src/dimensions/wiki/topology-emission.ts`; edits to `compiler/resolver.ts`,
+`compiler/index.ts`, `trust/page-apply.ts`, `dimensions/wiki/page-source-seam.ts`; new
+`test/resolver-emission.test.ts` (9 cases). Nothing outside these surfaces was touched:
+`topology-events.ts`, `page-topology-identity.ts`, SQL, scripts, the viewer and every existing test
+are unmodified.
+
+**The shape, as directed.** The port is structural on the trust side (`PageTopologyEmitter`, beside
+`PageSink`/`PageRemover`/`PageBatchTransaction`), so the resolver never names a database. The row
+owner builds it in `resolvePageSeams` and it travels through `PageSeams` to the compile's call site,
+which passes `seams.topologyEmission` as an APPENDED last parameter of `resolveAndApplyLinks` — no
+existing positional argument moved, so `okf-refresh` and every test call keep compiling unchanged.
+`resolveAndApplyLinks` wraps the page WRITE SINK when a port AND a row sink are present: each sink
+call appends that page's facts and then writes the page, so the facts join the batch transaction
+`applyCompilePageWritesLocked` already runs in. No transaction is opened, closed or re-entered, and
+`applyCompilePageWritesLocked` is called exactly as before. No port or no sink ⇒ nothing is emitted
+and the link extraction is not even computed, which is how the file path stays byte-identical.
+
+**The delta.** `resolveLinks` keeps its published signature and return value; the work moved into a
+private `resolveLinkWrites`, and only `resolveAndApplyLinks` asks for deltas. Before/after are the
+two BODIES of the same read-modify-write — `page.originalBody ?? page.body` (the exact baseline
+`rewritePage` uses) and the gate-approved body — and the extraction is `extractWikilinkSlugs`, the
+function `buildPage` fills `pages.links` with, never a second parser. Each extracted target is
+mapped to a slug and DROPPED unless the resolver's index holds that page (S6), dropped again unless
+its namespace is the one page directory. Per sink call the order is `ConceptDeclared` (only when
+this run reports the page created), then `LinkEstablished`, then `LinkWithdrawn`; the whole page is
+one `store.append`, which commits or rolls back with its page.
+
+**Two defects the tests found, both fixed here.**
+
+1. **T3's fold and T3's cursor do not agree.** `loadWikiStreamVersions` answers a MAX over
+   `stream_version` (T3's published contract), while `appendWikiTopology`'s `takeVersion` reads the
+   map it is handed as "the version to WRITE". Passing the fold straight through states a version
+   the stream already holds, and the second compile on any stream dies — observed, not reasoned:
+   `EventAppendError: stream "["concepts/alpha","concepts/beta","links-to",null,null]" is at version
+   1 where the next event must be version 2`. This module therefore keeps the MAX for the
+   "was this node ever declared" question and seeds the append cursor at `max + 1`. **T4 must do the
+   same on any stream it appends to**; `topology-events.ts` is out of bounds here and was not edited.
+2. **A created page's before-body is NOT empty.** Treating it as empty (so that a new node's
+   generated links are stated) re-states every link of every page the run reports as created — and
+   the compile folds its seed slugs into that set for inbound resolution (`finalizeWiki`,
+   `index.ts:2012-2013`), so a seeded page that already existed would re-establish its whole
+   out-link set on every compile. It was measured as an extra `LinkEstablished` in the second run of
+   the re-declaration case. The honest reading is the one S6 states: this phase emits what the
+   RESOLUTION changed, so the before body is the write baseline in every case.
+
+**One additional rule, taken for a stated reason.** `ConceptDeclared` is suppressed when the node's
+stream is already in the fold. Without it a page in the run's created set is re-declared on every
+compile whether or not it existed before — the per-run heartbeat the same task forbids — and the
+flag alone cannot answer the question because of the seed-slug folding above. `highest.has(nodeKey)`
+is the exact answer, and the fold it reads is the one already loaded. Mutation-RED: removing that
+check makes the re-declaration case fail (`expected 3 to be 2`).
+
+**RED before GREEN.** The final test file with the wiring neutered (`const emits = false`, sink not
+wrapped) reported `4 failed | 5 passed (9)` — the four cases that assert facts exist failed on empty
+results (`expected [] to have a length of 1`, `expected [] to deeply equal [Array(2)]`), while the
+negative cases (unchanged link set, unknown target, no port, byte identity) passed, which is exactly
+what "no emission exists yet" must look like. Restored: `Tests 9 passed (9)`. Said plainly: the
+"does not re-declare" case passes vacuously under that RED because it asserts an ABSENCE; the rule it
+pins is the mutation-RED above. The `+1` cursor bug and the created-page bug were both caught by this
+file before GREEN, and both are recorded above with their observed messages.
+
+**Validation.** `test/resolver-emission.test.ts` + the four suites that pin link behaviour and page
+bodies on the same path — `test/resolver.test.ts`, `test/compile-write-backend.test.ts`,
+`test/compile-write.test.ts`, `test/compile-marker-ordering.test.ts` — reported
+`Test Files 5 passed (5) · Tests 27 passed (27)` in one run. `corepack pnpm exec tsc --noEmit` exit 0.
+`pnpm run lint`: "ESLint ratchet: 2457 files scanned; 550 baseline violations in 392 files across 417
+rule/file entries; no regression" — reached after the `max-lines` budget forced the private helpers
+in `resolver.ts` to be compacted (420 → 399 code lines; no baseline refresh, no suppression).
+`bash scripts/fallow-ci.sh`: "0 dead-code, 0 complexity, 0 duplication introduced since d5173379
+(verdict pass)" — reached after it reported 5 clone groups in the new test file, deduped by extracting
+the shared case helpers (`alphaAndBeta`, `runAlphaRewrite`, `rewriteAlpha`, `runFreshRewrite`,
+`expectOneEdgeFact`, `expectNoFact`, `rowsSince`), with no ignore comment, `.fallowrc` entry or
+baseline line. NOT run: the whole suite, and `pnpm run typecheck:tests` (pre-existing red, F2).
+
+**What T4 and T8 must know.**
+- Ordering and stream use: exactly ONE `store.append` per REWRITTEN page, in the order
+  `applyCompiledPageWrites`'s batch visits the pages, with the three facts of a page in the order
+  above inside it. Never one append per compile, and never a batch spanning two pages.
+- Emission is bounded by the REWRITE set. A page the resolver does not rewrite emits nothing, and a
+  link the GENERATION stage typed into a page is not stated by this seam because it did not change in
+  this phase. So the log covers nodes and edges this phase touched, not the whole corpus, and a full
+  replay of a Stack that has just started emitting will NOT match the resolver's topology for pages
+  nothing has rewritten yet. T4's diff must scope itself to what the log covers, or the gap belongs
+  in the document as a named limitation rather than silently smoothing the criterion.
+- `occurredAt` is fixed the FIRST time an emission scope emits, so one run shares one instant; `jobId`
+  is `null` (the resolver has no job id). `graph_kind` is `wiki` and the stream keys come from T1.
+- `okf-refresh`'s `resolveAndApplyLinks` call passes no port, so an OKF import emits nothing. Named
+  follow-up F4 (recorded here, deliberately not built): give that call site the same port once
+  imports are in scope.
+
+The T7 row is `done` from the evidence above and its commit stays `pending close-out`.

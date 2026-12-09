@@ -40,6 +40,7 @@ import {
   type PageBatchTransaction,
   type PageRemover,
   type PageSink,
+  type PageTopologyEmitter,
 } from "../trust/page-apply.js";
 import { applyCompilePageWritesLocked } from "./compile-write.js";
 import type { CompilePageNamespace, CompilePageWrite } from "./compile-write.js";
@@ -49,6 +50,8 @@ import { applyCuratedOverlay } from "./curated-links-apply.js";
 import type { CuratedLinkStorePort } from "./curated-links.js";
 import type { ContextualLinkCounts, KnownPageIdentity, LinkPageSet } from "./link-anchoring.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
+import { extractWikilinkSlugs } from "../wiki/collect.js";
+import { WIKI_PAGE_DIRECTORY } from "../dimensions/wiki/page-topology-identity.js";
 import * as output from "../utils/output.js";
 
 /**
@@ -350,6 +353,11 @@ function addWikilinks(body: string, titles: readonly PageInfo[], selfTitle: stri
  * {@link validateContextualLinks} before it becomes a write. A refused link is
  * reduced to its mention, so the page is written with the sentence intact.
  *
+ * This entry point returns the writes and NOTHING ELSE: the topology facts a rewrite makes
+ * true are collected by {@link resolveLinkWrites}, which {@link resolveAndApplyLinks} uses
+ * when a run has a topology port to emit them through. A caller that computes writes and
+ * applies them itself emits nothing, which is what every file-backed caller already does.
+ *
  * Complexity: O(changed * total) for outbound, O(newTitles * total) for inbound.
  * @param root - Absolute project root the reads and writes are confined under.
  * @param env - Environment naming the Stack this resolution reads candidates from.
@@ -369,15 +377,57 @@ export async function resolveLinks(
   gate?: LinkGateOptions,
   curatedStore?: CuratedLinkStorePort,
 ): Promise<CompilePageWrite[]> {
+  const { writes } = await resolveLinkWrites(
+    root, env, changedSlugs, newSlugs, source, gate, curatedStore,
+  );
+  return writes;
+}
+
+/**
+ * Compute this run's rewrites, and — when the run emits topology — the delta of each one.
+ *
+ * The delta is read off the SAME read-modify-write the caller is about to apply: every page
+ * here has a BEFORE body (what the index read, or the pre-overlay body the curated links
+ * replaced) and an AFTER body about to be written, and their link sets differ exactly by what
+ * was withdrawn and what was established. That is the "replaced completely on each compilation"
+ * shape `pages.links` has, derived without a log scan and without reading `wiki.page_links`.
+ *
+ * The extraction is {@link extractWikilinkSlugs}, the very function `buildPage` populates
+ * `pages.links` with, so the comparison is over what the row writer WOULD record rather than a
+ * rival reading of the markdown.
+ *
+ * @param root - Absolute project root the reads are confined under.
+ * @param env - Environment naming the Stack this resolution reads candidates from.
+ * @param changedSlugs - Slugs whose pages get outbound links re-resolved.
+ * @param newSlugs - Slugs created by this run, scanned for inbound mentions.
+ * @param source - Row-backed page source, or undefined to read `wiki/concepts`.
+ * @param gate - What the final gate judges against, and where its counts go.
+ * @param curatedStore - The run's curated-link store, or undefined for the file one.
+ * @param topology - The emission scope, when this run emits; absent means collect nothing.
+ * @returns The rewrites, plus one delta per rewritten page when `topology` was supplied.
+ */
+async function resolveLinkWrites(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  changedSlugs: string[],
+  newSlugs: string[],
+  source?: ResolverPageSource,
+  gate?: LinkGateOptions,
+  curatedStore?: CuratedLinkStorePort,
+  topology?: { readonly created: ReadonlySet<string> },
+): Promise<{ writes: CompilePageWrite[]; deltas: ReadonlyMap<string, PageLinkDelta> }> {
   const titleIndex = await buildTitleIndex(root, source);
-  if (titleIndex.length === 0) return [];
+  if (titleIndex.length === 0) return { writes: [], deltas: new Map() };
   await restoreCuratedLinks(root, scopedPages(titleIndex, changedSlugs, newSlugs), curatedStore);
   const bodies = collectFinalBodies(titleIndex, changedSlugs, newSlugs);
-  const writes = await gateFinalBodies(root, env, titleIndex, bodies, gate, source !== undefined);
+  const emission = topology === undefined ? undefined : { created: topology.created, deltas: new Map() };
+  const writes = await gateFinalBodies(
+    root, env, titleIndex, bodies, gate, source !== undefined, emission,
+  );
   if (writes.length > 0) {
     output.status("🔗", output.dim(`Resolved links in ${writes.length} page(s)`));
   }
-  return writes;
+  return { writes, deltas: emission?.deltas ?? new Map() };
 }
 
 /**
@@ -538,6 +588,93 @@ function linkBody(
 }
 
 /**
+ * What one rewrite establishes and withdraws, AS THE PORT RECEIVES IT.
+ *
+ * The delta is not a second shape beside the port's: two shapes would be two places to add a fact
+ * to, and the resolver would be free to describe one thing while the port was told another.
+ *
+ * `created` is the caller's declaration and not something this module can see: every page the
+ * resolver reads was already written by the run's generation stage, so a page that did not exist
+ * before this compile is indistinguishable from one that did -- except by the run's own record of
+ * what it created.
+ */
+type PageLinkDelta = Parameters<PageTopologyEmitter>[0];
+
+/**
+ * The page slugs a body links to, as the ROW WRITER would record them.
+ *
+ * It is {@link extractWikilinkSlugs} — the function `buildPage` fills `pages.links` with — and
+ * nothing else, so a delta is a comparison of two `pages.links` values rather than a second
+ * interpretation of the markdown.
+ *
+ * A target is kept only when the resolver's index holds the page it names (S6), and a target
+ * qualified by any namespace but {@link WIKI_PAGE_DIRECTORY} names no page here at all: the wiki
+ * holds its pages in ONE directory, which is the same decision `isWikiPageDirectory` enforces at
+ * the write boundary. An unresolved mention is not an edge -- it is a promise to a page that does
+ * not exist, and it would put a node in the log that this wiki's topology does not have. The DROP
+ * is a second line of defence rather than the rule itself: the final link gate has already demoted
+ * every target that resolves to nothing (`unresolved-target`). What it actually catches is the
+ * residue the gate legitimately keeps and a slug lookup cannot answer -- a link typed as a page
+ * TITLE whose slug differs -- which stays in the body and stays out of the log.
+ *
+ * @param body - The body to read, frontmatter already stripped.
+ * @param known - The slugs the resolver's index holds.
+ * @returns The resolved target slugs, deduplicated by the extractor.
+ */
+function resolvedTargets(body: string, known: ReadonlySet<string>): ReadonlySet<string> {
+  const slugs = extractWikilinkSlugs(body).map(pageSlugOfTarget);
+  return new Set(slugs.filter((slug): slug is string => slug !== null && known.has(slug)));
+}
+
+/**
+ * The page slug a link target names, or null when it names another namespace.
+ *
+ * `[[networks]]` is a bare slug and `[[concepts/networks]]` is a page id; a target qualified by
+ * any other namespace names no wiki page, because the wiki holds its pages in ONE directory.
+ *
+ * @param target - A normalized wikilink target, as the extractor produced it.
+ * @returns The page's bare slug, or null.
+ */
+function pageSlugOfTarget(target: string): string | null {
+  const separator = target.lastIndexOf("/");
+  if (separator === -1) return target;
+  return target.slice(0, separator) === WIKI_PAGE_DIRECTORY ? target.slice(separator + 1) : null;
+}
+
+/**
+ * The topology delta of one rewrite: what its AFTER body establishes, and what its BEFORE body
+ * withdrew.
+ *
+ * THE BEFORE BODY IS THE WRITE-DECISION BASELINE, `page.originalBody ?? page.body`, the same text
+ * {@link rewritePage} compares against — so a link the curated overlay restored is an
+ * establishment rather than an invisible no-change. There is NO created-page exception: this phase
+ * states what RESOLUTION changed, and a created page's generated body is already in `page.body`
+ * because generation wrote it before this phase ran. Treating it as empty instead re-states every
+ * link of a page the run reports as created, on every run — and the run's created set is not only
+ * its new concepts, the compile folds its seed slugs into it for inbound resolution
+ * (`finalizeWiki`), so a seeded page that already existed would re-establish its whole out-link
+ * set on every compile.
+ *
+ * @param page - The page being rewritten.
+ * @param linked - The AFTER body the gate approved.
+ * @param known - The slugs the resolver's index holds.
+ * @param created - Whether this run created the page.
+ * @returns The delta, possibly empty when the link set did not change.
+ */
+function linkDeltaOf(
+  page: PageInfo,
+  linked: string,
+  known: ReadonlySet<string>,
+  created: boolean,
+): PageLinkDelta {
+  const before = resolvedTargets(page.originalBody ?? page.body, known);
+  const after = resolvedTargets(linked, known);
+  const gained = [...after].filter((slug) => !before.has(slug));
+  const lost = [...before].filter((slug) => !after.has(slug));
+  return { slug: page.slug, created, established: gained, withdrawn: lost };
+}
+
+/**
  * Judge every final body through the ONE link gate, and keep the writes that
  * actually change a page.
  *
@@ -546,6 +683,8 @@ function linkBody(
  * @param titleIndex - Every page the resolver can see, for the fallback page set.
  * @param bodies - The bodies to judge, keyed by slug.
  * @param gate - What to judge against and where the counts go.
+ * @param rowBacked - Whether this run's pages live in rows rather than in `wiki/`.
+ * @param emission - The topology scope to fill, or undefined when this run emits nothing.
  * @returns One write per page the gate or the resolver changed.
  */
 async function gateFinalBodies(
@@ -555,16 +694,26 @@ async function gateFinalBodies(
   bodies: ReadonlyMap<string, FinalBody>,
   gate: LinkGateOptions | undefined,
   rowBacked: boolean,
+  emission?: { readonly created: ReadonlySet<string>; readonly deltas: Map<string, PageLinkDelta> },
 ): Promise<CompilePageWrite[]> {
   if (bodies.size === 0) return [];
   const pages = await linkPageSetFor(root, env, titleIndex, gate?.pageContent, rowBacked);
+  // The INDEX, and not the gate's wider page set: an edge joins two pages this resolver can read
+  // and rewrite, because those are the pages whose bodies this phase is about.
+  const known = emission === undefined ? new Set<string>() : new Set(titleIndex.map((p) => p.slug));
   const writes: CompilePageWrite[] = [];
   for (const { page, body } of bodies.values()) {
     const validated = await validateContextualLinks(body, linkIndexFor(pages, anchorFor(page)));
     reportContextualLinkCounts(page.title, validated.counts);
     gate?.sink?.record(validated.counts);
     const write = rewritePage(page, validated.body);
-    if (write) writes.push(write);
+    if (!write) continue;
+    writes.push(write);
+    if (emission === undefined) continue;
+    emission.deltas.set(
+      page.slug,
+      linkDeltaOf(page, validated.body, known, emission.created.has(page.slug)),
+    );
   }
   return writes;
 }
@@ -678,6 +827,21 @@ function pageIdOf(page: PageInfo): string {
  * caller (compile's finalizeWiki, OKF refreshAfterImport, review approval) runs
  * under an already-held lock, so the self-locking path would self-deadlock.
  *
+ * ## Where the topology facts ride
+ *
+ * When the caller supplies a {@link PageTopologyEmitter} AND a row sink, the sink is WRAPPED: on
+ * each stored page the wrapper appends that page's facts through the port and then writes the
+ * page. Nothing else is restructured — no transaction is opened, closed or re-entered here, and
+ * `applyCompilePageWritesLocked` is called exactly as before — so the append joins the batch
+ * transaction the sink already runs inside and commits or rolls back with the page it describes
+ * (binding rule 5, S6, D4). The consequence is stated where it is unavoidable: an append failure
+ * now fails a compile that used to succeed.
+ *
+ * TWO ABSENCES, ONE MEANING. No port, or no sink, and this function behaves exactly as it did
+ * before: a file-backed run resolves no port (its Stack is not a Stack), so its sink is never
+ * wrapped and nothing is emitted — not even the link extraction, which is skipped entirely when
+ * no emission scope is supplied.
+ *
  * @param root - Absolute project root the writes are confined under.
  * @param env - Environment naming the Stack this resolution reads candidates from.
  * @param changedSlugs - Slugs whose pages get outbound links re-resolved.
@@ -688,6 +852,7 @@ function pageIdOf(page: PageInfo): string {
  * @param transaction - Open batch the writes join, when the caller has one.
  * @param gate - What the final link gate judges against, and where its counts go.
  * @param curatedStore - The run's curated-link store, or undefined for the file one.
+ * @param topology - The topology port, or undefined when this run emits no shadow facts.
  */
 export async function resolveAndApplyLinks(
   root: string,
@@ -700,12 +865,42 @@ export async function resolveAndApplyLinks(
   transaction?: PageBatchTransaction,
   gate?: LinkGateOptions,
   curatedStore?: CuratedLinkStorePort,
+  topology?: PageTopologyEmitter,
 ): Promise<void> {
-  await applyCompilePageWritesLocked(
-    root,
-    await resolveLinks(root, env, changedSlugs, newSlugs, source, gate, curatedStore),
-    pageStoreOptions(sink, remover, transaction),
+  // A port without a row sink has nothing to ride: the file path emits nothing, and it does not
+  // even pay for the link extraction.
+  const emits = sink !== undefined && topology !== undefined;
+  const { writes, deltas } = await resolveLinkWrites(
+    root, env, changedSlugs, newSlugs, source, gate, curatedStore,
+    emits ? { created: new Set(newSlugs) } : undefined,
   );
+  const writing = sink !== undefined && topology !== undefined
+    ? emittingSink(sink, topology, deltas) : sink;
+  await applyCompilePageWritesLocked(root, writes, pageStoreOptions(writing, remover, transaction));
+}
+
+/**
+ * Wrap a row sink so each page's topology facts are appended immediately BEFORE its bytes.
+ *
+ * The facts are emitted first and the page is written second, inside the caller's already-open
+ * batch: a failure in either leaves neither. A page with no delta — rewritten because its prose
+ * changed while its link set did not — emits nothing, because no fact about it changed.
+ *
+ * @param sink - The row writer the batch already called.
+ * @param emitter - The topology port this run resolved.
+ * @param deltas - One delta per rewritten page.
+ * @returns A sink with the same contract and the same bytes.
+ */
+function emittingSink(
+  sink: PageSink,
+  emitter: PageTopologyEmitter,
+  deltas: ReadonlyMap<string, PageLinkDelta>,
+): PageSink {
+  return async (request) => {
+    const delta = deltas.get(request.slug);
+    if (delta !== undefined) await emitter(delta);
+    await sink(request);
+  };
 }
 
 /**
