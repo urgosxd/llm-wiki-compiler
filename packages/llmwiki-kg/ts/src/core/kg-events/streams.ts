@@ -1,0 +1,133 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/kg-events/streams.ts
+ * @description Which STREAM an event belongs to: the subject's domain identity, derived by the one
+ * shared derivation and never by hand.
+ *
+ * ## Why this is a function of the PAYLOAD and not a field an emitter fills in
+ *
+ * The feature rests on one derivation — `nodeStreamKey(identityKey)` and
+ * `edgeStreamKey({from, to, type, polarity, modality})` in `@repo/foundation/graph-events` (S15
+ * forbids touching that package, and a second encoder here would be the silent second definition it
+ * exists to prevent). An emitter that supplied its own `streamKey` would be free to spell it
+ * differently from the next emitter, and the failure would be invisible: two valid-looking keys open
+ * two streams for one subject, each half-history looking complete, and a version conflict never
+ * fires across them.
+ *
+ * So the key is derived from the body here, once, and `envelope.ts` is the only caller that needs
+ * it: a payload cannot arrive at the log under a key that disagrees with what it says.
+ *
+ * ## Why an edge's key is the FULL identity and a node's is one component
+ *
+ * Re-typing an edge, or re-stating it with another polarity or modality, is a DIFFERENT subject with
+ * its own history (S3, S14): `requires X` and `opposes X` are two claims about the same two objects,
+ * and folding them into one stream would make a correction indistinguishable from a contradiction.
+ * Re-typing is therefore `EdgeDeclared` on a NEW stream plus `EdgeRetired` on the old one — two
+ * events, never an update. A node has one component because its identity is one key, which is
+ * exactly what S4 fixes at declaration.
+ */
+import { edgeStreamKey, nodeStreamKey } from "@repo/foundation/graph-events";
+import type { EdgeIdentity, StreamKind } from "@repo/foundation/graph-events";
+
+import type { AttachmentSubject, EdgeClaim, KgEventPayload } from "./vocabulary.js";
+
+/** A stream, as the envelope carries it: which kind of subject, and which identity. */
+export interface KgStream {
+  readonly streamKind: StreamKind;
+  readonly streamKey: string;
+}
+
+/**
+ * The shared contract's view of an edge claim.
+ *
+ * The payload states exactly the five components the derivation takes, so this is a projection of
+ * the payload and not a translation with a rule of its own.
+ *
+ * @param claim - The edge components a payload states.
+ * @returns The same five components, in the shape `edgeStreamKey` accepts.
+ */
+export function edgeIdentityOf(claim: EdgeClaim): EdgeIdentity {
+  return {
+    from: claim.from,
+    to: claim.to,
+    type: claim.type,
+    polarity: claim.polarity,
+    modality: claim.modality,
+  };
+}
+
+/**
+ * The stream key of one edge claim: the shared derivation's output, for this tuple.
+ *
+ * @param claim - The edge components.
+ * @returns The composite stream key.
+ * @throws InvalidStreamKeyError when a stated component normalizes to nothing.
+ */
+export function edgeKeyOf(claim: EdgeClaim): string {
+  return edgeStreamKey(edgeIdentityOf(claim));
+}
+
+/**
+ * The stream key of one node identity: the shared derivation's output, for this key.
+ *
+ * @param identityKey - The node's domain identity.
+ * @returns The node stream key.
+ * @throws InvalidStreamKeyError when the identity normalizes to nothing.
+ */
+export function nodeKeyOf(identityKey: string): string {
+  return nodeStreamKey(identityKey);
+}
+
+/**
+ * The stream an attached subject lives in.
+ *
+ * `DocumentAttached` is one event type for both tables, so its stream is decided by the subject it
+ * names: a node subject is a node stream, an edge subject a composite one.
+ *
+ * @param subject - The node or edge the document was attached to.
+ * @returns That subject's stream.
+ */
+export function streamOfSubject(subject: AttachmentSubject): KgStream {
+  return subject.kind === "node"
+    ? { streamKind: "node", streamKey: nodeKeyOf(subject.identityKey) }
+    : { streamKind: "edge", streamKey: edgeKeyOf(subject.identity) };
+}
+
+/**
+ * The stream one event body belongs to.
+ *
+ * Exhaustive over the vocabulary on purpose: a new event type must DECIDE which subject it is about,
+ * and the `never` arm is what makes forgetting it a compile error instead of an event that silently
+ * lands in a node stream nobody reads.
+ *
+ * @param payload - The event body.
+ * @returns The stream its envelope must name.
+ */
+export function streamOf(payload: KgEventPayload): KgStream {
+  switch (payload.eventType) {
+    case "NodeDeclared":
+    case "NodeCorroborated":
+    case "NodeRenamed":
+    case "NodeTypeClassified":
+    case "NodeTypeRejected":
+    case "NodeRetired":
+      return { streamKind: "node", streamKey: nodeKeyOf(payload.identityKey) };
+    case "EdgeDeclared":
+    case "EdgeCorroborated":
+    case "EdgeRetired":
+      return { streamKind: "edge", streamKey: edgeKeyOf(payload) };
+    case "DocumentAttached":
+      return streamOfSubject(payload.subject);
+    default:
+      return assertNever(payload);
+  }
+}
+
+/**
+ * The compile-time proof that a switch covered the whole vocabulary.
+ *
+ * @param value - The value that reached an unreachable arm.
+ * @returns Never; it throws.
+ */
+function assertNever(value: never): never {
+  throw new Error(`unhandled KG event payload: ${JSON.stringify(value)}`);
+}

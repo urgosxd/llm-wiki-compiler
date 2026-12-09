@@ -1,0 +1,150 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/kg-events/state.ts
+ * @description The projection state the fold produces: one record per node identity, one per edge
+ * stream, the stream versions already consumed, and nothing that came from a row.
+ *
+ * ## Why the state holds no `id`, no clock and no Stack
+ *
+ * `id` is database-owned, so it cannot be rebuilt (B2) — keeping it here would invite a comparison
+ * that silently cannot be reproduced. `created_at`, `updated_at`, `last_seen_at` and `extracted_at`
+ * are the clock, and they are excluded from the compared surface for the same reason: a projector
+ * that read them would make the SECOND replay differ from the first, which is exactly S7's second
+ * criterion failing. The tenant is the caller's binding, not a fact of the graph.
+ *
+ * ## Why attribution is TWO sets, and why that is the whole of R3's subtlety
+ *
+ * `documents` is attribution: which documents stated this subject, the fact S2 puts in scope and
+ * `DocumentAttached` exists to record. `contributors` is which documents have already CONTRIBUTED to
+ * it, and R3's bump is gated on that.
+ *
+ * They could be one set, and in today's write path they look like one: `recordContribution` inserts
+ * the attribution row and reports whether it inserted, and the confidence bump runs only when it
+ * did. They are kept apart because the events arrive in a different order than the statements do.
+ * The write path attaches FIRST and bumps SECOND; an emitter that mirrors that order emits
+ * `DocumentAttached` before `NodeCorroborated`. With one shared set, that corroboration would read
+ * as a replay and the node would never gain its 0.05 — a divergence from the live table with no
+ * error anywhere, only a different number. Two sets make the bump depend on contributions alone, so
+ * the order in which attribution and corroboration arrive cannot change the confidence.
+ *
+ * ## What breaks silently without the version map
+ *
+ * A rebuild can resume from an older `last_seq` and re-deliver events a previous pass already folded
+ * (the store's own contract says the log holds no duplicate `(stream, version)`, so this map is not
+ * duplicate protection — it is REBUILD protection). Without it a second pass would bump every node
+ * again and re-append every attribution, which reads as data rather than as an error and no later
+ * rebuild repairs.
+ */
+import type { OntologyVerdict } from "../../schema.js";
+import type { RejectionReason } from "../ontology.js";
+import type { JsonValue } from "./vocabulary.js";
+
+/** One node, as the fold has it. Keyed by `identityKey`, which nothing after the declaration moves. */
+export interface KgNodeState {
+  readonly identityKey: string;
+  readonly name: string;
+  readonly type: string;
+  readonly description: string | null;
+  readonly confidence: number;
+  readonly properties: Readonly<Record<string, JsonValue>>;
+  readonly verdict: OntologyVerdict;
+  readonly reason: RejectionReason | null;
+  readonly offending: string | null;
+  /** Documents that stated this node, by id. Attribution, not a contribution count. */
+  readonly documents: ReadonlySet<string>;
+  /** Documents that have already contributed, which is what R3 gates the bump on. */
+  readonly contributors: ReadonlySet<string>;
+  readonly retired: boolean;
+}
+
+/** One edge, as the fold has it. Keyed by the composite stream key: the full identity tuple. */
+export interface KgEdgeState {
+  readonly streamKey: string;
+  readonly from: string;
+  readonly to: string;
+  readonly type: string;
+  readonly polarity: string | null;
+  readonly modality: string | null;
+  /** The predicate the declaration fixed. R6: never rewritten, so it is not read from later events. */
+  readonly identityKey: string;
+  readonly predicate: string;
+  readonly description: string | null;
+  readonly confidence: number;
+  readonly verdict: OntologyVerdict;
+  readonly reason: RejectionReason | null;
+  readonly offending: string | null;
+  readonly documents: ReadonlySet<string>;
+  readonly retired: boolean;
+}
+
+/** The whole projection: the graph, plus the per-stream watermark a resumed rebuild needs. */
+export interface KgGraphState {
+  readonly nodes: ReadonlyMap<string, KgNodeState>;
+  readonly edges: ReadonlyMap<string, KgEdgeState>;
+  /** Stream key → the highest `streamVersion` this projection has consumed from it. */
+  readonly appliedVersions: ReadonlyMap<string, number>;
+}
+
+/**
+ * The state before any event has been applied.
+ *
+ * A factory and not a shared constant: a rebuild must start from a state no previous run could have
+ * mutated, so two folds can never share a `Map` — which is what makes "replay twice, compare bytes"
+ * a statement about the fold rather than about aliasing.
+ *
+ * @returns A fresh, empty projection.
+ */
+export function initialKgState(): KgGraphState {
+  return { nodes: new Map(), edges: new Map(), appliedVersions: new Map() };
+}
+
+/**
+ * The same map with one entry REPLACED, leaving the input untouched.
+ *
+ * @param nodes - The map to copy.
+ * @param node - The record to store under its own identity.
+ * @returns A new map.
+ */
+export function withNode(
+  nodes: ReadonlyMap<string, KgNodeState>,
+  node: KgNodeState,
+): ReadonlyMap<string, KgNodeState> {
+  const next = new Map(nodes);
+  next.set(node.identityKey, node);
+  return next;
+}
+
+/**
+ * The same edge map with one entry replaced.
+ *
+ * @param edges - The map to copy.
+ * @param edge - The record to store under its own stream key.
+ * @returns A new map.
+ */
+export function withEdge(
+  edges: ReadonlyMap<string, KgEdgeState>,
+  edge: KgEdgeState,
+): ReadonlyMap<string, KgEdgeState> {
+  const next = new Map(edges);
+  next.set(edge.streamKey, edge);
+  return next;
+}
+
+/**
+ * The same set with one member added, and the SAME set when it already has it.
+ *
+ * Identity when nothing changed, so an idempotent event produces an unchanged record and the fold
+ * can return the state it was handed.
+ *
+ * @param members - The set to extend.
+ * @param member - The member to add.
+ * @returns A new set, or the input set.
+ */
+export function withMember(
+  members: ReadonlySet<string>,
+  member: string,
+): ReadonlySet<string> {
+  if (members.has(member)) return members;
+  const next = new Set(members);
+  next.add(member);
+  return next;
+}

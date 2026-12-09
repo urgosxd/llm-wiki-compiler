@@ -71,7 +71,7 @@ S19. Binding rule 11, verbatim:
 | T1 | S1-S19 | Writer | This document: the header, Specs S1-S19 verbatim, the task rows and the Boundaries section | pending close-out |
 | T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | pending close-out (done: 16 cases green, 6 rules mutation-pinned — L3) |
 | T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out (done: fork refused on both tables, 8/8 green + DB-measured key parity, casing class pinned — L4-L6) |
-| T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out |
+| T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out (done: all 16 pinned cases fold to their expectation, R1-R6 each red under a naive fold, replay byte-identical and version-idempotent — L7; the one `typecheck:kg` diagnostic this feature introduced is fixed, the gate is now per-task — L8) |
 | T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out |
 | T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | pending close-out |
 | T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | pending close-out |
@@ -329,3 +329,111 @@ Gates: `identity/` 54/54 across 6 files (parity 6/6 now, immutability 8/8 unchan
 `document-consolidation.ts`, `identity-immutability.test.ts`, `identity-key-parity.test.ts`, `key.ts`,
 this document); nothing was staged, committed or pushed here. No DDL convergence re-measurement was
 owed: the guard's DDL did not change in this round either.
+
+L7. **T4 done: the vocabulary and the pure fold, measured on T2's own table** (S2, S3, S5). No
+production behaviour changed and nothing emits or reads events yet: the tracked diff is ONE file,
+`kg-merge-rule-cases.ts`, and it is **39 insertions, 0 deletions** — `git diff` removes not one
+existing line, so no pinned observation or expectation moved. `document-consolidation.ts`,
+`packages/foundation/src/graph-events/`, `schema.sql` and every baseline are byte-untouched.
+
+The new surface lives in `packages/llmwiki-kg/ts/src/core/kg-events/`, split by reason to change:
+`vocabulary.ts` (the ten payload types — nine event names, with `NodeTypeClassified`/`NodeTypeRejected`
+as two), `streams.ts` (the stream a body belongs to, DERIVED from the body through the shared
+`nodeStreamKey`/`edgeStreamKey`), `envelope.ts` (the one builder, whose `eventType`, `streamKind`,
+`streamKey` and `jobId` all come from the payload or its metadata), `state.ts` (the projection and why
+attribution and contribution are two sets), `merges.ts` (R1-R6 as pure functions), `folds.ts` (one
+function per event), `projector.ts` (`name: "kg-graph"`, `initialState`, `apply` with the version
+watermark), `canonical.ts` (B2's compared surface and the deliberate serializer), plus `fixtures.ts`
+and `case-events.ts` as the bridge from the table. Largest file 201 code lines, and every function is inside the 39-line house cap the lint ratchet
+enforces.
+
+The RED was real, in the order the task asked for: four suites could not resolve `./fixtures.js`
+(`Test Files 4 failed (4) / Tests no tests`), and then — with the vocabulary, the folds and the
+dispatch written but the six rules left naive — 28 of 102 tests failed and named each rule:
+`R1 … expected 0.3 to be 0.9`; `R2 … a weaker assertion never replaces it → expected 'weaker words'
+to be 'first words'` and `an EQUAL confidence keeps it → expected 'equal words' to be 'stronger
+words'`; `R3 … a second document bumps it by 0.05 → expected 0.7 to be 0.75`, `the bump stops at 1.0
+→ expected 0.99 to be 1`, `the INCOMING confidence … never used as the new value → expected 0.7 to be
+0.75`; `R4 … an equal-length candidate loses → expected 'bbbbb' to be 'aaaaa'`; `R5 node … a stored
+acceptance survives a later refusal → expected 'rejected' to be 'accepted'` and `two refusals keep
+the FIRST refusal's reason → expected 'ALIEN_TWO' to be 'ALIEN_ONE'`; `R5 edge … expected
+'OBJECT_TYPE_NOT_IN_RANGE' to be 'SUBJECT_TYPE_NOT_IN_DOMAIN'`; `R6 … a second EDGE DECLARATION on
+one slot is refused → expected 'deja_sin_efecto' to be 'deja sin efecto'`; idempotence `expected
+{ …(3) } to be { …(3) }` and the older-event case on its canonical bytes. GREEN: `kg-events/` 102/102
+across 4 files (case table 17 — 16 cases plus its own coverage guard, per-rule 19, replay 54,
+vocabulary 12), and with the two merge-rule suites 118/118 across 6 files.
+
+**The one structural finding against S3, and how it was carried without changing a pinned case.** The
+vocabulary as specified cannot express TWO facts the Spec's own rules require, and both are payload
+fields rather than new event types: (a) the DECLARATION carries the declaring document's ontology
+class, because a first document's refusal must not be pre-empted by `ACCEPTED_WINS_SET` — without it
+the pinned case `a stored node refusal is upgraded when a later ingest admits the identity` would end
+with the refused type instead of `COMPANY`; and (b) the EDGE events carry the class of the assertion
+they state, because S3 defines verdict events for NODES only while R5 applies to both tables and B2's
+compared surface includes the edges' verdict columns — with no edge verdict event, an edge refusal is
+a fact the log cannot carry at all, and the three `R5` edge cases would be inexpressible. Making the
+vocabulary symmetric (`EdgeTypeClassified`/`EdgeTypeRejected`) is a Spec change and is reported, not
+made. Every one of the 16 cases folds to its pinned expectation, so nothing was papered over: the
+collision list R6's case states is the ONE thing the projection does not carry, and that is by design
+— an absorbed predicate is what the write path REPORTS (S43), while the projection keeps the surviving
+predicate, which is R6's observable.
+
+Two decisions worth carrying forward. **R3's gate is a CONTRIBUTION set, not the attribution set:**
+the write path attaches (`recordContribution`) and then bumps, so an emitter that mirrors that order
+emits `DocumentAttached` before `NodeCorroborated`; with one shared set that corroboration would read
+as a replay and the node would never gain its 0.05 — a divergence with no error anywhere, only a
+different number. Order-independence is therefore built in, not hoped for. **`NodeCorroborated`'s
+confidence is carried and never assigned:** R3 is `min(1.0, stored + 0.05)`, so a passing assertion
+pins that a corroboration cannot downgrade a node, and the field stays in the log as the fact the
+source stated.
+
+The projector's suites provision NO database: `eventsFor(case)` derives each case's events from what
+the case already states (first assertion = declaration, later assertions = corroboration + verdict,
+the document LABEL = the document id), and the fold is compared with `normalizeObserved(expectedOf(
+case))` — the same `expectedOf` the two write-path suites compare raw, so "the fold reproduces the
+case" and "the write path produced the case" are two observations of one expectation. The direct
+fold-vs-live-rows comparison on B2's surface is T6's shadow diff; `normalizeObserved` and
+`keyedGraphOf` are the two halves it needs and both exist now.
+
+Gates: `tsc --noEmit` exit 0; `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (my files add none — measured by reading the
+ratchet's own per-file report); `lint` ratchet 2470 files, no regression after one measured fix (a
+46-line test body became two module-level payload lists); `fallow:ci` against `d5173379` pass, with L3's
+standing caveat — `--changed-since` reads git, so the new directory's files, still UNTRACKED, were not
+part of that comparison. Run additionally and NOT in the task's contract: `pnpm run typecheck:kg`, the
+only gate that type-checks this package under its own `exactOptionalPropertyTypes`/
+`noUncheckedIndexedAccess` config. It is red on three PRE-EXISTING diagnostics — `foundation/
+src/graph-events/event-store.ts:452`, `foundation/src/graph-events/replay.ts:200`, and the
+`ontologyOffendingType: state.offending ?? undefined` line of `kg-merge-rule-cases.ts` (byte-identical
+to HEAD's line 375) — and green on every new file after one defect it caught in this slice (an unused
+`edgeKeyOf` import). No commit was made.
+
+L8. **T4 correction: the one `typecheck:kg` diagnostic this branch introduced is gone, and that gate is
+now part of the per-task gate set** (S5's file surface; no behaviour change). The Lead ran
+`pnpm run typecheck:kg` — a gate T2's verification list did not name, which is why the defect survived —
+and it exited 1 with three diagnostics. Two are INHERITED: `git diff a75a7ae0 --stat --
+packages/foundation/` is EMPTY, so `packages/foundation/src/graph-events/event-store.ts:452` (TS2375)
+and `replay.ts:200` (TS2379) predate this branch, and S15 forbids touching that package — they are
+reported here and are not ours to fix. The third was OURS TOUCHING T2's FILE rather than this task's:
+`packages/llmwiki-kg/ts/src/core/kg-merge-rule-cases.ts:411 TS2375 … ontologyOffendingType: string |
+undefined … not assignable to 'OntologyClassification' with 'exactOptionalPropertyTypes: true'`,
+produced by `classOf`'s `ontologyOffendingType: state.offending ?? undefined`. The same expression was
+already at HEAD (`d4f020c4`, line 375 there), so it predates T4 as well — T2 introduced it, and this
+task happened to be the one holding that file when the gate was finally run.
+
+The fix is ONE line becoming a conditional spread, which is the idiom this tree already uses for an
+absent optional property (`wiki/src/dimensions/kg/reader.ts:78`, `routes/ingest/router.ts:196`):
+`...(state.offending === null ? {} : { ontologyOffendingType: state.offending })`. Not a widened type
+and not a loosened compiler option, because neither is a fix: the column is genuinely absent, and
+`exactOptionalPropertyTypes` is what keeps an absent key from being an `undefined` value that a later
+`JSON.stringify` or `Object.keys` would report as present. Behaviour is identical — every consumer
+reads it through `?? null` (`document-consolidation.ts:342`, `:670`), so a null offending type still
+binds SQL NULL. Measured: `typecheck:kg` now exits 1 with EXACTLY those two inherited foundation
+diagnostics (`grep -c 'exceeds baseline'` → 2, `kg-merge-rule-cases` → 0, `kg-events` → 0), which is
+as green as S15 permits; the suite is unchanged at 118/118 across 6 files; `lint` ratchet 2470 files,
+no regression. `git status --short` shows only this feature's three surfaces. No commit.
+
+Standing consequence, recorded so it is not re-learned: **`pnpm run typecheck:kg` is part of this
+feature's per-task gate from T5 on**, alongside `tsc --noEmit` (which does NOT cover the kg package —
+its root `include` is wiki/api/foundation only) and `typecheck:tests`. Its two remaining diagnostics are
+`main`'s, inherited and out of scope under S15; every new file must contribute zero.

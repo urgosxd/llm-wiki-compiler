@@ -1,0 +1,323 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/kg-events/folds.ts
+ * @description What each of the nine event types does to the projection: one function per fact,
+ * each a pure `(state, payload) → state`.
+ *
+ * ## Why each event gets its own function
+ *
+ * The three questions a reader has about an event — what it may change, what it may never change,
+ * and what it does when the subject is missing — are answered in one place per event, and the
+ * answers are not interchangeable. `NodeRenamed` moves `name` and nothing else. `EdgeCorroborated`
+ * cannot move a predicate, because its payload has no such field (R6). `NodeDeclared` and
+ * `EdgeDeclared` are the INSERT and are therefore the only events that state an identity.
+ *
+ * ## Why a duplicate declaration is REFUSED rather than merged
+ *
+ * One stream's version 1 is its declaration; a second `EdgeDeclared` on the same stream is the
+ * upsert S14 forbids ("dos eventos, nunca un update"). Merging it would rewrite the predicate a
+ * different document established — the exact silent corruption R6 pins — so a declaration that lands
+ * on an existing subject leaves the projection alone. Re-typing an edge is a NEW stream plus an
+ * `EdgeRetired` on the old one, and that pair needs no merge at all.
+ *
+ * ## Why a corroboration of an undeclared subject is IGNORED
+ *
+ * A corroboration names a subject; if no declaration opened it, the log states no name, no type and
+ * no provenance for it, and `NodeCorroborated` carries none of them. Inventing a record from a
+ * payload that cannot fill it would put a node in the projection that no document ever declared —
+ * worse than the missing row, because it looks like data, and the diff would report a node the live
+ * table never had.
+ */
+import {
+  bumpedNodeConfidence,
+  edgeConfidence,
+  edgeDescription,
+  mergedClass,
+  mergedNodeType,
+  nodeDescription,
+} from "./merges.js";
+import { withEdge, withMember, withNode } from "./state.js";
+import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
+import { edgeKeyOf } from "./streams.js";
+import { ACCEPTED_CLASS } from "./vocabulary.js";
+import type {
+  DocumentAttachedPayload,
+  EdgeCorroboratedPayload,
+  EdgeDeclaredPayload,
+  EdgeRetiredPayload,
+  KgClass,
+  NodeCorroboratedPayload,
+  NodeDeclaredPayload,
+  NodeRenamedPayload,
+  NodeRetiredPayload,
+  NodeTypeClassifiedPayload,
+  NodeTypeRejectedPayload,
+} from "./vocabulary.js";
+
+/** The three class columns of a record, spread into whichever record is being built. */
+interface ClassFields {
+  readonly verdict: KgEdgeState["verdict"];
+  readonly reason: KgEdgeState["reason"];
+  readonly offending: KgEdgeState["offending"];
+}
+
+/**
+ * The class columns, as an object spread into a record.
+ *
+ * @param klass - The class the record holds.
+ * @returns Its three columns.
+ */
+function classFields(klass: KgClass): ClassFields {
+  return { verdict: klass.verdict, reason: klass.reason, offending: klass.offending };
+}
+
+/** The class a record holds, read back out of it. */
+function classOf(record: KgNodeState | KgEdgeState): KgClass {
+  return { verdict: record.verdict, reason: record.reason, offending: record.offending };
+}
+
+/**
+ * `NodeDeclared` — the INSERT: the identity, its name, type, properties, provenance and class.
+ *
+ * @param state - The projection so far.
+ * @param payload - The declaration.
+ * @returns The projection holding the new node, or the state unchanged when the identity was
+ *   already declared.
+ */
+export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): KgGraphState {
+  if (state.nodes.has(payload.identityKey)) return state;
+  const node: KgNodeState = {
+    identityKey: payload.identityKey,
+    name: payload.name,
+    type: payload.type,
+    description: payload.description,
+    confidence: payload.confidence,
+    properties: payload.properties,
+    ...classFields(payload.class),
+    documents: new Set([payload.documentId]),
+    contributors: new Set([payload.documentId]),
+    retired: false,
+  };
+  return { ...state, nodes: withNode(state.nodes, node) };
+}
+
+/**
+ * `NodeCorroborated` — one more document agrees, which is a contribution only the FIRST time.
+ *
+ * R3 and R4 live here and nowhere else: the bump is gated on the document not having contributed
+ * before, the description is replaced only when strictly longer, and the incoming confidence is
+ * never assigned. A re-delivery of the same document's contribution leaves the record untouched —
+ * which is what stops a retried outbox write from inflating a node to 1.0 while nothing was learned.
+ *
+ * @param state - The projection so far.
+ * @param payload - The corroboration.
+ * @returns The projection with the contribution applied, or the state unchanged.
+ */
+export function corroborateNode(
+  state: KgGraphState,
+  payload: NodeCorroboratedPayload,
+): KgGraphState {
+  const node = state.nodes.get(payload.identityKey);
+  if (node === undefined) return state;
+  if (node.contributors.has(payload.documentId)) return state;
+  const next: KgNodeState = {
+    ...node,
+    confidence: bumpedNodeConfidence(node.confidence),
+    description: nodeDescription(node.description, payload.description),
+    documents: withMember(node.documents, payload.documentId),
+    contributors: withMember(node.contributors, payload.documentId),
+  };
+  return { ...state, nodes: withNode(state.nodes, next) };
+}
+
+/**
+ * `NodeRenamed` — the name moved; the identity, the type, the confidence and the attribution did not.
+ *
+ * @param state - The projection so far.
+ * @param payload - The new name.
+ * @returns The projection with the name replaced.
+ */
+export function renameNode(state: KgGraphState, payload: NodeRenamedPayload): KgGraphState {
+  const node = state.nodes.get(payload.identityKey);
+  if (node === undefined) return state;
+  return { ...state, nodes: withNode(state.nodes, { ...node, name: payload.name }) };
+}
+
+/**
+ * The verdict arm both node verdict events share, so the precedence cannot differ between them.
+ *
+ * @param state - The projection so far.
+ * @param identityKey - The node the verdict is about.
+ * @param incoming - The class this assertion carries.
+ * @param incomingType - The type this assertion stated, which replaces a REFUSED one.
+ * @returns The projection with the merged class and type.
+ */
+function applyNodeClass(
+  state: KgGraphState,
+  identityKey: string,
+  incoming: KgClass,
+  incomingType: string,
+): KgGraphState {
+  const node = state.nodes.get(identityKey);
+  if (node === undefined) return state;
+  const stored = classOf(node);
+  const next: KgNodeState = {
+    ...node,
+    ...classFields(mergedClass(stored, incoming)),
+    type: mergedNodeType(stored.verdict, incoming.verdict, node.type, incomingType),
+  };
+  return { ...state, nodes: withNode(state.nodes, next) };
+}
+
+/**
+ * `NodeTypeClassified` — the ontology admitted a type.
+ *
+ * @param state - The projection so far.
+ * @param payload - The admitted label.
+ * @returns The projection with the class merged.
+ */
+export function classifyNode(
+  state: KgGraphState,
+  payload: NodeTypeClassifiedPayload,
+): KgGraphState {
+  return applyNodeClass(state, payload.identityKey, ACCEPTED_CLASS, payload.type);
+}
+
+/**
+ * `NodeTypeRejected` — the ontology refused the type this document asserted.
+ *
+ * @param state - The projection so far.
+ * @param payload - The refused type and why.
+ * @returns The projection with the class merged.
+ */
+export function rejectNode(state: KgGraphState, payload: NodeTypeRejectedPayload): KgGraphState {
+  return applyNodeClass(
+    state,
+    payload.identityKey,
+    { verdict: "rejected", reason: payload.reason, offending: payload.type },
+    payload.type,
+  );
+}
+
+/**
+ * `NodeRetired` — validity closed. The node stays in the projection and is marked.
+ *
+ * @param state - The projection so far.
+ * @param payload - The node retired.
+ * @returns The projection with the node marked retired.
+ */
+export function retireNode(state: KgGraphState, payload: NodeRetiredPayload): KgGraphState {
+  const node = state.nodes.get(payload.identityKey);
+  if (node === undefined) return state;
+  return { ...state, nodes: withNode(state.nodes, { ...node, retired: true }) };
+}
+
+/**
+ * `EdgeDeclared` — the INSERT of one edge slot, with its predicate and its provenance.
+ *
+ * @param state - The projection so far.
+ * @param payload - The declaration.
+ * @returns The projection holding the new edge, or the state unchanged when the slot was declared.
+ */
+export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): KgGraphState {
+  const streamKey = edgeKeyOf(payload);
+  if (state.edges.has(streamKey)) return state;
+  const edge: KgEdgeState = {
+    streamKey,
+    from: payload.from,
+    to: payload.to,
+    type: payload.type,
+    polarity: payload.polarity,
+    modality: payload.modality,
+    identityKey: payload.identityKey,
+    predicate: payload.predicate,
+    description: payload.description,
+    confidence: payload.confidence,
+    ...classFields(payload.class),
+    documents: new Set([payload.documentId]),
+    retired: false,
+  };
+  return { ...state, edges: withEdge(state.edges, edge) };
+}
+
+/**
+ * `EdgeCorroborated` — one more assertion on an already-declared slot.
+ *
+ * R1 and R2 live here; R6 is the absence of a predicate field in the payload. Unlike a node, an
+ * edge's merge is NOT gated on the document being new: the write path's upsert runs on every
+ * assertion, so the pinned cases re-state one edge from one document and expect `greatest` to apply.
+ *
+ * @param state - The projection so far.
+ * @param payload - The assertion.
+ * @returns The projection with the merge applied, or the state unchanged when the slot is undeclared.
+ */
+export function corroborateEdge(
+  state: KgGraphState,
+  payload: EdgeCorroboratedPayload,
+): KgGraphState {
+  const edge = state.edges.get(edgeKeyOf(payload));
+  if (edge === undefined) return state;
+  const next: KgEdgeState = {
+    ...edge,
+    ...classFields(mergedClass(classOf(edge), payload.class)),
+    confidence: edgeConfidence(edge.confidence, payload.confidence),
+    description: edgeDescription(
+      edge.description,
+      payload.description,
+      edge.confidence,
+      payload.confidence,
+    ),
+    documents: withMember(edge.documents, payload.documentId),
+  };
+  return { ...state, edges: withEdge(state.edges, next) };
+}
+
+/**
+ * `EdgeRetired` — validity closed. The edge stays in the projection and is marked.
+ *
+ * @param state - The projection so far.
+ * @param payload - The edge retired.
+ * @returns The projection with the edge marked retired.
+ */
+export function retireEdge(state: KgGraphState, payload: EdgeRetiredPayload): KgGraphState {
+  const edge = state.edges.get(edgeKeyOf(payload));
+  if (edge === undefined) return state;
+  return { ...state, edges: withEdge(state.edges, { ...edge, retired: true }) };
+}
+
+/**
+ * `DocumentAttached` — one more source for the subject, and nothing else.
+ *
+ * Attribution only: it does not touch a confidence, a description or a class, which is what makes it
+ * safe for an emitter to order it before or after the contribution the same document states.
+ *
+ * @param state - The projection so far.
+ * @param payload - The subject and the document.
+ * @returns The projection with the document attributed, or the state unchanged.
+ */
+export function attachDocument(
+  state: KgGraphState,
+  payload: DocumentAttachedPayload,
+): KgGraphState {
+  const subject = payload.subject;
+  if (subject.kind === "node") {
+    const node = state.nodes.get(subject.identityKey);
+    if (node === undefined) return state;
+    return {
+      ...state,
+      nodes: withNode(state.nodes, {
+        ...node,
+        documents: withMember(node.documents, payload.documentId),
+      }),
+    };
+  }
+  const streamKey = edgeKeyOf(subject.identity);
+  const edge = state.edges.get(streamKey);
+  if (edge === undefined) return state;
+  return {
+    ...state,
+    edges: withEdge(state.edges, {
+      ...edge,
+      documents: withMember(edge.documents, payload.documentId),
+    }),
+  };
+}

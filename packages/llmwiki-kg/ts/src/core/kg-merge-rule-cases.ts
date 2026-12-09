@@ -55,6 +55,8 @@ import { sql } from "drizzle-orm";
 
 import { createDatabase } from "../db.js";
 import type { Database } from "../db.js";
+import { keyedGraphOfRows } from "./kg-events/canonical.js";
+import type { KeyedGraph } from "./kg-events/canonical.js";
 import { FixtureStacks } from "../routes/fixture-tenant.js";
 import type { OntologyVerdict } from "../schema.js";
 import { withClient } from "../testing/per-run-database.js";
@@ -365,14 +367,55 @@ export function expectedOf(ruleCase: MergeRuleCase): Projection {
   };
 }
 
+/**
+ * The same expectation on B2's compared surface: identity-keyed, canonically ordered.
+ *
+ * A case states its nodes by NAME and its edges by endpoint NAME, because that is how a document
+ * spells them; B2's compared surface is the identity the log can DERIVE — `identity_key` for a
+ * node, `(from identity_key, to identity_key, type, polarity, modality)` for an edge — because `id`
+ * is database-owned and cannot be rebuilt. This function is that translation, applied to the rows
+ * the write path left behind, and it exists so the projector's tests read the SAME expectation this
+ * file already pins instead of a second, hand-written one.
+ *
+ * The mapping and the canonical order live in `kg-events/canonical.ts`, which takes structurally
+ * typed rows rather than importing {@link NodeState}/{@link EdgeState}: the direction of the
+ * dependency then stays `cases → canon`, and the projector module never learns the table's shapes.
+ * The `collisions` a case can state are deliberately absent here — an absorbed predicate is what
+ * the write path REPORTS (S43), not a fact the projection holds; the projection keeps the surviving
+ * predicate, which is the observable R6 pins.
+ *
+ * @param projection - What the live write path left, as {@link MergeRuleDriver.observeCase} reports it.
+ * @returns The same graph on the columns and the key the log has to rebuild.
+ */
+export function normalizeObserved(projection: Projection): KeyedGraph {
+  return keyedGraphOfRows(projection.nodes, projection.edges);
+}
+
+/**
+ * A case's expectation on B2's surface.
+ *
+ * The projector's tests call this, so "the fold reproduces the case" and "the write path produced
+ * the case" are two observations of ONE expectation: {@link expectedOf} is not restated anywhere.
+ *
+ * @param ruleCase - One pinned case.
+ * @returns Its whole graph, identity-keyed and canonically ordered.
+ */
+export function expectedGraph(ruleCase: MergeRuleCase): KeyedGraph {
+  return normalizeObserved(expectedOf(ruleCase));
+}
+
 /** The class columns one assertion carries, or none when the document accepted the identity. */
 function classOf(asserted: { readonly state?: StoredClass }): OntologyClassification {
   const state = asserted.state ?? ACCEPTED;
   if (state.reason === null) return { ontologyVerdict: state.verdict };
+  // The offending type is OMITTED when there is none, never assigned `undefined`:
+  // `OntologyClassification.ontologyOffendingType` is optional, and under `exactOptionalPropertyTypes`
+  // an absent column is an absent key. A consumer reads it through `?? null` either way, which is
+  // why the omission is behaviour-preserving rather than a widening of the type.
   return {
     ontologyVerdict: state.verdict,
     ontologyRejectionReason: state.reason,
-    ontologyOffendingType: state.offending ?? undefined,
+    ...(state.offending === null ? {} : { ontologyOffendingType: state.offending }),
   };
 }
 
