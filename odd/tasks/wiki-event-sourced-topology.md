@@ -111,7 +111,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T2 | S3, S8, D5 | worker | done | item 2 | pending close-out | `wiki.page_links` DDL with the tenant predicate, RLS enabled and forced, and an APPENDED `REQUIRED_TENANT_TABLES` entry. No existing entry reordered. |
 | T3 | S4, D4 | worker | done | none | pending close-out | Event vocabulary and the emitter for the six S4 types: payload shapes, keys derived through the T1 module, per-stream versions folded from the log, appended through `EventStore.append` into a caller-supplied transaction. No wiring into the compile yet. |
 | T4 | S1, S3, S7, D1, D5 | worker | done | none | ba44e5b6 | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. S7 is now SATISFIED: the diff is EMPTY in BOTH directions across every measured population — single compile, after ADD, after REMOVE, replay/rebuild, genesis-only, generation-typed, generation-dropped. The two generation populations were the measured gap this row reported `partial` for; T10 (the closure that states what the generation stage changed) is the BACKSTOP that closed them, and T11 is the STILL-OPEN source fix in the emitter. |
-| T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
+| T5 | S2, S7 | worker | done | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. DONE: `test/markdown-byte-identity.test.ts` proves BOTH halves on real bytes — emission does not change the artefact (a port-wired compile and a port-stripped compile of two independently built states produce identical page payloads, 3/3 pages, 1466 bytes each, `differing=0`) and a stacked compile does not move the prose (first compile vs the same corpus compiled again: 1377 bytes each, `differing=0`; and vs a full regeneration of every page that really rewrote all three: 1377 bytes each, `differing=0`). The second run is REPORTED rather than assumed (`compiled=0 skipped=3 pages_written=[]` on the no-change pass, `compiled=3 pages_written=["alpha-topic","beta-topic","gamma-topic"]` on the regeneration). No production change was needed and none was made. Evidence: L16. |
 | T7 | S6, D4 | worker | done | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
 | T8 | S4, S5 | worker | done | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
 | T9 | S7, D1 | worker | done | none | pending close-out | First-emission completeness (GENESIS), in the SAME transaction: every page in the resolver's index with NO node stream history gets its ConceptDeclared and its CURRENT out-links stated once, so the log covers the whole topology rather than only the pages this run rewrote. BINDING: (a) idempotency is proven at the STREAM level, not by a count — a second genesis pass must emit nothing, and a 23505/ConcurrencyError may be read as "already stated" ONLY when the stream demonstrably has prior history, never for a real race, with both pinned by test; (b) genesis reads the current page links, and that is the ONE legitimate read of the read model in this feature — it is marked with a genesis flag in the event metadata so a fact backfilled from the tables is always distinguishable from a fact observed in a run, and determinism after genesis depends only on the log; (c) the "pages with no stream history" selection is ONE query, never N+1 per page, and must stop being O(all pages) once the Stack has history, measured and quoted on a Stack large enough to show the delta — if it cannot be bounded, that is reported, not shipped as an every-run full scan. |
@@ -1235,3 +1235,101 @@ body — and therefore the topology — did not change; and the vanished-page/no
 is already F5's hole, not a new one. One observation recorded without a follow-up id, since it is a
 test seam rather than a product gap: the port's declared-delta form (`established`/`withdrawn`) now
 has no production caller, and it is held in place by the projection's direct-drive cases.
+
+### L16 — T5 executed: the markdown is BYTE-IDENTICAL, on both halves (S2, S7)
+
+New file only: `test/markdown-byte-identity.test.ts`. No production file, no SQL, no script, no
+viewer, no foundation, no kg file and no existing test changed — the proof needed no production
+change, which is the outcome S2 and S7 require.
+
+**Claim 1 (emission does not change the artefact) is measured between two INDEPENDENTLY built states,
+not between one run and another run's output.** Two Stacks are provisioned per case and two fresh
+project roots are created, the same three-source corpus is staged into each Stack's source rows, both
+Stacks are asserted EMPTY before the compiles, and the two runs differ in exactly one thing:
+`resolvePageSeams` is spied and the ONE member `topologyEmission` is dropped from the bundle it
+returns (the same shape a file-backed run has, where `seams` is `{}`). The removal is proven on the
+LOG, not trusted: the port run stated 6 facts, the stripped run stated NONE.
+
+```
+[byte-identity] claim 1 log: with_port=6 fact(s) ["ConceptDeclared","ConceptDeclared","ConceptDeclared","LinkEstablished","LinkEstablished","LinkEstablished"] | without_port=0 fact(s)
+[byte-identity] claim 1: links derived from the stored bodies = [["alpha-topic",["beta-topic","gamma-topic"]],["beta-topic",[]],["gamma-topic",["alpha-topic"]]]
+[byte-identity] claim 1 (port vs no port): pages=3/3 (expected 3) | left_bytes=1466 | right_bytes=1466 | differing=0
+```
+
+The comparison is the WHOLE page payload, per page, serialized to one `Buffer`:
+`slug`, `page_directory`, `source_identity`, `title`, `summary`, `tags`, `links`, `aliases`,
+`attribution_gaps`, `orphaned`, `archived`, `body`, plus the rendered markdown — which is captured
+through the one public route that emits it, `createResolverPageSource().listConcepts()` `content`
+(`renderPageMarkdown` is private, and re-rendering it in the test would be a second implementation of
+the thing under test). Only the ledger columns `stack_id`/`created_at`/`updated_at` are excluded, and
+the file says why: no two compiles can share a wall clock, and nothing on the emit path writes them —
+the emit call sits inside the page's transaction BEFORE the write, so an emission that altered the
+write would have to move a compared column. `links` is compared as a member of that payload AND
+asserted against its own source: `page.links === extractWikilinkSlugs(page.body)`, the exact call
+`buildPage` makes, so a body that moved cannot move `links` independently of it. The corpus that
+makes the comparison non-vacuous is one where GENERATION wrote prose and no wikilink at all
+(`"Alpha Topic cites Beta Topic and Gamma Topic in the same breath."`), so the `[[beta-topic|Beta
+Topic]]` and `[[gamma-topic|Gamma Topic]]` in the stored bytes are the resolver's own edits — asserted
+before the byte comparison.
+
+**Claim 2 (a stacked compile is stable) uses a corpus the resolver must REWRITE on the first pass.**
+Alpha's generated body names BOTH neighbours in prose and carries no wikilink, so the first compile
+adds two links; the case pins that (`expectResolverAddedLinks`) before it compares anything, because a
+corpus whose first pass added nothing would leave the second pass nothing to reproduce. The second
+run is executed in BOTH forms and reported, so a reader can see it was a real run and not a call the
+harness skipped:
+
+```
+[byte-identity] claim 2, first compile: links derived from the stored bodies = [["alpha-topic",["beta-topic","gamma-topic"]],["beta-topic",[]],["gamma-topic",[]]]
+[byte-identity] claim 2 second compile: compiled=0 skipped=3 deleted=0 pages_written=[] errors=[]
+[byte-identity] claim 2 (first vs second compile): pages=3/3 (expected 3) | left_bytes=1377 | right_bytes=1377 | differing=0
+[byte-identity] claim 2 recompile: compiled=3 skipped=0 pages_written=["alpha-topic","beta-topic","gamma-topic"] errors=[] | log facts 5 -> 5
+[byte-identity] claim 2 (first compile vs full recompile): pages=3/3 (expected 3) | left_bytes=1377 | right_bytes=1377 | differing=0
+[byte-identity] claim 2, after the recompile: links derived from the stored bodies = [["alpha-topic",["beta-topic","gamma-topic"]],["beta-topic",[]],["gamma-topic",[]]]
+```
+
+The ordinary second compile of an unchanged Stack legitimately writes NOTHING: `detectChanges` finds
+no change, the pipeline takes its no-change path, and `pages_written=[]` is what it reports — recorded
+as the run's own answer rather than asserted to be the only correct outcome. The second form
+(`compileRecompiling(root, ["all"])`) is the strongest available: every page is regenerated and the
+run reports the three slugs it WROTE, so the prose went through generation and the resolution seam
+again and came back byte-identical. That run emitted no new fact (5 → 5) because no EDGE changed,
+which is the graph side behaving correctly and is not what this task measures.
+
+**S7 is SATISFIED on the byte axis; the topology axis is T4/T10/T11's diff, already empty in both
+directions.** Nothing here adjusts the criterion: no text moved, so there was nothing to smooth over.
+
+**No RED, and why that is not an omission.** T5 is a proof, not a behaviour change: no production
+line is written, and the property is either already true or the feature has a regression. Inventing a
+failing test by breaking production code would be theatre, so the substitute is the strongest
+available evidence — the two byte comparisons above — plus a permanent sanity check of the
+COMPARATOR ITSELF, which mutates one character of ONE captured body and shows the comparison fails,
+then shows the same pair is equal before the mutation (so the failure is the mutation and not a
+comparator that always complains):
+
+```
+[byte-identity] comparator check: [{"slug":"alpha-topic","detail":"first difference at byte 361 of 578/578: left=\"a-topic|Gamma Topic]] in the same breath.\\n\",\"markdown\":\"---\\ntitle: \\\"Alpha Top\" right=\"a-topic|Gamma Topic]] in the same breathZ\\n\",\"markdown\":\"---\\ntitle: \\\"Alpha Top\""}]
+```
+
+**Validation, quoted.** `corepack pnpm exec vitest run test/markdown-byte-identity.test.ts`:
+`Test Files 1 passed (1) · Tests 3 passed (3)`. `corepack pnpm exec tsc --noEmit`: exit 0.
+`corepack pnpm run lint`: "ESLint ratchet: 2462 files scanned; 550 baseline violations in 392 files
+across 417 rule/file entries; no regression" — reached with no suppression and no baseline refresh,
+after the file was compacted under the 399-code-line budget and the `describe` wrapper was removed so
+no arrow function exceeded 39 code lines. `bash scripts/fallow-ci.sh`: "Fallow CI: 0 dead-code, 0
+complexity, 0 duplication introduced since d5173379 (verdict pass; 2 dead-code, 0 complexity, 0
+duplication inherited, not counted)" — the FIRST run reported ONE clone group (44 lines, 2 instances:
+this file's `conceptOf`/`writingAbout`/`stubProvider` block, identical to
+`test/topology-projection-diff.test.ts`), fixed by folding those three helpers into one `stubModel`
+that answers through the shared `extractionAnswer` fixture builder, with no `.fallowrc` change, no
+ignore comment and no edit to the existing suite. NOT run, per the handoff: the whole suite and
+`pnpm run typecheck:tests` (pre-existing red, F2). One deviation REPORTED rather than hidden: to be
+sure the new file adds no diagnostic to that already-red gate, `tsc --noEmit -p tsconfig.test.json`
+was run once and only its diagnostics for this file were read — there are none among the 236
+pre-existing `error TS` lines, and `lint`/`fallow` were run after it as the gate of record.
+
+**Population caveat, recorded as a risk rather than a follow-up.** Claim 1 compares a three-page
+resolve-only corpus (no merge, so no orphaned alias, so `orphaned`/`archived` are `false` on both
+sides). The merge/orphaning path that T8 emits `ConceptMerged` from is covered by T4's and T8's own
+tests, not by this byte comparison; nothing observed suggests a difference, and widening this corpus
+was out of T5's scope.
