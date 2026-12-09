@@ -191,4 +191,6 @@ it("leaves the same state when the same log is folded twice into one projection"
   expect(twice.state).toEqual(once.state);
   expect(twice.state.lastEventType[CORPUS_STREAMS.collaboration]).toBe("edge.retired");
   expect(twice.state.lastEventType[CORPUS_STREAMS.correspondence]).toBe("edge.created");
+  expect(twice.state.lastEventType[CORPUS_STREAMS.admiration]).toBe("edge.created");
+  expect(Object.keys(twice.state.lastEventType)).toHaveLength(5);
 });

@@ -165,7 +165,7 @@ it("folds the whole log on a first run and moves the checkpoint to its last seq"
   expect(outcome.consumed).toBe(CORPUS_COMMITTED.length);
   expect(outcome.checkpoint).toBe(lastSeq);
   expect(await checkpointOf(seeded.stackId, "corpus-positions-first")).toBe(lastSeq);
-  expect(await probeRows(seeded.stackId, "corpus-positions-first")).toHaveLength(4);
+  expect(await probeRows(seeded.stackId, "corpus-positions-first")).toHaveLength(5);
 });
 
 it("resumes after the checkpoint, folding only the events registered since it", async () => {

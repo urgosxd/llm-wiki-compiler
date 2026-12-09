@@ -8,7 +8,7 @@
  *
  * A hand-written `stream_key` is a second definition of stream identity that agrees with
  * `stream-key.ts` until the day it does not: the normalization rules (trim, collapse whitespace
- * runs, lowercase) and the `U+001F` composite are exactly the parts a hand-written literal cannot
+ * runs, lowercase) and the JSON-array composite are exactly the parts a hand-written literal cannot
  * check, and a corpus whose keys are literals would keep passing while the real derivation moved.
  * So every key here comes from `nodeStreamKey`/`edgeStreamKey` over the raw identities in
  * {@link CORPUS_IDENTITIES}, and the re-typed edge is a different key because the derivation says
@@ -37,16 +37,15 @@
  * conflict. The wiki event therefore names a different identity, and the isolation it proves is the
  * filter's, not a second identity space's.
  *
- * ## The one composite this corpus cannot state, and why it is not hidden here
+ * ## The null composite component is stated here ON PURPOSE
  *
- * Both edges state an explicit `polarity` and `modality`. That is not a stylistic choice: an edge
- * with `null` in either component derives a key containing `STREAM_KEY_NULL_COMPONENT`, which begins
- * with `U+0000`, and Postgres refuses that character in a `text` value outright -- measured while
- * seeding this corpus, as `invalid byte sequence for encoding "UTF8": 0x00` (SQLSTATE 22021) from
- * the stream-version probe `append` runs before the insert. So the null-component encoding is not
- * storable at all today, and this corpus states the composite it can actually register rather than
- * a fixture that fails during setup. The finding is recorded in `docs/graph-event-store.md` as a
- * named follow-up; fixing it is a change to the stream-identity contract, not to this fixture.
+ * One edge (`admiration`) states `polarity: null` and `modality: null`, so its key carries two JSON
+ * `null` elements. That case used to be unappendable -- the previous encoding marked absence with a
+ * sentinel beginning `U+0000`, and Postgres refuses that character in a `text` value, measured as
+ * `invalid byte sequence for encoding "UTF8": 0x00` (SQLSTATE 22021) from the stream-version probe
+ * `append` runs before its insert. The encoding is now a JSON array, which escapes control
+ * characters, so the case that could not be stored is in the corpus where a regression in the
+ * encoding fails this fixture instead of being rediscovered by a caller.
  */
 import { edgeStreamKey, nodeStreamKey, type Projector } from "@repo/foundation/graph-events";
 import { SCHEMA_VERSION } from "@repo/foundation/graph-events";
@@ -81,6 +80,14 @@ export const CORPUS_IDENTITIES = {
     polarity: "positive",
     modality: "asserted",
   },
+  /** The SAME two nodes with NO polarity and NO modality: the composite that used to be unappendable. */
+  admiration: {
+    from: "Ada Lovelace",
+    to: "Charles Babbage",
+    type: "admired",
+    polarity: null,
+    modality: null,
+  },
   /** The other graph's subject. Deliberately not a kg identity -- see the header on S5. */
   enginePage: "Analytical Engine",
 } as const;
@@ -91,6 +98,7 @@ export const CORPUS_STREAMS = {
   babbage: nodeStreamKey(CORPUS_IDENTITIES.babbage),
   collaboration: edgeStreamKey(CORPUS_IDENTITIES.collaboration),
   correspondence: edgeStreamKey(CORPUS_IDENTITIES.correspondence),
+  admiration: edgeStreamKey(CORPUS_IDENTITIES.admiration),
   enginePage: nodeStreamKey(CORPUS_IDENTITIES.enginePage),
 } as const;
 
@@ -191,6 +199,10 @@ export function buildEventCorpus(): EventCorpus {
       eventType: "edge.created",
     }),
     corpusEvent("correspondence-created", CORPUS_STREAMS.correspondence, 1, {
+      streamKind: "edge",
+      eventType: "edge.created",
+    }),
+    corpusEvent("admiration-created", CORPUS_STREAMS.admiration, 1, {
       streamKind: "edge",
       eventType: "edge.created",
     }),

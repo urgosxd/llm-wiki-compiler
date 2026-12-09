@@ -6,17 +6,17 @@
  * ## Why this derivation has exactly one home
  *
  * A stream key is the subject's DOMAIN identity (spec S3), and it is what the unique
- * `(stack_id, stream_kind, stream_key, stream_version)` constraint partitions on. Two derivations
- * would not "mostly agree": they would open two streams for one subject, so a version-conflict
- * check would never fire across them and a replay would see two half-histories that each look
- * complete. The topology forbids `wiki <-> kg`, so the derivation cannot live in a dimension; it
- * lives here, in the one package both dimensions may import.
+ * `(stack_id, graph_kind, stream_kind, stream_key, stream_version)` constraint partitions on. Two
+ * derivations would not "mostly agree": they would open two streams for one subject, so a
+ * version-conflict check would never fire across them and a replay would see two half-histories that
+ * each look complete. The topology forbids `wiki <-> kg`, so the derivation cannot live in a
+ * dimension; it lives here, in the one package both dimensions may import.
  *
  * ## Why components are normalized, and why lowercase is not cosmetic
  *
  * Every component is trimmed, has internal whitespace runs collapsed, and is lowercased. The
  * lowercase rule is not a display choice -- it is agreement with the identity the KG already mints
- * for a node: `kg_entity_identity_key()` in `packages/llmwiki-kg/db/schema.sql:581-590` derives
+ * for a node: `kg_entity_identity_key()` in `packages/llmwiki-kg/db/schema.sql` derives
  * `lower(btrim(name))` in a trigger. A key that preserved case would disagree with the identity the
  * database itself computes for the same subject, and the disagreement would be silent, because
  * both values are valid-looking text.
@@ -33,30 +33,40 @@
  * objects, each with its own history, and folding them into one stream would make a correction
  * indistinguishable from a contradiction.
  *
- * ## Why U+001F, and why nothing may contain it
+ * ## Why the tuple is a JSON array, and why nothing is reserved any more
  *
- * The composite is a single TEXT column, so the encoding has to be unambiguous without a parser:
- * `U+001F` (unit separator) joins the five normalized components, and an absent polarity or
- * modality is encoded as `U+0000` + `null`. Both characters are therefore reserved, and a component
- * carrying either is REFUSED rather than escaped: escaping would mint two spellings of one
- * identity, which is the failure this module exists to prevent. Rejection is a typed error, because
- * it is a caller's data problem and not this module's internal impossibility.
+ * The composite is a single TEXT column, so the encoding has to be unambiguous with no parser
+ * available to help: the key is `JSON.stringify` of the component tuple, with each component
+ * normalized and an absent polarity or modality kept as JSON `null`. This replaced a
+ * separator-and-sentinel scheme (`U+001F` joining the components, `U+0000` marking absence) that had
+ * two defects the previous slice measured. The sentinel made an edge with no polarity or modality
+ * derive a key Postgres refuses in a `text` value -- `invalid byte sequence for encoding "UTF8":
+ * 0x00`, SQLSTATE `22021` -- so that edge could not be appended at all; and refusing every component
+ * that carried a reserved character made the encoding's legality a property of the caller's data,
+ * with a typed error as the only answer.
  *
- * A node key cannot collide with an edge key, and no prefix is needed to keep them apart: a node
- * key is one normalized component and may contain no `U+001F`, while every edge key contains four
- * of them. The two encodings are disjoint by construction.
+ * A JSON array is collision-free BY CONSTRUCTION and reserves no character:
+ *
+ * - the boundaries between components are the array's own `[`, `,` and `]`, which cannot be forged
+ *   by a component because JSON escapes `"` and `\`, so a component that spells `","` stays one
+ *   element;
+ * - `null` is a JSON literal, so a component that is the STRING `"null"` is `"null"` in the array
+ *   and never the absent component;
+ * - every control character (`U+0000` through `U+001F`) is escaped, so the encoded key contains no
+ *   raw control character and is always a legal `text` value;
+ * - an empty component and a `null` component cannot collide, because the first is refused below
+ *   (it names no subject) and the second is a JSON literal.
+ *
+ * ## Why ONE encoder serves both stream kinds
+ *
+ * A node key is the array of one component and an edge key is the array of five, and both go
+ * through {@link encodeTuple}. That is not brevity: if a node key were left as a bare string and an
+ * edge key encoded as an array, the two encodings would be two definitions of identity that happen
+ * to disagree today, and the pair a future kind adds (`["x"]` versus `["x", null]`) is exactly where
+ * a collision would appear. One encoder, one definition, no prefix and no special case.
  */
-/** The unit separator that joins the components of a composite (edge) stream key. */
-export const STREAM_KEY_COMPONENT_SEPARATOR = "\u001f";
-
-/** The encoding of an absent (`null`) polarity or modality: `U+0000` followed by `null`. */
-export const STREAM_KEY_NULL_COMPONENT = "\u0000null";
-
-/** Why a component was refused, so a caller can branch on the condition rather than on a message. */
-export type StreamKeyRejection = "empty-component" | "reserved-character";
-
-/** The characters a component may not contain, because the composite's encoding reserves them. */
-const RESERVED_CHARACTERS = [STREAM_KEY_COMPONENT_SEPARATOR, "\u0000"] as const;
+/** Why a component was refused: it names no subject once normalized. */
+export type StreamKeyRejection = "empty-component";
 
 /** One or more whitespace characters, collapsed to a single space before trimming. */
 const WHITESPACE_RUN = /\s+/gu;
@@ -64,9 +74,8 @@ const WHITESPACE_RUN = /\s+/gu;
 /**
  * A component that cannot be part of a stream key.
  *
- * Typed rather than a bare `Error` because the caller can act on it: a subject whose name contains
- * `U+001F` or `U+0000` has to be normalized or refused upstream, and the component name says which
- * one it was.
+ * Typed rather than a bare `Error` because the caller can act on it: a subject whose identity
+ * normalizes to nothing has to be fixed upstream, and {@link component} says which one it was.
  */
 export class InvalidStreamKeyError extends Error {
   /** The identity component that was refused (`identityKey`, `from`, `to`, `type`, `polarity`, `modality`). */
@@ -77,13 +86,11 @@ export class InvalidStreamKeyError extends Error {
 
   /**
    * @param component - The identity component that was refused.
-   * @param reason - Whether it was empty after normalization or carried a reserved character.
+   * @param reason - Why it was refused.
    */
   constructor(component: string, reason: StreamKeyRejection) {
     super(
-      reason === "empty-component"
-        ? `stream key component "${component}" is empty after trimming and collapsing whitespace`
-        : `stream key component "${component}" contains U+001F or U+0000, which the composite encoding reserves`,
+      `stream key component "${component}" is empty after trimming and collapsing whitespace`,
     );
     this.name = "InvalidStreamKeyError";
     this.component = component;
@@ -112,12 +119,12 @@ export interface EdgeIdentity {
 }
 
 /**
- * Normalize one identity component: trim, collapse internal whitespace runs, lowercase.
+ * Normalize one component: trim, collapse internal whitespace runs, lowercase.
  *
  * @param raw - The component as the caller spelled it.
  * @param component - Which component it is, named in the refusal.
  * @returns The normalized component.
- * @throws InvalidStreamKeyError when it normalizes to nothing or carries a reserved character.
+ * @throws InvalidStreamKeyError when it normalizes to nothing, because it then names no subject.
  *
  * Three transformations and no fourth. Unicode canonical folding (`normalize("NFC")`) was
  * considered and left OUT on purpose: it is a separate identity decision with its own consequence
@@ -128,20 +135,43 @@ export interface EdgeIdentity {
 function normalizeComponent(raw: string, component: string): string {
   const normalized = raw.replace(WHITESPACE_RUN, " ").trim().toLowerCase();
   if (normalized.length === 0) throw new InvalidStreamKeyError(component, "empty-component");
-  const reserved = RESERVED_CHARACTERS.some((character) => normalized.includes(character));
-  if (reserved) throw new InvalidStreamKeyError(component, "reserved-character");
   return normalized;
 }
 
 /**
- * The stream key of one node: its normalized identity.
+ * One tuple element: the normalized component, or JSON `null` where the producer stated none.
+ *
+ * @param value - The caller's component, or `null`.
+ * @param component - Which component it is, named in the refusal.
+ * @returns The normalized string, or `null`.
+ * @throws InvalidStreamKeyError when a stated component normalizes to nothing.
+ */
+function elementOf(value: string | null, component: string): string | null {
+  return value === null ? null : normalizeComponent(value, component);
+}
+
+/**
+ * The one encoder both stream kinds use: a component tuple as its JSON array.
+ *
+ * @param components - The tuple, each component paired with the name a refusal reports.
+ * @returns The stream key.
+ * @throws InvalidStreamKeyError when a stated component normalizes to nothing.
+ */
+function encodeTuple(
+  components: readonly (readonly [string, string | null])[],
+): string {
+  return JSON.stringify(components.map(([component, value]) => elementOf(value, component)));
+}
+
+/**
+ * The stream key of one node: its normalized identity, as a one-element JSON array.
  *
  * @param identityKey - The node's domain identity, e.g. an entity name.
- * @returns The stream key, which contains no `U+001F` and so cannot collide with an edge's.
- * @throws InvalidStreamKeyError when the identity normalizes to nothing or carries a reserved character.
+ * @returns The stream key.
+ * @throws InvalidStreamKeyError when the identity normalizes to nothing.
  */
 export function nodeStreamKey(identityKey: string): string {
-  return normalizeComponent(identityKey, "identityKey");
+  return encodeTuple([["identityKey", identityKey]]);
 }
 
 /**
@@ -163,7 +193,7 @@ function edgeComponents(
 }
 
 /**
- * The stream key of one edge: its FULL identity, normalized and joined with `U+001F`.
+ * The stream key of one edge: its FULL identity, normalized, as a five-element JSON array.
  *
  * Re-typing an edge, or re-stating it with another polarity or modality, therefore derives a
  * different key and opens a different stream. That is deliberate (spec S3): an edge's type and
@@ -171,12 +201,8 @@ function edgeComponents(
  *
  * @param identity - The edge identity.
  * @returns The composite stream key.
- * @throws InvalidStreamKeyError when any component normalizes to nothing or carries a reserved character.
+ * @throws InvalidStreamKeyError when any stated component normalizes to nothing.
  */
 export function edgeStreamKey(identity: EdgeIdentity): string {
-  return edgeComponents(identity)
-    .map(([component, value]) =>
-      value === null ? STREAM_KEY_NULL_COMPONENT : normalizeComponent(value, component),
-    )
-    .join(STREAM_KEY_COMPONENT_SEPARATOR);
+  return encodeTuple(edgeComponents(identity));
 }

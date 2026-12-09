@@ -51,15 +51,10 @@ export type {
 /**
  * The one stream-key derivation. `nodeStreamKey`/`edgeStreamKey` are VALUES and therefore travel
  * through the interior name; the error they raise is exported beside them so a caller can tell a
- * refused identity from an empty one.
+ * refused identity from an accepted one. There is no separator and no sentinel to publish: the key
+ * is a JSON array, and the encoding reserves no character at all.
  */
-export {
-  InvalidStreamKeyError,
-  STREAM_KEY_COMPONENT_SEPARATOR,
-  STREAM_KEY_NULL_COMPONENT,
-  edgeStreamKey,
-  nodeStreamKey,
-} from "#graph-events-stream-key";
+export { InvalidStreamKeyError, edgeStreamKey, nodeStreamKey } from "#graph-events-stream-key";
 export type { EdgeIdentity, StreamKeyRejection } from "#graph-events-stream-key";
 
 /**
