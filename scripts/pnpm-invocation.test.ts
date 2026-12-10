@@ -45,10 +45,17 @@ const RUNTIME_GUARD_LINES = 4;
 const KEYLESS = path.join(REPO_ROOT, "scripts", "test-keyless.sh");
 
 /**
- * A pnpm invoked by bare NAME: not a path segment (`scripts/pnpm-…`) and not
- * part of a longer word. Shell lines are tested one at a time, so `^` suffices.
+ * A pnpm invoked by NAME rather than resolved through `scripts/pnpm-invocation.ts`:
+ * the bare program and the explicit `./pnpm` form. The left boundary keeps a path
+ * segment (`scripts/pnpm-…`) and a longer word out of the match.
+ *
+ * The `(\.\/)?` group is the load-bearing part, and it was MEASURED rather than
+ * assumed: this pattern's left boundary rejects `/`, so `BARE_PNPM.test("./pnpm run x")`
+ * is FALSE. The commit hook used to check that form with its own anchored regex, so
+ * folding both hooks onto this pattern without the group would have silently dropped
+ * the `./pnpm` case — a unification that loosened the rule instead of sharing it.
  */
-const BARE_PNPM = /(^|[\s;&|(])pnpm(\s|$)/mu;
+const BARE_PNPM = /(^|[\s;&|(])(\.\/)?pnpm(\s|$)/mu;
 
 /** Printed by the working fake, so a pass proves it was the program that ran. */
 const SENTINEL = "fake-pnpm-third-candidate";
@@ -266,9 +273,13 @@ describe("pnpm-invocation — the hook routes through the resolver", () => {
     const gates = [
       "node scripts/pnpm-invocation.ts run fallow:ci",
       "node scripts/pnpm-invocation.ts exec tsc --noEmit",
+      // The foundation strict program belongs here and not only in `pnpm run gates:static`:
+      // that command has no automated caller, so without this line a foundation-only
+      // `exactOptionalPropertyTypes` defect is first met in CI.
+      "node scripts/pnpm-invocation.ts run typecheck:foundation",
     ];
     // The runtime guard belongs to the shared helper, so the gates are this hook's own text.
-    for (const line of expectGateTail("pre-commit", gates)) expect(line).not.toMatch(/^(\.\/)?pnpm(\s|$)/u);
+    for (const line of expectGateTail("pre-commit", gates)) expect(line).not.toMatch(BARE_PNPM);
   });
 
   it("refuses a commit whose Node major the gates were not calibrated for", () => {
@@ -300,6 +311,37 @@ describe("pnpm-invocation — the hook routes through the resolver", () => {
     expect(hook.stderr).toContain("corepack pnpm — exited 127");
     // Fast and loud: resolution failed, so no gate was started.
     expect(hook.stdout).not.toContain("fallow");
+  });
+});
+
+describe("pnpm-invocation — the bare-pnpm predicate keeps its teeth", () => {
+  it("reports a planted bare pnpm in every form, and leaves the resolved line alone", () => {
+    const planted = [
+      "node scripts/pnpm-invocation.ts exec tsc --noEmit",
+      "pnpm run fallow:ci",
+      "./pnpm exec tsc",
+      "x && pnpm run build",
+    ];
+    // The SAME predicate the real hooks are asserted against, never a copy of it: a copy
+    // would only test the copy, and the already-resolved line must survive it untouched.
+    expect(planted.filter((line) => BARE_PNPM.test(line))).toEqual([
+      "pnpm run fallow:ci",
+      "./pnpm exec tsc",
+      "x && pnpm run build",
+    ]);
+  });
+
+  it("the bare-pnpm predicate is a superset of both hook patterns it replaced", () => {
+    const formerPush = /(^|[\s;&|(])pnpm(\s|$)/mu;
+    const formerCommit = /^(\.\/)?pnpm(\s|$)/u;
+    const corpus = ["pnpm run fallow:ci", "  pnpm exec tsc", "x && pnpm run build", "env pnpm exec tsc",
+      "./pnpm run x", "./pnpm", "\t./pnpm exec tsc", "(pnpm run x)", "; pnpm", "$(pnpm run x)",
+      "node scripts/pnpm-invocation.ts run typecheck:foundation", "node scripts/pnpm-invocation.ts exec tsc --noEmit"];
+    // Nothing either replaced pattern caught may go unreported here: a "simplification"
+    // back to one of them would silently drop the form the other one covered.
+    const lost = corpus.filter((line) => (formerPush.test(line) || formerCommit.test(line)) && !BARE_PNPM.test(line));
+    expect(lost).toEqual([]);
+    expect(corpus.filter((line) => BARE_PNPM.test(line)).length).toBe(10);
   });
 });
 
