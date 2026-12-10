@@ -32,7 +32,7 @@
  * record invented from one would be a node or an edge no writer ever declared — worse than the
  * missing row, because it looks like data and the diff reports it as one.
  */
-import { approvedNodeConfidence, nodeDescription } from "./merges.js";
+import { approvedNodeConfidence, nodeDescription, restatedValidity } from "./merges.js";
 import { withEdge, withNode } from "./state.js";
 import type { KgGraphState, KgNodeState } from "./state.js";
 import { edgeKeyOf } from "./streams.js";
@@ -51,6 +51,14 @@ import type {
  * the review markers recorded. The incoming confidence is carried by the event and never assigned —
  * a proposal's number is not a measurement of the row.
  *
+ * **The revival is R7's, and it used to be missing here (L28 item 1).** `core/consolidation.ts`'s
+ * `updateEntity` clears `retired_at` in the same statement that bumps the confidence, so an approval
+ * of a retired node re-opened the row while this fold kept `retired: true` — a divergence that
+ * survived because `retired_at` was not a compared column until S22 made it one. It is applied here
+ * through the ONE definition ({@link restatedValidity}), so the log and the row cannot answer
+ * `retired` differently, and nothing else about a revival moves: an approval of a closed node is not
+ * a fresh contribution and carries no document.
+ *
  * @param state - The projection so far.
  * @param payload - The approval.
  * @returns The projection with the approval applied, or the state unchanged when the node is
@@ -64,6 +72,7 @@ export function approveNode(state: KgGraphState, payload: NodeApprovedPayload): 
     confidence: approvedNodeConfidence(node.confidence),
     description: nodeDescription(node.description, payload.description),
     provenance: payload.provenance,
+    retired: restatedValidity(node.retired),
   };
   return { ...state, nodes: withNode(state.nodes, next) };
 }

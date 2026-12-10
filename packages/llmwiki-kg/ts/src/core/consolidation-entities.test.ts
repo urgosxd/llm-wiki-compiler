@@ -5,6 +5,7 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import { consolidateBackfeedProposal } from "./consolidation.js";
+import { deriveIdentityKey } from "./identity/key.js";
 import { sql } from "drizzle-orm";
 import { currentDomainPrefix, database, entity, runner, skipReason, useDomainPrefix, trackFixtureStack } from "./consolidation-harness.js";
 import type { EntityRow } from "./consolidation-harness.js";
@@ -287,6 +288,37 @@ describe.skipIf(skipReason !== false)("consolidateBackfeedProposal entities (liv
           from ontology_entities where stack_id = ${stackId} and name = 'Retired'`);
         // Re-opened, and the 0.1 bump ran on the stored 0.5 rather than on a fresh insert.
         expect(row).toEqual({ retired: false, confidence: 0.6 });
+      });
+
+      /**
+       * S4 — the command layer DERIVES the identity this writer fixes, instead of letting the
+       * `fill_identity_key` trigger derive it from the name.
+       *
+       * The observable is the documented divergence class, and it is the reason the change is
+       * observable at all: PostgreSQL's one-to-one, collation-bound `lower()` maps `οΣ` to `οσ`
+       * (U+03C3), while `deriveIdentityKey`'s `toLowerCase()` applies the Unicode SpecialCasing
+       * mapping and produces the final sigma `ος` (U+03C2). Before this change the row carried the
+       * trigger's key while the resolver derived the other one — a subject whose stored key its own
+       * name no longer derives. Now the INSERT binds the key the resolver derives, and the
+       * `NodeDeclared` states the same string because both come from ONE derivation.
+       * `identity-key-parity.test.ts` owns the trim half, which is byte-identical; this case is the
+       * half the trigger cannot agree with.
+       */
+      it("binds the identity the command layer derives, and states the same key (S4)", async () => {
+        const name = "οΣ";
+        await runner()((tx) =>
+          consolidateBackfeedProposal(tx, stackId, [entity(name, { confidence: 0.5 })], []),
+        );
+
+        const expected = deriveIdentityKey({ name });
+        const [row] = await database().execute<{ identity_key: string }>(sql`
+          select identity_key from ontology_entities where stack_id = ${stackId} and name = ${name}`);
+        expect(row?.identity_key).toBe(expected);
+
+        const stated = await database().execute<{ identityKey: string }>(sql`
+          select payload ->> 'identityKey' as "identityKey" from graph_events
+          where stack_id = ${stackId} and event_type = 'NodeDeclared'`);
+        expect(stated.map((event) => event.identityKey)).toEqual([expected]);
       });
   },
 );

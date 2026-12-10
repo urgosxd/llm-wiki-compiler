@@ -16,11 +16,14 @@
  *
  * ## What the fourth case is NOT
  *
- * It is not a defect S23 introduced. `forget → re-ingest` diverges on node `confidence` and it does so
- * at `13d1480d`, before this round: the write path re-opens the attribution row, counts it as a NEW
- * contribution and bumps the column by R3's `+0.05`, while the fold gates R3 on `contributors` — a set
- * that still holds the document, because the document never stopped having contributed. The case
- * measures the pair and says so; deciding which side is right is the flip's, not this round's.
+ * It is not a defect S23 introduced. `forget → re-ingest` diverged on node `confidence` and it did
+ * so at `13d1480d`, before the round that measured it: the write path re-opened the attribution row,
+ * counted it as a NEW contribution and bumped the column by R3's `+0.05`, while the fold gated R3
+ * on `contributors` — a set that still holds the document, because the document never stopped having
+ * contributed. This round DECIDES it (S24a) instead of inheriting it: revival is not a new
+ * contribution, so the write path's bump is the defect that was fixed, and the case now asserts the
+ * pair is EQUAL at the declared `0.7`. `confidence` is a compared column, so whichever side the flip
+ * kept would have become permanent.
  */
 import { sql } from "drizzle-orm";
 
@@ -189,7 +192,7 @@ it.skipIf(skipped)(
 );
 
 it.skipIf(skipped)(
-  "forget then re-ingest diverges on `confidence`, and it is PRE-EXISTING at 13d1480d, not S23's (the flip's decision)",
+  "forget then re-ingest keeps `confidence`, because a revival is not a new contribution (S24a)",
   async () => {
     const stackId = await driver.newStack();
     const written = await driver.writeDocument(stackId, LEAVING);
@@ -202,7 +205,7 @@ it.skipIf(skipped)(
     );
     await forget(stackId, documentSourceOf(stackId, LEAVING.label));
     // The same bytes come back: `registerDocumentRow` revives the row (clears `forgotten_at`), the
-    // attribution is re-opened, and the entity upsert bumps the column.
+    // attribution is re-opened, and the entity upsert re-opens the node.
     await driver.writeDocument(stackId, LEAVING);
 
     const state = await foldedLog(context.url, stackId);
@@ -214,18 +217,25 @@ it.skipIf(skipped)(
       )[0]?.confidence,
     );
 
-    // MEASURED, and recorded rather than asserted away: the write path treats the re-opened row as a
-    // NEW contribution and applies R3's `+0.05`, while the fold gates R3 on `contributors`, which
-    // still holds the document. Both sides are "faithful" to a different rule about revival.
+    // DECIDED, not inherited (S24a). `confidence` is a COMPARED column, so the flip makes whichever
+    // rule it keeps permanent, and the two sides disagreed: the write path counted the re-opened
+    // attribution as a NEW contribution and applied R3's `+0.05`, while the fold gated R3 on
+    // `contributors` — a set that still holds the document, because the document never stopped
+    // having contributed. The fold's rule is the one kept, and the reason is what `confidence`
+    // means: "how many documents agree", never "how many times we tried". A document that leaves
+    // and returns the same text is ONE agreement however often it cycles, so a bump per revival
+    // would let a single source reach 1.0 by churn alone. The write path is the side that was wrong
+    // (`graph-support.ts`'s three-outcome contribution), and the pair below is now equal.
     console.log(
       `forget->re-ingest confidence: declared=${String(declared)} table=${String(table)} fold=${String(
         state.nodes.get("leaving")?.confidence,
       )}`,
     );
     expect(declared).toBeCloseTo(0.7, 6);
-    expect(table).toBeCloseTo(0.75, 6);
+    expect(table).toBeCloseTo(0.7, 6);
     expect(state.nodes.get("leaving")?.confidence).toBeCloseTo(0.7, 6);
-    // And the row this divergence is physically about is the one the forget had marked.
+    // And the row this measurement is physically about is the one the forget had marked, so the
+    // agreement is about a revival and not about a Stack that never forgot anything.
     expect((await documentMarks(context.url, stackId)).map((row) => row.id)).toEqual([written.documentId]);
   },
 );

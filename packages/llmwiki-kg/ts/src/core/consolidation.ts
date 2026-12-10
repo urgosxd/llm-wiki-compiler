@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../db.js";
+import { declaredIdentityKey } from "./kg-events/consolidation-emissions.js";
 import { createKgEmitter } from "./kg-events/emitter.js";
 import type { KgEmitter } from "./kg-events/emitter.js";
 import {
@@ -201,6 +202,16 @@ async function updateEntity(
  * `properties` is never written: the entity proposal carries it, but the Python
  * insert statement does not reference it, so absorbed entities keep the column
  * default `{}`. Measured on the oracle.
+ *
+ * ## `identity_key` is DERIVED HERE, by the command layer (S4)
+ *
+ * The row used to let the `fill_identity_key` trigger derive the key from the name, which made the
+ * identity a function of a mutable column and put the derivation in the schema for this writer. S4
+ * moves it: the command states the key it is declaring, exactly as the document path does
+ * (`document-consolidation.ts`'s `insertEntity` binds `declaredIdentityKey`), and the trigger stays
+ * for the callers that list their columns and do not name the key. `derived` is the same value the
+ * `NodeDeclared` below states, so a stream key and a row key cannot disagree, and nothing
+ * recalculates it afterwards — `identity_key_is_fixed` refuses that, and this writer never tries.
  */
 async function insertEntity(
   tx: Database,
@@ -209,27 +220,27 @@ async function insertEntity(
   emitter: KgEmitter,
   markers: ReviewMarkers,
 ): Promise<string> {
-  const inserted = await tx.execute<{ readonly id: string; readonly identity_key: string }>(sql`
+  // The identity this declaration FIXES: supplied by the caller when it resolved one, otherwise
+  // `lower(btrim(name))` byte for byte (S4, `identity-key-parity.test.ts`).
+  const identityKey = declaredIdentityKey({ name: entity.name });
+  const inserted = await tx.execute<{ readonly id: string }>(sql`
     insert into ontology_entities (
       stack_id, name, type, description, confidence,
-      verified, source_kind, pipeline
+      verified, source_kind, pipeline, identity_key
     )
     values (${stackId}, ${entity.name}, ${entity.type},
             ${entity.description}, ${entity.confidence},
-            true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE})
-    returning id, identity_key
+            true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE}, ${identityKey})
+    returning id
   `);
 
   const created = inserted[0];
   if (created === undefined) {
     throw new Error("insert into ontology_entities returned no row");
   }
-  // The identity the row is fixed at, read back from the statement that fixed it: the INSERT leaves
-  // the derivation to the trigger (S4), so the declaration must state the key the row actually got
-  // rather than a second derivation of the same name.
-  await emitter.emit(
-    reviewedNodeDeclaration(entity, created.identity_key, reviewProvenance(markers)),
-  );
+  // The identity the statement FIXED, stated on the same transaction: one derivation, so the log's
+  // stream and the row's key are the same string by construction rather than by comparison.
+  await emitter.emit(reviewedNodeDeclaration(entity, identityKey, reviewProvenance(markers)));
   return created.id;
 }
 

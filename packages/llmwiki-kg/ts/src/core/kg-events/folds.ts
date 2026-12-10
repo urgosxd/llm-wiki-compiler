@@ -34,6 +34,7 @@ import {
   mergedClass,
   mergedNodeType,
   nodeDescription,
+  restatedValidity,
 } from "./merges.js";
 import { withEdge, withMember, withNode, withoutMember } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
@@ -137,17 +138,19 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
 /**
  * The projection with one CLOSED node re-opened, or the state unchanged when it was already live.
  *
- * The ONE effect a fact about an existing subject may have on its validity, shared by the two node
- * events that state one: validity is closed by `NodeRetired` and re-opened by the assertion that
- * establishes the subject again, so a replay revives what an ingest revived.
+ * The ONE effect a fact about an existing subject may have on its validity, shared by every node
+ * event that states one: validity is closed by `NodeRetired` and re-opened by the assertion that
+ * establishes the subject again, so a replay revives what an ingest revived. The rule itself is
+ * `merges.ts`'s R7 — one definition, applied here rather than restated.
  *
  * @param state - The projection so far.
  * @param node - The node the event names.
  * @returns The projection with the node open.
  */
 function revivedNode(state: KgGraphState, node: KgNodeState): KgGraphState {
-  if (!node.retired) return state;
-  return { ...state, nodes: withNode(state.nodes, { ...node, retired: false }) };
+  const retired = restatedValidity(node.retired);
+  if (retired === node.retired) return state;
+  return { ...state, nodes: withNode(state.nodes, { ...node, retired }) };
 }
 
 /**
@@ -158,8 +161,9 @@ function revivedNode(state: KgGraphState, node: KgNodeState): KgGraphState {
  * @returns The projection with the edge open.
  */
 function revivedEdge(state: KgGraphState, edge: KgEdgeState): KgGraphState {
-  if (!edge.retired) return state;
-  return { ...state, edges: withEdge(state.edges, { ...edge, retired: false }) };
+  const retired = restatedValidity(edge.retired);
+  if (retired === edge.retired) return state;
+  return { ...state, edges: withEdge(state.edges, { ...edge, retired }) };
 }
 
 /**
@@ -190,7 +194,7 @@ export function corroborateNode(
     description: nodeDescription(node.description, payload.description),
     documents: withMember(node.documents, payload.documentId),
     contributors: withMember(node.contributors, payload.documentId),
-    retired: false,
+    retired: restatedValidity(node.retired),
   };
   return { ...state, nodes: withNode(state.nodes, next) };
 }
@@ -342,7 +346,7 @@ export function corroborateEdge(
     ),
     documents: assertedAttribution(edge.documents, payload.documentId),
     provenance: payload.provenance ?? edge.provenance,
-    retired: false,
+    retired: restatedValidity(edge.retired),
   };
   return { ...state, edges: withEdge(state.edges, next) };
 }

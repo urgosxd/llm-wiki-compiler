@@ -27,6 +27,7 @@
  *   stored refusal IS upgraded, and two refusals keep the FIRST one's reason — `excluded` never
  *   rewrites what the first writer established.
  * - **R6** the first predicate survives a collision, because `do update` does not list it.
+ * - **R7** a fact that STATES a subject again re-opens a CLOSED validity, and moves nothing else.
  *
  * ## Why the same precedence serves both tables
  *
@@ -118,6 +119,76 @@ export function nodeDescription(stored: string | null, candidate: string | null)
  */
 export function approvedNodeConfidence(stored: number): number {
   return Math.min(1, stored + APPROVAL_CONFIDENCE_BUMP);
+}
+
+/**
+ * The validity a restating fact writes: open, which is `retired_at = null` one layer down.
+ *
+ * A constant rather than a bare `false` inside {@link restatedValidity} so the rule reads as a
+ * decision about validity instead of as a negation.
+ */
+const RESTATEMENT_OPENS = false;
+
+/**
+ * R7 — the validity a record holds after a fact that STATES IT AGAIN.
+ *
+ * The revival rule, and the only place it lives. `document-consolidation.ts`'s corroboration
+ * update, its edge upsert, `core/consolidation.ts`'s approval update and its edge upsert all
+ * carry `retired_at = null`, because a retired row is KEPT (`db/migration_kg_retirement.sql`) and
+ * the identity constraint keeps answering for it: a re-ingest of a forgotten source and a brand-new
+ * source declaring the same identity both reach that row. Under the flip the projection is the only
+ * writer, so the fold's answer IS the row's; while both sides exist they must not hold two
+ * opinions, which is exactly L28's item 1 — `NodeApproved` re-opened nothing while `updateEntity`
+ * cleared the mark, and `retired_at` was not a compared column until S22 made it one.
+ *
+ * What it deliberately does NOT say. A restatement re-opens validity and nothing adjacent: a revived
+ * node keeps its confidence, its description and its class, the attribution closure is re-opened by
+ * the fact that states the DOCUMENT (`DocumentAttached`), and a revival is not a corroboration of a
+ * number (S24a). One field, one direction, one place.
+ *
+ * @param stored - The validity the record holds: `true` when it is retired.
+ * @returns The validity the record holds after the restating fact.
+ */
+export function restatedValidity(stored: boolean): boolean {
+  return stored ? RESTATEMENT_OPENS : stored;
+}
+
+/**
+ * R3, as the WRITE PATH applies it: the confidence after one recorded contribution.
+ *
+ * The arithmetic is {@link bumpedNodeConfidence}'s, so the two sides of the migration cannot drift by
+ * a constant; what the write path has to state explicitly is the GATE. The fold reads the gate off
+ * `contributors`, a set that never loses a member — so a document that leaves and returns the same
+ * text is a member it already holds, and R3 does not run. The statement that records the
+ * contribution cannot read that set; it reports which of the three cases it was
+ * (`graph-support.ts`'s `ContributionOutcome`), and only `new` is a second agreement (S24a).
+ *
+ * @param stored - The confidence the row holds.
+ * @param isNewContribution - Whether this document had never stated the subject before.
+ * @returns The confidence the row keeps or gains.
+ */
+export function contributionConfidence(stored: number, isNewContribution: boolean): number {
+  return isNewContribution ? bumpedNodeConfidence(stored) : stored;
+}
+
+/**
+ * R4, as the WRITE PATH applies it: the description a recorded contribution writes.
+ *
+ * {@link nodeDescription} is the rule, and a revival brings the same words that were already
+ * compared, so it writes the stored text back — including the `''` a stored NULL becomes, because
+ * the update writes the column either way (measured on the oracle).
+ *
+ * @param stored - The description the row holds, possibly NULL.
+ * @param candidate - The description this contribution proposed, possibly NULL.
+ * @param competes - Whether this contribution may replace the stored text at all.
+ * @returns The text the row keeps or gains.
+ */
+export function contributionDescription(
+  stored: string | null,
+  candidate: string | null,
+  competes: boolean,
+): string {
+  return competes ? nodeDescription(stored, candidate) : stored ?? "";
 }
 
 /**

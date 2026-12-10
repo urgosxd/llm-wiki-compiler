@@ -59,49 +59,67 @@ export type EntityWriteMap = Map<string, string> & {
 };
 
 /**
- * Records that `documentId` contributed to `entityId`, reporting whether this is
- * a NEW contribution or a REPLAY of one already recorded.
+ * What one contribution row turned out to be, which is the question R3's gate is asked twice.
  *
- * `on conflict (entity_id, document_id) do nothing` — a re-ingest does not
- * duplicate the contribution, which is why `entity_source_documents` keeps
- * exactly one row per entity/document pair.
+ * The three arms are the three outcomes the statement can have, and they are NOT interchangeable:
  *
- * ## Why the return value exists, and the THREE outcomes of the conflict clause
+ * - `new` — the document had never stated this subject, so its row was INSERTED. This is the only
+ *   arm that is a new contribution, and the only one R3's `+0.05` may run on.
+ * - `revived` — the row existed with its validity CLOSED (`detached_at`, S21a) and the statement
+ *   RE-OPENED it, because the same document is a source again (S21e). The contribution is the SAME
+ *   one coming back, not a second one (S24a): a forget/re-ingest cycle can repeat forever and the
+ *   document still agrees once, which is what `confidence` has to mean if it means anything.
+ * - `replayed` — the row existed and was already open: no statement decided anything, and the
+ *   write path must not bump for a retried compile.
  *
- * `RETURNING` yields ZERO rows for a conflict the statement does not act on, and one
- * row otherwise (measured). The `do update … where detached_at is not null` makes the
- * single statement answer all three cases the caller must distinguish:
+ * The fold asks the same question of `KgNodeState.contributors`, which never loses a member: a
+ * revived attribution is a member it already holds, so R3 does not run. Before S24a the write path
+ * answered the third case only and treated a revival as `new`, which is the divergence
+ * `document-forget-boundary.test.ts` pinned at `declared=0.7 table=0.75 fold=0.7`.
+ */
+export type ContributionOutcome = "new" | "revived" | "replayed";
+
+/**
+ * Records that `documentId` contributed to `entityId`, reporting WHICH of the three cases it was.
  *
- * - **no row** → the insert runs → one row → a NEW contribution;
- * - **a LIVE row** → the conflict fires and the `where` is false → zero rows → a REPLAY,
- *   which is what stops a retried compile from inflating a confidence;
- * - **a CLOSED row** (S21a: the attribution survived a forget) → the conflict fires, the
- *   `where` is true, and the row is RE-OPENED → one row → a NEW contribution.
+ * `on conflict (entity_id, document_id) do nothing` — a re-ingest does not duplicate the
+ * contribution, which is why `entity_source_documents` keeps exactly one row per entity/document
+ * pair. The re-open is a SECOND statement and deliberately so: the insert's `returning` says whether
+ * a row was CREATED, and a created row and a re-opened one are different facts, while
+ * `do update … where detached_at is not null returning` collapses them into one `true`. Asking the
+ * database twice, each time for the thing only it can answer, is what keeps "is this a new
+ * contribution?" unambiguous.
  *
- * The third is the revival, and it is the same rule `entityUpdateSql` applies with
- * `retired_at = null` one layer down: a document that left and came back is a source
- * again, so its contribution must count again — and, without this, a re-ingest after a
- * forget was recorded as a replay, so the retired subject it names stayed retired and
- * the graph answered empty while the text was back. Measured: three re-ingest cases
- * (`api-source-retraction.test.ts`, `api-source-retraction-coherence.test.ts`,
- * `api-ingest-ledger-coherence.test.ts`) went from a served graph to `node_count 0`.
+ * The third case is why the return value exists at all: `confidence` must mean "how many documents
+ * agree", never "how many times we tried", and a replay and a revival both ran a statement.
  *
- * @returns `true` when a contribution row was actually inserted.
+ * @param tx - Transaction the write path is already in.
+ * @param entityId - The row the document contributed to.
+ * @param documentId - The `stack_documents` row that stated it.
+ * @param stackId - Stack both rows must belong to; scoping prevents a cross-stack contribution.
+ * @returns Which of the three cases this statement was.
  */
 export async function recordContribution(
   tx: DatabaseHandle,
   entityId: string,
   documentId: string,
   stackId: string,
-): Promise<boolean> {
+): Promise<ContributionOutcome> {
   const inserted = await tx.execute<{ entity_id: string }>(sql`
     insert into entity_source_documents (entity_id, document_id, stack_id)
     values (${entityId}, ${documentId}, ${stackId})
-    on conflict (entity_id, document_id) do update set detached_at = null
-      where entity_source_documents.detached_at is not null
+    on conflict (entity_id, document_id) do nothing
     returning entity_id
   `);
-  return inserted.length > 0;
+  if (inserted.length > 0) return "new";
+  const revived = await tx.execute<{ entity_id: string }>(sql`
+    update entity_source_documents
+    set detached_at = null
+    where entity_id = ${entityId} and document_id = ${documentId}
+      and detached_at is not null
+    returning entity_id
+  `);
+  return revived.length > 0 ? "revived" : "replayed";
 }
 
 /**

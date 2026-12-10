@@ -6,6 +6,7 @@ import type { Database } from "../db.js";
 import { existingEdge, forceColumnsOf } from "./relationship-edge-slot.js";
 import type { EdgeLookupRow } from "./relationship-edge-slot.js";
 import * as kgEvents from "./kg-events/index.js";
+import { contributionConfidence, contributionDescription } from "./kg-events/merges.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import {
   retireGraphRowsOnlySupportedBy,
@@ -14,6 +15,7 @@ import {
 import {
   recordContribution,
   recordRelationshipSupport,
+  type ContributionOutcome,
   type EntityWriteMap,
   type SupportBearingNames,
 } from "./graph-support.js";
@@ -130,9 +132,6 @@ export interface ConsolidationRelationship
   /** Operational classification state; absent when the caller never classifies. */
   readonly classificationState?: ClassificationState;
 }
-
-/** Confidence bump applied when a re-extraction corroborates an existing entity. */
-const ENTITY_CONFIDENCE_BUMP = 0.05;
 
 /** `source_kind` written for every document-derived row. */
 const DOCUMENT_SOURCE_KIND = "document";
@@ -291,6 +290,15 @@ function entityUpdateSql(
  * description is replaced only when strictly longer — both measured on the
  * oracle.
  *
+ * ## The two numbers follow R3's and R4's ONE rule, gated on a NEW contribution
+ *
+ * `contributionConfidence` and `contributionDescription` (`kg-events/merges.ts`) are the write path's
+ * view of the same rules the fold applies, so the arithmetic has one definition. What the write path
+ * states explicitly is the GATE: only `new` is a second agreement. A REVIVED attribution is the same
+ * document coming back (S24a) and a replayed one never left, and the fold answers the same question
+ * through `contributors`, a set that never loses a member. Two sides, one rule, because the boundary
+ * compares `confidence` and a rule that lived twice could only be right once.
+ *
  * ## The class moves in ONE direction, and only when a row was refused (S7)
  *
  * `unique_edge_per_stack`'s sibling for nodes is the name lookup above, so one mention and
@@ -315,19 +323,19 @@ async function updateEntity(
   tx: DatabaseHandle,
   entity: ConsolidationEntity,
   existing: EntityLookupRow,
+  contribution: ContributionOutcome,
 ): Promise<WrittenRow> {
   const existingConfidence = Number(existing.confidence);
-  const existingDescription = existing.description ?? "";
-  const nextConfidence = Math.min(1.0, existingConfidence + ENTITY_CONFIDENCE_BUMP);
+  const nextConfidence = contributionConfidence(existingConfidence, contribution === "new");
   // The docstring above promises "a NULL description is treated as empty", and the
   // EntityLookupRow side already guards with `?? ""`. The extracted side did not,
   // so a re-extraction whose model omitted a description crashed on
   // `null.length` — the very case the comment says is supported.
-  const extractedDescription = entity.description ?? "";
-  const nextDescription =
-    extractedDescription !== "" && extractedDescription.length > existingDescription.length
-      ? extractedDescription
-      : existingDescription;
+  const nextDescription = contributionDescription(
+    existing.description,
+    entity.description,
+    contribution === "new",
+  );
 
   const updated = await tx.execute<StoredVerdictRow>(
     entityUpdateSql(entity, existing, nextConfidence, nextDescription),
@@ -466,15 +474,16 @@ export async function consolidateEntityRows(
     // confidence may move. Counting a replay as corroboration is how a retried
     // outbox replay used to inflate an entity from 0.7 to 1.0 while nothing new
     // was learned: `confidence` must mean "how many documents agree", never
-    // "how many times we tried".
-    const isNewCorroboration = await recordContribution(tx, entityId, documentId, stackId);
-    if (existing !== undefined && isNewCorroboration) {
-      written = await updateEntity(tx, entity, existing);
+    // "how many times we tried". A REVIVED attribution counts once too (S24a).
+    const contribution = await recordContribution(tx, entityId, documentId, stackId);
+    const decided = contribution !== "replayed";
+    if (existing !== undefined && decided) {
+      written = await updateEntity(tx, entity, existing, contribution);
     }
     // What this write decided, stated in the SAME transaction: a declaration for a new row, a
-    // corroboration for a new contribution, and nothing at all for a replay — no statement ran,
-    // so the log states no fact (see `kg-events/consolidation-emissions.ts`).
-    await kgEvents.stateEntity(emitter, documentId, entity, existing, isNewCorroboration);
+    // corroboration for a contribution that decided something, and nothing at all for a replay —
+    // no statement ran, so the log states no fact (see `kg-events/consolidation-emissions.ts`).
+    await kgEvents.stateEntity(emitter, documentId, entity, existing, decided);
     // An entity whose contribution was a REPLAY runs no statement at all, so `written` is
     // undefined and nothing is counted: its stored class was decided by an earlier ingest.
     if (written !== undefined) verdictByRow.set(entityId, written.verdict);

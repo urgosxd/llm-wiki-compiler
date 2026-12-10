@@ -230,3 +230,39 @@ describe("the writer that marks a document is the writer that states it", () => 
     },
   );
 });
+
+describe("the RETURN of a document is the flip's decision, measured rather than inherited (S24b)", () => {
+  it.skipIf(skipped)(
+    "an empty document re-registered RE-OPENS its row while the log still says forgotten: the gap `DocumentRestored` closes",
+    async () => {
+      const stackId = await driver.newStack();
+      const written = await driver.writeDocument(stackId, EMPTY_SOURCE);
+      const source = documentSourceOf(stackId, EMPTY_SOURCE.label);
+      await forget(stackId, source);
+      expect((await onlyDocument(stackId)).forgotten).toBe(true);
+
+      // The same bytes come back through the shipped path: `registerDocumentRow`'s `do update` is
+      // the revival, and it is a FACT the log has no kind for.
+      await driver.writeDocument(stackId, EMPTY_SOURCE);
+
+      // The table says the document is a source again...
+      expect((await onlyDocument(stackId))).toEqual({ id: written.documentId, forgotten: false });
+      // ...and the log says it left, and says nothing else: the revival is unstated.
+      expect((await readKgLog(context.url, stackId)).map((event) => event.eventType)).toEqual([
+        "DocumentForgotten",
+      ]);
+      expect([...(await foldedLog(context.url, stackId)).forgottenDocuments]).toEqual([
+        written.documentId,
+      ]);
+
+      // THE LIMIT, as a number rather than a sentence: the attribution surface has no row for a
+      // document that attributed nothing, so this disagreement is compared NOWHERE by the boundary
+      // and the measurement above is the only way to see it. For a document WITH attributions the
+      // revival is already stated one grain up by `DocumentAttached` (the case above), which is why
+      // the gap is exactly this population and not the mark itself.
+      expect(
+        (await documentMarks(context.url, stackId)).filter((row) => row.forgotten),
+      ).toEqual([]);
+    },
+  );
+});

@@ -36,6 +36,7 @@ import type { SQL } from "drizzle-orm";
 import { afterAll, expect, it } from "vitest";
 
 import { suiteDatabase } from "../../testing/suite-database.js";
+import { consolidateBackfeedProposal } from "../consolidation.js";
 import { forgetDocumentRows } from "../document-consolidation.js";
 import { detachDocumentAttributions } from "./attribution-detach.js";
 import { documentSourceOf, inTransaction, node, shadowDriver } from "./shadow-emission-harness.js";
@@ -393,6 +394,57 @@ it.skipIf(skipped)(
     // that the tables can disagree with the log about all of them while the surface stays empty.
     const { stackId, measured } = await measuredCorpus(probe.url, driver, forgeExcludedColumns);
     await expectForged(probe.url, stackId);
+    expectBothEmpty(measured);
+  },
+);
+
+it.skipIf(skipped)(
+  "an APPROVAL of a retired node re-opens it on BOTH sides: R7's revival, which L28 item 1 measured as missing (S22a)",
+  async () => {
+    // L28 item 1, as a number instead of a sentence: `core/consolidation.ts`'s approval update
+    // clears `retired_at` while the fold's `approveNode` kept `retired: true`, so an approval of a
+    // closed node re-opened the ROW and left the PROJECTION closed. The gap survived because
+    // `retired_at` was not a compared column until S22 made it one, and it is fatal after the flip,
+    // where the projection is the row's only writer — so the revival rule is stated once
+    // (`merges.ts`'s R7) and applied by every fold arm that states a subject again.
+    const stackId = await driver.newStack();
+    await driver.writeDocument(stackId, LEAVING);
+    await forget(probe.url, stackId, documentSourceOf(stackId, LEAVING.label));
+
+    // The precondition: the forget CLOSED the node, on both sides, so the case below is about a
+    // revival and not about a node that was never retired.
+    const retired = await measureAndDescribe(probe.url, stackId);
+    expectBothEmpty(retired);
+    const [closedRow] = await inTransaction(probe.url, (tx) =>
+      tx.execute<{ retired: boolean }>(sql`
+        select retired_at is not null as retired from ontology_entities
+        where stack_id = ${stackId} and identity_key = ${"halved one"}`),
+    );
+    expect(closedRow?.retired).toBe(true);
+
+    // The backfeed approval of the same identity: the row's arm clears `retired_at` in its own
+    // statement, and the fold must re-open its record from the event the same call states.
+    await inTransaction(probe.url, (tx) =>
+      consolidateBackfeedProposal(tx, stackId, [
+        {
+          name: "Halved One",
+          type: "SYSTEM",
+          description: null,
+          confidence: 0.5,
+          properties: {},
+        },
+      ], []),
+    );
+
+    const measured = await measureAndDescribe(probe.url, stackId);
+    const [openRow] = await inTransaction(probe.url, (tx) =>
+      tx.execute<{ retired: boolean }>(sql`
+        select retired_at is not null as retired from ontology_entities
+        where stack_id = ${stackId} and identity_key = ${"halved one"}`),
+    );
+    expect(openRow?.retired).toBe(false);
+    // Both scopes, both directions: the revived row is OPEN in the log as well, so the boundary
+    // reports agreement rather than two opinions about the column the flip depends on.
     expectBothEmpty(measured);
   },
 );
