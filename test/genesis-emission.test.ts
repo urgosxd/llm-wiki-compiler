@@ -389,10 +389,11 @@ it.skipIf(!reachable)(
     await reconciled();
     const before = (await rows()).length;
 
-    // `beta` gained a link to delta at GENERATION time and is ALSO rewritten this run (the resolver
-    // wraps the second mention of Gamma, which changes no link): reconciliation is the only channel
-    // that can state beta→delta, and the delta of that same page must then say nothing about it.
-    // `gamma` is rewritten and gains a link the resolver itself establishes, as an OBSERVATION.
+    // `beta` gained a link to delta at GENERATION time and is ALSO handed to the resolver this run,
+    // which writes it for the prose (the second mention of Gamma). Under F10 the SOURCE states
+    // beta→delta, because the fact compares the gate's approved set against the LOG rather than the
+    // page's previous body; `gamma` is rewritten and gains a link the resolver itself establishes. The
+    // backfill that remains is the declaration of the page that appeared.
     const corpus = [
       concept("alpha", "Alpha cites [[beta|Beta]] here."),
       concept("beta", "Beta cites [[gamma|Gamma]] and [[delta|Delta]]. Gamma is relevant."),
@@ -401,12 +402,12 @@ it.skipIf(!reachable)(
     await run(corpus, ["beta", "gamma"], createPageTopologyEmitter(db, stackId));
 
     const added = (await rows()).slice(before);
-    // Three facts, and NO stream stated twice: one backfilled establishment, one declaration of the
-    // page that appeared, and the one edge this run observed.
+    // Three facts, and NO stream stated twice: one backfilled declaration and the two edges this run
+    // resolved from the bodies it was handed, in the resolver's index order.
     expect(new Set(added.map((row) => row.streamKey)).size, `double-stated in ${JSON.stringify(added)}`).toBe(added.length);
-    expect(added.filter((row) => row.metadata.genesis !== true).map((row) => row.streamKey)).toEqual([wikiEdgeStreamKey("gamma", "alpha")]);
+    expect(added.filter((row) => row.metadata.genesis !== true).map((row) => row.streamKey)).toEqual([wikiEdgeStreamKey("beta", "delta"), wikiEdgeStreamKey("gamma", "alpha")]);
     expect(added.filter((row) => row.metadata.genesis === true).map((row) => `${row.eventType}:${row.streamKey}`))
-      .toEqual([`LinkEstablished:${wikiEdgeStreamKey("beta", "delta")}`, `ConceptDeclared:${wikiNodeStreamKey("delta")}`]);
+      .toEqual([`ConceptDeclared:${wikiNodeStreamKey("delta")}`]);
   },
 );
 

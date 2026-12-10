@@ -105,28 +105,32 @@
  * out of the same single fold — no extra read per page — and this scope advances it with its own
  * appends so a declaration that is still uncommitted still answers "stated".
  *
- * The source states the pages a run REWROTE, so a page nothing rewrote states nothing about itself:
- * a Stack that has just started emitting holds a log describing only part of its topology (the
- * limitation T7 measured and the feature document records as L10). {@link emitReconcile} closes that
- * by comparing the log against the resolver's whole index — the pages this run rewrote included,
- * since reconciliation also covers their NODES — and stating the difference. Nodes are declared for
- * a page whose node stream has no history, and RETIRED for a node whose page the index no longer
- * holds: a page that VANISHED from the index states no event of its own, and reconciliation is the
- * only thing that can retire its node or close its edges. Edges are the rest, and they include that
- * same vanished page's outgoing edges, withdrawn here because nothing else can.
+ * The source states the pages a run HANDS the resolver — every page whose final body this run read
+ * and judged, whether or not the composed body differed from the stored one (F10) — so a page this
+ * run never read states nothing about itself: a Stack that has just started emitting holds a log
+ * describing only part of its topology (the limitation T7 measured and the feature document records
+ * as L10). {@link emitReconcile} closes that by comparing the log against the resolver's whole index
+ * — the handed pages included, since reconciliation also covers their NODES — and stating the
+ * difference. Nodes are declared for a page whose node stream has no history, and RETIRED for a node
+ * whose page the index no longer holds: a page that VANISHED from the index states no event of its
+ * own, and reconciliation is the only thing that can retire its node or close its edges. Edges are
+ * the rest, and they include that same vanished page's outgoing edges, withdrawn here because
+ * nothing else can.
  *
  * ONE COMPARISON RULE, ONE LOG STATE, TWO POPULATIONS. Reconciliation's rule is `resolved links \\
  * log` and `log \\ resolved links`; the per-page delta's rule is the same, over the same fold. The
- * only difference is WHICH PAGES each owns: a page this run rewrote arrives with
- * `rewritten: true` and reconciliation leaves its edges to that page's own delta, while every other
+ * only difference is WHICH PAGES each owns: a page the run handed to the resolver arrives with
+ * `sourced: true` and reconciliation leaves its edges to that page's own facts, while every other
  * page — and every page that vanished — is the backstop's. If the two ever disagreed about a page
  * they both held, that would be a bug in this file, not a policy.
  *
  * THE "ONE RUN LATE" LIMIT T10 RECORDED NOW HAS A NARROWER DOMAIN, and the feature document says
- * so. A link generation typed into a page the resolver REWRITES is stated in the run that typed it.
- * A link typed into a page NOTHING rewrites is still stated on a later run, because no stage of that
- * run read the page: that page is the backstop's whole domain, and its latency is the backstop's
- * whole cost.
+ * so. A link generation typed into ANY page the resolver is handed — rewritten or not — is stated in
+ * the run that typed it, because the comparison is against the log and not against the page's
+ * previous bytes. What remains for a later run is a page NO stage of this run hands the resolver: a
+ * page a LATER stage of the same run edits (link repair runs after this seam), and a path that
+ * carries no topology port at all (the OKF import, F4). That population is the backstop's whole
+ * domain, and its latency is the backstop's whole cost.
  *
  * THAT READ IS NECESSARY AND IT IS THE SECOND ONE THIS FEATURE PERMITS. A statement about edges that
  * were never observed can only come from the state it is a statement of, and that state is the page
@@ -140,8 +144,9 @@
  * the source of truth and the log a derived transcript needing repair on every run, which is the
  * opposite of the objective (S1), and no diff would reveal it because the diff compares exactly
  * those two sides. It is therefore ALLOWED as a backstop and FORBIDDEN as the mechanism of record.
- * The mechanism is the source — each rewritten page's delta against the log (T11) — and the
- * placement of that comparison is what makes this file the one place the two answers cannot differ.
+ * The mechanism is the source — each HANDED page's approved link set against the log (T11, widened to
+ * every handed page by F10) — and the placement of that comparison is what makes this file the one
+ * place the two answers cannot differ.
  * **Every future read of the read model inside this feature is a reportable event** — reported
  * before it ships, never introduced as an implementation detail.
  *
@@ -604,9 +609,9 @@ function edgesResolvedBy(pages: PageTopologyReconcileRequest["pages"]): Readonly
  * the observed population — its body was written by this run — and every other page the backfilled
  * one, because its content was read out of tables a previous run wrote.
  *
- * THE REWRITTEN PAGES ARE THE SOURCE'S, in both directions: their own delta states their edges, so
- * the backstop skips them by the FROM page — the subject of an edge fact — while still declaring
- * their nodes above. A page that VANISHED is never rewritten, so the withdrawal sweep still closes
+ * THE HANDED PAGES ARE THE SOURCE'S, in both directions: their own facts state their edges, so the
+ * backstop skips them by the FROM page — the subject of an edge fact — while still declaring their
+ * nodes above. A page that VANISHED is never handed over, so the withdrawal sweep still closes
  * everything a run can no longer see.
  *
  * @param pages - The index.
@@ -622,9 +627,9 @@ function reconcileFacts(
 ): { readonly backfilled: WikiTopologyInput[]; readonly observed: WikiTopologyInput[] } {
   const backfilled: WikiTopologyInput[] = [];
   const observed: WikiTopologyInput[] = [];
-  // The pages whose edges this run's own delta states. An edge fact's subject is the FROM page, so
-  // skipping by it is what keeps the log from hearing one page's edges twice.
-  const sourced = new Set(pages.filter((page) => page.rewritten === true).map((page) => page.slug));
+  // The pages the SOURCE states for itself. An edge fact's subject is the FROM page, so skipping by it
+  // is what keeps the log from hearing one page's edges twice.
+  const sourced = new Set(pages.filter((page) => page.sourced === true).map((page) => page.slug));
   for (const page of pages) pageFacts(page, folded, page.created ? observed : backfilled);
   // The nodes the index no longer justifies. They are BACKFILLED like every other fact this pass
   // states: the retirement was read out of the index's absence, never observed as a transition.
@@ -650,9 +655,11 @@ function pageFacts(
   facts: WikiTopologyInput[],
 ): void {
   if (!alreadyStated(folded, page.slug)) facts.push({ type: "ConceptDeclared", slug: page.slug });
-  // The page this run REWROTE states its own edges, from this same comparison, one stage later: the
-  // delta is the source and this pass is the net, so the net does not speak for it.
-  if (page.rewritten === true) return;
+  // A page this run HANDED to the resolver states its own edges, from this same comparison, one stage
+  // later: the source speaks and this pass is the net, so the net does not speak for it. The flag is
+  // the HANDING and not the WRITE (F10): a page composed back to the bytes it already had was still
+  // read and judged by this run, and leaving it here is what made the criterion depend on the net.
+  if (page.sourced === true) return;
   const held = folded.held.get(page.slug);
   for (const to of page.links) {
     // `index \\ log`: an edge the log already holds CURRENTLY is not re-stated, which is what keeps a

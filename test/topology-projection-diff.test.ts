@@ -179,11 +179,8 @@ async function clearStack(): Promise<void> {
 /** Every source document this file stages, carrying the given instance of the corpus. */
 async function stageSources(bodies: Bodies): Promise<void> {
   for (const source of SOURCES) {
-    await saveSourceDocument(db, stackId, {
-      title: source.title,
-      source: source.identity,
-      document: `# ${source.title}\n\n${source.marker}: ${bodies[source.concept] ?? ""}\n`,
-    });
+    const document = `# ${source.title}\n\n${source.marker}: ${bodies[source.concept] ?? ""}\n`;
+    await saveSourceDocument(db, stackId, { title: source.title, source: source.identity, document });
   }
 }
 
@@ -221,16 +218,21 @@ function stubProvider(bodies: Bodies, isNew = true): void {
 /**
  * Stage one instance of the corpus and compile it through the public entry point.
  *
+ * THE PRINTED TEXT COMES BACK WITH THE REPORT, and that is not a convenience: the resolver prints
+ * `Resolved links in N page(s)` only when it WROTE a page, so the captured output is the only place a
+ * case can assert that a page its provenance assertion depends on was HANDED to the gate and handed
+ * back unchanged rather than rewritten (F10). Without it, `genesis: false` cannot tell the two apart.
+ *
  * @param bodies - What each concept's page should say.
  * @param isNew - What the model reports about the concepts it extracts; see {@link stubProvider}.
- * @returns The compile's report.
+ * @returns The compile's report, and everything the compile printed.
  */
-async function compileCorpus(bodies: Bodies, isNew = true): Promise<CompileResult> {
+async function compileCorpus(bodies: Bodies, isNew = true): Promise<{ readonly result: CompileResult; readonly printed: string }> {
   await stageSources(bodies);
   stubProvider(bodies, isNew);
-  captureProcessIo();
+  const captured = captureProcessIo();
   try {
-    return await compileAndReport(root, { env: ENV, embeddings: false });
+    return { result: await compileAndReport(root, { env: ENV, embeddings: false }), printed: captured.out() };
   } finally {
     // Restored so this file's own diff output reaches the reporter instead of the compile's capture.
     // The next run reinstalls both through `stubProvider`.
@@ -442,7 +444,7 @@ function topologyOf(projection: WikiTopologyProjection): unknown {
 it.skipIf(!reachable)(
   "rebuilds the whole Stack's topology from the log and diffs EMPTY against wiki.pages.links",
   async () => {
-    expect((await compileCorpus(FIRST_BODIES)).errors).toEqual([]);
+    expect((await compileCorpus(FIRST_BODIES)).result.errors).toEqual([]);
 
     // The log states three nodes and the one edge alpha's body resolved to. Nothing here is read
     // from `wiki.pages`: it is the other side of the diff and never an input to the projection.
@@ -469,13 +471,13 @@ it.skipIf(!reachable)(
     await rebuild();
     await expectEmptyDiff("before the change", 1);
 
-    expect((await compileCorpus(ADDED_LINK_BODIES)).errors).toEqual([]);
+    expect((await compileCorpus(ADDED_LINK_BODIES)).result.errors).toEqual([]);
     const afterAdd = await rebuild();
     expect(afterAdd.links.find((row) => row.toPageId === wikiPageId("gamma-topic") && row.fromPageId === wikiPageId("alpha-topic")),
       "the resolver's new link reached the projection").toMatchObject({ validTo: null });
     await expectEmptyDiff("after ADDING a link", 2);
 
-    expect((await compileCorpus(REMOVED_LINK_BODIES)).errors).toEqual([]);
+    expect((await compileCorpus(REMOVED_LINK_BODIES)).result.errors).toEqual([]);
     const afterRemove = await rebuild();
     const withdrawn = afterRemove.links.find(
       (row) => row.fromPageId === wikiPageId("alpha-topic") && row.toPageId === wikiPageId("beta-topic"),
@@ -650,23 +652,26 @@ it.skipIf(!reachable)(
     await expectEmptyDiff("before the gap", 1);
 
     // (a) The generated body ALREADY CARRIES the link. Generation stores it with that link set, and
-    // the resolver's read-modify-write starts FROM that body, so its delta is empty and no event is
-    // appended by it: the edge can only be stated by the reconciliation T10 added. This was the
-    // `pages_not_in_log` half of the measured gap and it is now EMPTY — kept as the regression pin.
-    expect((await compileCorpus(TYPED_LINK_BODIES, false)).errors).toEqual([]);
+    // the resolver's read-modify-write starts FROM that body, so its composed body equals the stored
+    // one and NO page is written. The edge is still stated by the SOURCE (T11 + F10): the page is
+    // HANDED to the gate, the gate's verdict is what the fact is about, and the LOG is the other side
+    // of the comparison. This was the `pages_not_in_log` half of the measured gap, and it is EMPTY.
+    const typedRun = await compileCorpus(TYPED_LINK_BODIES, false);
+    expect(typedRun.result.errors).toEqual([]);
+    expect(typedRun.printed, "the resolver wrote NO page in this run").not.toContain("Resolved links in");
     await rebuild();
-    // F7's residue, MEASURED AND PINNED: the typed edge's fact is a BACKFILL. Generation wrote
-    // alpha's body and the resolver rewrote NOTHING — its composed body equals the one generation
-    // stored — so no stage of that run states this edge and the log's only cover for it is the
-    // reconciliation this feature calls a backstop. Removing that inference loses this population.
+    // F10, MEASURED AND PINNED: the typed edge's fact is OBSERVED, not a BACKFILL. The page was handed
+    // to the resolver and handed back unchanged, and the SOURCE states its edge in the SAME run. The
+    // earlier reading of this line — `true` — was the gap F10 closed; it is not "unflagged because a
+    // rewrite happened", because no rewrite happened here at all.
     const typed = (await logEdges()).filter((row) => row.toPageId === wikiPageId("gamma-topic"));
-    expect(typed.map((row) => [row.eventType, row.genesis]), "the typed edge is a BACKFILL").toEqual([["LinkEstablished", true]]);
+    expect(typed.map((row) => [row.eventType, row.genesis]), "the typed edge is a SOURCE fact").toEqual([["LinkEstablished", false]]);
     await expectEmptyDiff("generation-typed link", 2);
 
     // (b) The mirror, on the next run: the new body carries NEITHER link, so GENERATION drops one and
     // the log goes on stating it until reconciliation withdraws it. The other half of the gap, and it
     // is EMPTY too.
-    expect((await compileCorpus(DROPPED_LINK_BODIES)).errors).toEqual([]);
+    expect((await compileCorpus(DROPPED_LINK_BODIES)).result.errors).toEqual([]);
     await rebuild();
     await expectEmptyDiff("generation-dropped link", 0);
 
