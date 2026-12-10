@@ -120,7 +120,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T6 | S1-S8 | verify | done | none | verdict (no blocker), feature head 6478362b | Run LAST, after T11. Independent verification of the whole feature document and every in-scope spec. Not the implementer: the verifier was independent of every implementer and returned `no blocker`, with its five advisories (A-E) and its S7 NODE-half limit recorded in the Log. |
 | T12 | S1, S3, S4, S7, D5 | worker | done | item 2 | pending close-out | Extend the PERSISTENT projection to NODES and diff the node set from the log against the resolver's index with the same anti-join shape T10 uses. The Manager does not accept an edge-only criterion: node omission must be exactly as visible as edge omission is now. If the node side is derivable trivially from page existence, say so and SHOW it — trivial is fine, absent is not. APPENDED AFTER T6, as were T13 and T14: table order in this document is not execution order, and these three were ordered late by the Manager. **BUILT:** `wiki.page_nodes` exists in BOTH build paths — new `migration_wiki_page_nodes.sql`, mirrored statement for statement at the END of `schema.sql`, and APPENDED at the END of `SCHEMA_FILES` and of `REQUIRED_TENANT_TABLES` in `scripts/apply-schemas.sh` with no existing entry reordered (D5) — with RLS enabled AND forced, one `ALL` `tenant_isolation` policy carrying BOTH `using` and `with check` on the same `nullif(current_setting('app.stack_id', true), '')::uuid` predicate, its own grant, and `page_nodes_vigencia_check` so the zero-length skip is ENFORCED rather than preferred. `topology-projection.ts` folds nodes on the SAME replay (`nodeRows` beside `nodes`; `ConceptMerged` AND `ConceptDeprecated` retire a node; `declared_at`/`retired_at` are the events' own `occurred_at`; a same-instant declaration/retirement leaves NO row, and forcing one into the table answers 23514) and `rebuildWikiPageLinks` writes BOTH tables on the caller's transaction, delete-then-insert, idempotent. **THE FINDING IS CONFIRMED, NOT REFUTED**, and it was measured before any producer existed: `[node-diff] after the removal, before the depletion reaches the projection: index=2 node(s), page_nodes=3 current node(s) | log_not_in_index=1 | index_not_in_log=0 | rows=[{"direction":"log_not_in_index","pageId":"concepts/gamma-topic"}]`. So `ConceptDeprecated` GAINED A PRODUCER: reconciliation sweeps `log \ index` over NODE streams (`vanishedNodesOf`, `topology-emission.ts`) and states a BACKFILLED (`genesis: true`) deprecation for each; candidates are the fold's node streams minus the keys the index justifies (no key decoding, no second fold), and each candidate's NEWEST fact is read with ONE `readStream`, so a merged-away alias — absent from the index by design (D3) — is never restated as a deprecation and a steady-state run states ZERO node facts. Cost: the fold is unchanged (one read per scope); the sweep adds one stream read per candidate, which is none in steady state and one per merged alias or vanished page afterwards. After the fix, both directions are empty with the population printed: `[node-diff] after the removal: index=2 node(s), page_nodes=2 current node(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]`. **THE S4 RECORD CHANGES WITH IT: FIVE of the six declared types are now produced** (ConceptDeclared, ConceptMerged, ConceptDeprecated, LinkEstablished, LinkWithdrawn) and `SourceAttached` is the ONLY declared-not-produced type; the "four of six" count in L10 is superseded by this row and by L17, and T8's row is NOT edited, as directed — a reader must never infer coverage from the type union. Tests: new `test/topology-node-diff.test.ts` (5 cases; RED observed twice — the table absent, then the producer absent — plus the verifier's A1 probe, which pins the PRE-EXISTING limitation that a RETIRED node never returns, so a returning page strands the node diff `index_not_in_log=1`; that limitation is follow-up **F9**, and the probe is its red line) plus a node-row assertion added to the real-compile case of `test/topology-projection-diff.test.ts`. **THE TWO CHANGED ASSERTIONS ARE A CORRECTION, NOT A LEGALISATION, and are recorded as such:** two existing assertions in `test/genesis-emission.test.ts` ("withdraws the edges AND retires the node of a page that VANISHED from the index, in TWO facts") and `test/resolver-emission.test.ts` ("emits no edge for a target the resolver's index does not hold") were CHANGED because a vanished page now produces TWO facts instead of one — the edge closes AND the node is retired — and each case now asserts each claim as its OWN claim (the edge fact filtered to `streamKind = 'edge'`; the `ConceptDeprecated` separately, with `genesis: true` and its identity), so a merged expectation cannot erase which claim is which. What makes it a CORRECTION rather than a legalisation is the COUNTER-CASE: case 4 of `test/topology-node-diff.test.ts` proves a MERGED-away alias must NOT produce a deprecation, and without that test the sweep would be indistinguishable from a bug that deprecates every alias. The resolver case also names the fixture choice that decides its deprecation: it hands reconciliation an index of ONE page, a narrowing that is the FIXTURE's and not production's. **THE INFERRED DEPRECATION'S INSTANT IS AN OBLIGATION, and it is met:** its `occurred_at` is the emission scope's own instant — the one every fact of that run carries — never a fabricated past, never copied from the vanished page's other facts, never a per-fact `now()`; case 3 asserts it is strictly AFTER the node's declaring `occurred_at` and EQUAL to the row's `retired_at`, because those are one fact stated twice. `genesis: true` stays on it, and the consequence is ONE follow-up, **F7**. **`APPEND_ONLY_RELATIONS` did NOT grow:** `wiki.page_nodes` is a mutable projection and is judged by the normal INSERT+UPDATE rule, proved by mutation in L17, not by reading. Risk stays `item 2` for the independent verifier. S4 now reads FIVE of six produced with `SourceAttached` alone, and F5 is narrowed to that one type. L17 records the evidence and the exact probes the verifier should run. |
 | T13 | S7, D1 | worker | done | none | pending close-out | Ship test/topology-reconcile-vs-projection.test.ts for the verifier's advisory B: the log must not gain a fact that justifies nothing. Fold the log after a merge and assert the current edge set equals the index's resolved set, a second rebuild is byte-identical, and the next reconcile over the same index appends ZERO rows. Drop the redundant post-merge emission and assert ABSENCE if cheap; otherwise pin the current behaviour explicitly as a KNOWN redundant emission with the reason, so the next person inherits a red line instead of a paragraph. **FIXED, NOT PINNED — the fix is cheap and it was confirmed in the code.** `topology-events.ts`'s `loadWikiStreamVersions` now folds NODE state beside the edge state, in the same single pass and from the same single read: `ConceptDeclared` makes a node current, `ConceptMerged` and `ConceptDeprecated` end it, and a retirement closes every edge the fold currently holds that is incident to the page whose identity ended. That is the same rule the PROJECTOR applies (`retireNode` closes every incident interval), so the emitter's `held` and the projection's `valid_to is null` rows can no longer disagree — which is what stops the run after a merge from appending a `LinkWithdrawn` for an edge the merge already closed. **The close is CONDITIONAL, exactly as the projector's is**, and that is the one thing the task's sketch did not say: `retireNode` refuses to retire a node that has no interval to end, and my first unconditional cut disagreed in the OTHER direction (case 3 below catches it). `topology-emission.ts` was NOT changed — the fold's change needed nothing there, and the published `WikiLogFold` gained no field, so no caller, fixture or other test changed shape. New `test/topology-reconcile-vs-projection.test.ts`, 3 cases, on the real database with the real port and the real projector: the advisory-B case (populations asserted first, then the diff quoted in both directions, then ZERO rows of any type on the following reconcile and no `LinkWithdrawn` at all), the rebuild byte-identity case (row FINGERPRINT with instants at full precision, 3 rows, not a count), and the divergence case that fails if the close is ever made unconditional. RED observed three times: the defect itself (2 redundant `LinkWithdrawn`), then each mutation of the fold restored byte-exactly. L18 records the evidence. |
-| T14 | S7, D1 | worker | pending | none | pending close-out | Cost of the reconcile backstop, measured and recorded as a bound beside T9's claim: facts emitted on an in-sync run (must be 0), facts emitted on EACH of the two gap populations, and the added wall time of an emitting run versus the PRE-T10 emission on the same corpus (ba44e5b6). The per-Stack marker stays rejected. |
+| T14 | S7, D1 | worker | blocked | none | pending close-out | Cost of the reconcile backstop, measured and recorded as a bound beside T9's claim: facts emitted on an in-sync run (must be 0), facts emitted on EACH of the two gap populations, and the added wall time of an emitting run versus the PRE-T10 emission on the same corpus (ba44e5b6). The per-Stack marker stays rejected. **BLOCKED — NOT MEASURED:** the measuring agent's identity is unresolved after a host reboot, so this task has no result at all: the three numbers it owes are named in L19(h), none of them was measured, and no number is invented here or anywhere else in this document. The cost entry is written by whoever finishes T14, and this row is not that entry. |
 
 ## Log
 
@@ -1640,3 +1640,160 @@ this branch measures 1319 files / 9234 tests — so the cap's arithmetic rests o
 RE-MEASURING rather than assuming, which is the same class of defect this feature keeps finding: a number that was
 true when it was written being read as if it were true now. L17 is append-only history and is left verbatim; this entry
 is what a reader must take as current on both points.
+
+### L19 — feature close-out: the gate is NOT GREEN on this host, F8/F9/F7 are recorded, and T14 stays BLOCKED
+
+This entry closes the feature document. It records the measurement of the gate of record, the current
+state of F7, F8 and F9, the current S4 count and the two corrected assertions, and the one task that
+could not be executed. It rewrites no earlier entry and softens none of them: where an earlier
+paragraph is superseded, this entry says so and leaves the paragraph verbatim.
+
+#### (a) The gate measurement, and where its failure actually lives
+
+The gate of record was run FOUR times across two trees, alternating between them, in this order:
+
+| Run | Tree | Exit | Files | Tests | Failed | `onTaskUpdate` verbatim |
+| --- | --- | --- | --- | --- | --- | --- |
+| R1 | branch | 1 | 1319 (1 failed) | 9234 (1 failed) | 1, identity NOT captured | yes |
+| B1 | a75a7ae0 | 1 | 1311: 1307 passed, 4 skipped | 9164: 9159 passed, 5 skipped | 0 | yes |
+| R2 | branch | 1 | 1319: 1315 passed, 4 skipped | 9234: 9229 passed, 5 skipped | 0 | yes |
+| B2 | a75a7ae0 | 1 | 1311: 1 failed, 1306 passed, 4 skipped | 9164: 1 failed, 9158 passed, 5 skipped | 1 | no |
+
+The command was `turbo run test --filter=//` — never a bare `pnpm test`, because the gate of record
+is the turbo task and a bare run is a different measurement wearing the same name. It was run after
+`pnpm run test:affected` declined with exit 78, because the branch changes
+`scripts/apply-schemas.sh`. The baseline tree was a real second checkout —
+`git worktree add /tmp/base-gate a75a7ae0` — installed with the store-cached
+`corepack pnpm install --frozen-lockfile` (2.4 s), and the worktree was removed afterwards; the
+baseline was never the main checkout and never a stash.
+
+**Every non-zero exit is either identified or stated as UNIDENTIFIED.** B2's single failure was
+`test/lint-honours-request-env.test.ts` → `lint honours the env it is handed > reads nothing when the
+handed Stack has no corpus, even though the ambient one does` → `Test timed out in 30000ms.`
+(32826 ms) — a timeout, in a lint suite this feature does not touch, on a run where B1 passes every
+test on the same host. **R1's failing test identity was NEVER CAPTURED, and that is stated
+plainly rather than reconstructed**: the run reported one failed file and one failed test and the
+name was not kept, so no reader may treat R1's failure as identified, matched to B2's, or explained.
+The shapes that appeared are the ones that were observed: starvation symptoms in **2 of 2 baseline
+runs and 2 of 2 branch runs**, in TWO shapes — a worker RPC timeout, and the 30-second test timeout
+above — with **zero assertion failures in any captured run**. Four runs, four non-zero exits, and
+zero assertion failures among the runs that were captured; R1 is the one failure that was NOT
+captured and is therefore classified nowhere, not even as a non-assertion.
+
+**The conclusion, stated so it cannot be read the other way: the gate is NOT GREEN on this host for
+the base commit itself.** A tree nobody changed in this feature, checked out at `a75a7ae0`, fails it.
+So the gate is recorded as NOT GREEN for ENVIRONMENTAL reasons, naming B1 and B2 as the runs that
+show it, and it is NEVER recorded as passing — not "green after retry", not "green modulo a flaky
+test", not "green on the second attempt". What this feature's own units prove is what each row's
+`Validation` quotes, on the focused suites, and nothing wider is claimed.
+
+#### (b) F8 — the stale reference, and why "compare against the recorded gate" was impossible
+
+`AGENTS.md` records the gate of record at `8a445adb` as **1267 files / 8849 tests**. Measured, the
+baseline at `a75a7ae0` is **1311 files / 9164 tests** and this branch is **1319 / 9234**. A comparison
+against the recorded figure was therefore never going to be comparable — the recorded number
+describes a tree two moves old, and this feature would have "grown" the suite before writing a line.
+The growth is also large enough that **the 4-worker memory cap needs re-measurement rather than
+assumption**: on this host, at this suite size, that cap produces a RED gate on a tree nobody
+changed, which makes "green full gate" unobtainable for every branch until the cap is re-measured
+against this suite. That is F8, and it is a gate-provenance defect, not this feature's debt — the
+pre-existing `typecheck:tests` red is **F2** (L3) and the two must not be read as one thing (L18
+records the same correction).
+
+**`AGENTS.md` was NOT edited, and it must not be edited from this branch.** The main checkout carries
+another party's uncommitted edits in that file, so a correction written here would either collide
+with theirs or, worse, invite a rebase that drops them. The correction belongs to whoever commits
+those edits.
+
+#### (c) F9 — advisory A1: a node the log RETIRED never comes back
+
+The declaration of a node is gated on stream HISTORY (`alreadyStated`, `pageFacts`), so a page that
+vanished, was deprecated, and then RETURNED is never re-declared: it stays retired forever while its
+EDGE half self-repairs, because the edge comparison runs against the index every run and the
+declaration deliberately does not. Measured, in `test/topology-node-diff.test.ts`'s fifth case, as
+`index_not_in_log=1` after the page returns. This is **PRE-EXISTING and not a T12 regression**, and
+it is reachable at BASELINE through the MERGE route: a merge-retired alias that returns is stranded
+identically, by the same gate. It is therefore a known limitation with a named red line, exactly as
+the verifier's advisory A said.
+
+**Its red line is the fifth case of `test/topology-node-diff.test.ts`**, which asserts the CURRENT
+truth — `index_not_in_log=1`, and no second declaration for the returned page — and would assert `[]`
+the day the limitation is fixed. The case is the pin, not the fix, and flipping it is what closing F9
+looks like. **Closing it needs a declaration rule that can re-declare a node whose NEWEST fact is a
+retirement** — which is also exactly what a FLIP needs, because after the flip a returning page's
+appearance must be stated as an observed fact rather than inferred from a re-read of the tables. F9
+therefore belongs beside **F7**, and the two are one body of work, not two.
+
+#### (d) F7 — ONE follow-up, carrying advisory A on the same terms
+
+**S7 is met INDEPENDENTLY only for the rewritten population.** For every other page it is met **BY
+CONSTRUCTION**, and a reader must not confuse the two: the log side of the diff is backfilled from
+the same bodies `wiki.pages.links` is derived from, so that population cannot fail for an emitter
+omission — the two sides are the same input read twice. An empty diff over it proves the pipeline is
+consistent, not that the emitter is complete.
+
+**What makes the criterion independent for the whole page set is the SOURCE fix, not the diff.**
+After the flip, reconciliation must infer nothing: a page's disappearance has to be stated by the
+stage that REMOVES the page, as an observed fact, at the instant it happens. That is F7, and it is
+**the same follow-up advisory A named, not a second one**: **the genesis-flag obligation is the same
+obligation** — a projector that needs `metadata.genesis` to reconstruct the truth is a projector that
+cannot reconstruct truth from the log alone, so removing the inference and removing the need for the
+flag are one requirement, not two.
+
+#### (e) The S4 record, as it now stands
+
+`ConceptDeprecated` gained a producer in T12 (L17), so **FIVE of the six declared types are
+produced**: `ConceptDeclared`, `ConceptMerged`, `ConceptDeprecated`, `LinkEstablished`,
+`LinkWithdrawn`. **`SourceAttached` is the ONLY declared-not-produced type**, and F5 is narrowed to
+it alone, with its reason unchanged in kind: source attribution is PROVENANCE, not topology, and S7's
+criterion compares nodes and edges.
+
+**The historical paragraphs in L10 and L14 that say "four produced", and that treat F5 as a PAIR,
+are deliberately left VERBATIM, and no "superseded by" text was inserted into them.** A Log states
+what was true when it was written; editing it would make it describe a past that did not happen,
+which is a worse defect than a stale count a reader can date. This entry is where the current count
+lives, together with T12's row and L17.
+
+#### (f) The two changed assertions, recorded as a CORRECTION and not a legalisation
+
+Two EXISTING assertions were CHANGED — one in `test/genesis-emission.test.ts`, one in
+`test/resolver-emission.test.ts` — because a vanished page now produces **TWO** facts instead of one:
+its edge closes AND its node is retired. Each case now asserts each claim as its **own** claim (the
+edge fact filtered by `streamKind = 'edge'` with its version and provenance pin; the
+`ConceptDeprecated` separately, carrying `genesis: true` and the identity the store key derives), so
+no merged array can erase which claim is which.
+
+**What makes it a CORRECTION rather than a legalisation of new behaviour is the COUNTER-CASE**: case 4
+of `test/topology-node-diff.test.ts` proves that a MERGED-away alias must NOT produce a deprecation.
+Without that case the retirement sweep would be indistinguishable from a bug that deprecates every
+alias, and the two changed assertions would read as tests bent to fit the code. With it, the sweep has
+a stated domain and the change is the truth being corrected, never the truth being fitted.
+
+#### (g) The reconcile backstop's provenance rule, and its permanent limit
+
+The backfilled `ConceptDeprecated` carries `metadata.genesis: true`, and its `occurred_at` is **the
+emission scope's own instant — the moment reconciliation OBSERVES the absence**, never a fabricated
+or back-dated value and never a per-fact clock read; it EQUALS the row's `retired_at`, because the row
+and the log are one fact stated twice and a disagreement would be two stories about when a node
+stopped being current.
+
+That flag is also why the mechanism has a ceiling: **T10 is a REPAIR NET, NEVER THE MECHANISM OF
+RECORD** (L14's ruling, unchanged here), and **the per-Stack "genesis done" marker was REJECTED
+PERMANENTLY** — it cannot see a page that appears later, which is the ordinary case, so it would go
+silent exactly when it is needed. No marker is shipped and none is planned.
+
+#### (h) T14 — BLOCKED, and the three numbers it still owes
+
+T14's row is set to **blocked**. The measuring agent's identity is **unresolved after a host reboot**,
+so the measurement has no result: **no cost number, no timing and no fact count was produced**, and
+nothing in this document may imply otherwise, including the earlier figures recorded in L14 and L17,
+which are a different reading taken for a different task and are NOT T14's three numbers.
+
+The three numbers still owed are:
+
+1. the facts emitted on an IN-SYNC run — which must be **0**;
+2. the facts emitted on **EACH** gap population, SEPARATELY;
+3. the **added wall time** of an emitting run against the PRE-T10 emission at **`ba44e5b6`**.
+
+Nothing above is measured, and this entry invents no value, no range and no order of magnitude for
+any of the three. The cost entry is written by whoever finishes T14.
