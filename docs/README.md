@@ -50,6 +50,7 @@ Two rules:
 | `provider-endpoint-resolution-hazards.md` | The two ways a provider setting silently lies: the endpoint it ignores, and the 200 that proves nothing. |
 | `search-pages-embedding-store-gap.md` | Why `search_pages` ranks from a store a Stack-backed corpus cannot have, with the live-session measurements behind it. |
 | `kg-extraction-budget-findings.md` | What the extraction-budget fix does, and the two facts that outrank it — both make a correct deployment look broken. |
+| `wiki-event-sourced-topology.md` | The wiki topology versioned through the shared event log, in shadow: the identity decision, the two projection tables, the reconcile backstop and its limits, and what is still unproven before a flip. |
 
 Nothing here gates anything. Do not add a test, a gate or a CI check that fails because a record drifted — the root `AGENTS.md` explains why certifying a document's form is worse than leaving it unverified.
 
