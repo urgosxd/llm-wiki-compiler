@@ -37,7 +37,7 @@ Branch: `fix/foundation-typecheck-kg`, base `a75a7ae0`.
 
 | ID | Spec | Route | Commit | Status |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | worker | pending close-out | pending |
+| T1 | S1 | worker | pending close-out | done |
 | T2 | S2, S3 | worker | pending close-out | pending |
 | T3 | S5 | worker | pending close-out | pending |
 | T4 | S4 | verification-only | verdict recorded, no source commit | pending |
@@ -74,3 +74,21 @@ All commands run on the worktree at base `a75a7ae0`.
 ### L2 — measured, pre-fix
 
 `typecheck:kg` is green on `a75a7ae0` and does not include `graph-events`; the two diagnostics reproduce only under `exactOptionalPropertyTypes`, which the root program does not set and the KG program does not apply to foundation. The reporter measured its own branch, where the consumer import pulls foundation into the KG program.
+
+### L3 — S1 fixed, observed red then green (T1)
+
+Before the edit, the foundation-scoped strict program (the KG program's flags applied to `packages/foundation/src`) exited `2` with exactly the two S1 diagnostics and nothing else: TS2375 at `event-store.ts(452,7)` (`constraint: string | undefined` not assignable to `constraint?: string`) and TS2379 at `replay.ts(200,64)` (`upToSeq: string | undefined` into `ReplayRequest`).
+
+Fix, behaviour-preserving: `driverVerdict` spells `constraint` with a conditional spread, so a missing constraint name is an absent member; `replayFromCheckpoint` spells `upToSeq` with a conditional spread, so an absent bound stays absent. No `any`, no `ts-expect-error`, no cast, no baseline edit, no change to `ReplayRequest`, `ReplayOutcome`, `EventStore`, or any export. `asConcurrencyError` still reads `verdict.code`/`verdict.constraint` by value and `withinUpperBound` still returns `events` unchanged for an absent bound, so no `in`/`hasOwnProperty` check was introduced.
+
+Observed after: the same program exit `0` with no output; `tsc --noEmit` root program exit `0`; `vitest run packages/foundation/test/graph-events/` 10 files / 75 tests passed, 0 failed; `pnpm run lint` `2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`.
+
+### L4 — characterisation pin added, isolation demonstrated (T1, test tree)
+
+Independent verification of `L3` passed: S1 PASS, no blocker, diff two hunks, contract byte-identical, store suites unchanged at 10 files / 75 tests. It also suggested pinning the branch the diff touched — a `23505` whose `constraint_name` is absent, which must stay a code-only verdict and therefore must not become a `ConcurrencyError`.
+
+That test was taken, as a characterisation pin and explicitly not as evidence for S1. The verifier measured identical behaviour on the pre-fix and post-fix trees, so no RED was manufactured; `L3` remains S1's evidence. The pin installs a `BEFORE INSERT` trigger on `public.graph_events` scoped `when (new.stream_key = 'node-code-only-23505')` that raises `errcode = '23505'` with no constraint name, appends to that key, and asserts: not a `ConcurrencyError`, SQLSTATE `23505`, the raised sentence carried one cause down, the log count and the stream unchanged. Trigger and function are dropped in a `finally`, so nothing outlives the test.
+
+Isolation observed: `packages/foundation/test/graph-events/` 10 files / 76 tests passed (delta `+1 test`, the pin), and the file passes 15/15 under four shuffles (`--sequence.seed` 1, 2, 3, 42), so it is not order-dependent. A shuffled run of the whole directory (seed 7) fails one test in `replay-checkpoint.test.ts` (`folds the whole log on a first run…` expected 7 to be 6); that file is untouched by this change and the failure reproduces when its file is shuffled alone, so it is pre-existing intra-file order dependence, reported and not fixed here.
+
+Gates after the pin: strict foundation program exit `0`; `tsc --noEmit` exit `0`; `lint` `2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`; `fallow:ci` `0 dead-code, 0 complexity, 0 duplication ... verdict pass`. Fallow first reported one clone group because a copied `messagesOf` helper duplicated `event-store-append-only.test.ts`; the copy was removed in favour of a one-level cause-message assertion, and the gate went green.

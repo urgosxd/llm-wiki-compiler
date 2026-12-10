@@ -197,11 +197,14 @@ export async function replayFromCheckpoint<TState, TPayload = unknown>(
 ): Promise<CheckpointedReplayOutcome<TState>> {
   const projectionName = projection.projector.name;
   const resumedFrom = await readCheckpoint(request.tx, request.stackId, projectionName);
+  // The bound is spelled by the spread, not by an explicit `undefined`: under
+  // `exactOptionalPropertyTypes` a replay with no upper bound must omit the member, and
+  // `withinUpperBound` already treats an absent bound as "no bound".
   const outcome = await replayAll(store, projection.projector, {
     stackId: request.stackId,
     graphKind: request.graphKind,
     fromSeq: resumedFrom,
-    upToSeq: request.upToSeq,
+    ...(request.upToSeq === undefined ? {} : { upToSeq: request.upToSeq }),
   });
   if (outcome.consumed === 0) return { ...outcome, resumedFrom, checkpoint: resumedFrom };
   await projection.persist(outcome.state, request.tx);
