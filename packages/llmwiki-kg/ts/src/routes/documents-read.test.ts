@@ -5,7 +5,8 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import request from "supertest";
-import { RESPONSE_KEYS, UNKNOWN_UUID, asRows, buildApp, deleteFixtureRows, expectOracleTimestamp, field, insertStack, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
+import { sql } from "drizzle-orm";
+import { RESPONSE_KEYS, UNKNOWN_UUID, asRows, buildApp, database, deleteFixtureRows, expectOracleTimestamp, field, insertStack, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
 useDomainPrefix("read");
 
 
@@ -50,6 +51,41 @@ describe.skipIf(skipReason !== false)("documents read (live database)", () => {
 
         const stillListed = await request(app).get(`/stacks/${stackId}/documents`);
         expect(asRows(stillListed.body)).toHaveLength(2);
+      });
+
+      it("GET /stacks/:stackId/documents excludes a forgotten document, whose row is still there closed", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("forgotten"));
+
+        const created = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", Buffer.from("a document that leaves the stack\n"), {
+            filename: "forgotten.txt",
+          });
+        expect(created.status).toBe(201);
+        const documentId = created.body["id"] as string;
+        // The precondition the case would otherwise be true about for the wrong reason: the list
+        // serves it BEFORE the forget.
+        const before = await request(app).get(`/stacks/${stackId}/documents`);
+        expect(asRows(before.body).map((row) => row["id"])).toContain(documentId);
+
+        // The production path a client takes: the DELETE route closes the document (S21e) instead of
+        // erasing it, and answers the baseline's `204`.
+        const forgotten = await request(app).delete(`/stacks/${stackId}/documents/${documentId}`);
+        expect(forgotten.status).toBe(204);
+
+        // SERVED: the same route this file already exercises excludes it.
+        const listed = await request(app).get(`/stacks/${stackId}/documents`);
+        expect(listed.status).toBe(200);
+        expect(asRows(listed.body).map((row) => row["id"])).not.toContain(documentId);
+
+        // ... and the row is PRESENT and CLOSED: the list's `forgotten_at is null` is what hides it,
+        // not a delete. Present-but-closed is the assertion S21 turns on.
+        const rows = await database().execute<{ mark: string | null }>(sql`
+          select forgotten_at::text as mark from stack_documents
+          where id = ${documentId}::uuid
+        `);
+        expect(rows[0]?.mark).not.toBeNull();
       });
 
       it("GET /stacks/:stackId/documents 404s an unknown stack", async () => {

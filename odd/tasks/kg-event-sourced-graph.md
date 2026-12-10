@@ -193,7 +193,7 @@ that shows the exclusion is deliberate (`## Compared-column inventory`).
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
-| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful` |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`) |
 
 ## Boundaries
 
@@ -3416,3 +3416,115 @@ files and the same 9525 tests, with the three discharges moving from `failed` to
 else changing hands. The run was repeated on this tip and printed the same counts twice. The targeted
 suites were re-run while working (`test/dimensions/kg-forget.test.ts` 4/4,
 `test/compiler/graph-retirement-tenant-scope.test.ts` 1/1) and they are diagnostics, not the claim.
+### L35 — The two read paths I called unmeasurable, measured: both already filtered
+
+Risk item 6 is a predicate that exists with nothing that would notice if it vanished, and L34 named two
+read paths as unmeasurable: the documents list route (a deep import from `test/` would be a new
+`no-restricted-imports` violation) and chunk retrieval (the seeded rows carry no embeddings). The
+Manager's ruling was that neither is unmeasurable, because both are closable by work — and both were.
+Nothing about the 111 was touched, no baseline was edited, no boundary exception was added, and
+`graph_read.ts` was not modified: **no served path leaked, so no predicate needed fixing.**
+
+**1. The route, end-to-end, in the suite that already calls it.**
+`routes/documents-read.test.ts` already builds the app and calls `GET /stacks/:stackId/documents`; the
+case added there uploads a document, asserts the list serves it, forgets it through the production path
+a client takes (`DELETE /stacks/:stackId/documents/:doc_id`, which calls `forgetDocumentRow`), then
+calls **the same route** and asserts the served list excludes it while the row is still present and
+closed (`forgotten_at is not null`). No deep import, no boundary exception, no baseline edit.
+
+**2. Chunk retrieval, with the embedding the fixture was missing.**
+`routes/aks-context.test.ts` already owns `createChunk(fixture, content, embedding, …)`, which writes a
+real pgvector column; the gap was only that no case seeded a vector for a document it then forgot. The
+case added there seeds one, asserts `retrieveRelevantChunks` serves it BEFORE the forget, forgets the
+document through `forgetDocumentRow`, asserts the served retrieval no longer carries the chunk, and
+asserts the chunk ROW still exists.
+
+**The measurement, and its answer: both predicates were already there.**
+
+| served path | predicate it applies | measured |
+| --- | --- | --- |
+| `GET /stacks/:stackId/documents` (`routes/documents/list.ts`) | `where stack_id = … and forgotten_at is null` | served the document before the forget, excluded it after, row present and closed |
+| `retrieveRelevantChunks` (`core/retrieval.ts`) | `join stack_documents sd … and sd.forgotten_at is null` | served the chunk before the forget, excluded it after, chunk row still present |
+
+So these are CHARACTERIZATION tests, not RED-first: the behaviour was supposed to exist, and the honest
+evidence is the mutation. Both new tests carry their precondition assertion (the path serves the row
+BEFORE the forget) precisely so a zero afterwards cannot be a corpus that never had a hit.
+
+**The two mutations, each proving its watchdog bites.** For each: the clause removed, the test run, the
+red assertion quoted, the file restored **byte-for-byte** (`sha256` before → after identical).
+
+- **Route.** Removed `and forgotten_at is null` from `routes/documents/list.ts:46`, commented in place:
+
+  ```text
+     × documents read (live database) > GET /stacks/:stackId/documents excludes a forgotten document, whose row is still there closed 66ms
+       → expected [ Array(1) ] to not include '3710060e-b58e-44b8-b51d-82bf4085221c'
+     AssertionError: expected [ Array(1) ] to not include '3710060e-b58e-44b8-b51d-82bf4085221c'
+   ```
+
+  The assertion that reds is `expect(asRows(listed.body).map((row) => row["id"])).not.toContain(documentId)`,
+  and it reds for exactly one row: the forgotten one. Restored: `sha256 ea42154f…` before and after.
+
+- **Retrieval.** Removed `and sd.forgotten_at is null` from `core/retrieval.ts:127`, commented in place:
+
+  ```text
+     × hybrid retrieval scoring (no gateway) > serves no chunk of a FORGOTTEN document, while the chunk row survives closed 42ms
+       → expected [ Array(1) ] to not include 'd50e6001-2dc0-46d7-9f40-8bd97478106a'
+     AssertionError: expected [ Array(1) ] to not include 'd50e6001-2dc0-46d7-9f40-8bd97478106a'
+   ```
+
+  The assertion that reds is `expect(after.map((chunk) => chunk.id)).not.toContain(chunkId)`.
+  Restored: `sha256 daf83df5…` before and after.
+
+`git status --short` after both restores names only the two test files — no production file is in the
+changeset, which is the second half of the claim: the predicates were measured, not changed.
+
+**Gate of record, on this final tip** (per L34's rule, counts even when inconvenient):
+
+```text
+TURBO_TELEMETRY_DISABLED=1 corepack pnpm exec turbo run test --filter=//
+//:test:  Test Files  1347 passed | 4 skipped (1351)
+//:test:       Tests  9522 passed | 5 skipped (9527)
+ Tasks:    1 successful, 1 total
+  Time:    12m44.488s
+```
+
+Two more tests than L34's `9520`, both green, and every other count unchanged: the two watchdogs are in
+the gate, not beside it. The targeted runs while working (`documents-read.test.ts`,
+`aks-context.test.ts`: 15/15) are diagnostics; the gate is the claim.
+
+**The endpoint, added in the same unit: `POST /aks/v1/context` serves nothing for a forgotten
+document either.** The gap this entry named — "pinned at `retrieveRelevantChunks`, not through the
+endpoint a client calls" — is closed, and the answer is the same: the endpoint FILTERED, through the
+real retrieval. The case lives in `routes/aks-context.test.ts` beside the function-level one, uses the
+same `createFixture` and the same provider seam the sibling context suite already stubs
+(`core/llm_clients.js`: `embedQuery` and `complete`) — no new stub, no boundary crossing, and the
+retrieval under measurement is the shipped one, not a double. The seam vector is what the seeded chunk
+carries, so the pipeline really finds it: the answer BEFORE the forget carries `Gateway` and a
+reasoning that is not the short-circuit; after `forgetDocumentRow`, the endpoint answers its own
+no-chunks form — `entities: []`, `relationships: []`, `confidence: "LOW"`,
+`reasoning: "No relevant chunks found in the Stack."` — while `document_chunks` still holds the row.
+
+**Mutation, on the endpoint's answer.** Removed `and sd.forgotten_at is null` from
+`core/retrieval.ts:127` (commented in place), then ran that case:
+
+```text
+ FAIL  packages/llmwiki-kg/ts/src/routes/aks-context.test.ts > POST /aks/v1/context serves no chunk of a forgotten document > answers the no-chunks short-circuit once the document is forgotten, and the chunk row survives
+AssertionError: expected { …(7) } to match object { entities: [], …(3) }
+-   "confidence": "LOW",
+-   "entities": [],
+-   "reasoning": "No relevant chunks found in the Stack.",
++   "confidence": "HIGH",
++   "entities": [
++     { … "name": "Gateway" … }
+```
+
+The assertion that reds is the endpoint's `expect(after.body).toMatchObject({ entities: [], … })`. The
+file was restored and the digest is identical before and after: `sha256
+daf83df57cb98a070b7e688804bef8b1e807da8f99b91ddd0bed8f1044221565` — no production file is in the
+changeset, which is the second half of the claim.
+
+**What is still not measured.** Nothing on these two paths is left as an assumption. The one remaining
+thinness is depth, not coverage: the endpoint case exercises the short-circuit branch of the answer
+(the no-chunks form), so if a future edit made the endpoint return chunks in some OTHER shape the
+assertion would not notice — that shape is pinned by the context suites' existing envelope assertions
+(`CONTEXT_KEYS`, entity keys), which are in the same gate.

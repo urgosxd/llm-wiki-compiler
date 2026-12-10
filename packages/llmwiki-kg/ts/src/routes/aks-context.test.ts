@@ -1,14 +1,77 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/aks-context.test.ts
- * @description `/aks/v1/context` with the LLM stubbed.
+ * @description Hybrid retrieval, at the function AND at `POST /aks/v1/context`, with the LLM stubbed.
+ *
+ * The scoring cases write vectors directly, so every expected score is computable. The endpoint case
+ * at the bottom runs the REAL retrieval and stubs only the provider seam (`core/llm_clients.js`: the
+ * query embedding and the completion), which is the same seam the sibling context suite stubs — so the
+ * predicate under measurement (`sd.forgotten_at is null`) is the shipped one, not a double.
  */
 
-import { describe, expect, it, beforeEach, afterAll } from "vitest";
+import { describe, expect, it, beforeEach, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import request from "supertest";
 import { sql } from "drizzle-orm";
 import { retrieveRelevantChunks, toVectorLiteral } from "../core/retrieval.js";
-import { createFixture, database, deleteFixtureRows, oppositeVector, orthogonallyMixed, state, unitVector, useDomainPrefix } from "./aks-harness.js";
+import { forgetDocumentRow } from "../core/document-consolidation.js";
+import { createFixture, createTestApp, database, deleteFixtureRows, oppositeVector, orthogonallyMixed, state, unitVector, useDomainPrefix } from "./aks-harness.js";
 import type { Fixture } from "./aks-harness.js";
+
+/** The query vector the stubbed provider returns, and the one the seeded chunk carries. */
+const SEAM = vi.hoisted(() => ({
+  vector: new Array<number>(768).fill(0).map((_, index) => (index === 0 ? 1 : 0)),
+  entityNames: ["Gateway"],
+}));
+
+vi.mock("../core/llm_clients.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../core/llm_clients.js")>();
+  return {
+    ...actual,
+    embedQuery: async () => SEAM.vector,
+    complete: async () =>
+      JSON.stringify({
+        entity_names: SEAM.entityNames,
+        reasoning: "the gateway routes embedding traffic",
+        confidence: "HIGH",
+      }),
+  };
+});
+
+/**
+ * Writes one chunk with an explicit embedding, returning its id.
+ *
+ * Module scope, because both describes need it: the scoring cases for geometry, the endpoint case for
+ * a chunk the served retrieval can actually find.
+ *
+ * @param fixture - The fixture Stack and document the chunk belongs to.
+ * @param content - The chunk text.
+ * @param embedding - Its vector.
+ * @param chunkIndex - Position within the document.
+ * @param ageDays - How old the chunk is, for the recency factor.
+ * @returns The chunk id.
+ */
+async function createChunk(
+  fixture: Fixture,
+  content: string,
+  embedding: readonly number[],
+  chunkIndex: number,
+  ageDays = 0,
+): Promise<string> {
+  const chunkId = randomUUID();
+  await database().execute(sql`
+    insert into document_chunks (
+      id, document_id, stack_id, chunk_index, content, content_hash,
+      token_count, embedding, created_at
+    )
+    values (
+      ${chunkId}, ${fixture.documentId}, ${fixture.stackId}, ${chunkIndex},
+      ${content}, ${`hash-${chunkId}`}, ${10},
+      ${toVectorLiteral(embedding)}::vector,
+      now() - (${ageDays} * interval '1 day')
+    )
+  `);
+  return chunkId;
+}
 
 // This file owns its own domain namespace: the split suites run in parallel
 // against one database and the cleanup deletes by prefix.
@@ -32,30 +95,6 @@ describe.skipIf(state.skipReason !== false)(
     afterAll(async () => {
       await deleteFixtureRows();
     });
-
-    /** Writes one chunk with an explicit embedding, returning its id. */
-    async function createChunk(
-      fixture: Fixture,
-      content: string,
-      embedding: readonly number[],
-      chunkIndex: number,
-      ageDays = 0,
-    ): Promise<string> {
-      const chunkId = randomUUID();
-      await database().execute(sql`
-        insert into document_chunks (
-          id, document_id, stack_id, chunk_index, content, content_hash,
-          token_count, embedding, created_at
-        )
-        values (
-          ${chunkId}, ${fixture.documentId}, ${fixture.stackId}, ${chunkIndex},
-          ${content}, ${`hash-${chunkId}`}, ${10},
-          ${toVectorLiteral(embedding)}::vector,
-          now() - (${ageDays} * interval '1 day')
-        )
-      `);
-      return chunkId;
-    }
 
     it("renders pgvector literals the way Postgres reads them", () => {
       expect(toVectorLiteral([0.1, -0.2, 0])).toBe("[0.1,-0.2,0]");
@@ -89,6 +128,31 @@ describe.skipIf(state.skipReason !== false)(
       expect(order).toContain(qb);
       // The orthogonal chunk has vector_sim clamped to 0, so its score is 0.
       expect(chunks.find((chunk) => chunk.id === qb)?.similarity).toBeGreaterThan(0);
+    });
+
+    it("serves no chunk of a FORGOTTEN document, while the chunk row survives closed", async () => {
+      const fixture = await createFixture();
+      const query = "gateway routes embedding traffic";
+      const chunkId = await createChunk(fixture, `${query} from a forgotten source`, unitVector(0), 0);
+      // The precondition: the retrieval read serves this chunk BEFORE the forget, so the zero below is
+      // a statement about the predicate and not about a corpus that never had a hit.
+      const before = await retrieveRelevantChunks(database(), fixture.stackId, query, unitVector(0), 10);
+      expect(before.map((chunk) => chunk.id)).toContain(chunkId);
+
+      // The production forget path, not raw SQL: the closure of the attribution and the mark on the
+      // document row, in one transaction.
+      await database().transaction((tx) =>
+        forgetDocumentRow(tx, fixture.stackId, fixture.documentId),
+      );
+
+      const after = await retrieveRelevantChunks(database(), fixture.stackId, query, unitVector(0), 10);
+      expect(after.map((chunk) => chunk.id)).not.toContain(chunkId);
+      // The chunk is still STORED — closed by the join, not swept by a cascade — which is what makes
+      // the zero above `sd.forgotten_at is null`'s work.
+      const stored = await database().execute<{ n: number }>(sql`
+        select count(*)::int as n from document_chunks where id = ${chunkId}::uuid
+      `);
+      expect(stored[0]?.n).toBe(1);
     });
 
     it("clamps negative cosine similarity to zero instead of producing NaN", async () => {
@@ -222,3 +286,53 @@ describe.skipIf(state.skipReason !== false)(
     });
   },
 );
+
+/**
+ * The served surface a client actually reaches.
+ *
+ * The function-level case above pins `retrieveRelevantChunks`; this one pins the ENDPOINT that calls
+ * it, with the real retrieval and only the provider stubbed. A forgotten document's chunk must stop
+ * reaching the answer, and the endpoint says so in its own vocabulary: with no candidate chunk it
+ * short-circuits to `entities: []`, `confidence: "LOW"` and its "No relevant chunks" reasoning.
+ */
+describe.skipIf(state.skipReason !== false)("POST /aks/v1/context serves no chunk of a forgotten document", () => {
+  beforeEach(async () => {
+    await deleteFixtureRows();
+  });
+
+  afterAll(async () => {
+    await deleteFixtureRows();
+  });
+
+  it("answers the no-chunks short-circuit once the document is forgotten, and the chunk row survives", async () => {
+    const app = createTestApp();
+    const fixture = await createFixture();
+    const query = "how does the gateway route embedding traffic";
+    const chunkId = await createChunk(fixture, `${query} to the embedding model`, SEAM.vector, 0);
+
+    // The precondition: the endpoint's answer carries the entity the model selected FROM this chunk,
+    // so the short-circuit below is the retrieval's zero and not a pipeline that never ran.
+    const before = await request(app).post("/aks/v1/context").send({ domain: fixture.domain, query }).expect(200);
+    const servedBefore = before.body as { entities: { name: string }[]; reasoning: string };
+    expect(servedBefore.entities.map((entity) => entity.name)).toContain("Gateway");
+    expect(servedBefore.reasoning).not.toBe("No relevant chunks found in the Stack.");
+
+    // The production forget path: the closure of the attribution plus the document's own mark.
+    await database().transaction((tx) => forgetDocumentRow(tx, fixture.stackId, fixture.documentId));
+
+    // SERVED: the endpoint has no candidate chunk, and says exactly that.
+    const after = await request(app).post("/aks/v1/context").send({ domain: fixture.domain, query }).expect(200);
+    expect(after.body).toMatchObject({
+      entities: [],
+      relationships: [],
+      confidence: "LOW",
+      reasoning: "No relevant chunks found in the Stack.",
+    });
+
+    // ... and the chunk is still STORED: the join hides it, and no cascade removed it.
+    const stored = await database().execute<{ n: number }>(sql`
+      select count(*)::int as n from document_chunks where id = ${chunkId}::uuid
+    `);
+    expect(stored[0]?.n).toBe(1);
+  });
+});
