@@ -193,7 +193,7 @@ that shows the exclusion is deliberate (`## Compared-column inventory`).
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
-| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: pending close-out — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it |
 
 ## Boundaries
 
@@ -3226,3 +3226,38 @@ pnpm run fallow:ci` → `0 dead-code, 0 complexity, 0 duplication introduced sin
 no-base warning quoted: `fatal: 'origin' does not appear to be a git repository` / `warning: could not
 fetch 33f10f28; using last-known cached state` — the missing-remote condition L29 recorded, unchanged.
 
+
+### L32 — T14's slice committed, and the count the document had wrong
+
+`acac8877`, 27 paths, 2396 insertions. Not a 400-line work unit; the manager ordered the
+extension and the inventory as **one** reviewable slice, and this is that slice. Nothing was
+pushed, merged or deleted.
+
+The independent verifier returned **no blocker** and audited the inventory against the surface
+rather than against itself: 33 compared cells across 24 grouped rows, and no cell that fails to
+hold. `document_hash` is genuinely a join, the classification family is genuinely absent from
+every compared relation. Its four advisories are closed in the same commit, and three of them
+were false statements rather than style:
+
+- The document said "25 compared cells". The surface says 33 cells in 24 rows. A count nobody
+  re-derived is a claim wearing a number's clothes.
+- `attribution-detach.ts` claimed `forgotten_at` is "written here and nowhere else". The **mark**
+  is; the **clearing** is not — `registerDocumentRow`'s upsert unsets it with no event, and it is
+  revival stated one grain up by the `DocumentAttached` a re-ingest emits. The distinction is the
+  one the ruling turns on, so the comment now makes it.
+- A divergence nobody had named: `forget → re-ingest` splits node `confidence` between the fold's
+  R3 gate and the write path's bumped row (`declared=0.7 table=0.75 fold=0.7`), reproduced at
+  `13d1480d`, so **pre-existing**. It is compared, so whichever revival rule the flip keeps
+  becomes permanent. Named in the inventory as slice 2's follow-up and pinned by the adopted probe,
+  which will go red — correctly — when the rule is fixed.
+
+One asymmetry the verifier graded follow-up rather than blocker, and the grading holds: an **empty**
+document forgotten and re-registered reopens its row while the log still says forgotten, because no
+attribution row exists for the boundary to compare. Boundary blind, fold divergent — the KEY's
+remaining limit, not the fact's. It is pinned as the flip's decision so the flip cannot inherit it
+silently.
+
+The pre-commit hook ran `fallow:ci` **without** a base (`origin` does not resolve in this checkout,
+the L29 finding): it compared the whole tree and passed, which is a statement about the tree and not
+about this changeset. The changeset verdict is the one measured with `FALLOW_BASE=33f10f28`:
+0 dead-code, 0 complexity, 0 duplication.
