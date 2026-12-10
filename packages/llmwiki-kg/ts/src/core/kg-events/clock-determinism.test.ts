@@ -102,3 +102,42 @@ it.skipIf(skipped)(
     expect(ORIGIN.nodes?.map((held) => held.name)).toContain("Alpha");
   },
 );
+
+it.skipIf(skipped)(
+  "the fold is ORDER-FREE: a total order by stream key then version gives the same surface and the same clocks (L43)",
+  async () => {
+    // The Manager's question, as the experiment that can answer it for the FOLD. Two valid orders of the
+    // SAME log: the log's own (`seq`, which is registration order) and the total order an order-free
+    // projector may choose (`streamKey`, then `streamVersion`). A fold that assigned or consulted anything
+    // order-coupled would disagree about the surface or about a clock, and the disagreement would be a
+    // rebuild that depends on the cursor it started from.
+    const { stackId } = await writeAllWritersCorpus(context.url, driver);
+    const events = await readKgLog(context.url, stackId);
+    const sequential = events.reduce(
+      (folded, event) => kgGraphProjector.apply(folded, event),
+      initialKgState(),
+    );
+    const reordered = [...events]
+      .sort(
+        (left, right) =>
+          left.streamKey.localeCompare(right.streamKey) || left.streamVersion - right.streamVersion,
+      )
+      .reduce((folded, event) => kgGraphProjector.apply(folded, event), initialKgState());
+    // The surface the replay materializes is keyed on IDENTITY, so it carries no surrogate key at all:
+    // that is why this experiment answers the fold's order-freedom and NOT the id question (L43).
+    const rows = (state: typeof sequential) =>
+      [...state.nodes.values()]
+        .map((node) => `${node.identityKey}:${node.confidence}`)
+        .sort()
+        .concat([...state.edges.values()].map((edge) => `${edge.streamKey}:${edge.confidence}`).sort());
+    console.log(
+      `order-free: events=${String(events.length)} source-clocks=${String(
+        clockValues(sequential).length,
+      )} reordered-clocks=${String(clockValues(reordered).length)}`,
+    );
+    expect(rows(reordered)).toEqual(rows(sequential));
+    // The clocks this suite owns: the same values under an order the log does not have.
+    expect(clockValues(reordered)).toEqual(clockValues(sequential));
+    expect(clockValues(sequential).length).toBe(74);
+  },
+);
