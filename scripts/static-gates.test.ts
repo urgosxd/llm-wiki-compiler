@@ -37,7 +37,15 @@ import {
 } from "./static-gates.ts";
 
 /** The gate labels this runner must always carry, in report order. */
-const EXPECTED_LABELS = ["tsc", "typecheck:tests", "typecheck:kg", "lint", "fallow:ci", "fallow:kg"] as const;
+const EXPECTED_LABELS = [
+  "tsc",
+  "typecheck:foundation",
+  "typecheck:tests",
+  "typecheck:kg",
+  "lint",
+  "fallow:ci",
+  "fallow:kg",
+] as const;
 
 /** The repository root, resolved from this file's URL so no assertion depends on the working directory. */
 const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -52,8 +60,46 @@ function packageScripts(): Record<string, string> {
   return (JSON.parse(repositoryText("package.json")) as { scripts: Record<string, string> }).scripts;
 }
 
+/** A string literal (kept) or a comment (dropped), so a `//` inside a string survives. */
+const STRING_OR_COMMENT = /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+
+/**
+ * A config file read as JSON.
+ *
+ * The configs here are JSONC — `tsconfig.foundation-strict.json` explains itself in a
+ * comment, as `turbo.json` does — so comments are stripped before the parse rather than
+ * the file being grepped. Grepping would pass on a flag that is mentioned and switched off.
+ */
+function jsonc(relative: string): unknown {
+  const stripped = repositoryText(relative).replace(STRING_OR_COMMENT, (match) =>
+    match.startsWith('"') ? match : "",
+  );
+  return JSON.parse(stripped);
+}
+
+/**
+ * The four flags that ARE the foundation program, and the reason it exists.
+ *
+ * The root program includes `packages/foundation/src` and does not set any of them, so
+ * one of these switched off leaves a gate that still runs, still exits 0, and no longer
+ * compiles what it was added to compile — the shape this whole feature removes.
+ */
+const FOUNDATION_STRICT_FLAGS = [
+  "exactOptionalPropertyTypes",
+  "noUncheckedIndexedAccess",
+  "noUnusedLocals",
+  "noUnusedParameters",
+] as const;
+
+/** The strict program the foundation gate compiles, read without running a compiler. */
+interface StrictProgramConfig {
+  extends?: string;
+  compilerOptions?: Record<string, unknown>;
+  include?: string[];
+}
+
 describe("static gates — the set cannot shrink silently", () => {
-  it("declares exactly the six independent gates, in report order", () => {
+  it("declares exactly the seven independent gates, in report order", () => {
     expect(STATIC_GATES.map((gate) => gate.label)).toEqual([...EXPECTED_LABELS]);
   });
 
@@ -85,6 +131,56 @@ describe("static gates — the set cannot shrink silently", () => {
     // 12.5 s is the slowest gate measured on this host; a bound that close would
     // turn a loaded machine into a false failure instead of a stuck gate.
     expect(GATE_TIMEOUT_MS).toBeGreaterThan(30_000);
+  });
+});
+
+describe("static gates — the foundation gate compiles a program that can fail", () => {
+  it("sets the four flags the root program does not, and emits nothing", () => {
+    const config = jsonc("tsconfig.foundation-strict.json") as StrictProgramConfig;
+    expect(config.extends).toBe("./tsconfig.json");
+    expect(config.compilerOptions?.noEmit, "a checking program must never write build output").toBe(true);
+    for (const flag of FOUNDATION_STRICT_FLAGS) {
+      expect(
+        config.compilerOptions?.[flag],
+        `${flag} off makes this gate compile exactly what the root program already compiles`,
+      ).toBe(true);
+    }
+    // Foundation's sources only: a wider include would gate packages whose own tiers own
+    // them, and a narrower one would drop the shared layer this exists to hold.
+    expect(config.include).toEqual(["packages/foundation/src/**/*.ts"]);
+  });
+
+  it("gates that program through the script package.json declares, not a lookalike", () => {
+    const gate = STATIC_GATES.find((entry) => entry.label === "typecheck:foundation");
+    expect(gate?.args).toEqual(["run", "typecheck:foundation"]);
+    expect(packageScripts()["typecheck:foundation"]).toBe("tsc -p tsconfig.foundation-strict.json --noEmit");
+  });
+});
+
+/**
+ * The root program's exclusions, which are what remove tests from the strict program.
+ *
+ * Sorted at the assertion, not here: order decides nothing, but an entry that appears or
+ * disappears decides plenty.
+ */
+const ROOT_EXCLUDE = ["**/*.test.ts", "dist", "node_modules"] as const;
+
+describe("static gates — the foundation gate's file set cannot shrink unnoticed", () => {
+  it("pins the root include/exclude pair that decides what the strict program compiles", () => {
+    const root = jsonc("tsconfig.json") as { include?: string[]; exclude?: string[] };
+    // Pinned as a PAIR because neither file decides the set alone, and neither is where a
+    // future author looks: the strict program's own `include` narrows to `packages/foundation`,
+    // while the ROOT `exclude` is what keeps `*.test.ts` out of the program it extends. Adding
+    // an entry here — a package, a subdirectory — silently removes files from the strict
+    // program while every other gate stays green, which is the defect this whole file refuses.
+    expect(
+      [...(root.exclude ?? [])].sort(),
+      "an extra exclusion silently shrinks the strict program's file set",
+    ).toEqual([...ROOT_EXCLUDE].sort());
+    expect(
+      root.include ?? [],
+      "dropping this arm drops foundation from the program the strict config extends",
+    ).toContain("packages/foundation/src/**/*.ts");
   });
 });
 

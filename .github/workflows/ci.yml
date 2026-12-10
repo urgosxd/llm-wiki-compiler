@@ -187,13 +187,28 @@ jobs:
       # byte-identical, so this step cannot change the delivered artefact.
       - name: Build and smoke-test the published image and the KG reference recipe
         run: bash .github/scripts/docker-images-check.sh
-      # The KG package carries its own tsconfig, and nothing else here reads it:
-      # root `tsc` includes only `src/**`, and `codebase-health` ignores
-      # `packages/llmwiki-kg/**`. Without this step its diagnostics are invisible
-      # to every gate. `typecheck:kg` fails on any diagnostic that is not in
-      # `kg-typecheck-baseline.json`, and on a baselined one that disappeared.
-      - name: Type-check the KG package against its diagnostic ratchet
-        run: pnpm run typecheck:kg
+      # Two declared gates on ONE step, deliberately. Each is a strict program over a
+      # package the root compiler does not cover:
+      #
+      # - `typecheck:kg`: the KG package carries its own tsconfig, and nothing else here
+      #   reads it — root `tsc` includes only `src/**`, and `codebase-health` ignores
+      #   `packages/llmwiki-kg/**`. Without this step its diagnostics are invisible to
+      #   every gate. It fails on any diagnostic that is not in
+      #   `kg-typecheck-baseline.json`, and on a baselined one that disappeared.
+      # - `typecheck:foundation`: the root program DOES include
+      #   `packages/foundation/src`, but without `exactOptionalPropertyTypes` and the
+      #   other three flags `tsconfig.foundation-strict.json` sets, so a foundation-only
+      #   defect compiled green in that program and failed only in a strict consumer's.
+      #
+      # NO NEW JOB, and that is a constraint rather than a convenience: with no authored
+      # job-level `name:`, this job's check publishes as `build-and-test (24)`, and a
+      # separate job would publish a different name with no branch-protection entry —
+      # exactly the shape the image step's note above records. A step inherits the job's
+      # check name, so this step is the only correct host for both commands.
+      - name: Type-check the foundation package strictly and the KG package against its diagnostic ratchet
+        run: |
+          pnpm run typecheck:foundation
+          pnpm run typecheck:kg
       # `fallow:kg` compares a CHANGESET, so it needs the base this event named. Without
       # one it derived a base from the current branch, compared the branch to itself and
       # exited 0 over `changed_files_count: 0` — a gate that had never measured anything.

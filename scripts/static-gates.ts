@@ -3,13 +3,17 @@
  *
  * ## Why this exists
  *
- * The six gates below share no state and no ordering: each one reads the tree
- * and reports. They used to run one after another out of habit, so the serial
- * baseline on this host — `tsc` 5.1 s, `typecheck:tests` 12.5 s,
- * `typecheck:kg` 5.2 s, `lint` 10.2 s, `fallow:ci` 2.1 s, `fallow:kg` 0.5 s,
- * 35.6 s total — was six independent measurements queued for no reason. Behind
- * this command the same six gates cost 26.5 s and 2209 MB of peak RSS, which is
- * the reduction {@link MAX_CONCURRENT_GATES} is set to buy and no more.
+ * The seven gates below share no state and no ordering: each one reads the tree
+ * and reports. They used to run one after another out of habit. When this runner
+ * carried the first six of them — `tsc`, `typecheck:tests`, `typecheck:kg`,
+ * `lint`, `fallow:ci` and `fallow:kg` — the serial baseline on this host was
+ * 35.6 s (`tsc` 5.1 s, `typecheck:tests` 12.5 s, `typecheck:kg` 5.2 s, `lint`
+ * 10.2 s, `fallow:ci` 2.1 s, `fallow:kg` 0.5 s): six independent measurements
+ * queued for no reason. Behind this command the same six cost 26.5 s and
+ * 2209 MB of peak RSS, which is the reduction {@link MAX_CONCURRENT_GATES} is
+ * set to buy and no more. `typecheck:foundation` joined that set later and is
+ * not part of that measurement — it is one more compiler run over one package's
+ * sources, and it belongs in the pool for exactly the reason the rest do.
  *
  * ## `build` is NOT in this set, and must not be added
  *
@@ -46,7 +50,7 @@
  * Every child is spawned through the invocation `scripts/pnpm-invocation.ts`
  * proved working, because on this machine the bare name `pnpm` resolves and then
  * exits 127 — the failure that made two gates red for every branch while
- * reporting a code failure. Resolution happens once, reused by all six gates.
+ * reporting a code failure. Resolution happens once, reused by all seven gates.
  *
  * ## A timeout is a failure, and it says so
  *
@@ -122,6 +126,9 @@ export const MAX_CONCURRENT_GATES = 2;
  */
 export const STATIC_GATES: readonly StaticGate[] = [
   { label: "tsc", args: ["exec", "tsc", "--noEmit"] },
+  // Foundation's own strict program, right beside the root compiler it refines: same
+  // package sources, plus the four flags root does not set. Its config says why.
+  { label: "typecheck:foundation", args: ["run", "typecheck:foundation"] },
   { label: "typecheck:tests", args: ["run", "typecheck:tests"] },
   { label: "typecheck:kg", args: ["run", "typecheck:kg"] },
   { label: "lint", args: ["run", "lint"] },

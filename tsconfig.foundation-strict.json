@@ -1,0 +1,43 @@
+/**
+ * The foundation-scoped strict program — the one program that compiles
+ * `packages/foundation` under `exactOptionalPropertyTypes`.
+ *
+ * WHY THIS FILE EXISTS, AND WHAT IT CLOSES. The root program (`tsconfig.json`) does
+ * include `packages/foundation/src`, but it does not set `exactOptionalPropertyTypes`,
+ * so an optional member spelled `constraint: undefined` instead of simply being absent
+ * compiles there and breaks only the first strict consumer. Foundation is the shared
+ * bottom layer that both dimensions import, so that asymmetry was not a risk but a
+ * guarantee: two such defects reached `main` through `graph-events/`, and the program
+ * that reported them belonged to a CONSUMER — the KG package — not to any gate here.
+ * A package that is only ever compiled by a laxer program cannot fail for the
+ * contributor who breaks it, so it fails instead for whoever imports it next.
+ *
+ * So the four flags below are the asymmetry itself, spelled out:
+ * `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUnusedLocals` and
+ * `noUnusedParameters`. They are ADDED to the root config's `strict: true`, never a
+ * replacement for it, so a file green in both programs is green under the union of
+ * their checks. `pnpm run typecheck:foundation` runs this program, which puts it in
+ * `pnpm run gates:static` (the developer path) and in CI's existing `build-and-test`
+ * job, whose step it shares with `typecheck:kg`. A gate that exists but is wired
+ * nowhere is the shape this repository keeps deleting.
+ *
+ * WHAT IT DELIBERATELY DOES NOT DO, so nobody "fixes" these on the way past:
+ * `module` and `moduleResolution` are inherited as root's `bundler` ON PURPOSE —
+ * moving foundation to `NodeNext` is a larger, separate change, and this program is
+ * meant to gate the four flags above and nothing else. Tests stay OUT: the root
+ * config's `*.test.ts` exclusion is inherited and reaches every test file under this
+ * include, because `typecheck:tests` owns that tier with its own baselined program.
+ * `noEmit` is set because this program only checks — the build artefact belongs to
+ * `turbo run build`, and nothing here may write into it.
+ */
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["packages/foundation/src/**/*.ts"]
+}

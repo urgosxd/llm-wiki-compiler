@@ -914,8 +914,8 @@ steps, in order:
 | 2 | `Setup pnpm` | `pnpm/action-setup@v4` | same |
 | 3 | `actions/setup-node@v4` | node 24, `cache: pnpm`, `cache-dependency-path: pnpm-lock.yaml` | same, without that path |
 | 4 | `Install dependencies` | `pnpm install --frozen-lockfile` (`working-directory: .`, `:54`) | same |
-| 5 | `Apply database schema` | `psql "$AKS_TEST_DATABASE_URL" -f ../db/schema.sql` (`:58`) | **stronger** here: `./scripts/apply-schemas.sh` then `CHECK_ONLY=true ./scripts/apply-schemas.sh` (`ci.yml:106`, `:108`), which asserts every tenant table exists AND enforces row-level security |
-| 6 | `Typecheck` | `pnpm run typecheck` in `ts/` → `scripts/kg-typecheck.ts` | same gate: `pnpm run typecheck:kg` (`ci.yml:100`) |
+| 5 | `Apply database schema` | `psql "$AKS_TEST_DATABASE_URL" -f ../db/schema.sql` (`:58`) | **stronger** here: `./scripts/apply-schemas.sh` then `CHECK_ONLY=true ./scripts/apply-schemas.sh` (`ci.yml:243`, `:245`), which asserts every tenant table exists AND enforces row-level security |
+| 6 | `Typecheck` | `pnpm run typecheck` in `ts/` → `scripts/kg-typecheck.ts` | same gate: `pnpm run typecheck:kg` (`ci.yml:211`) |
 | 7 | `Build` | `pnpm run build` in `ts/` → `tsc -p tsconfig.build.json` | **covered, by a different step since SUPERSEDED**: the explicit `pnpm --filter @repo/kg run build` step added in Named gap 3 was REMOVED once `@repo/kg#build` became reachable through `turbo run build`. The task that produces this input now runs one step earlier in `build-and-test` (`pnpm exec turbo run build`), so the compile is still gated, in a step still named for building |
 | 8 | `Test` | `pnpm test 2>&1 \| tee test-output.log` (the package's own selection) | **superset**: root `pnpm test` collects the whole suite, of which KG's selection is one package's derived subset |
 | 9 | `Guard against silent skips` | fails when the summary line reports more than 4 skips | none, and obsolete here — see below |
@@ -933,7 +933,7 @@ reference**. **That explicit step is now covered in root CI** by the
 `pnpm --filter @repo/kg run build` step added to `build-and-test` (Named gap 3 above), so the
 file's unique contribution is no longer unique to a file GitHub does not read.
 
-**The honest negative:** the skip guard is already obsolete. Root `.github/workflows/ci.yml:30-31`
+**The honest negative:** the skip guard is already obsolete. Root `.github/workflows/ci.yml:40-41`
 records that the database-backed suites "no longer skip when the harness is unreachable: they
 fail loudly instead", and `test/fixtures/no-database-fails-loudly.test.ts` pins it; the
 hardcoded allowance of four skips is a count from the standalone project that no longer
@@ -1341,7 +1341,10 @@ would be ceremony rather than a gate.
   `test:unit`, `test:integration`, `test:affected`, `test:pack`, `gates:static`,
   `build`, `lint`, `fallow:ci`, `fallow:kg`, `typecheck:tests`, `typecheck:kg` — is
   byte-identical to what it was before this graph existed, and `pnpm test` stays the
-  gate of record locally. `test/package-task-selection.test.ts` freezes those scripts
+  gate of record locally. The one root gate script added since is `typecheck:foundation`,
+  and it is outside the graph for the same reason the twelve above are: it names `tsc`,
+  never `turbo` (see "The foundation strict program" below).
+  `test/package-task-selection.test.ts` freezes those scripts
   and asserts none of them mentions `turbo`; that assertion **still passes**, and its
   passing is the empirical proof that the front door was wired through CI and not
   through a root script — the guard is the evidence, not an argument about what it
@@ -1373,6 +1376,69 @@ would be ceremony rather than a gate.
   a whole-repo gate on a frozen baseline and accepts no scope argument; the package
   task reuses its measurement and narrows it. A scope narrower than the tree it
   audits is a different measurement, so `pnpm run lint` remains the gate.
+
+### The foundation strict program
+
+`packages/foundation` is the shared bottom layer both dimensions import, and on the base
+commit no program compiled its `graph-events/` subpath under the flags its consumers use.
+**That is a THIRD program over that directory, and the graph does not run it.** The
+inventory:
+
+| | the program | what runs it |
+| --- | --- | --- |
+| root program | `tsconfig.json` — includes `packages/foundation/src`, sets no `exactOptionalPropertyTypes` | `tsc --noEmit`: `gates:static`, the commit hook, CI |
+| KG package program | `packages/llmwiki-kg/ts/tsconfig.json` — sets all four flags; reaches `graph-events/` only through an import a KG source makes, and none does today (this tree: `0` of those files, against the `11` other foundation files it does reach) | `typecheck:kg`, as a package task and as a root script |
+| **foundation strict program** | `tsconfig.foundation-strict.json` — `extends` the root config, adds `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUnusedLocals`, `noUnusedParameters`, `include: ["packages/foundation/src/**/*.ts"]` | `pnpm run typecheck:foundation` — the root script, reached by `gates:static`, the commit hook and CI |
+
+**NO TURBO, deliberately and not by omission.** No `turbo.json` task names
+`typecheck:foundation` and no package declares it, so `turbo run typecheck
+--filter=@repo/foundation` runs `scripts/package-tasks.ts typecheck` and answers the
+package task's question instead — the same shape Named gap 4 records for
+`typecheck:tests`. The program is repo-level strictness over one directory, not a
+workspace task, which makes "root script" the correct form rather than a gap to close.
+
+**Why it exists is a measurement, not a preference.** The root program includes
+`packages/foundation/src` and does not set `exactOptionalPropertyTypes`, so two such
+defects reached `main` through `graph-events/` and compiled green in every gate here. The
+program that did report them belonged to a consumer, and **what kept it quiet here is this
+tree, not that program's configuration**: the KG program reaches `graph-events/` only
+through an import a KG source makes, and no KG source imports
+`@repo/foundation/graph-events` today. Measured on this tree, `tsc -p
+packages/llmwiki-kg/ts/tsconfig.json --listFiles | grep -c graph-events` → `0`, against
+`11` matches for `packages/foundation/src` — the program does compile eleven of
+foundation's files, just none under that subpath. So `pnpm run typecheck:kg` printed `KG
+package type-check: 693 files checked; 0 diagnostics baselined across 0 entries in
+packages/llmwiki-kg/ts/tsconfig.json; no regression.` over a tree carrying two real
+diagnostics: a baseline speaking over files the program never included, not a program that
+passed. Add one import of that subpath to a KG source and the same measurement turns — the
+`--listFiles` count becomes `8` and `pnpm run typecheck:kg` reports the TS2379 diagnostic,
+which is exactly how this defect was reported in the first place. `AGENTS.md` ("Read a
+gate's output for what it measured") carries the rule and the two-question falsification
+this program came out of; the defects themselves belong to
+`docs/graph-event-store.md`.
+
+**It was seen red before it was trusted.** With the wiring in place, reverting the one file
+the fix touched — `packages/foundation/src/graph-events/replay.ts` restored to `a75a7ae0`,
+`sha256` `f24a5d06305bfdb375de8a4e38f20100709ad9686aaac46f5718532f9b9fffa9`,
+`1 insertion(+), 4 deletions(-)` — made the gate print this and exit `2`:
+
+```text
+$ pnpm run typecheck:foundation
+packages/foundation/src/graph-events/replay.ts(200,64): error TS2379: Argument of type '{ stackId: string; graphKind: GraphKind; fromSeq: string; upToSeq: string | undefined; }' is not assignable to parameter of type 'ReplayRequest' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target's properties.
+  Types of property 'upToSeq' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+```
+
+`git checkout --` on that path restored the digest to
+`7b1fe77e60079daf46bef2d4a59f5858575de527d2090c4682fd169bda89c2b0`, byte-identical to the
+pre-revert file, and the gate returned to exit `0` with no output. A gate that has never
+been red is a claim; this one has been red on exactly the defect it was built for.
+
+Two pins keep it wired rather than merely present: `scripts/static-gates.test.ts` holds its
+label in report order and reads the four flags out of the config, and
+`test/control-gates.test.ts` holds both the CI command line and the `.husky/pre-commit`
+line. Deleting either line fails a test instead of quietly returning the gate to CI-only.
 
 ## Worked example
 
