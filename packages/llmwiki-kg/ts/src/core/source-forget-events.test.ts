@@ -601,8 +601,11 @@ describe.skipIf(skipped)("a rolled-back forget leaves nothing behind", () => {
 
     if (!(failure instanceof RolledBack)) throw new Error(`the probe threw something else: ${String(failure)}`);
     // Two node marks, one edge mark, and now (S21a, S21e) three detachments: every fact the forget
-    // states is an append, and the rollback must undo all of them.
-    expect(failure.observed).toEqual({ marked: 2, events: eventsBefore + 6 });
+    // states is an append, and the rollback must undo all of them. The count is SIX and not five
+    // because S23 added a fact: ONE `DocumentForgotten`, stated once per document the source-wide
+    // forget marks — the detachments are still THREE and the retirements still THREE, so what grew is
+    // exactly one document-level fact and not a closure that fired twice.
+    expect(failure.observed).toEqual({ marked: 2, events: eventsBefore + 7 });
     // ONE transaction: the closures are a statement and an append, so nothing of either survives.
     expect(await nodeValidity(stackId)).toEqual([
       { subject: "alpha", retired: false },

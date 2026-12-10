@@ -105,6 +105,77 @@ S21e. **The document row itself is CLOSED, not erased.** `stack_documents` carri
 
 S21f. **`kg_evidence` gains no event and stays out of the projection (S2) — and a SERVED read must not publish a forgotten document's text.** The distinction is SCOPE, not permission: S2 says the log carries no evidence fact and the projection is not compared on it, which is a statement about the log, never a licence for a read to hand a client the words of a source that left the Stack. So every read that serves `evidence_text` joins `stack_documents` on its own validity mark (`forgotten_at is null`), and a computed finding that only a forgotten mention could motivate reads the same way, because the cascade that used to erase those rows is gone and the finding it would produce is one no live source supports.
 
+S22. Slice 2's blocker is a criterion gap, ruled by the Manager, verbatim:
+> SLICE 2'S BLOCKER IS A CRITERION GAP, NOT ONLY A CODE BUG … You found that NodeApproved does not re-open a retired row where updateEntity does, and that it is INVISIBLE to the boundary because retired_at is not a compared column. That is the same shape we have hit four times: a criterion met over a population it cannot actually fail on. So before slice 2 flips anything: retired_at (and the validity columns it implies) must become COMPARED columns in the boundary, with the diffs measured again. If adding them makes the diff non-empty today, that is the finding and it is exactly what the boundary exists to surface. Do not flip on a boundary that cannot see the column the flip depends on.
+
+S22a. The validity columns are COMPARED columns of the boundary, not a separate probe:
+`ontology_entities.retired_at`, `ontology_relationships.retired_at`,
+`entity_source_documents.detached_at`, `relationship_source_documents.detached_at` and
+`stack_documents.forgotten_at`, keyed on B2's existing identity surface. B2 is amended by this line
+and by nothing else.
+
+S22b. Each of them is compared as a BOOLEAN (`is not null`), never as a timestamp: a rebuild must not
+be asked to reproduce a clock it cannot know, which is the reason `created_at` is excluded.
+
+S22c. The measurement carries the old and the new surface side by side — both directions' counts with
+and without the new columns — so the widening's effect is a number. A diff found non-empty by the
+widening is REPORTED and not fixed, and the widened surface is never narrowed back.
+
+S23. The vocabulary is extended a SECOND time, ruled by the Manager, verbatim:
+> Ruling: MINT THE DOCUMENT-LEVEL KIND. … T13's claim that the document's mark needs no event because
+> it is the same fact one level out is now falsified by measurement: detached=true, forgotten=false
+> on both sides, boundary 2/2 table-not-in-log. The fact does not survive one level out; it stops
+> being stated.
+>
+> 1. Spec-change discipline as before: new S# appended, Log entry saying the vocabulary was extended
+>    a second time because a compared column had no event that rebuilds it, and that the manager
+>    ruled the extension rather than excluding the surface. Do not rewrite S1-S20. Name the kind per
+>    your inventory's naming rather than inventing a synonym.
+> 2. The event is written by the same writer that sets forgotten_at, in the same transaction, never
+>    by a second path - the whole point is that the mark and the fact are inseparable.
+> 3. document-detach.test.ts:272 keeps its expect(measured.empty).toBe(true) exactly as written. You
+>    may not narrow it, skip it or soften it; it is the assertion that caught this, and it must go
+>    green because the fact is now stated, not because the surface got smaller.
+> 4. Mutation-pin the new column like the other four: forge a forgotten_at, watch the boundary red
+>    on that surface specifically, and require the narrow scope to stay 0/0 so the red is
+>    attributable. Four pinned columns proved the widened boundary is a real gate; the fifth must
+>    join them or the gate has a hole shaped like the last gap.
+>
+> 5. AND THIS IS THE PART I CARE MOST ABOUT, because it is the pattern rather than this instance. You
+>    found one column at a time: NodeApproved not re-opening a retired row, then retired_at not
+>    compared, then detached_at, then forgotten_at. Each was real and each was found by widening
+>    after the previous fix. So before you commit this extension, produce the INVENTORY: for EVERY
+>    column the boundary compares, name the event that rebuilds it. Any column with no answer is
+>    either minted in this same change or explicitly excluded with a written reason and a mutation
+>    that shows the exclusion is deliberate rather than forgotten. I do not want a sixth column
+>    discovered by the same method after this ships.
+
+S23a. The kind is `DocumentForgotten`, named after the two document-level kinds already declared
+(`DocumentAttached`, `DocumentDetached`) and not after a synonym: S20d's reuse test was applied to it
+and fails in both directions — `DocumentDetached` states that one ATTRIBUTION closed while the
+document may still be in the Stack, and it fires with no document mark at all in the reachable
+half-call, while `DocumentAttached` is the opposite fact; a forget that supported nothing closes no
+attribution to speak from. No existing kind states "this Document row, and no attribution in
+particular, left the Stack".
+
+S23b. The vocabulary is extended, never narrowed: `stack_documents.forgotten_at` stays a compared
+column of the widened surface, and no compared column is dropped to make the criterion reachable.
+
+S23c. The event is written by the same writer that sets `forgotten_at`, in the same transaction, never
+by a second path: the mark and the fact are inseparable, and the boundary is what measures a writer
+that marks a document without stating it.
+
+S23d. `document-detach.test.ts:272`'s `expect(measured.empty).toBe(true)` stays exactly as written,
+un-narrowed, un-skipped and un-softened, and goes green because the fact is now stated.
+
+S23e. The fifth column is mutation-pinned like the other four: a forged `forgotten_at` reds the
+surface it belongs to with the narrow scope at `0/0`, so the red is attributable to that column
+alone.
+
+S23f. Before the extension lands, the boundary's compared columns are enumerated: every compared
+column names the event that rebuilds it, and every excluded column names the reason and the mutation
+that shows the exclusion is deliberate (`## Compared-column inventory`).
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -122,6 +193,7 @@ S21f. **`kg_evidence` gains no event and stays out of the projection (S2) — an
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: pending close-out — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it |
 
 ## Boundaries
 
@@ -181,7 +253,7 @@ sentence. The columns quoted are the ones each statement binds, minus the clock 
 
 | Writer — the statement it runs (the columns it writes) | The fact it establishes | Kind that states it | Existing or new |
 | --- | --- | --- | --- |
-| `core/document-consolidation.ts` — the INSERT and the `on conflict … do update set` of both tables (`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`, `registerDocumentRow`) plus `core/graph-support.ts`'s attribution inserts, and `forgetDocumentRows`'s attribution closure (`detached_at`) added by S21 | One document asserts a node and an edge: its declaration, its contribution, its ontology class, and that this document is a source of both — and, when it leaves the Stack, that its attribution is CLOSED rather than erased | `NodeDeclared`, `NodeCorroborated`, `NodeTypeClassified`, `NodeTypeRejected`, `EdgeDeclared`, `EdgeCorroborated`, `DocumentAttached`, `DocumentDetached` | existing — the seven kinds of S3, and the only writer that emits them today (T5); `DocumentDetached` is **new** (S21) — a document leaving is the OPPOSITE fact to `DocumentAttached`, and `NodeRetired`/`EdgeRetired` close the SUBJECT's validity, not one document's attribution |
+| `core/document-consolidation.ts` — the INSERT and the `on conflict … do update set` of both tables (`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`, `registerDocumentRow`) plus `core/graph-support.ts`'s attribution inserts, `forgetDocumentRows`'s attribution closure (`detached_at`) added by S21, and the document mark plus its `DocumentForgotten` added by S23 | One document asserts a node and an edge: its declaration, its contribution, its ontology class, and that this document is a source of both — and, when it leaves the Stack, that its attribution is CLOSED rather than erased and that the DOCUMENT row itself is closed | `NodeDeclared`, `NodeCorroborated`, `NodeTypeClassified`, `NodeTypeRejected`, `EdgeDeclared`, `EdgeCorroborated`, `DocumentAttached`, `DocumentDetached`, `DocumentForgotten` | existing — the seven kinds of S3, and the only writer that emits them today (T5); `DocumentDetached` is **new** (S21) — a document leaving is the OPPOSITE fact to `DocumentAttached`, and `NodeRetired`/`EdgeRetired` close the SUBJECT's validity, not one document's attribution; `DocumentForgotten` is **new** (S23) — `stack_documents.forgotten_at` is a COMPARED column and no kind rebuilt it, a `DocumentDetached` fires without a document mark in the reachable half-call, and a forget that supported nothing closes no attribution to speak from |
 | `core/consolidation.ts` — `insertEntity`: `insert into ontology_entities (stack_id, name, type, description, confidence, verified, source_kind, pipeline) values (…, true, 'backfeed', 'human-review')` | An approved proposal DECLARES a node: its name, type, description, confidence and review markers, with no source document behind it | `NodeDeclared` with `documentId: null` and `provenance` | existing kind, extended payload — the fact is a declaration, so S20d reuses the declaration rather than minting a synonym for it |
 | `core/consolidation.ts` — `updateEntity`: `update ontology_entities set confidence = min(1.0, existing + 0.1), description = <candidate if non-empty and strictly longer>, verified = true …` | A reviewed proposal CONFIRMS an existing node: the confidence moves by `0.1` on every approval, the longer description wins, the row is marked verified | `NodeApproved` | **new** — `NodeCorroborated` carries R3's `+0.05` gated on a document that has not yet contributed; a different constant with a different gate is a second rule, and S5 forbids two rules inside one kind |
 | `core/consolidation.ts` — `absorbRelationship`, INSERT arm: `insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type, description, confidence, verified, source_kind, pipeline)` | An approved proposal DECLARES an edge slot, with its predicate as `type` and the review markers | `EdgeDeclared` with `documentId: null` and `provenance` | existing kind, extended payload |
@@ -195,8 +267,11 @@ sentence. The columns quoted are the ones each statement binds, minus the clock 
 `NodeDescriptionSynthesized`, `NodeClassificationRecorded`, `EdgeClassificationRecorded` — and a
 fifth, `DocumentDetached`, was added by S21's ruling (L24) for a fact that is about ATTRIBUTION
 rather than about a subject: the document leaving is the opposite of `DocumentAttached`, and the two
-retirement kinds close the subject's validity, so reuse fails in both directions. Three
-hypotheses were refuted by measurement rather than by preference. `EdgeApproved` is refused because
+retirement kinds close the subject's validity, so reuse fails in both directions. A sixth,
+`DocumentForgotten`, was added by S23's ruling (L30) for a fact at a THIRD grain — the document row's
+own validity — after the boundary measured that `stack_documents.forgotten_at` was a compared column
+with no event that rebuilt it. Three hypotheses were refuted by measurement rather than by
+preference. `EdgeApproved` is refused because
 the backfeed edge arm's merge IS R1 and R2; the approval differs from a document's assertion in its
 provenance, which is a payload field (`documentId: null` plus `provenance`), not a rule.
 `NodeForgotten` / `EdgeForgotten` are refused because the forget closes validity, which
@@ -217,6 +292,128 @@ of the catalog family: the first three are carried by `provenance` on the payloa
 state them (and the projection holds them, so the flip can write the column), while the catalog
 family is carried by the two classification kinds for the same reason even though B2 does not
 compare it. What no payload carries is `id` and the four clocks, because none of them is a fact.
+`## Compared-column inventory` below is that paragraph as an enumeration, column by column, with the
+event or the exclusion that answers for each — the sentence above was the fourth finding's shape, and
+the table is what stops a fifth one from being discovered the same way.
+
+## Compared-column inventory
+
+S23f's deliverable, and the answer to the pattern the Manager named rather than to this instance: one
+row per column the boundary compares (with the event that rebuilds it) and one row per column it
+deliberately does not (with the reason and the mutation that shows the exclusion is deliberate). Built
+from the surface's own definition, not from memory: the compared relations in
+`kg-events/shadow-surfaces.ts` (both scopes), the `pg_temp` DDL in `kg-events/shadow-diff.ts`, and the
+live tables' columns as `packages/llmwiki-kg/db/schema.sql` plus every migration that adds one
+declares them. The key is B2's identity surface.
+
+**The headline, and it is closed in this change.** Exactly one compared column had no event that
+rebuilt it: `stack_documents.forgotten_at`, compared at the attribution grain as `forgotten`. It is
+minted here (`DocumentForgotten`, S23a) rather than excluded, and nothing else was excluded to make the
+criterion reachable. No further compared column is without an answer.
+
+### Compared columns, and the event that rebuilds each
+
+**33 compared cells, carried by 24 grouped rows** — nodes 9 cells, edges 12, entity-attribution 4,
+edge-attribution 8, which is exactly the conjunction of the four select lists in
+`shadow-surfaces.ts`. **The grouping convention, stated so the two numbers do not read as an error:**
+a row groups the cells ONE KIND rebuilds together, not one cell per row. Nodes are one cell per row (9
+rows); an edge's two endpoint keys share a row (2 cells), its three identity components `type` /
+`polarity` / `modality` share one (3 cells), and its three verdict columns share one (3 cells), which
+is 12 cells in 7 rows; each attribution surface has one row per cell. A grouped row still names every
+cell it carries, and the grouping is the kind's own — the verdict trio moves together under R5, and no
+rule rebuilds one of the three without the others.
+
+"Fold arm" is the function in `kg-events/folds.ts` / `folds-writers.ts` that applies the event, and a
+rule named in parentheses is `merges.ts`'s — a column rebuilt by a MERGE RULE rather than by a field is
+said so, because that is what a rebuild has to reproduce.
+
+| Surface | Column | Event that rebuilds it | Fold arm |
+| --- | --- | --- | --- |
+| nodes | `identity_key` | `NodeDeclared.identityKey` — fixed at declaration, and no later event carries a change (S4: nothing recalculates identity) | `declareNode` (the map key) |
+| nodes | `name` | `NodeDeclared.name`; `NodeRenamed.name` | `declareNode`, `renameNode` |
+| nodes | `type` | `NodeDeclared.type`; `NodeTypeClassified.type`; `NodeTypeRejected.type` | `declareNode`; `applyNodeClass` with R5's `mergedNodeType` |
+| nodes | `description` | `NodeDeclared.description`; `NodeCorroborated.description`; `NodeApproved.description`; `NodeDescriptionSynthesized.description` | `declareNode`; `corroborateNode` (R4, longer wins); `approveNode` (R4 against an approval); `synthesizeDescription` (unconditional replacement) |
+| nodes | `confidence` | `NodeDeclared.confidence`; `NodeCorroborated.confidence`; `NodeApproved.confidence` | `declareNode`; `corroborateNode` (R3 `min(1, stored+0.05)`, gated on `contributors`); `approveNode` (`min(1, stored+0.1)` on every approval) |
+| nodes | `ontology_verdict` | `NodeDeclared.class.verdict`; `NodeTypeClassified` (accepted); `NodeTypeRejected` (rejected) | `declareNode`; `applyNodeClass` with R5's `mergedClass` |
+| nodes | `ontology_rejection_reason` | the same three (`NodeDeclared.class.reason`, `NodeTypeRejected.reason`) | the same, R5 |
+| nodes | `ontology_offending_type` | `NodeDeclared.class.offending`; `NodeTypeRejected.type` (the refused type is what the column stores) | the same, R5 |
+| nodes | `retired` (bool) | `NodeRetired` closes it; `NodeDeclared` / `NodeCorroborated` re-open it | `retireNode`; `revivedNode` from `declareNode` / `corroborateNode` |
+| edges | `from_key`, `to_key` | the edge claim on `EdgeDeclared` (and on every edge event); the tuple IS the edge's stream key | `declareEdge` (`edgeKeyOf`) |
+| edges | `type`, `polarity`, `modality` | `EdgeDeclared.type` / `.polarity` / `.modality` — identity components, so a different value is a NEW stream (S3, S14) | `declareEdge` |
+| edges | `predicate` | `EdgeDeclared.predicate`, written once and never rewritten (R6 — no later event carries a predicate field) | `declareEdge` |
+| edges | `description` | `EdgeDeclared.description`; `EdgeCorroborated.description` | `declareEdge`; `corroborateEdge` with R2 (`edgeDescription`: the candidate follows a STRICTLY higher confidence) |
+| edges | `confidence` | `EdgeDeclared.confidence`; `EdgeCorroborated.confidence` | `declareEdge`; `corroborateEdge` with R1 (`edgeConfidence`, `greatest`) |
+| edges | `ontology_verdict`, `ontology_rejection_reason`, `ontology_offending_type` | `EdgeDeclared.class`; `EdgeCorroborated.class` — the edge side has no verdict kind because no writer states an edge verdict on its own (L17's measurement) | `declareEdge`; `corroborateEdge` with R5's `mergedClass` |
+| edges | `retired` (bool) | `EdgeRetired` closes it; `EdgeDeclared` / `EdgeCorroborated` re-open it | `retireEdge`; `revivedEdge` |
+| entity attribution | `identity_key` (key) | the documenting payloads' `documentId` (`NodeDeclared`, `NodeCorroborated`) and `DocumentAttached` / `DocumentDetached` with a node subject | `declaredAttribution` / `assertedAttribution`; `attachDocument`; `detachDocument` |
+| entity attribution | `document_hash` (key) | **not a value the log states**: the events name the document by ID, and the surface resolves the ID to `stack_documents.source_hash` by join. Stated as a finding below | materialization's `left join stack_documents` |
+| entity attribution | `detached` (bool) | `DocumentDetached` (node subject) closes it; `DocumentAttached` re-opens it (S21e's revival) | `detachDocument`; `attachDocument` |
+| entity attribution | `forgotten` (bool) | `DocumentForgotten.documentId` — **minted by S23**; `DocumentAttached` clears it (the same revival, one grain up) | `forgetDocument`; `attachDocument` |
+| edge attribution | `from_key`, `to_key`, `type`, `polarity`, `modality` (key) | the subject claim on `DocumentAttached` / `DocumentDetached` (edge subject) plus the documenting payloads' `documentId` | `attachDocument` / `detachDocument` |
+| edge attribution | `document_hash` (key) | as above: an ID in the log, a hash resolved by join | materialization's `left join stack_documents` |
+| edge attribution | `detached` (bool) | `DocumentDetached` (edge subject) closes it; `DocumentAttached` re-opens it | `detachDocument`; `attachDocument` |
+| edge attribution | `forgotten` (bool) | `DocumentForgotten.documentId` (S23); cleared by `DocumentAttached` | `forgetDocument`; `attachDocument` |
+
+Two columns share a kind and the split is deliberate: `forgotten` is rebuilt from ONE event for the
+whole document, `detached` from ONE event per attribution, and that is why they are two marks instead
+of one value read twice (the defect L29 measured).
+
+### Deliberately excluded columns, and the mutation that shows it
+
+"Mutation" is what a reader can run to see the exclusion is a decision: each one changes the live
+tables in a way the log does not describe and shows the surface staying empty, or shows why no
+rebuild could ever agree.
+
+| Table | Column(s) | Why it is excluded | Mutation that shows it is deliberate |
+| --- | --- | --- | --- |
+| nodes, edges | `id` (`ontology_entities.id`, `ontology_relationships.id`) | Database-owned uuids (`gen_random_uuid()`), and B2 replaced them with the identities the log CAN derive — which is the whole reason the acceptance criterion is an `EXCEPT` on identities and the second criterion (replay-twice) exists | Keying the diff on `id` reds both directions on every row for a reason the log never claimed, on a faithful log; the mutations in `shadow-diff-validity.test.ts` are addressed by identity for the same reason |
+| attribution | `entity_id`, `relationship_id`, `document_id` (the FK columns; these two tables have **no `id`** of their own — their primary key is `(entity_id, document_id)` / `(relationship_id, document_id)`) | Database-owned uuids too. The surface keys them on `(identity_key, document source_hash)` / `(identity tuple, document source_hash)`: the log states the SUBJECT's identity and the document id, and the hash is the table's key | Same measurement: a diff on these ids is red on every row of a faithful log, and the join keyed by identity is what makes the attribution comparable at all |
+| all four | `stack_id` | The tenant is the caller's binding (`bindCallerStack`) and `graph_events.stack_id`, not a fact of the graph; a rebuild reads one Stack's log | A rebuild cannot name another tenant's rows at all: the log read is scoped by `stack_id` before the fold begins |
+| nodes | `created_at`, `updated_at`, `last_seen_at`, `extracted_at` | The clock. `occurredAt` is when the FACT became true, not when the row was touched, so a faithful log would disagree about any of these and the diff would be red for being faithful (S22b applied to S22's instance) | `… update ontology_entities set created_at = created_at - interval '1 day' …` leaves both scopes `0/0` — the case "the EXCLUDED columns are excluded on purpose" in `shadow-diff-validity.test.ts`, measured |
+| edges | `created_at`, `extracted_at` (an edge row has **neither `updated_at` nor `last_seen_at`** — the clock columns are the node table's, plus `created_at` here) | The same clock argument | The same measured case forges both on `ontology_relationships` with the surface staying `0/0` |
+| attribution | `contributed_at` | The clock, same reason: a rebuild knows THAT a contribution happened, not when | same case: the attributed clocks are forged with the surface staying empty |
+| attribution | `detached_at`, `forgotten_at` as TIMESTAMPS | Compared as BOOLEANS only (`is not null`): a rebuild cannot know WHEN a row was closed (S22b) — the timestamp half is excluded while the fact half is compared | Re-stamping `detached_at` on an already closed row changes nothing the surface reads; the mutation that DOES red is the boolean one (`reopenAttribution`, `reopenDocument`) |
+| nodes, edges | `verified`, `source_kind`, `pipeline` | Outside S2's Alcance. They are carried as `provenance` on the payloads whose writers state them (the backfeed arms), and the projection holds them so the flip can write the column | Forging all three on both tables leaves the widened surface `0/0` (the excluded-columns case); their rebuild is asserted by `writer-emissions.test.ts`, which is the payload half the diff does not see |
+| nodes | `properties` | Carried by `NodeDeclared.properties` and present in `canonicalJson` (so replay determinism covers it), and NOT one of B2's compared columns | Forging `properties` leaves both scopes `0/0` while the canonical form of the rebuild moves — the fact exists, the comparison refuses it by name |
+| nodes | `proposed_type` | The extractor's proposal, superseded by the `type` that was written; outside S2's Alcance, and no writer in the census names it (`writer-scan.ts`'s five) | Forged with the surface staying empty (the excluded-columns case), and a sixth writer setting it would red `verdict-writers.test.ts` before this row could go stale |
+| nodes, edges | `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `jev_classified_at`, `catalog_version`, `classifier_version`, `classification_updated_at`, `compatibility` | The catalog family is its own axis and B2 is blind to it BY CONSTRUCTION. Carried by `NodeClassificationRecorded` / `EdgeClassificationRecorded`, so the flip can write the columns | L28 item 4's measurement: with the classification writer's emission REMOVED, `empty=true` still — the `EXCEPT` cannot see it. The payloads are asserted by `writer-emissions.test.ts`, and widening B2 is a contract decision, not a test edit |
+| edges | `superseded_at`, `superseded_by`, `superseded_reason` | No writer in the census sets them: the scan finds five files writing these two tables and none names these columns, so there is nothing a kind could state | There is nothing to rebuild because nothing writes them: `… set superseded_at = now()` reds nothing (the excluded-columns case), and a writer that set them would be a sixth writer the scan reports |
+| stack_documents | `forgotten_at` as a TIMESTAMP, and its document-metadata columns: `id`, `stack_id`, `filename`, `storage_path`, `size_bytes`, `content_type`, `source_hash`, `truncated`, `original_length`, **`audit`** (the Group 3 quality-audit JSONB), **`ingested_at`**, `created_at`, and `superseded_at` / `superseded_by` / `superseded_reason` | The boundary's subject is the graph and its attribution, not the document's metadata. `source_hash` is the attribution surface's KEY and is resolved by join; `forgotten_at` is compared as the boolean `forgotten` from `DocumentForgotten`. The two that a catch-all used to hide are named here on purpose: `audit` is a nullable JSONB nothing on these surfaces reads, and `ingested_at` is a clock | Forging `filename` / `size_bytes` / `audit` / `ingested_at` leaves the surface empty; forging `forgotten_at` is the fifth pinned mutation |
+
+### What the enumeration found, beyond the column that started it
+
+1. **No compared column is without a rebuilding event** — after S23, every row in the first table
+   names one. The only column that was without one is the one this change minted.
+2. **`document_hash` is a compared KEY cell that no event states**, and it is not a gap: the log
+   states the document's ID (a fact), and the surface resolves it to the document's content hash (the
+   table's own key) by join. The alternative — an event carrying the hash — would put the table's key
+   into the log, and the ID is what the fact is about. Stated rather than discovered, because a
+   reader of the first table would otherwise read the join as an omission.
+3. **One DIRECTION is still unfinished, and it is not a missing column**: `retired` has an event that
+   closes it (`NodeRetired`) and events that re-open it — except `NodeApproved`, which does not
+   re-open a retired row where `updateEntity` clears `retired_at`. L28 item 1, visible to the
+   boundary since S22 and still slice 2 step 2's to fix; the column is not unanswerable, the approval
+   arm is.
+4. **The classification family stays out by measurement, not by preference** (L28 item 4), and that
+   is now stated in the exclusion table with the mutation that shows it rather than left in a Log
+   paragraph.
+5. **`forget → re-ingest` diverges on node `confidence`, and the divergence is PRE-EXISTING — measured
+   at `13d1480d`, before S23, so it is not this change's and it is nobody's by inheritance either.**
+   The pair, quoted from `document-forget-boundary.test.ts`:
+
+   ```text
+   forget->re-ingest confidence: declared=0.7 table=0.75 fold=0.7
+   ```
+
+   The write path re-opens the attribution row on re-ingest (`do update set detached_at = null …
+   where detached_at is not null`), counts that as a NEW contribution and applies R3's `+0.05`, so the
+   board reads `0.75`. The fold gates R3 on `contributors`, which still holds that document — it never
+   stopped having contributed — so the rebuild reads `0.7`. Two faithful implementations of two
+   different rules about revival, and `confidence` IS a compared column, so the flip makes one of them
+   permanent. **Named follow-up for slice 2**: decide the rule (most likely: revival is not a new
+   contribution, and the write path's bump is the defect), fix the side that loses, and re-measure this
+   pair to `table == fold`. Until then the case pins the divergence rather than hiding it, and it is
+   marked pre-existing in the file's own header.
 
 ## Log
 
@@ -2629,3 +2826,403 @@ rather than inherit, named now so they are not discovered as a failure:
 
 The T11 and T13 rows are closed with their SHAs (`52dbce93`, `45eeef99`); T12 stays `pending` because
 the flip it names is slice 2. Nothing was pushed, merged or committed.
+
+L29. **T12 slice 2, step 1: the boundary can see the columns the flip depends on — and one of the five
+cannot be rebuilt** (S22, S22a-S22c; L28's item 1 closed as a CRITERION gap, not a code bug). Nothing
+was deleted: no SQL statement, no DDL, no `packages/foundation/`, no baseline, no other task's row.
+Nothing was committed, pushed or merged, and the head stays `13d1480d`.
+
+**Step 0, recorded before any source edit.** The Manager's ruling is `S22` verbatim, its three
+consequences are `S22a` (`retired_at`, both `retired_at`s, both `detached_at`s and
+`stack_documents.forgotten_at` are COMPARED columns on B2's identity surface, which this line amends and
+nothing else), `S22b` (booleans, never timestamps: a rebuild can know THAT a row is closed and not
+WHEN) and `S22c` (both scopes measured, a non-empty finding is reported and not fixed, and the surface
+is never narrowed back). One `T14` row, left `pending` — see the last paragraph for why. `S1`-`S21f`,
+every other task row and every Boundary paragraph are byte-untouched.
+
+**The widening, as code.** The compared relations moved to a new `kg-events/shadow-surfaces.ts` (which
+answers WHAT is compared; `shadow-diff.ts` keeps materialization and the report — the split is forced by
+`max-lines`, 422 → two files under the cap, and no statement moved between the two questions). Nodes and
+edges gained `retired boolean`; BOTH attribution surfaces gained `detached boolean` AND now materialize
+every attribution instead of `documents − detached`, which is the actual widening: while closed rows were
+dropped on both sides, a comparator could not disagree about a mark it never compared. `narrow` is
+derived from `widened` by projection (`withoutValidity`), so "without the new columns" cannot drift from
+"with" — the difference between the two numbers IS the widening.
+
+**The measurement, both scopes, over the acceptance corpus (70 events, all five writers).**
+
+```text
+shadow-diff: events=70 nodes=9 edges=5 entity-attribution=12+2 closed edge-attribution=5+1 closed
+narrow (B2, before S22):
+nodes: log-not-in-table=0 table-not-in-log=0
+edges: log-not-in-table=0 table-not-in-log=0
+entity-attribution: log-not-in-table=0 table-not-in-log=0
+edge-attribution: log-not-in-table=0 table-not-in-log=0
+widened (S22, validity compared):
+nodes: log-not-in-table=0 table-not-in-log=0
+edges: log-not-in-table=0 table-not-in-log=0
+entity-attribution: log-not-in-table=0 table-not-in-log=0
+edge-attribution: log-not-in-table=0 table-not-in-log=0
+shadow-diff: empty=true narrow-empty=true
+```
+
+**EMPTY today, so the widened boundary is a real gate — and it is proven able to fail, per column, by
+forging the disagreement in a scratch Stack** (`kg-events/shadow-diff-validity.test.ts`, 8 cases):
+`retired_at = null` on the node the log retired → widened `nodes 1/1` while narrow stays `0/0`;
+the same on the edge slot → `edges 1/1` narrow `0/0`; `detached_at = null` on a closed attribution →
+`1/1` on the mark where B2 could only see a row appear (`0/1`); `detached_at = now()` on an open one →
+the other direction; `forgotten_at = null` on a forgotten document → `entity-attribution 2/2` and
+`edge-attribution 1/1` with narrow `0/0`. Four of the five columns are REAL rebuilt facts, which is what
+makes the zeros above evidence rather than two sides agreeing because both stopped looking.
+
+**The fifth column is NOT a rebuilt fact, measured rather than smoothed over.** `stack_documents`'
+`forgotten_at` has no event: the log states a document's departure once per attribution it supported, so
+the projection holds the CLOSURE and the tables hold it twice. The surface therefore compares the
+document's mark against the projection's closure one level out, and that equality holds only while the
+two marks move together — which every PRODUCTION path does (`forgetDocumentRows` and `forgetDocumentRow`
+each compose `detachDocumentAttributions` + the mark in one transaction) and which
+`detachDocumentAttributions` alone does not. **Non-empty today on that state**, surface by surface:
+
+```text
+entity-attribution: log-not-in-table=2 table-not-in-log=2
+  identity_key="halved one", …, detached=true, forgotten=true
+  identity_key="halved two", …, detached=true, forgotten=true
+  identity_key="halved one", …, detached=true, forgotten=false
+  identity_key="halved two", …, detached=true, forgotten=false
+shadow-diff: empty=false narrow-empty=true
+```
+
+`detached` agrees on both sides; the disagreement is the DOCUMENT's mark and nothing else. **Diagnosis,
+as the ruling asks: NOT the `NodeApproved` revival gap.** The cause is that no event in the vocabulary
+states a document-level fact, so `forgotten_at` cannot be rebuilt at all; the row is
+`kg-events/attribution-detach.ts`'s `detachDocumentAttributions`, exported through
+`kg-events/index.ts:91`, invoked WITHOUT the mark by `kg-events/document-detach.test.ts:111`. It is
+pinned as a case (\"a closure staged WITHOUT the document mark reds `forgotten` alone\"), together with
+its two limits: a forgotten document that supported NOTHING is on neither side (one closed document, ZERO
+events appended, all four surfaces empty), and the same case records that such a forget states nothing.
+**Nothing was fixed and nothing was narrowed back** (S22c). The consequence, reported rather than
+absorbed: `document-detach.test.ts`'s `expect(measured.empty).toBe(true)` is now FALSE for the state it
+stages, so gates 1 and 2 below each carry that ONE red, and its disposition is the Lead's — (a) mint a
+document-level kind (a spec change), (b) make the half-call unreachable so the two marks cannot drift,
+(c) amend `S22a` to rule the document row out with this measurement as the reason, or (d) let T13's case
+record the observed `empty=false`. T14 stays `pending` for that reason and not for missing work.
+
+**The three findings, where a non-KG reader will meet them.** (1) **Gate coverage**:
+`docs/turborepo.md` gains **Named gap 10**, with the sentence the Manager chose VERBATIM — \"Gates named
+by directory exclude whatever sits beside them.\" — the measurement (`packages/api/src/host/`: 48 files,
+217 tests, in no gate, two of T13's six defects inside it), the two defects by name, and why a gate named
+by a QUESTION is the durable form; the KG record's follow-up 4 cross-references it the other way.
+(2) **`origin` missing**: `docs/fallow-gates.md` gains \"A checkout with no `origin`: the pre-commit pass
+is not a statement about the change\", measured on this worktree — `git remote` prints nothing,
+`git remote | wc -l` is `0`, `git fetch --quiet origin main` is `fatal: 'origin' does not appear to be a
+git repository`, `git merge-base origin/main HEAD` is `128` — and the run quoted verbatim, INCLUDING its
+closing line `0 dead-code, 0 complexity, 0 duplication introduced since main`, which names a base the run
+did not have while every introduced counter is `0` because nothing was compared. Recorded as a repository
+condition (three worktrees, one session), not an accident. (3) **The delete that was quietly discharging
+obligations**, in `docs/kg-event-sourced-graph.md` as \"What the delete was quietly discharging, and why
+the ruling was worth its cost\": a five-row table naming each obligation the cascade discharged for free
+(removal, privacy, uniqueness, count correctness, branch decisions), the defect that appeared when it
+stopped, and how each was found — every one by driving a real route or statement, NONE by a double, which
+is why 1,495 green unit tests could not see any of them. The same page gained \"The validity columns,
+compared (S22)\" (the table, both scopes, the five mutations, the `forgotten_at` limit) and had four
+sentences it had falsified repaired in the same act: the three \"still-silent writer\" cells of its writer
+table and the paragraph that called two of them present-tense blockers, the `empty=true` paragraph that
+said a closed attribution is on neither side, the header paragraph that limited the population to four
+documents, and follow-up 4 now names `api/src/host/` and points at the turborepo gap.
+
+**Gates, every one on the final tree.** Gate 1 `vitest run …/kg-events/` → **17 files, 189 tests, 188
+passed, 1 failed** (`document-detach.test.ts`, the `forgotten` finding above). Gate 2 `vitest run
+…/src/core/` → **195 files, 1511 tests, 1510 passed, 1 failed** (the same case; 194/1503 at L28 plus this
+round's file). Gate 3 `vitest run …/src/routes/` → **104 passed | 3 skipped (107)**, `619 passed | 4
+skipped (623)`. Gate 4 `vitest run packages/api/src/host/` → **48 files, 217 tests, 0 failed** — run by
+name because no gate covers it (Named gap 10). Gate 5 `tsc --noEmit` exit 0. Gate 6 `typecheck:kg` →
+`744 files checked; 0 diagnostics baselined across 0 entries … no regression`. Gate 7
+`typecheck:foundation` exit 0. Gate 8 `typecheck:tests` → red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); the merge retired
+`test/genesis-emission.test.ts`, verified gone rather than assumed. Gate 9 `lint` → `2516 files scanned;
+550 baseline violations in 392 files across 417 rule/file entries; no regression`, after one measured fix
+(`shadow-diff.ts` hit 422 code lines against the 399 cap and the compared relations moved to
+`shadow-surfaces.ts` — no suppression, no baseline, no assertion weakened). Gate 10
+`FALLOW_BASE=33f10f28 pnpm run fallow:ci` → `0 dead-code, 0 complexity, 0 duplication introduced since
+33f10f28a43cbca6ef1b5459cf48d953c7945408 (verdict pass)`; the `'origin' does not appear to be a git
+repository` line above it is the missing remote the explicit base exists for, and it is now a recorded
+finding rather than a footnote. Database: the suite provisioned its own pinned
+`pgvector/pgvector:pg16` container (the harness path `testing/no-database.ts` documents); the first
+attempt pointed `LLMWIKI_TEST_DATABASE_URL` at a container another run had already reaped and was
+reported as `connect ECONNREFUSED`, so the env var was unset rather than the harness retried.
+
+**Still open, named.** The `forgotten` disposition above (the one red). The flip itself: `NodeApproved`
+still does not re-open a retired row where `updateEntity` does — L28's item 1 is now VISIBLE to the
+boundary (a mutation on a retired node reds it, and the corpus records both sides agreeing on
+`retired=true` for the retired pair), but no case in the corpus exercises the REVIVAL on an approved
+node, so that gap is measured as SEEABLE rather than as SEEN; adding it to the
+corpus is slice 2's step 2, together with the command layer owning the backfeed's `identity_key`
+(L28 items 2), the classification family staying outside B2 (item 4) and the record's own flipped status.
+Nothing was pushed, merged or committed.
+L30. **T12 slice 2, step 1b: the document-level kind is minted, and the boundary's columns are
+enumerated** (S23, S23a-S23f; L29's one red closed by minting rather than by excluding). No SQL was
+deleted, no DDL changed, `packages/foundation/` is byte-untouched (S15/S20e), no baseline was edited,
+no other task's row was rewritten and nothing was committed: the head stays `13d1480d`.
+
+**Step 0, recorded before any source edit.** The Manager's ruling is `S23` verbatim; its binding
+conditions are `S23a` (the kind is `DocumentForgotten`, named after the two document-level kinds and
+not a synonym), `S23b` (extended, never narrowed), `S23c` (one writer, one transaction),
+`S23d` (`document-detach.test.ts:272` un-touched and green because the fact is stated), `S23e` (the
+fifth column mutation-pinned with `narrow` at `0/0`) and `S23f` (the inventory). `S1`-`S22c` are
+byte-untouched.
+
+**Why an event was needed, in one sentence.** L29 measured `detached=true, forgotten=false` on both
+sides: `stack_documents.forgotten_at` was a compared column, and the projection's `forgotten` was the
+attribution closure under another name — so the comparison derived one side of itself, and a forget
+that closed an attribution without the mark could not be seen, because nothing in the vocabulary
+stated a document-level fact at all.
+
+**The kind, and its stream.** `DocumentForgotten` carries one `documentId` and is stated once per
+marked row. S20d's reuse test fails in both directions and the measurements say why: `DocumentDetached`
+states that ONE attribution closed while the document may still be in the Stack (and it fires with no
+document mark in the reachable half-call), `DocumentAttached` is the opposite fact, and a forget that
+supported NOTHING closes no attribution to speak from — the case L29 recorded as ZERO events. The
+document's own history rides the shared contract's `node` axis under the identity
+`document:<row id>`, because `StreamKind` is a closed `"node" | "edge"` union in
+`packages/foundation/` (out of bounds) and two subjects sharing one stream would let the replay's
+version watermark drop a real event (`alreadyApplied` refuses a lower `stream_version` at a later
+`seq`); the prefix is what makes that collision impossible rather than unlikely, since entity
+identities are free text.
+
+**One writer, and the place the surface widened.** `kg-events/attribution-detach.ts` gained
+`markDocumentsForgotten(tx, stackId, target)`: one `update stack_documents … returning id` plus one
+`DocumentForgotten` per returned id, on the caller's transaction. It is the only place either is
+written, and both forget entry points call it — `forgetDocumentRows` (source-wide) and
+`forgetDocumentRow` (one row). **That is one path more than the handoff's surface named
+(`forgetDocumentRow` only), and it was not optional:** `forgetDocumentRows` is the other statement that
+sets `forgotten_at`, condition `S23c` says the writer that marks is the writer that states, and the
+acceptance corpus forgets through it — leaving it out would have been the "second path" the ruling
+forbids, and would have reddened the corpus case. The mark alone would have been the defect.
+
+**Revival, one grain up (measured, and pinned).** The row's `forgotten_at` is cleared by the statement
+that re-registers the same content (`registerDocumentRow`'s upsert, `routes/documents/upload.ts`), so
+the fold applies the same rule: `DocumentAttached` removes the document from
+`KgGraphState.forgottenDocuments`, exactly as it re-opens a closed attribution. Without it, a forget
+followed by a re-ingest would have reddened the surface for a reason the tables do not have;
+`document-forget.test.ts` pins the rule.
+
+**`document-detach.test.ts:272`, byte-identical.** It is now line 273 — one comment line above it
+documents the staging change, and every other addition in this round is BELOW it, so the citation in
+`S23d` still finds the assertion one line down rather than somewhere else in the file. The assertion
+itself is untouched:
+
+```ts
+    const measured = await measureShadowDiff(probe.url, stackId);
+    console.log(describeMeasurement(measured));
+    expect(measured.empty).toBe(true);
+```
+
+Its CASE changed staging and the row says so rather than the diff: it ran the bare
+`detachDocumentAttributions` half-call and now runs the production `forgetDocumentRows`, because that
+is the state S21c's forget produces and the only one in which the document's mark is STATED. It is
+green with the widened surface still comparing five validity columns.
+
+**The fifth column, mutation-pinned like the other four** (`shadow-diff-validity.test.ts`, forging
+`forgotten_at = null` on the corpus's forgotten document, narrow scope required `0/0`):
+
+```text
+widened (S22, validity compared):
+nodes: log-not-in-table=0 table-not-in-log=0
+edges: log-not-in-table=0 table-not-in-log=0
+entity-attribution: log-not-in-table=2 table-not-in-log=2
+  identity_key="solo two", document_hash="234d35e4…", detached=true, forgotten=true
+  identity_key="solo one", document_hash="234d35e4…", detached=true, forgotten=true
+  identity_key="solo one", document_hash="234d35e4…", detached=true, forgotten=false
+edge-attribution: log-not-in-table=1 table-not-in-log=1
+  from_key="solo one", to_key="solo two", …, detached=true, forgotten=true
+  from_key="solo one", to_key="solo two", …, detached=true, forgotten=false
+shadow-diff: empty=false narrow-empty=true
+```
+
+`detached` agrees on both sides and the ONLY disagreeing cell is the document's mark, which is what
+makes the red attributable to the fifth column. The other four still red on their own surfaces with
+`narrow` at `0/0` (`nodes 1/1`, `edges 1/1`, the two attribution directions), unchanged.
+
+**The one-writer guard, as a measurement** (the case that replaced L29's half-call finding): running
+the closure and marking the row DIRECTLY — no `DocumentForgotten`, i.e. the second path `S23c`
+forbids — now reds the surface:
+
+```text
+entity-attribution: log-not-in-table=2 table-not-in-log=2
+  identity_key="halved two", …, detached=true, forgotten=false
+  identity_key="halved one", …, detached=true, forgotten=true
+shadow-diff: empty=false narrow-empty=true
+```
+
+So the emitter is load-bearing rather than a decoration beside the SQL: a writer that marks without
+stating is caught, and the old half-call (closure, no mark) is now a state the log describes
+correctly instead of one it cannot describe.
+
+**`## Compared-column inventory` is the deliverable, and it is in this document.** Built from
+`shadow-surfaces.ts`'s relations, the `pg_temp` DDL and the tables' own columns: **33 compared cells in
+24 grouped rows** (9 / 12 / 4 / 8 per surface; the grouping convention is stated in the inventory),
+each with the event that rebuilds it and the fold arm that applies it (a column rebuilt by a MERGE RULE
+says so — `confidence` by R1/R3/`+0.1`, `description` by R2/R4/the unconditional replacement), and every
+excluded column with its reason and the mutation that shows the exclusion is deliberate. What the
+enumeration found beyond `forgotten_at`:
+
+1. **No compared column is left without a rebuilding event.** One was, and it is the one this change
+   minted.
+2. **`document_hash` is a compared KEY cell that no event states** — the log names the document's ID and
+   the surface resolves it to the table's content hash by join. Stated in the inventory rather than
+   discovered later, because it reads like an omission.
+3. **One DIRECTION is still open and it is L28 item 1**, not a missing column: `retired` has its events
+   except that `NodeApproved` does not re-open a retired row where `updateEntity` clears `retired_at`.
+   Slice 2 step 2's, unchanged by this round.
+4. **The exclusions are now measured, not asserted**: one new case forges EVERY excluded column at once
+   — `properties`, `verified`, `source_kind`, `pipeline`, `proposed_type`, the four clocks, the whole
+   classification family on both tables, and `superseded_at/by/reason` — and both scopes stay `0/0`
+   (`shadow-diff: empty=true narrow-empty=true`) while a read-back proves the rows really changed. Before
+   that, "the classification family is outside B2" was a Log sentence; now it is a number.
+
+**What the corpus and the probes now say.** The acceptance corpus is **71 events** (was 70: one
+`DocumentForgotten`), `nodes=9`, `edges=5`, `entity-attribution=12+2 closed`, `edge-attribution=5+1
+closed`, and both scopes are `0/0` in both directions with `empty=true narrow-empty=true`. The
+forgotten-empty-source case changed from "states no event" to "states ONE, and is still on neither
+side" — the limit that survives is the KEY's (an attribution surface has no row for a document that
+attributed nothing), not the fact's.
+
+**Gates, every one on the final tree.** Gate 1 `vitest run …/kg-events/` → **18 files, 197 tests, 0
+failed**. Gate 2 `vitest run …/src/core/` → **196 files, 1519 tests, 0 failed**, after the two probe
+updates below. Gate 3 `vitest run …/src/routes/` → **104 passed | 3 skipped (107)**, `619 passed |
+4 skipped (623)`. Gate 4 `vitest run packages/api/src/host/` → **48 files, 217 tests, 0 failed**, after
+the harness update below; `packages/wiki/src/dimensions/` — the other shared consumer of
+`forgetDocumentRows` — is **17 files, 134 tests, 0 failed**. Gate 5 `tsc --noEmit` exit 0. Gate 6 `typecheck:kg` → `745 files checked; 0 diagnostics baselined across 0
+entries … no regression`. Gate 7 `typecheck:foundation` exit 0. Gate 8 `typecheck:tests` → red ONLY on
+the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17). Gate 9 `lint` → `2517
+files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`, after
+two measured compactions of my own (the mark+emit pair moved into
+`kg-events/attribution-detach.ts` when `document-consolidation.ts` reached 413 code lines against the
+399 cap, and two long cases were split — no suppression, no baseline refresh). Gate 10
+`FALLOW_BASE=33f10f28 pnpm run fallow:ci` → `0 dead-code, 0 complexity, 0 duplication introduced since
+33f10f28… (verdict pass)`, with the `could not fetch 33f10f28; using last-known cached state` line that
+L29 named as the missing-remote condition.
+
+**The three probe edits the two red gates needed, authorized one condition each (Lead, in answer to
+the escalation this round filed).** All three are probe/harness edits, and no production code changed
+for any of them.
+
+- **(a) `core/source-forget-events.test.ts`** — the rollback probe's expectation moved from
+  `{ marked: 2, events: eventsBefore + 6 }` to `+ 7`. The count grew because ONE FACT was added:
+  `DocumentForgotten`, stated once for the one document the source-wide forget marks. The comment beside
+  it says exactly that, and names the halves that did NOT move (three detachments, three retirements),
+  so the next reader sees a reason rather than a chased number.
+- **(b) `core/source-forget-revival.test.ts:111`** — the suffix probe was WRONG rather than merely
+  inconvenient: `stated.some(type => type.endsWith("Forgotten")) === false` was written to pin S20d's
+  refusal of a `NodeForgotten` / `EdgeForgotten` kind for the RETIREMENT fact, but as an instrument it
+  forbade every future kind whose name is honest — `DocumentForgotten` is a fact about the DOCUMENT row,
+  not a synonym for the retirement — so it would have stopped the vocabulary from growing while
+  claiming to stop only a synonym. It is replaced by three stronger assertions: no `NodeForgotten` /
+  `EdgeForgotten` by NAME (the refusal, still holding), `DocumentForgotten` stated exactly once and
+  `DocumentDetached` three times (the two grains, neither standing in for the other), and the whole
+  append list as COUNTS PER KIND — `{DocumentDetached: 3, DocumentForgotten: 1, EdgeRetired: 1,
+  NodeRetired: 2}` — which no single predicate could pin: a kind the forget does not state cannot appear
+  and a kind it states cannot appear twice.
+- **(c) `packages/api/src/host/api-source-identity-read.test.ts`** — the forget now runs inside
+  `db.transaction(...)`, with no assertion changed. The write path's contract is "the caller's
+  transaction": `set_config('app.stack_id', …, true)` is statement-local, so a bare pool handle cannot
+  carry the tenant binding from the mark to the append — the failure was
+  `EventAppendError: the transaction carries no app.stack_id binding`. Every production caller already
+  passes one (`routes/documents/delete.ts:91`, `api-source-retraction.ts:480`), and the harness now
+  models the production caller instead of the pool.
+- **The grep the Lead asked for.** `grep -rnE '(forgetDocumentRow|forgetDocumentRows|detachDocumentAttributions|markDocumentsForgotten|consolidateEntityRows|consolidateRelationshipRowsDetailed|consolidateBackfeedProposal|writeSynthesizedDescription|applyEntityDecision|applyRelationDecision)\((db|handle|client)\b'`
+  over `packages/` returns NOTHING: no appending writer is called on a bare handle anywhere in the tree.
+  Every other `withDatabase(...)` write site in `api/src/host` is a SINGLE statement that appends no
+  graph event (`stacks` seed, `stack_documents` seed, `wiki.ingest_job` seed, `saveSourceDocument`,
+  `markSourceRetracted`), so none of them can lose a binding between two statements, and
+  `blocks-capture-on-unchanged.test.ts` already uses the correct `db.transaction` + `bindStack` shape.
+  No fourth instance exists to fix.
+
+**Still open, unchanged and named.** The flip (T12) is slice 2 step 2 — no SQL was deleted, the
+projector is not the only writer, and the `NodeApproved` revival direction (L28 item 1) is still the
+first thing the flip must fix. `docs/kg-event-sourced-graph.md` is outside this round's surface and its
+writer/inventory pages do not yet name `DocumentForgotten`; it is a follow-up for the record task, not a
+silent omission. Nothing was pushed, merged or committed.
+
+L31. **Final round before commit: six advisories closed, one of them a pre-existing divergence the flip
+now owns.** Docs, package headers and one adopted probe; **no behaviour changed** — no statement, no
+DDL, no kind, no fold arm was touched in this round. Nothing committed, pushed or merged; the head
+stays `13d1480d`.
+
+**A1, the count.** "25 compared cells" was wrong wherever it appeared and is now **33 compared cells in
+24 grouped rows** — nodes 9, edges 12, entity-attribution 4, edge-attribution 8, which is the
+conjunction of the four select lists in `shadow-surfaces.ts`. The grouping convention is stated beside
+the table so the two numbers do not read as an error: a row groups the cells ONE KIND rebuilds together
+(nodes are one cell per row; an edge's two endpoint keys share a row, its three identity components
+share one, its three verdict columns share one — the verdict trio moves together under R5, so no rule
+rebuilds one without the others). Corrected in the inventory's summary line, in L30's sentence and in
+the `T14` row; the number did not appear anywhere else.
+
+**A2, four imprecisions in the exclusion list.** The rows now name what each table actually has:
+`entity_source_documents` / `relationship_source_documents` have **no `id`** (their primary keys are
+`(entity_id, document_id)` and `(relationship_id, document_id)`), so their FK columns got a row of their
+own instead of being folded into the nodes/edges `id` row; `ontology_relationships` has **neither
+`updated_at` nor `last_seen_at`** (its clock is `created_at` plus `extracted_at`), so the clocks are two
+rows now; and `stack_documents`' `audit` and `ingested_at` are named instead of hiding behind "every
+other column". Wording, not a hole — the verifier's `information_schema` audit found no column absent
+from both lists.
+
+**A3, the divergence that is not this change's, named.** `forget → re-ingest` diverges on node
+`confidence` and it does so at `13d1480d`, before S23. Measured pair, now quoted in the inventory's
+findings and pinned by the adopted probe's fourth case:
+`forget->re-ingest confidence: declared=0.7 table=0.75 fold=0.7`. The write path re-opens the
+attribution row, counts it as a NEW contribution and applies R3's `+0.05`; the fold gates R3 on
+`contributors`, which still holds that document. `confidence` is a compared column, so the flip makes
+one of the two rules permanent: **slice 2's named follow-up** is to decide the rule (most likely:
+revival is not a new contribution, so the write path's bump is the defect), fix the loser and re-measure
+the pair to `table == fold`.
+
+**A4, the stream-key claim.** `streams.ts` said a `document:` collision was "impossible rather than
+unlikely". It is a NAMESPACE CONVENTION: `streamOfSubject({ kind: "node", identityKey:
+"document:<uuid>" })` derives exactly the same key, so a collision needs an entity literally named
+`document:` plus a live row's uuid. Reworded to that; a namespace no entity name can reach needs a third
+`StreamKind`, which is the shared package's decision (S15/S20e), not this module's.
+
+**A5, `shadow-diff.ts`'s own header.** It still described the pre-S23 design — the log stating the
+closure once per attribution, `detached` compared against both marks, and the forgotten-empty case
+appending ZERO events. Rewritten: `detached_at` is stated per attribution and `forgotten_at` once per
+document (`DocumentForgotten`), the projection carries both and the surface compares each against its
+own mark, they are deliberately not inferred from one another, and the forgotten-empty case STATES one
+event with every surface empty (a limit of the surface KEY).
+
+**A6, the record.** `docs/kg-event-sourced-graph.md` stated the pre-S23 design as current; repaired at
+the four cited places **and** the paragraph that described `forgotten_at` as "an invariant against the
+closure, not a rebuilt fact" — which S23 falsifies — plus the two counts (`70 events` → `71`, in the
+quoted acceptance block and in the S7 summary). The record's own narrative that "what no payload carries
+is id and the clocks" was already true and untouched.
+
+**The single-writer claim, correctly scoped.** `attribution-detach.ts` said the mark is "written here
+and nowhere else". The DEPARTMENT is single-writer; the CLEARING is not — `registerDocumentRow`'s
+`do update set … forgotten_at = null` (and `routes/documents/upload.ts`) clear it with no event of their
+own, and what states that fact is the `DocumentAttached` a re-ingest emits for the subjects the document
+states, one grain up. Reworded to exactly that: one writer for the departure, a separate statement and a
+separate fact for the return, neither a mark without its fact.
+
+**The adopted probe.** `kg-events/document-forget-boundary.test.ts` (4 cases, all green): (1) S23c — the
+mark and its fact commit together (both visible inside the transaction, neither surviving its rollback)
+and a mark staged WITHOUT its event reds `forgotten` alone with `detached` agreeing; (2) S23d — a
+production `forgetDocumentRow` is empty on both scopes because both sides say CLOSED, with the fold
+holding the document and the table marked, so the green is the fact and not an empty comparison; (3)
+S23e — the fifth column pinned in the OTHER direction (the tables marking a document the log never
+forgot), `narrow` at `0/0`; (4) the revival asymmetry above, printed and pinned as the flip's decision.
+Only what compiles was adapted: the verifier's scratch copy had no shared helpers, so the case bodies
+use `shadow-emission-harness.ts`'s driver and `documentState` reads the mark rather than inferring it.
+
+**Gates, every one on this final tree.** `vitest run …/kg-events/` → **19 files, 201 tests, 0 failed**
+(the probe is the 19th file and 4 new cases). `vitest run …/src/core/` → **197 files, 1523 tests, 0
+failed**. `vitest run packages/api/src/host/` → **48 files, 217 tests, 0 failed**. `tsc --noEmit` exit 0.
+`typecheck:kg` → `746 files checked; 0 diagnostics baselined across 0 entries … no regression`.
+`typecheck:tests` → red ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts`
+(S17). `lint` → `2518 files scanned; 550 baseline violations in 392 files across 417 rule/file entries;
+no regression`, after one measured compaction of my own (the probe's first case hit 50 lines against 39
+and its narrow-scope assertion became a named helper — no suppression, no baseline). `FALLOW_BASE=33f10f28
+pnpm run fallow:ci` → `0 dead-code, 0 complexity, 0 duplication introduced since 33f10f28…
+(verdict pass)`, the first real run of this gate (the verifier's scratch copy had no `.git`), WITH its
+no-base warning quoted: `fatal: 'origin' does not appear to be a git repository` / `warning: could not
+fetch 33f10f28; using last-known cached state` — the missing-remote condition L29 recorded, unchanged.
+

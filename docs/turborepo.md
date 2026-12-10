@@ -1332,6 +1332,44 @@ asymmetry that makes the choice non-trivial is already recorded in Named gap 3: 
 arrives with no branch-protection entry, so an image job whose red result could be merged past
 would be ceremony rather than a gate.
 
+## Named gap 10: a gate named by a directory covers that directory and nothing else
+
+**Gates named by directory exclude whatever sits beside them.** That is the whole finding, and it is
+recorded here because this is the page where gate SELECTION is decided, not because it is about the
+task graph: a gate is only as wide as the path someone typed, and the packages next to that path are
+invisible until something reds in them for an unrelated reason.
+
+Measured on the KG event-sourced-graph feature (its record is `docs/kg-event-sourced-graph.md`). Its
+verification set ran `packages/llmwiki-kg/ts/src/core/`, `packages/llmwiki-kg/ts/src/routes/`,
+`packages/wiki/src/dimensions/` and a handful of suites by name. `packages/api/src/host/` was in none
+of them — it is neither under `core/` nor under `routes/`, and nothing named it — while being the
+package where two of that feature's six defects lived:
+
+```text
+$ pnpm exec vitest run packages/api/src/host/
+ 48 files, 217 tests, 0 failed        (after the two defects below were closed)
+```
+
+Both defects were consequences of the branch's own change and both were reachable from a real route:
+`documentRowById`/`countDocuments` counted CLOSED rows, so a repeat id-form retraction re-marked and
+reported a second removal, and a source whose only live row was the last one still looked shared and
+took the row-scoped branch; and `graph-support.ts`'s `on conflict … do nothing` recorded a returning
+document's contribution as a replay, so `retract a source, then ingest it again` answered
+`node_count 0`. Neither was caught by 1,497 green tests in `packages/llmwiki-kg/ts/src/core/`,
+because none of them runs a route in `packages/api/src/host/`.
+
+**What generalises is not "add this directory to that list".** A gate list is a census of paths, and
+every census is wrong the moment a neighbour appears; the durable forms are the ones that name a
+QUESTION rather than a directory. Two are available here and neither changes the graph's selection
+model: run the whole workspace suite as the gate of record (what the feature's own closing round did,
+and what `pnpm test` already is), or gate by what the change REACHES (`--changed-since` style
+selection, which the `fallow` gate already does for analysis). This gap records the measurement and
+leaves the choice; it adds no task to the graph and no job to CI.
+
+The same class of miss is recorded in the KG record's follow-up 4, where a served string's pins were
+split across `src/core/health/` and `src/routes/` and no single gate covered both. **One gap, met
+twice in one feature, is the reason this is a named gap instead of a footnote in that record.**
+
 ## What the graph does NOT own
 
 - **CI's front door is the graph now; the root SCRIPTS are untouched.** Since

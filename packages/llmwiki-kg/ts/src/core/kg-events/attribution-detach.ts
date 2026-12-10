@@ -1,7 +1,17 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/kg-events/attribution-detach.ts
  * @description A document leaving a Stack, as the FACT it is: close the attributions it supported,
- * keep the rows, and state one `DocumentDetached` for each (S21, S21a, S21b).
+ * keep the rows, state one `DocumentDetached` for each (S21, S21a, S21b), and mark the document row
+ * while stating the one `DocumentForgotten` that mark is (S23).
+ *
+ * ## Why the DOCUMENT's own mark lives here too
+ *
+ * The same writer that closes the attributions is the one that closes the document, and S23's
+ * condition is that the mark and its fact are inseparable: `markDocumentsForgotten` is that pair, it
+ * is the only place either is written, and a caller cannot mark a document without stating it. The
+ * two grains are deliberately separate events — `DocumentDetached` per attribution, `DocumentForgotten`
+ * per document — because a document can leave with no attribution to close, and an attribution can be
+ * closed while the document stays (the half-call below).
  *
  * ## Why this is a statement and an event and not a cascade
  *
@@ -131,6 +141,46 @@ export async function detachDocumentAttributions(
     ),
   ]);
   return { entityAttributions: nodes.length, edgeAttributions: edges.length };
+}
+
+/**
+ * Mark every document row a forget closes, and state the document-level fact each mark is (S23).
+ *
+ * THE MARK IS WRITTEN HERE AND NOWHERE ELSE, and `DocumentForgotten` is appended in the same
+ * statement's transaction, because the Manager's condition for extending the vocabulary a second time
+ * is that the mark and the fact are inseparable. A writer that marks a document without stating it is
+ * the defect, and `shadow-diff-validity.test.ts` measures it going red. What this function does NOT own
+ * is the other direction: the CLEARING of `forgotten_at` is REVIVAL — `registerDocumentRow`'s upsert
+ * and `routes/documents/upload.ts` clear it when the same bytes come back — and the log states that
+ * fact one grain up, as the `DocumentAttached` a re-ingest emits for the subjects the document states
+ * (which the fold reads as "this document is a source again"). One writer for the departure, a
+ * separate statement and a separate fact for the return; neither is a mark without its fact.
+ *
+ * `returning id` is why the event list cannot drift from the mark: a row that is already forgotten is
+ * not re-marked, so a repeated forget is a no-op in the log as well as in the tables. The event names
+ * the DOCUMENT and not the attributions the same forget closes — those are `DocumentDetached`, at
+ * their own grain, and one fact stated at each grain is what makes both rebuildable on their own.
+ *
+ * @param tx - Transaction carrying the mark and the append.
+ * @param stackId - Stack the rows must belong to; scoping prevents a cross-stack mark.
+ * @param target - Which rows this forget closes: a source's every generation, or one document row.
+ */
+export async function markDocumentsForgotten(
+  tx: DatabaseHandle,
+  stackId: string,
+  target: DetachTarget,
+): Promise<void> {
+  const rows = await tx.execute<{ id: string }>(sql`
+    update stack_documents document
+    set forgotten_at = now()
+    where document.stack_id = ${stackId}
+      and ${documentsOf(target)}
+      and document.forgotten_at is null
+    returning document.id as id
+  `);
+  if (rows.length === 0) return;
+  const emitter = createKgEmitter(tx, stackId);
+  for (const row of rows) await emitter.emit({ eventType: "DocumentForgotten", documentId: row.id });
 }
 
 /**

@@ -32,6 +32,7 @@ import { ACCEPTED_CLASS, rejectedClass } from "./vocabulary.js";
 import type {
   DocumentAttachedPayload,
   DocumentDetachedPayload,
+  DocumentForgottenPayload,
   EdgeClaim,
   EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
@@ -294,6 +295,16 @@ export function detachedEdge(card: EdgeCard = {}): DocumentDetachedPayload {
   };
 }
 
+/** `DocumentForgotten`, the document's own validity closing: it left the Stack (S23). */
+export function forgottenDocument(
+  card: { readonly documentId?: string } = {},
+): DocumentForgottenPayload {
+  return {
+    eventType: "DocumentForgotten",
+    documentId: card.documentId ?? FIRST_DOCUMENT,
+  };
+}
+
 /** `NodeApproved`, carrying the proposal's confidence, its candidate and the review markers. */
 export function approvedNode(card: ApprovalCard = {}): NodeApprovedPayload {
   return {
@@ -400,6 +411,7 @@ export const KG_EVENT_SAMPLES: {
   EdgeClassificationRecorded: classifiedEdgeRecord({}),
   DocumentAttached: attachedNode({}),
   DocumentDetached: detachedNode({}),
+  DocumentForgotten: forgottenDocument({}),
 };
 
 /**

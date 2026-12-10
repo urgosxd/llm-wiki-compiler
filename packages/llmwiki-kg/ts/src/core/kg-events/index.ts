@@ -29,6 +29,7 @@ export type {
   AttachmentSubject,
   DocumentAttachedPayload,
   DocumentDetachedPayload,
+  DocumentForgottenPayload,
   EdgeClaim,
   EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
@@ -88,7 +89,7 @@ export {
 } from "./consolidation-emissions.js";
 export type { StoredIdentity } from "./consolidation-emissions.js";
 
-export { detachDocumentAttributions } from "./attribution-detach.js";
+export { detachDocumentAttributions, markDocumentsForgotten } from "./attribution-detach.js";
 export type { DetachOutcome, DetachTarget } from "./attribution-detach.js";
 
 export {

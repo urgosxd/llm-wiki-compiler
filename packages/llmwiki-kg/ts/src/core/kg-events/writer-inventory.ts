@@ -131,6 +131,16 @@ export const WRITER_INVENTORY: readonly WriterInventoryRow[] = [
           "EdgeRetired close the SUBJECT's validity, not one document's attribution, so no existing " +
           "kind states it (S20d applied in both directions).",
       },
+      {
+        kind: "DocumentForgotten",
+        source: "minted",
+        why:
+          "S23's ruling: stack_documents.forgotten_at is a COMPARED column of the boundary and no " +
+          "kind rebuilt it. DocumentDetached states that one attribution closed while the document " +
+          "may still be in the Stack (and it fires without a mark at all in the half-call), and a " +
+          "forget that supported nothing closes no attribution — measured (L29, L30), not argued — " +
+          "so a per-attribution kind cannot state the document's own fact.",
+      },
     ],
   },
   {

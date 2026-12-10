@@ -84,6 +84,15 @@
  * `NodeRetired` / `EdgeRetired` close the SUBJECT's validity, not one attribution's. No existing
  * kind can state "this document, and not this node, stopped being a source".
  *
+ * `DocumentForgotten` is the sixth, and S23 is its reason: the vocabulary was extended a SECOND
+ * time because a compared column had no event that rebuilds it. `stack_documents.forgotten_at` is
+ * that column, and S20d's reuse test fails in both directions again, measured rather than argued:
+ * `DocumentDetached` states that ONE attribution closed while the document may still be in the
+ * Stack (and it fires without a document mark at all in the reachable half-call), while
+ * `DocumentAttached` is the opposite fact. A forget that supported NOTHING is the case that settles
+ * it: it closes no attribution, so a per-attribution kind has nothing to state at the moment the
+ * document's own fact becomes true.
+ *
  * ## Why a declaration can name NO document
  *
  * An approved proposal declares a node or an edge and writes `verified = true` with no source
@@ -356,6 +365,27 @@ export interface DocumentDetachedPayload {
 }
 
 /**
+ * `DocumentForgotten` — this document's own validity closed: it left the Stack (S23).
+ *
+ * The fact `stack_documents.forgotten_at` marks, at the grain the column lives at — ONE per
+ * document — and never inferred from the attributions a forget closes. It is stated by the same
+ * writer, in the same transaction, that marks the row, because a mark and its fact that could move
+ * apart are exactly the gap this kind closes: the boundary compared the document's mark against the
+ * projection's attribution closure, and that equality held only while two different statements moved
+ * the two marks together.
+ *
+ * A document that is a source again states `DocumentAttached` for its subjects, which re-opens this
+ * mark exactly as it re-opens the attribution (S21e's revival, one grain up): the row's own
+ * `forgotten_at` is cleared by the statement that re-registers the content, and the fold reads the
+ * same rule.
+ */
+export interface DocumentForgottenPayload {
+  readonly eventType: "DocumentForgotten";
+  /** The `stack_documents` row that left, by id. Its content hash is the table's key, not the fact's. */
+  readonly documentId: string;
+}
+
+/**
  * `NodeDescriptionSynthesized` — a compiled description REPLACED the stored one.
  *
  * Not a contribution and not a candidate: `routes/synthesize/description.ts` writes
@@ -427,7 +457,8 @@ export type KgEventPayload =
   | EdgeRetiredPayload
   | EdgeClassificationRecordedPayload
   | DocumentAttachedPayload
-  | DocumentDetachedPayload;
+  | DocumentDetachedPayload
+  | DocumentForgottenPayload;
 
 /**
  * One event type's name, as the payload union spells it.

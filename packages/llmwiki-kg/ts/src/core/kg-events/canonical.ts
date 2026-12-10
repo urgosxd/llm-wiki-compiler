@@ -34,7 +34,11 @@
  * determinism covers them) and not on the keyed surface. `detached` is the fifth: S21's closure is a
  * fact about ATTRIBUTION, which B2's keyed surface does not carry at all, so it too is in the
  * canonical form and not in {@link KeyedNode} — and in the former it MUST be, because S21c's replay
- * claim is that the CLOSED attribution state is reproduced exactly.
+ * claim is that the CLOSED attribution state is reproduced exactly. `forgottenDocuments` is the
+ * sixth, added by S23: it is in the canonical form for the same replay claim (a rebuild has to
+ * reproduce the document's mark), and off the keyed surface because B2's keyed surface is about
+ * subjects and not about the image — the boundary compares that mark at the attribution grain in
+ * `shadow-surfaces.ts`, against `stack_documents.forgotten_at`.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import { deriveIdentityKey } from "../identity/key.js";
@@ -363,5 +367,10 @@ export function canonicalJson(state: KgGraphState): string {
   const appliedVersions = [...state.appliedVersions.entries()]
     .map(([streamKey, version]) => ({ streamKey, version }))
     .sort((left, right) => compare(left.streamKey, right.streamKey));
-  return JSON.stringify({ appliedVersions, edges, nodes });
+  return JSON.stringify({
+    appliedVersions,
+    edges,
+    forgottenDocuments: sortedMembers(state.forgottenDocuments),
+    nodes,
+  });
 }

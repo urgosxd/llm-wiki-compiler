@@ -40,6 +40,7 @@ import {
   declareEdge,
   declareNode,
   detachDocument,
+  forgetDocument,
   rejectNode,
   renameNode,
   retireEdge,
@@ -133,6 +134,8 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return attachDocument(state, payload);
     case "DocumentDetached":
       return detachDocument(state, payload);
+    case "DocumentForgotten":
+      return forgetDocument(state, payload);
     default:
       return assertNever(payload);
   }

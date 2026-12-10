@@ -108,7 +108,29 @@ describe.skipIf(skipped)("a forget closes validity and states it", () => {
     const stated = (await driver.eventsOf(stackId)).slice(before).map((event) => event.eventType);
     expect(stated.filter((type) => type === "NodeRetired")).toHaveLength(2);
     expect(stated.filter((type) => type === "EdgeRetired")).toHaveLength(1);
-    expect(stated.some((type) => type.endsWith("Forgotten"))).toBe(false);
+    // (i) S20d's refusal still holds, and it is now pinned by NAME rather than by a suffix: the
+    // retirement fact is stated by `NodeRetired` / `EdgeRetired`, so no kind for the retired node or
+    // the retired edge may be called `…Forgotten`. The suffix form this replaces (`some(type =>
+    // type.endsWith("Forgotten"))` is false) was the wrong instrument for that rule: it over-matched
+    // every future document-level kind whose name is honest — S23's `DocumentForgotten` is a fact
+    // about the DOCUMENT row, not a synonym for the retirement — so it would have forbidden the
+    // vocabulary from growing while claiming to forbid only a synonym.
+    expect(stated.filter((type) => type === "NodeForgotten" || type === "EdgeForgotten")).toEqual([]);
+    // (ii) ... and the document's own departure IS stated, exactly once and at its own grain (S23):
+    // one `DocumentForgotten` for the one document, beside one `DocumentDetached` per attribution it
+    // supported — two facts, two grains, neither standing in for the other.
+    expect(stated.filter((type) => type === "DocumentForgotten")).toHaveLength(1);
+    expect(stated.filter((type) => type === "DocumentDetached")).toHaveLength(3);
+    // The whole append list, as counts per kind: stronger than any single predicate, because a kind
+    // this forget does not state cannot appear and a kind it states cannot appear twice.
+    const counts = new Map<string, number>();
+    for (const type of stated) counts.set(type, (counts.get(type) ?? 0) + 1);
+    expect([...counts.entries()].sort()).toEqual([
+      ["DocumentDetached", 3],
+      ["DocumentForgotten", 1],
+      ["EdgeRetired", 1],
+      ["NodeRetired", 2],
+    ]);
   });
 
   it("retires nothing a second time, so a reconciler's retry writes no event", async () => {

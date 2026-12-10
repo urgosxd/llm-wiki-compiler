@@ -42,6 +42,7 @@ import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type {
   DocumentAttachedPayload,
   DocumentDetachedPayload,
+  DocumentForgottenPayload,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
@@ -374,11 +375,15 @@ export function attachDocument(
   payload: DocumentAttachedPayload,
 ): KgGraphState {
   const subject = payload.subject;
+  const revived: KgGraphState = {
+    ...state,
+    forgottenDocuments: withoutMember(state.forgottenDocuments, payload.documentId),
+  };
   if (subject.kind === "node") {
     const node = state.nodes.get(subject.identityKey);
-    if (node === undefined) return state;
+    if (node === undefined) return revived;
     return {
-      ...state,
+      ...revived,
       nodes: withNode(state.nodes, {
         ...node,
         documents: withMember(node.documents, payload.documentId),
@@ -390,9 +395,9 @@ export function attachDocument(
   }
   const streamKey = edgeKeyOf(subject.identity);
   const edge = state.edges.get(streamKey);
-  if (edge === undefined) return state;
+  if (edge === undefined) return revived;
   return {
-    ...state,
+    ...revived,
     edges: withEdge(state.edges, {
       ...edge,
       documents: withMember(edge.documents, payload.documentId),
@@ -449,5 +454,32 @@ export function detachDocument(
       ...edge,
       detached: withMember(edge.detached, payload.documentId),
     }),
+  };
+}
+
+/**
+ * `DocumentForgotten` — the document's OWN validity closed: it left the Stack (S23).
+ *
+ * One member of one set, and nothing else. It is deliberately NOT a shortcut for closing
+ * attributions: a forget states both facts (`DocumentDetached` per closed attribution and this one
+ * per document), and folding this event into the attribution set would make the two marks
+ * indistinguishable again — the gap the kind exists to close. A document that supported nothing
+ * therefore still has a projection, and the boundary can compare its mark where it could not before.
+ *
+ * Identity when the document is already forgotten, so a re-delivered event leaves the state it was
+ * handed — the same idempotence every other fold states.
+ *
+ * @param state - The projection so far.
+ * @param payload - The document that left.
+ * @returns The projection holding the document as forgotten, or the state unchanged.
+ */
+export function forgetDocument(
+  state: KgGraphState,
+  payload: DocumentForgottenPayload,
+): KgGraphState {
+  if (state.forgottenDocuments.has(payload.documentId)) return state;
+  return {
+    ...state,
+    forgottenDocuments: withMember(state.forgottenDocuments, payload.documentId),
   };
 }

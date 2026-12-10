@@ -80,7 +80,7 @@ afterAll(async () => {
  * approval, one edge declaration and one edge corroboration = 5. The synthesis adds 1 and the two
  * catalog decisions add 2.
  */
-const CORPUS_EVENTS = 70;
+const CORPUS_EVENTS = 71;
 
 /** Both directions empty, spelled once so a mismatch prints the actual difference. */
 const NO_DIFFERENCE: SurfaceDiff = {
@@ -139,6 +139,7 @@ it.skipIf(skipped)(
       "NodeRetired", // core/source-forget.ts
       "EdgeRetired",
       "DocumentDetached",
+      "DocumentForgotten", // core/document-consolidation.ts, the document's own validity (S23)
     ]) {
       expect([kind, kinds.has(kind)]).toEqual([kind, true]);
     }

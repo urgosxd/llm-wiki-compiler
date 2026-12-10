@@ -63,7 +63,11 @@ import type { OntologyVerdict } from "../schema.js";
  * `forgetDocumentRows` DOES state, since T11's second half (S21): a leaving document closes the
  * attributions it supported and states one `DocumentDetached` for each, through
  * `kg-events/attribution-detach.ts`. It used to state nothing because it DELETED rows and a hard
- * delete had no event in this vocabulary — the deletion was the defect.
+ * delete had no event in this vocabulary — the deletion was the defect. Since S23 it also marks the
+ * document row AND states `DocumentForgotten` for it, in the same statement's transaction
+ * (`kg-events/attribution-detach.ts`'s `markDocumentsForgotten`): the row's own validity is a fact
+ * at its own grain, and a column
+ * the boundary compares cannot be left to be inferred from the attributions it never mentioned.
  */
 
 type EntityLookupRow = {
@@ -1022,9 +1026,9 @@ export async function forgetDocumentRows(
   // live: the closure matches a source through `storage_path`, and the facts it states are what the
   // document rows keep (S21b).
   await kgEvents.detachDocumentAttributions(tx, stackId, { source });
-  await tx.execute(sql`update stack_documents set forgotten_at = now()
-    where stack_id = ${stackId} and storage_path = ${source} and forgotten_at is null`);
+  await kgEvents.markDocumentsForgotten(tx, stackId, { source });
 }
+
 
 /**
  * Forget exactly ONE document row: the same three facts a source-wide forget states, for one row.
@@ -1051,6 +1055,5 @@ export async function forgetDocumentRows(
  */
 export async function forgetDocumentRow(tx: DatabaseHandle, stackId: string, documentId: string): Promise<void> {
   await kgEvents.detachDocumentAttributions(tx, stackId, { documentId });
-  await tx.execute(sql`update stack_documents set forgotten_at = now()
-    where stack_id = ${stackId} and id = ${documentId}::uuid and forgotten_at is null`);
+  await kgEvents.markDocumentsForgotten(tx, stackId, { documentId });
 }

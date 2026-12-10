@@ -402,6 +402,59 @@ this git repository`, exit 2 — loud, which is the right failure, but it means 
 gate cannot run at all until a local ref of the base's name exists. The step makes
 sure `main` does, at the event's commit.
 
+### A checkout with no `origin`: the pre-commit pass is not a statement about the change
+
+**This is a repository condition, not an accident of one worktree.** The clone these worktrees are cut
+from has **no remotes at all** — `git remote` prints nothing, and `git remote | wc -l` is `0` — so
+neither `origin` nor `upstream` exists for either gate script to resolve. Measured on the
+event-sourced-graph worktree:
+
+```text
+$ git remote
+$ git fetch --quiet origin main
+fatal: 'origin' does not appear to be a git repository
+fatal: Could not read from remote repository.
+$ git merge-base origin/main HEAD
+exit=128
+fatal: Not a valid object name origin/main
+```
+
+`scripts/fallow-ci.sh` has no `FALLOW_BASE` from `.husky/pre-commit`, so it takes the degraded path
+this page already names for a scratch checkout — and says so, on stderr, exactly as designed:
+
+```text
+$ pnpm run fallow:ci            # what .husky/pre-commit runs, verbatim
+fatal: 'origin' does not appear to be a git repository
+fatal: Could not read from remote repository.
+warning: could not fetch origin/main; using last-known cached state.
+Fallow CI: WARNING — origin/main does not resolve to a commit in this checkout, so this run has NO base to name and therefore runs WITHOUT --changed-since: it compares the whole tree, not a changeset, and its verdict is not a statement about your changes alone. Set FALLOW_BASE=<ref> to name the comparison explicitly. The report gate still refuses a report that compared zero files, so this path cannot pass over nothing.
+Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 0 dead-code, 0 complexity, 0 duplication inherited, not counted)
+```
+
+**Every number in that last line is uninformative, and one of them is actively misleading.** With no
+`--changed-since` there is no changeset to attribute against, so `dead_code_introduced`,
+`complexity_introduced` and `duplication_introduced` are `0` because nothing was compared rather than
+because nothing was introduced — and the summary sentence still says "introduced since main", naming a
+base the run did not have. A clean changeset prints the same three zeros. The vacuity guard cannot
+rescue this path either: it fails on `changed_files_count: 0`, and the whole-tree run reports a
+NONZERO count, so the one check that exists reads this shape as a real comparison.
+
+**What the pass is and is not.** It is not evidence that a commit introduced no dead code, no
+complexity and no duplication; `pnpm run fallow:ci` with no base is a whole-tree analysis whose
+introduced counters carry no attribution. It is only evidence that the analyzer ran and that the
+tree-wide report was not vacuous. So: **quote the base with the verdict, or do not quote the verdict.**
+Every measurement on record for the KG event-sourced-graph feature therefore ran
+`FALLOW_BASE=<sha> pnpm run fallow:ci` and printed the SHA it was measured against, which is the only
+form of this gate whose pass is about a change.
+
+**Reported independently by three worktrees in one session, which is why it is written here.** Three
+agents hit the same three lines within one session, each from a different feature branch of this same
+clone, and each first read its own `0 … introduced` line as a statement about its work. The failure is
+in the checkout's shape, so the fix is also not per-worktree: point `origin` at the canonical
+repository (`upstream` for forks, per the script's own header), or pass `FALLOW_BASE`, or read the
+`WARNING` line as the verdict it is. Nothing in the scripts needs to change; what needs to change is
+quoting the pass without the base.
+
 ### A developer-machine gate that CI now runs too; the pinned action is gone
 
 **This section used to say the opposite, and the earlier decision was right for its

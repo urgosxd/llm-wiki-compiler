@@ -239,7 +239,8 @@ it.skipIf(skipped)(
   async () => {
     const stackId = await driver.newStack();
     const written = await driver.writeDocument(stackId, LEAVING);
-    await detach(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    // S23: the FORGET, not the bare closure — `forgotten` compares the DOCUMENT's own fact now.
+    await forget(probe.url, stackId, sourceOf(stackId, LEAVING.label));
 
     // Two folds of one log, inside one transaction, are byte-identical — and the fold CONSUMED the
     // log, so "the same bytes" is not two empty states agreeing.
@@ -270,6 +271,10 @@ it.skipIf(skipped)(
     const measured = await measureShadowDiff(probe.url, stackId);
     console.log(describeMeasurement(measured));
     expect(measured.empty).toBe(true);
+
+    // The document's OWN validity is in the projection too, at its own grain (S23): the forget that
+    // closed these attributions also marked this row, and the log states the document as forgotten.
+    expect([...state.forgottenDocuments]).toEqual([written.documentId]);
   },
 );
 
@@ -382,14 +387,15 @@ it.skipIf(skipped)(
     });
 
     // The log states every closure this forget performed: the edge retirement, the two node
-    // retirements, and one detachment per attribution. Sorted, because the detachment statement is
-    // an `update … returning` and the ORDER of the rows it closed is the planner's business, not
-    // part of the fact.
+    // retirements, one detachment per attribution, and the DOCUMENT-level fact (S23). Sorted,
+    // because the detachment statement is an `update … returning` and the ORDER of the rows it
+    // closed is the planner's business, not part of the fact.
     const appended = (await readKgLog(probe.url, stackId)).slice(before.length);
     expect(appended.map((event) => event.eventType).sort()).toEqual([
       "DocumentDetached",
       "DocumentDetached",
       "DocumentDetached",
+      "DocumentForgotten",
       "EdgeRetired",
       "NodeRetired",
       "NodeRetired",

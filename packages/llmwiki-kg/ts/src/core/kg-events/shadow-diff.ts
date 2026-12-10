@@ -47,14 +47,44 @@
  * `stack_documents` to reach the hash, and an id that names no row becomes a visible
  * `unknown-document:<id>` key rather than a silently dropped attribution.
  *
- * ## Why a CLOSED attribution is on neither side
+ * ## Why the validity columns are compared too, and why as BOOLEANS (S22)
  *
  * S21a closes an attribution instead of erasing it: the row keeps `contributed_at` and gains
- * `detached_at`, and the projection keeps the member in `documents` and adds it to `detached`. What
- * a READ is served is the difference, so the compared surface is `documents − detached` on the
- * projection side and `detached_at is null` on the live side. Comparing `documents` alone would
- * report a closed attribution as missing from the tables — a red for a projection that is correct,
- * which is the same defect class L11 measured for `real` confidence.
+ * `detached_at`, and the projection keeps the member in `documents` and adds it to `detached`. An
+ * earlier revision of this file compared `documents − detached` against `detached_at is null`, which
+ * is what a READ is served — and that made every CLOSED row invisible on both sides at once, so a
+ * projection that disagreed with the tables about the closure could not be seen by this comparator.
+ * L28 item 1 is the same defect in a worse place: `NodeApproved` does not re-open a retired row where
+ * `updateEntity` does, and `retired_at` was not a compared column, so the divergence had no number.
+ *
+ * S22 therefore compares the validity marks themselves, keyed on B2's identity surface: `retired` on
+ * nodes and edges, `detached` on both attribution tables, and `forgotten` at the attribution grain.
+ * Closed rows are IN the compared relations on both sides, which is what makes the mark a column
+ * instead of a row filter.
+ *
+ * Each is a BOOLEAN (`is not null`), never the timestamp: a rebuild cannot know WHEN a row was
+ * closed, only THAT it is, and asking it to reproduce a clock would make a faithful log look broken —
+ * the same reason `created_at` is excluded. The two marks are two facts at two grains: `detached_at`
+ * says this document stopped being a source of this SUBJECT and is stated per attribution
+ * (`DocumentDetached`), `forgotten_at` says it left the STACK and is stated once per document
+ * (`DocumentForgotten`, S23). So the projection carries both — the closure in each record's
+ * `detached` set, the departures in the fold's `forgottenDocuments` — and the surface compares each
+ * against its own mark. They are deliberately NOT inferred from one another: that inference is what
+ * L29 measured as a comparison deriving one side of itself.
+ *
+ * **The population limit, stated rather than discovered.** A document that supported nothing has no
+ * attribution row, so it is compared nowhere on these surfaces — a limit of the KEY, not of the fact:
+ * the log STATES such a departure once (`DocumentForgotten`) and the tables mark the row, there is
+ * simply no `(subject, document)` row to disagree about. Measured in `document-forget.test.ts` (one
+ * event appended, `markedDocuments = 1`, every surface empty) and in `shadow-diff-validity.test.ts`.
+ *
+ * ## Why the OLD surface is still measured beside the new one
+ *
+ * S22c asks for both, and for a reason that is about evidence rather than compatibility: a mutation
+ * that reds the widened surface while B2's stays `0/0` is the whole finding as one number — the
+ * column was invisible to the criterion and no longer is. Deriving the narrow relations FROM the
+ * widened ones ({@link withoutValidity}) rather than writing them a second time is what makes the
+ * difference between the two numbers an effect of the widening and nothing else.
  */
 import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -67,12 +97,19 @@ import { createDatabase } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { bindCallerStack } from "../stack_resolver.js";
 import { kgGraphProjector } from "./projector.js";
-import { initialKgState, openDocuments } from "./state.js";
+import {
+  edgeAttributionSides,
+  edgeSides,
+  entityAttributionSides,
+  nodeSides,
+} from "./shadow-surfaces.js";
+import type { ScopedSides } from "./shadow-surfaces.js";
+import { closedDocuments, initialKgState, openDocuments } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
 /** One value bound into a materialized row: the three shapes these columns hold. */
-type Cell = string | number | null;
+type Cell = string | number | boolean | null;
 
 /** The key an attribution takes when its document id names no `stack_documents` row. */
 const MISSING_DOCUMENT_PREFIX = "unknown-document:";
@@ -104,6 +141,14 @@ export interface ShadowDiff {
   readonly edgeAttribution: SurfaceDiff;
 }
 
+/** One comparison in both scopes: S22's widened boundary, and B2's surface as it stood before it. */
+export interface ShadowScopes {
+  /** B2's columns PLUS the validity marks, with closed attributions on both sides. */
+  readonly widened: ShadowDiff;
+  /** B2's columns only, with a closed attribution on neither side. */
+  readonly narrow: ShadowDiff;
+}
+
 /** What one measurement observed: the log's size, the projection's size, and the diff itself. */
 export interface ShadowMeasurement {
   /** How many events the Stack's `kg` log holds. */
@@ -112,14 +157,22 @@ export interface ShadowMeasurement {
   readonly projectedNodes: number;
   /** How many edges the fold produced. */
   readonly projectedEdges: number;
-  /** How many node attributions the fold produced. */
+  /** How many node attributions the fold produced, PRESENTED (a closed one is not presented). */
   readonly projectedEntityAttribution: number;
-  /** How many edge attributions the fold produced. */
+  /** How many edge attributions the fold produced, presented. */
   readonly projectedEdgeAttribution: number;
-  /** The comparison. */
+  /** How many node attributions the fold holds CLOSED, which a read hides and the diff compares. */
+  readonly projectedEntityAttributionClosed: number;
+  /** How many edge attributions the fold holds closed. */
+  readonly projectedEdgeAttributionClosed: number;
+  /** The widened comparison: S22's boundary, and the one {@link ShadowMeasurement.empty} is about. */
   readonly diff: ShadowDiff;
+  /** B2's surface as it stood before S22, so the widening's effect is a number. */
+  readonly narrow: ShadowDiff;
   /** `true` when all four surfaces are empty in both directions — S7's first criterion. */
   readonly empty: boolean;
+  /** `true` when the NARROW surface is empty, which is what the boundary answered before S22. */
+  readonly emptyNarrow: boolean;
 }
 
 /** A step applied to the folded projection, so a test can prove the comparison can fail. */
@@ -203,86 +256,6 @@ async function surfaceDiff(tx: DatabaseHandle, projected: SQL, live: SQL): Promi
   };
 }
 
-/**
- * The node surface on B2's compared columns, from both sides.
- *
- * B2 excludes `id`, the clock, `verified`, `proposed_type`, `classification_state`,
- * `extracted_by_model`, `source_kind` and `pipeline`. `confidence` is `real` on both sides; see the
- * header for why that is the only honest comparison.
- *
- * @param stackId - The Stack being measured.
- * @returns The two relations, column for column.
- */
-function nodeSides(stackId: string): { readonly projected: SQL; readonly live: SQL } {
-  return {
-    projected: sql`select identity_key, name, type, description, confidence, ontology_verdict,
-        ontology_rejection_reason, ontology_offending_type from pg_temp.kg_shadow_nodes`,
-    live: sql`select e.identity_key, e.name, e.type, e.description, e.confidence::real as confidence,
-        e.ontology_verdict, e.ontology_rejection_reason, e.ontology_offending_type
-      from ontology_entities e where e.stack_id = ${stackId}`,
-  };
-}
-
-/**
- * The edge surface on B2's compared columns, keyed on the full identity tuple.
- *
- * @param stackId - The Stack being measured.
- * @returns The two relations, column for column.
- */
-function edgeSides(stackId: string): { readonly projected: SQL; readonly live: SQL } {
-  return {
-    projected: sql`select from_key, to_key, type, polarity, modality, predicate, description,
-        confidence, ontology_verdict, ontology_rejection_reason, ontology_offending_type
-      from pg_temp.kg_shadow_edges`,
-    live: sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
-        r.modality, r.predicate, r.description, r.confidence::real as confidence,
-        r.ontology_verdict, r.ontology_rejection_reason, r.ontology_offending_type
-      from ontology_relationships r
-      join ontology_entities f on f.id = r.from_entity_id
-      join ontology_entities t on t.id = r.to_entity_id
-      where r.stack_id = ${stackId}`,
-  };
-}
-
-/**
- * The node attribution surface: `(identity_key, document source_hash)`.
- *
- * @param stackId - The Stack being measured.
- * @returns The two relations.
- */
-function entityAttributionSides(stackId: string): { readonly projected: SQL; readonly live: SQL } {
-  return {
-    projected: sql`select identity_key, document_hash
-      from pg_temp.kg_shadow_entity_attribution`,
-    live: sql`select e.identity_key, d.source_hash as document_hash
-      from entity_source_documents esd
-      join ontology_entities e on e.id = esd.entity_id
-      join stack_documents d on d.id = esd.document_id
-      where e.stack_id = ${stackId} and esd.detached_at is null`,
-  };
-}
-
-/**
- * The edge attribution surface: the full identity tuple plus the document hash.
- *
- * @param stackId - The Stack being measured.
- * @returns The two relations.
- */
-function edgeAttributionSides(stackId: string): { readonly projected: SQL; readonly live: SQL } {
-  return {
-    projected: sql`select from_key, to_key, type, polarity, modality, document_hash
-      from pg_temp.kg_shadow_edge_attribution`,
-    live: sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
-        r.modality, d.source_hash as document_hash
-      from relationship_source_documents rsd
-      join ontology_relationships r on r.id = rsd.relationship_id
-      join ontology_entities f on f.id = r.from_entity_id
-      join ontology_entities t on t.id = r.to_entity_id
-      join stack_documents d on d.id = rsd.document_id
-      where r.stack_id = ${stackId} and rsd.detached_at is null`,
-  };
-}
-
 /** Drop this session's shadow tables, so a second measurement starts from nothing. */
 async function dropTempTables(tx: DatabaseHandle): Promise<void> {
   for (const table of ["nodes", "edges", "entity_attribution", "edge_attribution"]) {
@@ -295,21 +268,24 @@ async function createTempTables(tx: DatabaseHandle): Promise<void> {
   await tx.execute(sql`
     create temp table pg_temp.kg_shadow_nodes (
       identity_key text primary key, name text, type text, description text, confidence real,
-      ontology_verdict text, ontology_rejection_reason text, ontology_offending_type text
+      ontology_verdict text, ontology_rejection_reason text, ontology_offending_type text,
+      retired boolean not null
     ) on commit drop`);
   await tx.execute(sql`
     create temp table pg_temp.kg_shadow_edges (
       from_key text, to_key text, type text, polarity text, modality text, predicate text,
       description text, confidence real, ontology_verdict text, ontology_rejection_reason text,
-      ontology_offending_type text
+      ontology_offending_type text, retired boolean not null
     ) on commit drop`);
   await tx.execute(sql`
     create temp table pg_temp.kg_shadow_entity_attribution (
-      identity_key text, document_hash text
+      identity_key text, document_hash text, detached boolean not null,
+      forgotten boolean not null
     ) on commit drop`);
   await tx.execute(sql`
     create temp table pg_temp.kg_shadow_edge_attribution (
-      from_key text, to_key text, type text, polarity text, modality text, document_hash text
+      from_key text, to_key text, type text, polarity text, modality text, document_hash text,
+      detached boolean not null, forgotten boolean not null
     ) on commit drop`);
 }
 
@@ -330,11 +306,12 @@ async function insertNodes(tx: DatabaseHandle, nodes: readonly KgNodeState[]): P
     node.verdict,
     node.reason,
     node.offending,
+    node.retired,
   ]);
   if (rows.length === 0) return;
   await tx.execute(sql`
     insert into pg_temp.kg_shadow_nodes (identity_key, name, type, description, confidence,
-      ontology_verdict, ontology_rejection_reason, ontology_offending_type)
+      ontology_verdict, ontology_rejection_reason, ontology_offending_type, retired)
     values ${valuesFragment(rows)}`);
 }
 
@@ -352,11 +329,13 @@ async function insertEdges(tx: DatabaseHandle, edges: readonly KgEdgeState[]): P
     edge.verdict,
     edge.reason,
     edge.offending,
+    edge.retired,
   ]);
   if (rows.length === 0) return;
   await tx.execute(sql`
     insert into pg_temp.kg_shadow_edges (from_key, to_key, type, polarity, modality, predicate,
-      description, confidence, ontology_verdict, ontology_rejection_reason, ontology_offending_type)
+      description, confidence, ontology_verdict, ontology_rejection_reason, ontology_offending_type,
+      retired)
     values ${valuesFragment(rows)}`);
 }
 
@@ -364,21 +343,35 @@ async function insertEdges(tx: DatabaseHandle, edges: readonly KgEdgeState[]): P
  * Materialize the node attributions, resolving each document id to the source's own identity.
  *
  * The join is the point: a document id that names no row keeps a `unknown-document:<id>` key, so it
- * shows up as a difference instead of vanishing into an inner join.
+ * shows up as a difference instead of vanishing into an inner join. EVERY document is materialized,
+ * closed ones included (S22): the closure is the `detached` column, not a row that is filtered away,
+ * because a surface that drops closed rows cannot disagree with the tables about the mark.
+ *
+ * `forgotten` is the DOCUMENT's mark, read from the fold's own set (S23) and never recomputed from
+ * `detached`: the two marks are two facts, and a comparison that derived one from the other could
+ * only ever agree with itself.
  */
 async function insertEntityAttribution(
   tx: DatabaseHandle,
   nodes: readonly KgNodeState[],
+  forgotten: ReadonlySet<string>,
 ): Promise<void> {
   const rows = nodes.flatMap((node) =>
-    openDocuments(node).map((document): readonly Cell[] => [node.identityKey, document]),
+    [...node.documents].map((document): readonly Cell[] => [
+      node.identityKey,
+      document,
+      node.detached.has(document),
+      forgotten.has(document),
+    ]),
   );
   if (rows.length === 0) return;
   await tx.execute(sql`
-    insert into pg_temp.kg_shadow_entity_attribution (identity_key, document_hash)
+    insert into pg_temp.kg_shadow_entity_attribution (identity_key, document_hash, detached,
+      forgotten)
     select claim.identity_key,
-           coalesce(d.source_hash, ${MISSING_DOCUMENT_PREFIX} || claim.document_id)
-    from (values ${valuesFragment(rows)}) as claim(identity_key, document_id)
+           coalesce(d.source_hash, ${MISSING_DOCUMENT_PREFIX} || claim.document_id),
+           claim.detached, claim.forgotten
+    from (values ${valuesFragment(rows)}) as claim(identity_key, document_id, detached, forgotten)
     left join stack_documents d on d.id = claim.document_id::uuid`);
 }
 
@@ -386,25 +379,29 @@ async function insertEntityAttribution(
 async function insertEdgeAttribution(
   tx: DatabaseHandle,
   edges: readonly KgEdgeState[],
+  forgotten: ReadonlySet<string>,
 ): Promise<void> {
   const rows = edges.flatMap((edge) =>
-    openDocuments(edge).map((document): readonly Cell[] => [
+    [...edge.documents].map((document): readonly Cell[] => [
       edge.from,
       edge.to,
       edge.type,
       edge.polarity,
       edge.modality,
       document,
+      edge.detached.has(document),
+      forgotten.has(document),
     ]),
   );
   if (rows.length === 0) return;
   await tx.execute(sql`
     insert into pg_temp.kg_shadow_edge_attribution (from_key, to_key, type, polarity, modality,
-      document_hash)
+      document_hash, detached, forgotten)
     select claim.from_key, claim.to_key, claim.type, claim.polarity, claim.modality,
-           coalesce(d.source_hash, ${MISSING_DOCUMENT_PREFIX} || claim.document_id)
+           coalesce(d.source_hash, ${MISSING_DOCUMENT_PREFIX} || claim.document_id), claim.detached,
+           claim.forgotten
     from (values ${valuesFragment(rows)}) as claim(from_key, to_key, type, polarity, modality,
-      document_id)
+      document_id, detached, forgotten)
     left join stack_documents d on d.id = claim.document_id::uuid`);
 }
 
@@ -421,33 +418,58 @@ export function isEmptyDiff(diff: ShadowDiff): boolean {
 }
 
 /**
- * Materialize a folded projection and compare it with the live tables, in one transaction.
+ * One surface in both scopes, from the relations {@link scoped} built.
+ *
+ * @param tx - The caller's transaction.
+ * @param sides - The surface's relations, in both scopes.
+ * @returns The difference each scope found.
+ */
+async function measureSides(
+  tx: DatabaseHandle,
+  sides: ScopedSides,
+): Promise<{ readonly widened: SurfaceDiff; readonly narrow: SurfaceDiff }> {
+  return {
+    widened: await surfaceDiff(tx, sides.widened.projected, sides.widened.live),
+    narrow: await surfaceDiff(tx, sides.narrow.projected, sides.narrow.live),
+  };
+}
+
+/**
+ * Materialize a folded projection and compare it with the live tables, in BOTH scopes.
  *
  * @param tx - The caller's transaction; the temp tables live and die with it.
  * @param stackId - The Stack whose live rows are compared.
  * @param state - The folded projection.
- * @returns The four surfaces, in both directions.
+ * @returns S22's widened surfaces and B2's narrow ones, each in both directions.
  */
 export async function diffAgainstTables(
   tx: DatabaseHandle,
   stackId: string,
   state: KgGraphState,
-): Promise<ShadowDiff> {
+): Promise<ShadowScopes> {
   await dropTempTables(tx);
   await createTempTables(tx);
   await insertNodes(tx, [...state.nodes.values()]);
   await insertEdges(tx, [...state.edges.values()]);
-  await insertEntityAttribution(tx, [...state.nodes.values()]);
-  await insertEdgeAttribution(tx, [...state.edges.values()]);
-  const nodes = nodeSides(stackId);
-  const edges = edgeSides(stackId);
-  const entityAttribution = entityAttributionSides(stackId);
-  const edgeAttribution = edgeAttributionSides(stackId);
+  await insertEntityAttribution(tx, [...state.nodes.values()], state.forgottenDocuments);
+  await insertEdgeAttribution(tx, [...state.edges.values()], state.forgottenDocuments);
+  const nodes = await measureSides(tx, nodeSides(stackId));
+  const edges = await measureSides(tx, edgeSides(stackId));
+  const entityAttribution = await measureSides(tx, entityAttributionSides(stackId));
+  const edgeAttribution = await measureSides(tx, edgeAttributionSides(stackId));
   return {
-    nodes: await surfaceDiff(tx, nodes.projected, nodes.live),
-    edges: await surfaceDiff(tx, edges.projected, edges.live),
-    entityAttribution: await surfaceDiff(tx, entityAttribution.projected, entityAttribution.live),
-    edgeAttribution: await surfaceDiff(tx, edgeAttribution.projected, edgeAttribution.live),
+    widened: {
+      nodes: nodes.widened,
+      edges: edges.widened,
+      entityAttribution: entityAttribution.widened,
+      edgeAttribution: edgeAttribution.widened,
+    },
+    narrow: {
+      nodes: nodes.narrow,
+      edges: edges.narrow,
+      entityAttribution: entityAttribution.narrow,
+      edgeAttribution: edgeAttribution.narrow,
+    },
   };
 }
 
@@ -512,7 +534,7 @@ async function measureInTransaction(
   const events = await createEventStore(tx).readFrom<KgEventPayload>(stackId, "kg", REPLAY_START);
   const folded = events.reduce((state, event) => kgGraphProjector.apply(state, event), initialKgState());
   const state = project(folded);
-  const diff = await diffAgainstTables(tx, stackId, state);
+  const scopes = await diffAgainstTables(tx, stackId, state);
   return {
     events: events.length,
     projectedNodes: state.nodes.size,
@@ -523,8 +545,16 @@ async function measureInTransaction(
     projectedEdgeAttribution: attributionCount(
       [...state.edges.values()].map((edge) => openDocuments(edge)),
     ),
-    diff,
-    empty: isEmptyDiff(diff),
+    projectedEntityAttributionClosed: attributionCount(
+      [...state.nodes.values()].map((node) => closedDocuments(node)),
+    ),
+    projectedEdgeAttributionClosed: attributionCount(
+      [...state.edges.values()].map((edge) => closedDocuments(edge)),
+    ),
+    diff: scopes.widened,
+    narrow: scopes.narrow,
+    empty: isEmptyDiff(scopes.widened),
+    emptyNarrow: isEmptyDiff(scopes.narrow),
   };
 }
 
@@ -536,21 +566,42 @@ function describeSurface(name: string, surface: SurfaceDiff): string {
 }
 
 /**
- * The measurement as the evidence it is: the counts, in both directions, on every surface.
+ * One scope's four surfaces, labelled, as the evidence it is.
+ *
+ * @param label - Which surface this is: B2 as it stood before S22, or S22's widened one.
+ * @param diff - The four surfaces.
+ * @returns A readable block.
+ */
+function describeScope(label: string, diff: ShadowDiff): string {
+  return [
+    `${label}:`,
+    describeSurface("nodes", diff.nodes),
+    describeSurface("edges", diff.edges),
+    describeSurface("entity-attribution", diff.entityAttribution),
+    describeSurface("edge-attribution", diff.edgeAttribution),
+  ].join("\n");
+}
+
+/**
+ * The measurement as the evidence it is: the counts, in both directions, on every surface, in both
+ * scopes (S22c).
  *
  * Printed by the suite rather than only asserted, because S7's criterion is the NUMBER the `EXCEPT`
- * returned — a passing assertion says a comparison happened, and this says what it found.
+ * returned — a passing assertion says a comparison happened, and this says what it found. The `narrow`
+ * block is B2's surface as it stood before S22, so a reader sees what widening the comparison changed
+ * instead of being told.
  *
  * @param measurement - What {@link measureShadowDiff} observed.
  * @returns A readable, multi-line report.
  */
 export function describeMeasurement(measurement: ShadowMeasurement): string {
+  const population = `events=${measurement.events} nodes=${measurement.projectedNodes} edges=${measurement.projectedEdges}`;
+  const entity = `entity-attribution=${measurement.projectedEntityAttribution}+${measurement.projectedEntityAttributionClosed} closed`;
+  const edge = `edge-attribution=${measurement.projectedEdgeAttribution}+${measurement.projectedEdgeAttributionClosed} closed`;
   return [
-    `shadow-diff: events=${measurement.events} nodes=${measurement.projectedNodes} edges=${measurement.projectedEdges} entity-attribution=${measurement.projectedEntityAttribution} edge-attribution=${measurement.projectedEdgeAttribution}`,
-    describeSurface("nodes", measurement.diff.nodes),
-    describeSurface("edges", measurement.diff.edges),
-    describeSurface("entity-attribution", measurement.diff.entityAttribution),
-    describeSurface("edge-attribution", measurement.diff.edgeAttribution),
-    `shadow-diff: empty=${measurement.empty}`,
+    `shadow-diff: ${population} ${entity} ${edge}`,
+    describeScope("narrow (B2, before S22)", measurement.narrow),
+    describeScope("widened (S22, validity compared)", measurement.diff),
+    `shadow-diff: empty=${measurement.empty} narrow-empty=${measurement.emptyNarrow}`,
   ].join("\n");
 }

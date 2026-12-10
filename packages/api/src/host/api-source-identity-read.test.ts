@@ -357,7 +357,14 @@ describe("a forgotten document is not a source (S21e)", () => {
     const before = sourcesOf(await request(world, sourcesPath(world.stackId)));
     expect(before.map((entry) => entry.documentId)).toEqual([forgottenId, liveId]);
 
-    await withDatabase((db) => forgetDocumentRow(db, world.stackId, forgottenId));
+    // The write path's contract is "the caller's transaction": the append reads the Stack from the
+    // transaction's own binding (`set_config('app.stack_id', …, true)` is statement-local), and every
+    // production caller passes one (`routes/documents/delete.ts`, `api-source-retraction.ts`). The
+    // harness models the production caller here rather than the pool handle, which cannot carry a
+    // tenant binding between two statements.
+    await withDatabase((db) =>
+      db.transaction((tx) => forgetDocumentRow(tx, world.stackId, forgottenId)),
+    );
 
     // AFTER: the closed document is gone from the payload and its row is still stored and marked —
     // the row survives, the SERVED list does not publish it. A payload that still carried it is the

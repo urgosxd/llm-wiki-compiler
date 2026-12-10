@@ -42,6 +42,13 @@
  * projector is the only writer, a column the state does not hold is a column a rebuild cannot write,
  * whatever the diff does or does not compare. `canonical.ts` includes both, so replay determinism is
  * stated over them too; the diff's silence about them is a limit of B2, not of this state.
+ *
+ * ## Why the documents that left are a set of their own (S23)
+ *
+ * `forgottenDocuments` is the `stack_documents` validity mark as the log rebuilds it, one grain up
+ * from `detached`: a document can close an attribution and stay, and it can leave with no attribution
+ * to close. It is here rather than in `canonical.ts` alone because the shadow diff materializes it as
+ * a compared COLUMN, which is the whole reason the kind exists.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import type { RejectionReason } from "../ontology.js";
@@ -107,6 +114,15 @@ export interface KgEdgeState {
 export interface KgGraphState {
   readonly nodes: ReadonlyMap<string, KgNodeState>;
   readonly edges: ReadonlyMap<string, KgEdgeState>;
+  /**
+   * The documents that LEFT the Stack, by row id (S23).
+   *
+   * A set of its own and not a derivation from the attribution closure: `stack_documents.forgotten_at`
+   * is a column with its own fact (`DocumentForgotten`), and a document that supported nothing still
+   * leaves. A state that inferred this from `detached` could not answer for that document at all,
+   * which is the gap the boundary measured (L29).
+   */
+  readonly forgottenDocuments: ReadonlySet<string>;
   /** Stream key → the highest `streamVersion` this projection has consumed from it. */
   readonly appliedVersions: ReadonlyMap<string, number>;
 }
@@ -121,7 +137,12 @@ export interface KgGraphState {
  * @returns A fresh, empty projection.
  */
 export function initialKgState(): KgGraphState {
-  return { nodes: new Map(), edges: new Map(), appliedVersions: new Map() };
+  return {
+    nodes: new Map(),
+    edges: new Map(),
+    forgottenDocuments: new Set<string>(),
+    appliedVersions: new Map(),
+  };
 }
 
 /**
@@ -213,4 +234,22 @@ export function openDocuments(attribution: {
   readonly detached: ReadonlySet<string>;
 }): readonly string[] {
   return [...attribution.documents].filter((document) => !attribution.detached.has(document));
+}
+
+/**
+ * The attributions a READ hides: the documents that stated the subject and have left since.
+ *
+ * The complement of {@link openDocuments} over the same set, and exported for the same reason: the
+ * shadow diff compares the closure as a COLUMN (S22), so it needs both halves from one definition. A
+ * diff that counted them itself could disagree with the reads about what "closed" means, which is
+ * exactly the kind of second implementation the materialized `EXCEPT` exists to avoid.
+ *
+ * @param attribution - The subject's record, node or edge.
+ * @returns The closed document ids, in no particular order.
+ */
+export function closedDocuments(attribution: {
+  readonly documents: ReadonlySet<string>;
+  readonly detached: ReadonlySet<string>;
+}): readonly string[] {
+  return [...attribution.documents].filter((document) => attribution.detached.has(document));
 }

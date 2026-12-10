@@ -96,6 +96,35 @@ export function streamOfSubject(subject: AttachmentSubject): KgStream {
 }
 
 /**
+ * The identity prefix a DOCUMENT's own stream carries, so a document id does not sit in the routine
+ * space of entity names.
+ *
+ * The shared contract declares two stream kinds (`node` and `edge` in
+ * `packages/foundation/src/graph-events/types.ts`) and S15/S20e put that package out of bounds, so a
+ * document-level fact has to ride one of them. It rides the `node` axis — the single-component one —
+ * under the identity `document:` plus the row's id. Stream identity is
+ * `(stack, graph_kind, stream_kind, stream_key)` and two subjects sharing one stream would let the
+ * replay's version watermark drop a real event (a later `seq` with a lower `stream_version` is what
+ * `alreadyApplied` refuses), so the prefix is a NAMESPACE CONVENTION and not a guarantee: an entity
+ * literally named `document:<row uuid>` would derive the very same key, and the only thing standing
+ * between that and a collision is that a document would have to name an entity after a live row's id.
+ * Stated as the convention it is; a namespace no entity name can reach needs a third `StreamKind`, and
+ * that is the shared package's decision, not this module's.
+ */
+const DOCUMENT_STREAM_PREFIX = "document:";
+
+/**
+ * The stream a document-level fact belongs to: the document's own history, on the shared contract's
+ * one-component axis. See {@link DOCUMENT_STREAM_PREFIX} for why the prefix is there.
+ *
+ * @param documentId - The `stack_documents` row the fact is about.
+ * @returns The document's stream.
+ */
+function documentStreamOf(documentId: string): KgStream {
+  return { streamKind: "node", streamKey: nodeKeyOf(`${DOCUMENT_STREAM_PREFIX}${documentId}`) };
+}
+
+/**
  * The stream one event body belongs to.
  *
  * Exhaustive over the vocabulary on purpose: a new event type must DECIDE which subject it is about,
@@ -125,6 +154,8 @@ export function streamOf(payload: KgEventPayload): KgStream {
     case "DocumentAttached":
     case "DocumentDetached":
       return streamOfSubject(payload.subject);
+    case "DocumentForgotten":
+      return documentStreamOf(payload.documentId);
     default:
       return assertNever(payload);
   }

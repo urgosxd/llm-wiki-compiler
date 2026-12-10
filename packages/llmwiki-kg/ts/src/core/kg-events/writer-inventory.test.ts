@@ -95,6 +95,7 @@ describe("S20d — the mapping and the vocabulary agree", () => {
   it("the minted kinds are exactly the ones this task declared, each with its own reason", () => {
     expect([...MINTED_KINDS].sort()).toEqual([
       "DocumentDetached",
+      "DocumentForgotten",
       "EdgeClassificationRecorded",
       "NodeApproved",
       "NodeClassificationRecorded",

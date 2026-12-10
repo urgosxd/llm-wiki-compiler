@@ -93,8 +93,9 @@ it.skipIf(skipped)(
     await forget(probe.url, stackId, `kg-shadow/${stackId}/${FORGOTTEN.label}.md`);
 
     // The rows are STILL THERE — a delete would answer zero here — and the log states each closure:
-    // three retirements and one detachment per attribution. Sorted, because the detachment statement
-    // is an `update … returning` and the order it closes rows in is the planner's business.
+    // three retirements, one detachment per attribution, and the document's own validity (S23).
+    // Sorted, because the detachment statement is an `update … returning` and the order it closes
+    // rows in is the planner's business.
     const after = await driver.countsOf(stackId);
     expect(after.entities).toBe(2);
     expect(after.edges).toBe(1);
@@ -103,6 +104,7 @@ it.skipIf(skipped)(
       "DocumentDetached",
       "DocumentDetached",
       "DocumentDetached",
+      "DocumentForgotten",
       "EdgeRetired",
       "NodeRetired",
       "NodeRetired",
