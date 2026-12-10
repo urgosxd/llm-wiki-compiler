@@ -8,13 +8,21 @@
  * `S7` of `odd/tasks/graph-retirement-live.md` requires the tenant boundary to be
  * asserted rather than assumed: "retirement must only touch the named Stack's rows."
  * The mechanism is a single statement — `forgetDocumentRows`
- * (`packages/llmwiki-kg/ts/src/core/document-consolidation.ts:563`) runs
- * `delete from stack_documents where stack_id = ${stackId} and storage_path = ${source}`
- * — and the Stack comes from `options.stackId`, bound at
- * `packages/wiki/src/dimensions/kg/index.ts:473`. The scoping is therefore a property
- * of the SQL predicate, not of a caller-side filter, which is exactly why it needs a
- * row-level assertion: a predicate that loses its `stack_id` clause still deletes
- * quietly and still reports a successful compile.
+ * (`packages/llmwiki-kg/ts/src/core/document-consolidation.ts`) marks the rows
+ * `where stack_id = ${stackId} and storage_path = ${source}` — and the Stack comes from
+ * `options.stackId`, bound at `packages/wiki/src/dimensions/kg/index.ts`. The scoping is
+ * therefore a property of the SQL predicate, not of a caller-side filter, which is exactly
+ * why it needs a row-level assertion: a predicate that loses its `stack_id` clause still
+ * marks quietly and still reports a successful compile.
+ *
+ * ## What the row count means now (S21)
+ *
+ * Retirement used to DELETE, so "exactly one row left the table" was the scoped outcome.
+ * S21 ruled that a document leaving is a FACT, never an erasure: the owning Stack's row is
+ * CLOSED (`forgotten_at` set) and kept, and the other Stack's row stays open. The assertion
+ * therefore compares CLOSURE, row by row, and the served document list is measured beside it
+ * — the list MUST answer nothing for the forgotten source in its own Stack, and the live
+ * document in the other Stack.
  *
  * ## The second Stack holds the SAME `storage_path` on purpose
  *
@@ -104,18 +112,62 @@ async function seedDocumentWithChunk(stackId: string): Promise<void> {
 }
 
 /**
- * Rows of `stack_documents` holding the deleted source.
+ * Rows of `stack_documents` holding the deleted source, split by their validity mark.
  *
  * @param stackId - Tenant to count within, or `undefined` for every Stack.
- * @returns The row count.
+ * @returns How many rows there are, and how many of them are CLOSED.
  */
-async function documentRows(stackId?: string): Promise<number> {
+async function documentRows(
+  stackId?: string,
+): Promise<{ readonly rows: number; readonly closed: number }> {
   const inTenant = stackId === undefined ? sql`true` : sql`stack_id = ${stackId}`;
-  const rows = await harness.db.execute<{ count: number }>(sql`
-    select count(*)::int as count from stack_documents
+  const rows = await harness.db.execute<{ count: number; closed: number }>(sql`
+    select count(*)::int as count,
+           count(*) filter (where forgotten_at is not null)::int as closed
+    from stack_documents
     where storage_path = ${DELETED_SOURCE_IDENTITY} and ${inTenant}
   `);
-  return rows.map((row) => row.count)[0] ?? 0;
+  const row = rows[0];
+  return { rows: row?.count ?? 0, closed: row?.closed ?? 0 };
+}
+
+/**
+ * The SERVED document list's predicate, `forgotten_at is null`, as `GET /stacks/:stackId/documents`
+ * applies it in `routes/documents/list.ts`.
+ *
+ * The route cannot be imported from `test/`: the dimension boundary in `eslint.config.mjs` puts
+ * `test/` on the wiki side, where reaching into `packages/llmwiki-kg/ts/src/routes/` is a new
+ * `no-restricted-imports` violation. The route's own answer is pinned end-to-end by
+ * `packages/llmwiki-kg/ts/src/routes/documents-read.test.ts` and
+ * `packages/api/src/host/api-source-identity-read.test.ts`; what a forget can break is this
+ * predicate, and that is what is measured here.
+ *
+ * @param stackId - Tenant to list.
+ * @returns The ids the served list would carry for that Stack.
+ */
+async function servedDocuments(stackId: string): Promise<readonly string[]> {
+  const rows = await harness.db.execute<{ id: string }>(sql`
+    select id from stack_documents
+    where stack_id = ${stackId} and storage_path = ${DELETED_SOURCE_IDENTITY}
+      and forgotten_at is null
+  `);
+  return rows.map((row) => row.id);
+}
+
+/**
+ * The id of the single `stack_documents` row a Stack holds for the deleted source.
+ *
+ * @param stackId - Tenant holding it.
+ * @returns The row's id, which is what the served list would carry.
+ */
+async function documentIdOf(stackId: string): Promise<string> {
+  const rows = await harness.db.execute<{ id: string }>(sql`
+    select id from stack_documents
+    where stack_id = ${stackId} and storage_path = ${DELETED_SOURCE_IDENTITY}
+  `);
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error("the seed recorded no document row for the deleted source");
+  return id;
 }
 
 /**
@@ -159,7 +211,7 @@ async function otherTenant(): Promise<string> {
 }
 
 describe("graph retirement tenant scope", () => {
-  it("retires the deleted source only inside the Stack that owns it", async () => {
+  it("serves nothing for a forgotten source, in its own Stack only", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "retirement-tenant-"));
     try {
       captureProcessIo();
@@ -170,6 +222,8 @@ describe("graph retirement tenant scope", () => {
       await seedDeletedSourceRows(harness.db, owningStack);
       await seedDocumentWithChunk(owningStack);
       await seedDocumentWithChunk(untouched);
+      const owningDocument = await documentIdOf(owningStack);
+      const untouchedDocument = await documentIdOf(untouched);
       const totalBefore = await documentRows();
 
       const result = await compileAndReport(dir, COMPILE_OPTIONS);
@@ -177,11 +231,20 @@ describe("graph retirement tenant scope", () => {
       // The run really processed the deletion and succeeded, so what follows is an
       // observed scoped retirement rather than a run that never got that far.
       expect(result).toMatchObject({ deleted: 1, errors: [] });
-      // The other tenant's rows — same `storage_path`, different Stack — are intact.
-      expect(await documentRows(untouched)).toBe(1);
+      // The other tenant's rows — same `storage_path`, different Stack — are intact and still OPEN.
+      expect(await documentRows(untouched)).toEqual({ rows: 1, closed: 0 });
       expect(await chunkRows(untouched)).toBe(1);
-      // And exactly one row left the table: the owning Stack's, no more.
-      expect(await documentRows()).toBe(totalBefore - 1);
+      // The owning Stack's row is PRESENT and CLOSED: present, because S21 forbids erasing it; closed,
+      // because the source left. "Present but closed" is the assertion — a row count alone cannot say
+      // which, and the old `totalBefore - 1` read presence as success.
+      expect(await documentRows(owningStack)).toEqual({ rows: 1, closed: 1 });
+      expect(await documentRows()).toEqual({ rows: totalBefore.rows, closed: 1 });
+      // SERVED: the list answers nothing for the forgotten source, and still answers the live one in
+      // the Stack that does not own the deletion.
+      const owningServed = await servedDocuments(owningStack);
+      const untouchedServed = await servedDocuments(untouched);
+      expect(owningServed).not.toContain(owningDocument);
+      expect(untouchedServed).toContain(untouchedDocument);
     } finally {
       vi.restoreAllMocks();
       await rm(dir, { recursive: true, force: true });

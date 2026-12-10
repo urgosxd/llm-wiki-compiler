@@ -193,7 +193,7 @@ that shows the exclusion is deliberate (`## Compared-column inventory`).
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
-| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md` |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful` |
 
 ## Boundaries
 
@@ -3352,3 +3352,67 @@ separate task with its own plan, not a hygiene round. The operational rule the r
 quote each fallow gate with its own scope and its own base, and reproduce a number at ≥2 bases before
 calling it a regression, because accumulated debt and a base-selection artifact look identical in a
 single run.
+### L34 — The three forget-as-erasure failures, decided per assertion BY MEASUREMENT
+
+Three failures in `//#test`, identical on two runs, and the Manager's ruling is that S21's collision
+with those expectations is decided by measurement, not by reading `tracesOf`. Nothing was changed until
+each assertion had an answer to one question: **what does a SERVED path return for the same state?**
+Two surfaces, and only one of them may hide the rows — the SERVED one must return 0, the DIAGNOSTIC one
+may report them but must report them CLOSED. Nothing about the 111 and nothing about slice 2 was
+touched.
+
+**The measurements, one per assertion.** "Diagnostic" is the file's own raw count (`tracesOf`,
+`documentRows`); "served" is `readEntities` (`core/graph_read.ts`, `retirementClause()` =
+`retired_at is null`, with each entity's sources fetched through `fetchContributingDocuments`,
+`detached_at is null`) plus the document list's own predicate (`forgotten_at is null`).
+
+| # | state built | served path → what it returned | diagnostic → what it reported | disposition |
+| --- | --- | --- | --- | --- |
+| 1 | one document + one entity contribution, then `forgetDocumentRows` | `readEntities`: the entity is absent and no served entity lists the document; the document list's predicate would carry **0** rows | `tracesOf`: `docs 1, docsClosed 1, contributions 1, contributionsClosed 1` — row **present and CLOSED** | stale expectation: the served path is 0, so the assertion now asserts CLOSURE, not absence |
+| 2 | two generations of one source (two `source_hash` rows), then `forgetDocumentRows` | `readEntities`: neither document appears in any served entity; the list predicate carries **0** rows | `tracesOf`: `docs 2, docsClosed 2, contributions 2, contributionsClosed 2` | stale expectation: closure of BOTH generations, not deletion |
+| 3 | a `stack_documents` + chunk seeded under the owning Stack and under a second tenant with the SAME `storage_path`, then `compileAndReport` | the owning Stack's document is **not** in the served list; the other tenant's **is** | `documentRows(owningStack)`: `{ rows: 1, closed: 1 }`; `documentRows(untouched)`: `{ rows: 1, closed: 0 }`; total `{ rows: 2, closed: 1 }` — the row that used to "leave the table" is present and closed | stale expectation: "exactly one row left" becomes "exactly one row is CLOSED, in its own Stack, and served nowhere" |
+
+**No served path returned a closed row.** Not one of the three was accidentally right: the leak the
+ruling would have stopped for does not exist in these paths, so nothing in `graph_read.ts` or the query
+helpers was changed — the allowed surface for that repair was not used.
+
+**What "present but closed" means, now written into the tests.** The row is still in the table AND its
+validity mark says it is no longer a source: `stack_documents.forgotten_at` for the document,
+`entity_source_documents.detached_at` for its contributions. That is a different statement from "the
+row is gone", and it is the only one the write path can still make honestly (S21: a document leaving is
+a fact, never an erasure).
+
+**Renames — the name is part of the assertion.**
+
+| was | now |
+| --- | --- |
+| `forget retires a source from the graph` (describe) | `forget closes a source's trace and serves none of it` |
+| `removes the document and its contributions in one delete` | `closes the document and its contributions, and serves neither` |
+| `retires every generation of a source, not just the newest` | `closes every generation of a source, not just the newest` |
+| `leaves other stacks and other sources untouched` | `serves a live source and leaves other sources untouched` |
+| `retires the deleted source only inside the Stack that owns it` | `serves nothing for a forgotten source, in its own Stack only` |
+
+**The rule, recorded as the sixth instance.** `docs/fallow-gates.md` gains "The sixth instance, as ONE
+rule covering every gate": a gate's name is not its scope, and a green from a scope that excludes the
+code you changed is a statement about the excluded scope; from the next handoff onward the gate of
+record runs every time — not the targeted suites — and its counts go in the report even when they are
+inconvenient. Both instances are named with their numbers: `fallow:ci` (`--root .`) vs `fallow:kg`
+(`--root packages/llmwiki-kg/ts`) at one base, 0 against 112; and six rounds of "gates green" over
+suites that were all green and none of which was `test/`, while `//#test` was red on 3 of 9525.
+
+**Gate of record, on this final tip** — the tier that ruled, quoted with its counts:
+
+```text
+TURBO_TELEMETRY_DISABLED=1 corepack pnpm exec turbo run test --filter=//
+//:test:  Test Files  1347 passed | 4 skipped (1351)
+//:test:       Tests  9520 passed | 5 skipped (9525)
+ Tasks:    1 successful, 1 total
+```
+
+The three failures are gone and nothing else moved. The failing run read
+`2 failed | 1345 passed | 4 skipped (1351)` files and `3 failed | 9517 passed | 5 skipped (9525)` tests;
+this run reads `1347 passed | 4 skipped (1351)` and `9520 passed | 5 skipped (9525)` — the same 1351
+files and the same 9525 tests, with the three discharges moving from `failed` to `passed` and nothing
+else changing hands. The run was repeated on this tip and printed the same counts twice. The targeted
+suites were re-run while working (`test/dimensions/kg-forget.test.ts` 4/4,
+`test/compiler/graph-retirement-tenant-scope.test.ts` 1/1) and they are diagnostics, not the claim.

@@ -461,6 +461,37 @@ Nothing needed building; something needed reading.
    `main`, which on a checkout with no `origin` falls back to the last-known cached state — a real
    condition recorded on this page already. A verdict quoted without its base cannot be re-derived.
 
+### The sixth instance, as ONE rule covering every gate
+
+Two instances, measured on this branch, that were the same mistake read as two:
+
+| gate | what its name says | what it actually ran | same-tree verdict |
+| --- | --- | --- | --- |
+| `fallow:ci` | "the fallow gate" | `--root .` | `0 dead-code, 0 complexity, 0 duplication` |
+| `fallow:kg` | "the fallow gate" | `--root packages/llmwiki-kg/ts` | `112 dead-code, 1 complexity, 29 duplication` |
+| `//#test` | "the tests" | the repository's root `test/` tier | `3 failed` of `9525` |
+| the per-package suites | "the tests" | `packages/llmwiki-kg/ts/src/**` only | all green |
+
+Six rounds of "gates green" quoted suites that were all green and none of which was `test/`, while
+the tier that owns `test/` was red on 3 of 9525 — and one round quoted the repo-wide fallow gate as
+though it were the package gate, at the same base, 0 against 112.
+
+**The rule.**
+
+> a gate's name is not its scope, and a green from a scope that excludes the code you changed is a
+> statement about the excluded scope. From the next handoff onward the gate of record runs every time
+> — not the targeted suites — and its counts go in the report even when they are inconvenient.
+
+The gate of record here is the tier's own command, quoted with its counts:
+
+```text
+TURBO_TELEMETRY_DISABLED=1 corepack pnpm exec turbo run test --filter=//
+```
+
+A targeted suite is a diagnostic: it tells you where to look, never whether the delivery is clean.
+Both instances above were found the same way — by running the gate whose scope contained the code,
+once, after the fact.
+
 ### A checkout with no `origin`: the pre-commit pass is not a statement about the change
 
 **This is a repository condition, not an accident of one worktree.** The clone these worktrees are cut
