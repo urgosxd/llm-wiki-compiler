@@ -95,12 +95,17 @@ function jobCommands(workflow: Workflow, job: string): string[] {
   return (workflow.jobs[job]?.steps ?? []).flatMap((step) => (step.run ? [step.run.trim()] : []));
 }
 
-/** Parse `turbo.json` the way its JSONC readers do, so comments never break the parse. */
-function turboGraph(): { globalEnv?: string[]; globalPassThroughEnv?: string[] } {
-  const stripped = readRepositoryFile("turbo.json").replace(STRING_OR_COMMENT, (match) =>
+/** Read a repository config as JSON: these files are JSONC, so comments are stripped first. */
+function jsonc<T>(relative: string): T {
+  const stripped = readRepositoryFile(relative).replace(STRING_OR_COMMENT, (match) =>
     match.startsWith('"') ? match : "",
   );
-  return JSON.parse(stripped) as { globalEnv?: string[]; globalPassThroughEnv?: string[] };
+  return JSON.parse(stripped) as T;
+}
+
+/** Parse `turbo.json` the way its JSONC readers do, so comments never break the parse. */
+function turboGraph(): { globalEnv?: string[]; globalPassThroughEnv?: string[] } {
+  return jsonc<{ globalEnv?: string[]; globalPassThroughEnv?: string[] }>("turbo.json");
 }
 
 /** A synthetic snapshot for the ratchet comparison: counts are derived, never passed in. */
@@ -216,6 +221,28 @@ describe("control gates — the commit path runs the developer gates", () => {
         "node scripts/pnpm-invocation.ts",
       );
     }
+  });
+});
+
+/**
+ * S6 rests on the CONSUMER's program setting the flag, not on foundation's.
+ *
+ * `packages/llmwiki-kg/ts/tsconfig.json` is the program that made this defect visible: it sets
+ * `exactOptionalPropertyTypes` (with `strict`, which carries `strictNullChecks`), so a
+ * foundation optional member spelled `undefined` reports where a consumer compiles it. Turn
+ * either off and the program that could see the defect stops being able to see it, while
+ * `kg-typecheck-baseline.json` absorbs the difference in silence — a baselined ratchet counts
+ * diagnostics, it does not re-derive the strictness that produces them, so "0 diagnostics, no
+ * regression" can be green over a program that was never configured to catch this class.
+ */
+describe("control gates — the strict consumer stays strict", () => {
+  it("keeps exactOptionalPropertyTypes and strict on in the KG program", () => {
+    const config = jsonc<{ compilerOptions?: Record<string, unknown> }>("packages/llmwiki-kg/ts/tsconfig.json");
+    expect(
+      config.compilerOptions?.exactOptionalPropertyTypes,
+      "without it the consumer cannot see the optional-member defect this gate exists for",
+    ).toBe(true);
+    expect(config.compilerOptions?.strict, "strict carries strictNullChecks, which those diagnostics need").toBe(true);
   });
 });
 

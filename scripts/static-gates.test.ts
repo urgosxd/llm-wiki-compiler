@@ -157,6 +157,33 @@ describe("static gates — the foundation gate compiles a program that can fail"
   });
 });
 
+/**
+ * The root program's exclusions, which are what remove tests from the strict program.
+ *
+ * Sorted at the assertion, not here: order decides nothing, but an entry that appears or
+ * disappears decides plenty.
+ */
+const ROOT_EXCLUDE = ["**/*.test.ts", "dist", "node_modules"] as const;
+
+describe("static gates — the foundation gate's file set cannot shrink unnoticed", () => {
+  it("pins the root include/exclude pair that decides what the strict program compiles", () => {
+    const root = jsonc("tsconfig.json") as { include?: string[]; exclude?: string[] };
+    // Pinned as a PAIR because neither file decides the set alone, and neither is where a
+    // future author looks: the strict program's own `include` narrows to `packages/foundation`,
+    // while the ROOT `exclude` is what keeps `*.test.ts` out of the program it extends. Adding
+    // an entry here — a package, a subdirectory — silently removes files from the strict
+    // program while every other gate stays green, which is the defect this whole file refuses.
+    expect(
+      [...(root.exclude ?? [])].sort(),
+      "an extra exclusion silently shrinks the strict program's file set",
+    ).toEqual([...ROOT_EXCLUDE].sort());
+    expect(
+      root.include ?? [],
+      "dropping this arm drops foundation from the program the strict config extends",
+    ).toContain("packages/foundation/src/**/*.ts");
+  });
+});
+
 /** A finished gate that passed, with no output. */
 function passedGate(label: string): GateOutcome {
   return { label, status: 0, timedOut: false, durationMs: 1000, output: "" };
