@@ -30,12 +30,12 @@
  * model must always be distinguishable from one OBSERVED in a run, and the only place that can be
  * asserted is the row the log stores.
  *
- * ## What the measurement case is for
+ * ## Where the cost numbers live
  *
- * The cost of the pass is a BOUND, not a preference: linear in the log PLUS the page set for every
- * EMITTING run. It prints its numbers and asserts the QUALITATIVE claims (one statement, the log's
- * own rows, zero facts in the steady state, exactly one fact per drifted edge) so the numbers cannot
- * rot into a comment nobody re-runs.
+ * The cost of the pass is a BOUND, not a preference, and it is MEASURED in
+ * `test/topology-cost-bound.test.ts` — split out under the house rule that a test file over 400 lines
+ * is split rather than compacted. This file keeps the behavioural cases: what a pass STATES, and what
+ * it states nothing about.
  *
  * ## When this file may skip
  *
@@ -46,13 +46,12 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "os";
 import path from "path";
-import { performance } from "node:perf_hooks";
 
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 
 import type { DatabaseHandle } from "@repo/foundation";
-import { ConcurrencyError, createEventStore } from "@repo/foundation/graph-events";
+import { ConcurrencyError } from "@repo/foundation/graph-events";
 
 import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
 import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
@@ -68,7 +67,6 @@ import type {
 } from "../packages/wiki/src/trust/page-apply.js";
 import { withPageBatchTransaction } from "../packages/wiki/src/dimensions/wiki/page-batch-transaction.js";
 import { createPageTopologyEmitter } from "../packages/wiki/src/dimensions/wiki/topology-emission.js";
-import { extractWikilinkSlugs } from "../packages/wiki/src/wiki/collect.js";
 import { wikiEdgeStreamKey, wikiNodeStreamKey } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
 import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 
@@ -463,79 +461,6 @@ it.skipIf(!reachable)(
   },
 );
 
-it.skipIf(!reachable)("measures the reconciliation, and REPORTS the bound it is claimed at", async () => {
-  // A corpus large enough to show the delta, and a log with history: 200 pages, one link each.
-  const big = bigCorpus();
-  const index = bigIndex(big);
-  await run(big, ["gen-p199"], createPageTopologyEmitter(db, stackId));
-  expect(await rows(), "200 declarations and 199 links were backfilled").toHaveLength(399);
-
-  // Each unit is measured TWICE and the second reading is reported: a first call on a cold
-  // connection measures the connection, not the pass.
-  const steady = await warmThenMeasure((handle) => reconcileWith(handle, index));
-  const shipped = await warmThenMeasure(foldLog);
-  const perPage = await warmThenMeasure(async (handle) => {
-    const store = createEventStore(handle);
-    for (const entry of big) await store.readStream(stackId, "node", wikiNodeStreamKey(entry.slug));
-    return big.length;
-  });
-  const semiJoin = await warmThenMeasure((handle) => missingNodes(handle, big.map((entry) => entry.slug)));
-  console.log(
-    `[reconcile] in-sync pass: ${steady.statements} statement(s), ${steady.rows} fact(s) emitted, ${steady.ms.toFixed(1)} ms | ` +
-      `shipped fold: ${shipped.statements} statement(s), ${shipped.rows} rows fetched, ${shipped.ms.toFixed(1)} ms | ` +
-      `rejected per-page probe: ${perPage.statements} statements, ${perPage.ms.toFixed(1)} ms | ` +
-      `rejected semi-join: ${semiJoin.statements} statement, ${semiJoin.rows} rows returned, ${semiJoin.ms.toFixed(1)} ms | ` +
-      `${big.length} pages, log 399 rows`,
-  );
-
-  expect(steady.statements, "reconciliation adds NO statement of its own").toBe(1);
-  expect(steady.rows, "a Stack already in sync emits ZERO facts").toBe(0);
-  expect(shipped.rows, "the fold fetches the LOG's rows, never zero").toBe(399);
-  expect(perPage.statements, "one statement per page is the N+1 shape this task forbids").toBe(200);
-  expect(semiJoin.rows, "a set-difference semi-join returns ZERO rows in the steady state").toBe(0);
-
-  // The two gap populations, in ONE pass: page 0 loses its link (a withdrawal) and page 1 gains one
-  // (an establishment). Exactly the two missing directions, one fact each, nothing else.
-  const before = (await rows()).length;
-  const drifted = index.map((entry, at) => at === 0 ? { ...entry, links: [] } : at === 1 ? { ...entry, links: [...entry.links, "gen-p003"] } : entry);
-  const drift = await timeSelection((handle) => reconcileWith(handle, drifted));
-  expect((await rows()).slice(before).map((row) => `${row.eventType}:${row.streamKey}`)).toEqual([
-    `LinkEstablished:${wikiEdgeStreamKey("gen-p001", "gen-p003")}`, `LinkWithdrawn:${wikiEdgeStreamKey("gen-p000", "gen-p001")}`,
-  ]);
-  console.log(`[reconcile] drift pass: ${drift.statements} statement(s), ${drift.rows} fact(s) emitted, ${drift.ms.toFixed(1)} ms`);
-
-  // A second, disjoint corpus makes the log ~3x longer, which is the number that matters: the fold
-  // fetches the LOG, so its rows grow with it while the page set stays the same size.
-  await run(bigCorpus("gen2-p", 400), ["gen2-p399"], createPageTopologyEmitter(db, stackId));
-  const longer = await warmThenMeasure(foldLog);
-  console.log(`[reconcile] fold on the longer log: ${longer.statements} statement(s), ${longer.rows} rows fetched, ${longer.ms.toFixed(1)} ms`);
-  expect(longer.rows, "the fold's cost is the LOG's length, not the page set's").toBeGreaterThan(shipped.rows);
-});
-
-/**
- * The index the measurement case reconciles against: one entry per page, with the links its body
- * carries, read by the SAME extractor the resolver's deltas use.
- *
- * @param big - The corpus.
- * @returns One entry per page, none of them created by this run.
- */
-function bigIndex(big: readonly ResolverPage[]): PageTopologyIndexEntry[] {
-  return big.map((page) => ({ slug: page.slug, created: false, links: extractWikilinkSlugs(page.body) }));
-}
-
-/**
- * Run ONE reconciliation pass on a statement-counting handle, reporting how many facts it emitted.
- *
- * @param handle - The counting handle the emitter folds the log through.
- * @param pages - The index to reconcile against.
- * @returns The rows this pass added to the log.
- */
-async function reconcileWith(handle: DatabaseHandle, pages: readonly PageTopologyIndexEntry[]): Promise<number> {
-  const before = (await rows()).length;
-  await inBatch(async () => { await createPageTopologyEmitter(handle, stackId).reconcile({ pages }); });
-  return (await rows()).length - before;
-}
-
 /**
  * One reconciliation pass inside its own transaction, holding the COMMIT until `release` resolves.
  *
@@ -564,74 +489,6 @@ function bigCorpus(prefix = "gen-p", count = 200): ResolverPage[] {
     // pass states the page's links without the run rewriting anything.
     return concept(slug, index === count - 1 ? "" : `Cites [[${next}|Gen P${String(index + 1).padStart(3, "0")}]].`);
   });
-}
-
-/**
- * The SHIPPED selection: the one `readFrom` the emission scope folds for its version cursor.
- *
- * @param handle - The counting handle the store reads through.
- * @returns The rows the fold fetched.
- */
-async function foldLog(handle: DatabaseHandle): Promise<number> {
-  const read = await createEventStore(handle).readFrom(stackId, "wiki", "0");
-  return read.length;
-}
-
-/** Statements issued, rows fetched and wall time of one measured unit. */
-interface Measured {
-  readonly statements: number;
-  readonly rows: number;
-  readonly ms: number;
-}
-
-/**
- * Measure one unit after a discarded warm-up call.
- *
- * @param work - The unit, given the counting handle, returning the row count it fetched.
- * @returns The second reading: statements, rows and wall time.
- */
-async function warmThenMeasure(work: (handle: DatabaseHandle) => Promise<number>): Promise<Measured> {
-  await timeSelection(work);
-  return await timeSelection(work);
-}
-
-/**
- * Time one unit of work against a statement-COUNTING handle.
- *
- * The counter sits on the handle the unit issues its statements through, so "one statement" is
- * observed rather than assumed: a second read anywhere inside the unit is a second statement and
- * would fail the assertion.
- *
- * @param work - The unit, given the counting handle, returning the row count it fetched.
- * @returns The statements it issued, the rows it reported, and its wall time.
- */
-async function timeSelection(work: (handle: DatabaseHandle) => Promise<number>): Promise<Measured> {
-  let statements = 0;
-  const execute = (statement: Parameters<DatabaseHandle["execute"]>[0]) => { statements += 1; return db.execute(statement as never); };
-  const handle: DatabaseHandle = { execute, transaction: (run_) => db.transaction(run_) };
-  const started = performance.now();
-  const fetched = await work(handle);
-  return { statements, rows: fetched, ms: performance.now() - started };
-}
-
-/**
- * The rejected selection, as ONE `not exists` set-difference semi-join over the candidate keys.
- *
- * @param handle - The counting handle to issue it on.
- * @param slugs - The pages to probe.
- * @returns How many candidate rows came back (zero in the steady state).
- */
-async function missingNodes(handle: DatabaseHandle, slugs: readonly string[]): Promise<number> {
-  const keys = JSON.stringify(slugs.map((slug) => wikiNodeStreamKey(slug)));
-  const missing = (await handle.execute(sql`
-    select candidate.stream_key from jsonb_array_elements_text(${keys}::jsonb) as candidate(stream_key)
-    where not exists (
-      select 1 from public.graph_events e
-      where e.stack_id = ${stackId}::uuid and e.graph_kind = 'wiki'
-        and e.stream_kind = 'node' and e.stream_key = candidate.stream_key
-    )
-  `)) as unknown as unknown[];
-  return missing.length;
 }
 
 /** One-shot signal. */
