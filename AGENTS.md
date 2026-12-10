@@ -406,7 +406,7 @@ Two kinds of file share `docs/`, and they are edited by different rules.
 - **The published site** — the `.mdx` pages under `concepts/`, `configuration/`, `guides/` and
   `troubleshooting/`. Navigation lives only in `docs/docs.json`; a page absent from it is
   unpublished.
-- **The engineering records** — eighteen plain `.md` files at the top of `docs/`
+- **The engineering records** — nineteen plain `.md` files at the top of `docs/`
   (`turborepo.md`, `fallow-gates.md`, `ingest-api-contract.md`, `kg-mcp.md` and the rest).
   Unpublished, no frontmatter, consulted by maintainers and agents.
 

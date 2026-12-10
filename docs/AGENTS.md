@@ -21,7 +21,7 @@ Two layers with different rules. Know which one you are editing.
 | `troubleshooting/*.mdx` | failure modes, recovery steps, diagnostics |
 | `snippets/`, `images/`, `openapi/` | components and assets the pages include, plus the published OpenAPI artefact |
 
-**2. Internal engineering records — eighteen top-level `.md` files.** `turborepo.md`,
+**2. Internal engineering records — nineteen top-level `.md` files.** `turborepo.md`,
 `fallow-gates.md`, `ingest-api-contract.md`, `high-threat-resolutions.md`,
 `vendor-integration-tests.md` and the rest. These are **not** site pages: they are absent
 from `docs/docs.json` deliberately, so they are unpublished, follow no page routing, and are
