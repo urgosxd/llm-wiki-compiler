@@ -79,10 +79,33 @@
  * frozen oracles below, i.e. the selections the real `vitest related` returned for
  * those inputs, not counts this file derives from the crawl it is testing. A
  * regression back to one pass cannot reach the second number, which is what the
- * strictly-greater assertion below pins. The 30 s ceiling catches the other and
- * worse regression:
- * a crawl switched to `ssrLoadModule`, which executes code, instead of
- * `transformRequest`, which does not.
+ * strictly-greater assertion below pins. Two clock-free structural guards cover the
+ * other, worse regression — a crawl switched from `transformRequest`, which parses a
+ * module, to `ssrLoadModule`, which executes it. The first is a spy: the crawl must
+ * execute NOTHING, an exact zero rather than a run too slow to hide. The second pins
+ * the transform count to the number of distinct URLs, plus a floor above the seed
+ * count, so a crawl that degrades from linear to quadratic fails an exact equality
+ * instead of a wall clock.
+ *
+ * WHAT THE EXACTLY-ONCE COUNT DOES NOT COVER. `distinctTransforms === transformsIssued`
+ * pins the fixed point's LINEARITY in transform count and nothing beyond that: it cannot
+ * see superlinear COST that issues no extra transforms — a regression that recomputes the
+ * in-repo id list (`inRepoModuleIds`) once per module instead of once per round would keep
+ * the two counts equal while the work grew with the module set. Observing that would need
+ * instrumentation inside `scripts/module-graph.ts`, which this change deliberately does
+ * not touch. The guards cover an executing crawl and a re-transforming one; the count does
+ * not cover a crawl that stays exact in transforms and gets slower in bookkeeping, and
+ * nobody should later read it as covering a property it never measured.
+ *
+ * S1 OF `odd/tasks/hygiene-sweep.md` IS MET HERE. That feature document names this file
+ * and this assertion — "Replace the clock assertion with the counted quantity it already
+ * computes, and delete the clock" — with the acceptance "no wall-clock budget constant
+ * and no elapsed-time assertion". Both hold now: the constant and the elapsed-time
+ * assertion are gone, and no other assertion in this file is relaxed.
+ *
+ * S1's `T1` row in that document is NOT closed by this change: its blocked status is an
+ * ownership question recorded in that feature document, not a decision on the merits, and
+ * closing another feature's task row is not this branch's call.
  *
  * This file spawns `vitest list` to learn the collected universe, and it calls
  * `execFileSync` literally on purpose: `scripts/test-partition.ts` classifies a test
@@ -94,7 +117,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   closeGraphServer,
   crawlTestClosures,
@@ -104,9 +127,6 @@ import {
 } from "../scripts/module-graph.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-
-/** A crawl that takes longer than this is executing code, not parsing it. */
-const CRAWL_BUDGET_MS = 30_000;
 
 /** Oracle input one, and the exactly-7 selection `vitest related` returned for it. */
 const SINGLE_SOURCES: readonly string[] = ["packages/wiki/src/index.ts"];
@@ -164,6 +184,9 @@ let closures: Map<string, Set<string>>;
 let collected: string[];
 let repoRelativeCollected: Set<string>;
 let crawlMs = 0;
+let transformsIssued = 0;
+let distinctTransforms = 0;
+let ssrLoadModuleCalls = 0;
 
 /**
  * Ask the runner itself which files it collects.
@@ -193,13 +216,51 @@ function repoRelative(absolute: string): string {
   return absolute.slice(REPO_ROOT.length + 1).split("\\").join("/");
 }
 
+/** What the crawl asked the server to do, recorded by {@link spyOnCrawlServer}. */
+interface CrawlCalls {
+  /** URL handed to `transformRequest`, one entry per call, in call order. */
+  readonly transformedUrls: string[];
+  /** How many times the crawl asked the server to execute a module. */
+  readonly ssrLoadModuleCalls: number;
+}
+
+/**
+ * Watch the two server entry points the crawl could use, changing nothing about them.
+ *
+ * `createGraphServer` returns vite's own server, whose members are writable, so the
+ * spies keep the real implementations and are transparent to the crawl: `transformRequest`
+ * still parses each module, `ssrLoadModule` is merely known to have been called if it ever
+ * is. The returned snapshot is taken after the crawl, so the counts describe the crawl
+ * alone and not this file's own setup.
+ */
+function spyOnCrawlServer(target: GraphServer): () => CrawlCalls {
+  const transformSpy = vi.spyOn(target, "transformRequest");
+  const ssrLoadModuleSpy = vi.spyOn(target, "ssrLoadModule");
+  return () => ({
+    transformedUrls: transformSpy.mock.calls.map(([url]) => url),
+    ssrLoadModuleCalls: ssrLoadModuleSpy.mock.calls.length,
+  });
+}
+
 beforeAll(async () => {
   collected = collectedTestFiles();
   repoRelativeCollected = new Set(collected.map(repoRelative));
   server = await createGraphServer(REPO_ROOT);
+  const snapshotCalls = spyOnCrawlServer(server);
   const startedAt = performance.now();
   closures = await crawlTestClosures(server, collected);
   crawlMs = performance.now() - startedAt;
+  const calls = snapshotCalls();
+  transformsIssued = calls.transformedUrls.length;
+  distinctTransforms = new Set(calls.transformedUrls).size;
+  ssrLoadModuleCalls = calls.ssrLoadModuleCalls;
+  // The millisecond figure below is a MEASUREMENT kept for the record; the assertions in
+  // this file are counts, not the clock, so a drifting duration is a reading to re-take.
+  console.log(
+    `[module-graph] crawlMs=${Math.round(crawlMs)} transformsIssued=${transformsIssued} ` +
+      `distinctTransforms=${distinctTransforms} collected=${collected.length} ` +
+      `closures=${closures.size} ssrLoadModuleCalls=${ssrLoadModuleCalls}`,
+  );
 }, 180_000);
 
 afterAll(async () => {
@@ -236,7 +297,31 @@ it("proves the fixed point is load-bearing: the pair selects strictly more than 
   expect(single.every((file) => pair.includes(file))).toBe(true);
 });
 
-it("completes the crawl well inside the execution-free budget", () => {
-  expect(crawlMs).toBeGreaterThan(0);
-  expect(crawlMs).toBeLessThan(CRAWL_BUDGET_MS);
+/**
+ * The first structural guard, and what replaces the deleted wall-clock ceiling.
+ *
+ * The regression the ceiling was there to catch is a crawl switched from
+ * `transformRequest` (parses a module) to `ssrLoadModule` (executes it): the crawl would
+ * then import every fixture and run every top-level side effect, which is both wrong and
+ * slow. The spy catches that exactly, an execution count of zero, instead of
+ * probabilistically, by watching a duration a loaded host can inflate on its own.
+ */
+it("never executes a module: the crawl only transforms", () => {
+  expect(ssrLoadModuleCalls).toBe(0);
+});
+
+/**
+ * The second structural guard: the fixed point stays LINEAR in the module count.
+ *
+ * The linearity is `transformToFixedPoint`'s `state.transformed` memo in
+ * `scripts/module-graph.ts`: a URL already transformed is never handed to the server
+ * again, so each discovered module costs exactly one transform. A regression that drops
+ * the memo re-transforms every known module once per round, so `transformsIssued` exceeds
+ * `distinctTransforms` by the round count and the exact equality below fails. It is
+ * clock-free: an exact count, not a bound. The floor keeps the guard from passing
+ * vacuously, because the crawl reaches many modules the seeds never name.
+ */
+it("transforms every module it knows about exactly once", () => {
+  expect(distinctTransforms).toBe(transformsIssued);
+  expect(transformsIssued).toBeGreaterThan(collected.length);
 });
