@@ -136,6 +136,7 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/rdf/projection.ts",
   "core/rdf/cycle-detection.ts",
   "core/lint/graph-cycles.ts",
+  "core/kg-events/column-policy.ts",
 ].sort();
 
 /** The schema, one entry per line, so a citation's line number is a zero-based array read. */

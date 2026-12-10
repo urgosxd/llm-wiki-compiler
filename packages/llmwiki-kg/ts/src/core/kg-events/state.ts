@@ -54,6 +54,19 @@ import type { OntologyVerdict } from "../../schema.js";
 import type { RejectionReason } from "../ontology.js";
 import type { JsonValue, KgClassification, KgEdgeClassification, KgProvenance } from "./vocabulary.js";
 
+/**
+ * The clocks one record carries, every one an `occurredAt` of the event that dates it.
+ *
+ * `bornAt` is the first declaration's instant, which is what `created_at` and `extracted_at` mean; it is
+ * also the only clock the database may never invent, because there is a fact that states it.
+ */
+export interface RecordClocks {
+  readonly bornAt: string;
+  readonly changedAt: string;
+  readonly mentionedAt: string;
+  readonly classifiedAt?: string;
+}
+
 /** One node, as the fold has it. Keyed by `identityKey`, which nothing after the declaration moves. */
 export interface KgNodeState {
   readonly identityKey: string;
@@ -93,6 +106,10 @@ export interface KgNodeState {
    */
   readonly extractedByModel: string | null;
   readonly retired: boolean;
+  /** The clocks `clock-projection.ts` stamps from `occurredAt`; absent until an event dates it. */
+  readonly clocks?: RecordClocks;
+  /** Document id → the instant its attribution was first stated (`contributed_at`). */
+  readonly contributedAt?: ReadonlyMap<string, string>;
 }
 
 /** One edge, as the fold has it. Keyed by the composite stream key: the full identity tuple. */
@@ -119,6 +136,10 @@ export interface KgEdgeState {
   /** The model the DECLARING write asked for (S25); birth-only, see {@link KgNodeState}. */
   readonly extractedByModel: string | null;
   readonly retired: boolean;
+  /** The clocks `clock-projection.ts` stamps; see {@link KgNodeState}. */
+  readonly clocks?: RecordClocks;
+  /** Document id → the instant its attribution was first stated (`contributed_at`). */
+  readonly contributedAt?: ReadonlyMap<string, string>;
 }
 
 /** The whole projection: the graph, plus the per-stream watermark a resumed rebuild needs. */

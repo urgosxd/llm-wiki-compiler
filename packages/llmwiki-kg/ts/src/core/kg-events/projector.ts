@@ -52,6 +52,7 @@ import {
   recordNodeClassification,
   synthesizeDescription,
 } from "./folds-writers.js";
+import { stampClocks } from "./clock-projection.js";
 import { initialKgState } from "./state.js";
 import type { KgGraphState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
@@ -77,9 +78,12 @@ function applyKgEvent(
 ): KgGraphState {
   if (alreadyApplied(state, event)) return state;
   const folded = foldPayload(state, event.payload);
+  // The clocks are dated by the SAME event's `occurredAt` and never by a clock reading: the arm decided
+  // WHAT the record is, this decides WHEN each dated column became true (see `clock-projection.ts`).
+  const stamped = stampClocks(state, folded, event);
   return {
-    ...folded,
-    appliedVersions: withVersion(folded.appliedVersions, event.streamKey, event.streamVersion),
+    ...stamped,
+    appliedVersions: withVersion(stamped.appliedVersions, event.streamKey, event.streamVersion),
   };
 }
 
@@ -95,14 +99,161 @@ export const kgGraphProjector: Projector<KgGraphState, KgEventPayload> = {
   apply: applyKgEvent,
 };
 
+/** The node events, as one union, so each family's switch can narrow. */
+type NodePayload = Extract<
+  KgEventPayload,
+  {
+    eventType:
+      | "NodeDeclared"
+      | "NodeCorroborated"
+      | "NodeApproved"
+      | "NodeRenamed"
+      | "NodeTypeClassified"
+      | "NodeTypeRejected"
+      | "NodeRetired"
+      | "NodeDescriptionSynthesized"
+      | "NodeClassificationRecorded";
+  }
+>;
+
+/** The edge events, as one union. */
+type EdgePayload = Extract<
+  KgEventPayload,
+  { eventType: "EdgeDeclared" | "EdgeCorroborated" | "EdgeRetired" | "EdgeClassificationRecorded" }
+>;
+
+/** The document-level events, as one union. */
+type DocumentPayload = Extract<
+  KgEventPayload,
+  { eventType: "DocumentAttached" | "DocumentDetached" | "DocumentForgotten" }
+>;
+
 /**
- * One event body, folded by the event it says it is.
+ * Which family one event body belongs to, as DATA.
+ *
+ * A `Record` keyed by the union and not a switch, for a mechanical reason: a sixteen-arm switch is
+ * cyclomatic complexity 17 in one function, and the complexity gate is right to refuse it — the SAME
+ * reason `pass-outcome.ts` carries `AXIS_OF`. The compiler still refuses a missing kind, and each family
+ * folds in a switch over its OWN union, where the arms narrow.
+ */
+const FAMILY_OF: Readonly<Record<KgEventPayload["eventType"], "node" | "edge" | "document">> = {
+  NodeDeclared: "node",
+  NodeCorroborated: "node",
+  NodeApproved: "node",
+  NodeRenamed: "node",
+  NodeTypeClassified: "node",
+  NodeTypeRejected: "node",
+  NodeRetired: "node",
+  NodeDescriptionSynthesized: "node",
+  NodeClassificationRecorded: "node",
+  EdgeDeclared: "edge",
+  EdgeCorroborated: "edge",
+  EdgeRetired: "edge",
+  EdgeClassificationRecorded: "edge",
+  DocumentAttached: "document",
+  DocumentDetached: "document",
+  DocumentForgotten: "document",
+};
+
+/**
+ * One event body, folded by the family it belongs to and then by the event it says it is.
  *
  * @param state - The projection so far.
  * @param payload - The event body.
  * @returns The next projection.
  */
 function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState {
+  switch (FAMILY_OF[payload.eventType]) {
+    case "node":
+      return foldNode(state, payload as NodePayload);
+    case "edge":
+      return foldEdge(state, payload as EdgePayload);
+    case "document":
+      return foldDocument(state, payload as DocumentPayload);
+  }
+}
+
+/** The three node arms that state a FACT about the subject: its birth, a contribution, an approval. */
+type NodeFactPayload = Extract<
+  NodePayload,
+  { eventType: "NodeDeclared" | "NodeCorroborated" | "NodeApproved" }
+>;
+
+/** The six node arms that state METADATA about a subject already declared. */
+type NodeMetaPayload = Extract<
+  NodePayload,
+  {
+    eventType:
+      | "NodeRenamed"
+      | "NodeTypeClassified"
+      | "NodeTypeRejected"
+      | "NodeRetired"
+      | "NodeDescriptionSynthesized"
+      | "NodeClassificationRecorded";
+  }
+>;
+
+/** Which node arms state a fact, as data, so neither switch needs a cast or a `default`. */
+const NODE_FACT_ARMS: ReadonlySet<NodePayload["eventType"]> = new Set([
+  "NodeDeclared",
+  "NodeCorroborated",
+  "NodeApproved",
+]);
+
+/** Which node arms state metadata, spelled as its own set so the narrowing is two-sided. */
+const NODE_META_ARMS: ReadonlySet<NodePayload["eventType"]> = new Set([
+  "NodeRenamed",
+  "NodeTypeClassified",
+  "NodeTypeRejected",
+  "NodeRetired",
+  "NodeDescriptionSynthesized",
+  "NodeClassificationRecorded",
+]);
+
+/**
+ * Whether one node event states a fact rather than metadata.
+ *
+ * A type predicate and not a cast: `projector.ts` narrows, it never asserts.
+ *
+ * @param payload - A node event.
+ * @returns True for the three fact arms.
+ */
+function isNodeFact(payload: NodePayload): payload is NodeFactPayload {
+  return NODE_FACT_ARMS.has(payload.eventType);
+}
+
+/**
+ * Whether one node event states metadata.
+ *
+ * @param payload - A node event.
+ * @returns True for the six metadata arms.
+ */
+function isNodeMeta(payload: NodePayload): payload is NodeMetaPayload {
+  return NODE_META_ARMS.has(payload.eventType);
+}
+
+/**
+ * The node arms, split in two so no single switch carries nine of them (cyclomatic 10 is over the
+ * complexity gate's budget at partial coverage, and the gate is right).
+ *
+ * @param state - The projection so far.
+ * @param payload - A node event.
+ * @returns The next projection.
+ */
+function foldNode(state: KgGraphState, payload: NodePayload): KgGraphState {
+  if (isNodeFact(payload)) return foldNodeFact(state, payload);
+  if (isNodeMeta(payload)) return foldNodeMeta(state, payload);
+  return state;
+}
+
+/**
+ * The node arms that state a fact.
+ *
+ * @param state - The projection so far.
+ * @param payload - A fact event.
+ * @returns The next projection.
+ */
+function foldNodeFact(state: KgGraphState, payload: NodeFactPayload): KgGraphState {
   switch (payload.eventType) {
     case "NodeDeclared":
       return declareNode(state, payload);
@@ -110,6 +261,18 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return corroborateNode(state, payload);
     case "NodeApproved":
       return approveNode(state, payload);
+  }
+}
+
+/**
+ * The node arms that state metadata about a subject already declared.
+ *
+ * @param state - The projection so far.
+ * @param payload - A metadata event.
+ * @returns The next projection.
+ */
+function foldNodeMeta(state: KgGraphState, payload: NodeMetaPayload): KgGraphState {
+  switch (payload.eventType) {
     case "NodeRenamed":
       return renameNode(state, payload);
     case "NodeTypeClassified":
@@ -122,6 +285,18 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return synthesizeDescription(state, payload);
     case "NodeClassificationRecorded":
       return recordNodeClassification(state, payload);
+  }
+}
+
+/**
+ * The edge arms.
+ *
+ * @param state - The projection so far.
+ * @param payload - An edge event.
+ * @returns The next projection.
+ */
+function foldEdge(state: KgGraphState, payload: EdgePayload): KgGraphState {
+  switch (payload.eventType) {
     case "EdgeDeclared":
       return declareEdge(state, payload);
     case "EdgeCorroborated":
@@ -130,14 +305,24 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return retireEdge(state, payload);
     case "EdgeClassificationRecorded":
       return recordEdgeClassification(state, payload);
+  }
+}
+
+/**
+ * The document-level arms.
+ *
+ * @param state - The projection so far.
+ * @param payload - A document event.
+ * @returns The next projection.
+ */
+function foldDocument(state: KgGraphState, payload: DocumentPayload): KgGraphState {
+  switch (payload.eventType) {
     case "DocumentAttached":
       return attachDocument(state, payload);
     case "DocumentDetached":
       return detachDocument(state, payload);
     case "DocumentForgotten":
       return forgetDocument(state, payload);
-    default:
-      return assertNever(payload);
   }
 }
 
@@ -172,14 +357,4 @@ function withVersion(
   const next = new Map(versions);
   next.set(streamKey, streamVersion);
   return next;
-}
-
-/**
- * The compile-time proof that the dispatch covered the whole vocabulary.
- *
- * @param value - The value that reached an unreachable arm.
- * @returns Never; it throws.
- */
-function assertNever(value: never): never {
-  throw new Error(`unhandled KG event payload: ${JSON.stringify(value)}`);
 }
