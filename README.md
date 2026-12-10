@@ -391,10 +391,15 @@ or habit, and raising either means re-measuring first.
   the unit tier deliberately runs below its own optimum. `pnpm run test:integration`
   overrides it lower still, with `--maxWorkers=2`.
 - **Static gates.** `pnpm run gates:static` runs `tsc`, `typecheck:tests`, `typecheck:kg`,
-  `lint`, `fallow:ci` and `fallow:kg` two at a time, prints each gate's output as its own
-  labelled block, and fails if any fails. Measured: 35.6 s serially to ~26.7 s, peak
-  ~2.2 GB, no swap added. `build` is deliberately not in the set — it writes `dist/` and
-  stays ordered before anything that spawns it.
+  `typecheck:foundation`, `lint`, `fallow:ci` and `fallow:kg` two at a time, prints each
+  gate's output as its own labelled block, and fails if any fails. `typecheck:foundation`
+  compiles `packages/foundation/src` under `exactOptionalPropertyTypes`,
+  `noUncheckedIndexedAccess`, `noUnusedLocals` and `noUnusedParameters`, which root `tsc`
+  does not set; it does not compile foundation's tests, because `typecheck:tests` owns
+  that tier. Measured: 35.6 s serially to ~26.7 s, peak ~2.2 GB, no swap added — those two
+  figures are the six-gate measurement, before `typecheck:foundation` joined. `build` is
+  deliberately not in the set — it writes `dist/` and stays ordered before anything that
+  spawns it.
 
 A local run of the database-backed suites needs Docker: it starts its own pinned
 `pgvector/pgvector:pg16` container, where CI instead supplies the same image as a

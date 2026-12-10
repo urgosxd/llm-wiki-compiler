@@ -39,8 +39,8 @@ Branch: `fix/foundation-typecheck-kg`, base `a75a7ae0`.
 | --- | --- | --- | --- | --- |
 | T1 | S1 | worker | pending close-out | done |
 | T2 | S2, S3 | worker | pending close-out | done |
-| T3 | S5 | worker | pending close-out | pending |
-| T4 | S4 | verification-only | verdict recorded, no source commit | pending |
+| T3 | S5 | worker | pending close-out | done |
+| T4 | S4 | verification-only | verdict recorded at branch HEAD; no source commit, nothing applied | done |
 
 ## Evidence measured before the first write
 
@@ -142,3 +142,28 @@ So the probe was NOT kept. It was reverted to the file's pre-probe content and t
 What stays unpinned as a result: the program's resolved file set — that it compiles exactly the 19 non-test sources under `packages/foundation/src` and no test file. The 19-file observation in `L5` is a hand-run measurement, not a test. The textual pin is the smaller sufficient check because the files a program compiles are TypeScript's own include/exclude resolution over declared inputs: asserting `extends`, `noEmit`, the exact `include`, and all four flags pins every input that decides that set, while the rest is the compiler's contract. What the probe would additionally catch is narrow but real — a change to root `tsconfig.json`'s `exclude` silently dropping files from this program — and that same exposure is shared by the root program, so it is a root-config pin's job rather than a foundation one's.
 
 After the revert: `pnpm exec vitest run scripts/static-gates.test.ts test/control-gates.test.ts` → 2 files, 31 tests passed (10 + 21); `pnpm run lint` → `2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`.
+
+### L8 — the engineering record, and the claims this change made stale (T3)
+
+S5, documentation only. Each of the two records was given the home where a reader meets the thing it is about, not left in a design page.
+
+The rule — `0 diagnostics baselined; no regression` is a statement about a baseline, not about the program, because a ratchet can be green while the compiler reports errors it was never configured to catch — and the falsification technique that goes with it (which program includes the file, and does that program set the flag the diagnostic needs, one command each) now sit in `AGENTS.md` under **"Read a gate's output for what it measured"**, beside the gate inventory and the hook lines a contributor actually reads. The measured detail went where it belongs: the third program, the asymmetry and S3's red-then-restored episode in `docs/turborepo.md` under "The foundation strict program"; the two diagnostics, the fix and the pin in `docs/graph-event-store.md` under "Two `exactOptionalPropertyTypes` defects, and the gate that now covers the class".
+
+Quoted verbatim, and re-measured rather than transcribed from `L3`: with both files taken from `a75a7ae0` and compiled under the four strict flags, the program reported exactly these two diagnostics and nothing else (exit `2`) — `packages/foundation/src/graph-events/event-store.ts(452,7)` **TS2375** (`Type '{ code: string; constraint: string | undefined; }' is not assignable to type '{ code?: string; constraint?: string; }' with 'exactOptionalPropertyTypes: true'`) and `packages/foundation/src/graph-events/replay.ts(200,64)` **TS2379** (`Argument of type '{ stackId: string; graphKind: GraphKind; fromSeq: string; upToSeq: string | undefined; }' is not assignable to parameter of type 'ReplayRequest' with 'exactOptionalPropertyTypes: true'`), each with its two indented `Types of property … incompatible` lines. That measurement ran in a `mktemp -d` copy outside the worktree, since removed; nothing in the repository was written to obtain it.
+
+Stale claims repaired, each verified before editing. `README.md` gates:static list: now seven gates, `typecheck:foundation` with what it compiles, and the 35.6 s / ~26.7 s figures labelled as the six-gate measurement. `AGENTS.md` gate set and timings: seven gates named, the six-gate totals kept and labelled as such, and the seventh gate's cost given separately (2.1 s inside one `gates:static` table, 3.4–5.6 s when run concurrently with the others on a loaded host) — **no new total was invented**. `AGENTS.md` hook statement: three gate lines, and the set it says no hook runs now excludes `typecheck:foundation`, which is the one gate declared in CI and run by the commit hook too. `AGENTS.md` Pre-Commit Checks item 1 and the closing evidence paragraph. `docs/turborepo.md` root-script inventory, the new program section, and the `ci.yml` citations.
+
+Every `path:line` touched was re-checked against the file it names, after T2's `ci.yml` edit moved things: `.husky/pre-commit:26`, `:27`, `:32`, `.husky/pre-push:32`, `.github/workflows/typecheck-tests.yml:25`, `.github/workflows/ci.yml:126`, `:210`, `:211`, `:234` and `:137` all resolve to what their sentences claim. Three did not and were corrected: `AGENTS.md`'s `ci.yml:196` → `:211` and `ci.yml:219` → `:234` (`typecheck:kg` and `fallow:kg` both moved behind T2's comment block), and `docs/turborepo.md`'s `ci.yml:100` → `:211`. Two further references in `docs/turborepo.md` were already stale before this branch and were corrected in passing, as pre-existing documentation defects: `ci.yml:106`/`:108` → `:243`/`:245` (`apply-schemas.sh`), and `ci.yml:30-31` → `:40-41` (the "fail loudly" comment).
+
+**Found and deliberately not fixed, because the file is outside this task's edit surfaces:** `docs/fallow-gates.md:351-352` reads "`pnpm run gates:static` runs the same gate as one of its six steps". It is seven steps now. That is a claim this change made stale and it is handed back to the Lead rather than edited here.
+
+Observed for this task: `pnpm run release:check-docs` exit `0`, silent after its `$ node scripts/check-release-docs.mjs` line (diff mode only speaks when the package version moved, and it did not); `grep -rn 'six independent\|six gates\|six-gate' README.md AGENTS.md docs/` returns exactly two lines, both written by this task and both labelling the historical figure as historical — `README.md:400` "the six-gate measurement, before `typecheck:foundation` joined" and `AGENTS.md:301` "a **six-gate measurement** and are not restated as the current total" — so no surviving mention describes the current gate set as six; `pnpm run lint` `2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`; `pnpm exec tsc --noEmit` exit `0`; `git diff --name-only` names exactly `AGENTS.md`, `README.md`, `docs/graph-event-store.md`, `docs/turborepo.md` and this file — documentation only, no code, config or test file.
+
+### L9 — S4 measured, nothing applied (T4, measured by the Lead)
+
+Verification-only: no source commit, and nothing was written to root `tsconfig.json`. The command both times was `pnpm exec tsc -p tsconfig.json --noEmit --exactOptionalPropertyTypes`, exit `2` in both cases.
+
+- **Pre-fix `a75a7ae0`:** `94` diagnostics across `57` files — `packages/wiki` 85, `packages/api` 7, `packages/foundation` 2. By code: TS2379 51, TS2375 31, TS2412 5, TS2345 4, TS2322 2, TS2430 1.
+- **Post-fix, branch HEAD:** `92` diagnostics across `55` files — `packages/wiki` 85, `packages/api` 7, `packages/foundation` **0**. By code: TS2379 50, TS2375 30, TS2412 5, TS2345 4, TS2322 2, TS2430 1.
+
+The delta is exactly two diagnostics in two files, both foundation's and both fixed by T1; `packages/wiki` and `packages/api` are untouched by this branch. That is the number S4 asked to keep: enabling `exactOptionalPropertyTypes` on the root program would surface 92 pre-existing diagnostics across 55 files, none of them foundation's, which is why the flag stays on the foundation program and off the root one.

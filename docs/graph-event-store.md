@@ -131,6 +131,94 @@ The **primary graph's** projection is written in the SAME database transaction t
 - **anything from a superseded payload without an upcaster.** `SCHEMA_VERSION` is 1, so nothing has changed shape yet; the first payload change obliges an upcaster for every event type it touches, and a replay without one raises `UpcastError` rather than guessing.
 - **"what did the primary graph look like according to the log" as an independent cross-check.** Because the primary projection is written in the appending transaction, a replay of it would only re-derive what that transaction already wrote; comparing the two is not an independent test of either.
 
+## Two `exactOptionalPropertyTypes` defects, and the gate that now covers the class
+
+`driverVerdict` returned a `constraint` member set explicitly to `undefined` when the driver
+reported no constraint name, and `replayFromCheckpoint` passed `upToSeq: undefined` into a
+`ReplayRequest` whose member is optional. Both are errors under
+`exactOptionalPropertyTypes` and neither is an error without it. Compiled under the four
+strict flags this branch now applies to the directory, with both files taken from the base
+commit `a75a7ae0`, the program reported exactly two diagnostics and nothing else:
+
+```text
+packages/foundation/src/graph-events/event-store.ts(452,7): error TS2375: Type '{ code: string; constraint: string | undefined; }' is not assignable to type '{ code?: string; constraint?: string; }' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+  Types of property 'constraint' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+packages/foundation/src/graph-events/replay.ts(200,64): error TS2379: Argument of type '{ stackId: string; graphKind: GraphKind; fromSeq: string; upToSeq: string | undefined; }' is not assignable to parameter of type 'ReplayRequest' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the type of the target's properties.
+  Types of property 'upToSeq' are incompatible.
+    Type 'string | undefined' is not assignable to type 'string'.
+      Type 'undefined' is not assignable to type 'string'.
+```
+
+### Why no gate saw them
+
+Both files live in `packages/foundation/src`, which the root program (`tsconfig.json`) does
+include — but the root program does not set `exactOptionalPropertyTypes`, so both compiled
+there. The one program in the tree that does set it is the KG package program
+(`packages/llmwiki-kg/ts/tsconfig.json`), and it included **zero** files under
+`graph-events/`: `tsc -p packages/llmwiki-kg/ts/tsconfig.json --listFiles | grep -c
+graph-events` → `0`, against `11` matches for `packages/foundation/src`. So
+`pnpm run typecheck:kg` printed `0 diagnostics baselined; no regression` over a tree
+carrying two real diagnostics, and that sentence was true about its baseline the whole time.
+
+A diagnostic can only come from a program that includes the file, and a file is only
+checked under a flag the program sets. Those are the two questions that falsify a claim like
+this one before anyone acts on it, one command each, and they are what `AGENTS.md` states
+under "Read a gate's output for what it measured".
+
+### The fix: absence spelled as absence
+
+The fix is a conditional spread in each place — `driverVerdict` omits `constraint` when the
+driver reported no constraint name, `replayFromCheckpoint` omits `upToSeq` when no bound was
+given — so a missing constraint name and an absent replay bound are missing members instead
+of present members holding `undefined`. No `any`, no `ts-expect-error`, no cast, no baseline
+edit, and no change to `ReplayRequest`, `ReplayOutcome`, `EventStore` or any export.
+
+Behaviour is unchanged, and it is unchanged **by construction for these consumers**:
+`asConcurrencyError` reads `verdict.code` and `verdict.constraint` by value, so an absent
+member and a member holding `undefined` are the same value there; `withinUpperBound` reads
+only the value and returns the event list untouched when no bound is given; and nothing in
+`graph-events/` enumerates keys or tests presence with `in` or `hasOwnProperty`, which is
+the only way "present and `undefined`" and "absent" could be told apart. A consumer that
+did either of those is the thing to check before this encoding is changed again.
+
+### The gate that covers the class now
+
+`pnpm run typecheck:foundation` runs `tsconfig.foundation-strict.json`: the root config plus
+`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUnusedLocals` and
+`noUnusedParameters`, over `packages/foundation/src` only. Tests stay out on purpose —
+`typecheck:tests` owns that tier with its own baselined program, so this gate is not claimed
+to cover foundation's tests. It runs in `pnpm run gates:static`, in `.husky/pre-commit` and
+in CI's existing `build-and-test` step, which it shares with `typecheck:kg`.
+
+It was observed red on this defect before it was trusted: reverting `replay.ts` alone to
+`a75a7ae0` (`sha256` `f24a5d06…ffa9`) made it exit `2` naming
+`replay.ts(200,64): error TS2379`, and restoring the file returned the digest to
+`7b1fe77e…c2b0` and the gate to exit `0` with no output. The three programs, the asymmetry
+that made a third one necessary, and that red-then-green episode are recorded in
+`docs/turborepo.md` under "The foundation strict program".
+
+### The regression pin, and what it does not prove
+
+`packages/foundation/test/graph-events/event-store.test.ts` gained `append: passes a
+code-only 23505 through instead of calling it a lost race`. It installs a `BEFORE INSERT`
+trigger on `public.graph_events`, scoped `when (new.stream_key = 'node-code-only-23505')`,
+that raises SQLSTATE `23505` with no constraint name, appends to that key, and asserts that
+the error is not a `ConcurrencyError`, that its SQLSTATE is `23505`, that the raised
+sentence arrived intact one cause down, and that nothing moved: the log count is unchanged
+and the stream holds no rows. Trigger and function are dropped in a `finally`, so nothing
+outlives the test.
+
+What it pins is the branch the fix introduced: `append` translates `23505` into a
+`ConcurrencyError` only when the constraint name says the stream-version index answered,
+and a constraint name is exactly what the fix stopped inventing. What it does **not** prove
+is the compiler error — it passes on the pre-fix tree too, by design, because it
+characterises behaviour the fix preserved rather than the diagnostic the fix removed. The
+RED evidence for the fix is the strict program's exit `2`, quoted above. Read the pin as a
+regression pin on `asConcurrencyError`'s translation rule, never as evidence that
+`exactOptionalPropertyTypes` is satisfied.
+
 ## Named follow-ups
 
 The numbers are the original record's, so a reader holding an older copy can match them; 2 and 3
