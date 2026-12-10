@@ -84,7 +84,7 @@ function classOf(record: KgNodeState | KgEdgeState): KgClass {
  * @param documentId - The declaring document, or `null` when a reviewed proposal declared it.
  * @returns The initial `documents` and `contributors` set.
  */
-function declaredAttribution(documentId: string | null): ReadonlySet<string> {
+function declaredAttribution(documentId: string | null): Set<string> {
   return documentId === null ? new Set<string>() : new Set([documentId]);
 }
 
@@ -95,10 +95,7 @@ function declaredAttribution(documentId: string | null): ReadonlySet<string> {
  * @param documentId - The asserting document, or `null` when a reviewed proposal asserted it.
  * @returns The set unchanged when the assertion named no document.
  */
-function assertedAttribution(
-  documents: ReadonlySet<string>,
-  documentId: string | null,
-): ReadonlySet<string> {
+function assertedAttribution(documents: Set<string>, documentId: string | null): Set<string> {
   return documentId === null ? documents : withMember(documents, documentId);
 }
 

@@ -161,49 +161,144 @@ function stamped(
   };
 }
 
+/** Which record one event can change, named by the projection's own key for it (S30). */
+export type ChangedSubject =
+  | { readonly kind: "node"; readonly key: string }
+  | { readonly kind: "edge"; readonly key: string }
+  /** A document-level fact: it dates no record, because no node or edge is what it is about. */
+  | { readonly kind: "document" };
+
 /**
- * Stamp the clocks of whatever record one event changed.
+ * The record one event names, from the payload alone.
  *
- * The record is found by COMPARISON — the one node or edge whose content differs between the state before
- * the arm and the state after it — so no vocabulary switch here can disagree with the fold about which
- * subject an event belongs to.
+ * ## Why this replaced a SCAN, and what keeps the scan's honesty
  *
- * @param before - The projection before the event's fold arm ran.
- * @param after - The projection after it.
+ * The stamping used to find the changed record by comparing EVERY record before and after the fold arm —
+ * which rendered the whole projection to strings once per event and made the fold quadratic on top of the
+ * map copies (S30). The subject is derivable from the payload instead: every node event names an
+ * `identityKey`, every edge event names the five components of its stream, and a document-level fact names
+ * a subject or nothing.
+ *
+ * The risk a switch introduces is that it can disagree with the fold about which record an event belongs
+ * to. That risk is PINNED rather than trusted: `clock-determinism.test.ts` folds each corpus event and
+ * requires that the record this function names is the only one whose content changed — the same comparison
+ * the scan made, used as an assertion over the corpus instead of as a per-event cost.
+ *
+ * @param payload - The event body.
+ * @returns Where the record it can change lives.
+ */
+export function changedSubjectOf(payload: KgEventPayload): ChangedSubject {
+  switch (payload.eventType) {
+    case "NodeDeclared":
+    case "NodeCorroborated":
+    case "NodeApproved":
+    case "NodeRenamed":
+    case "NodeTypeClassified":
+    case "NodeTypeRejected":
+    case "NodeRetired":
+    case "NodeDescriptionSynthesized":
+    case "NodeClassificationRecorded":
+      return { kind: "node", key: payload.identityKey };
+    case "EdgeDeclared":
+    case "EdgeCorroborated":
+    case "EdgeRetired":
+    case "EdgeClassificationRecorded":
+      return { kind: "edge", key: edgeKeyOf(payload) };
+    case "DocumentAttached":
+    case "DocumentDetached":
+      return payload.subject.kind === "node"
+        ? { kind: "node", key: payload.subject.identityKey }
+        : { kind: "edge", key: edgeKeyOf(payload.subject.identity) };
+    case "DocumentForgotten":
+      return { kind: "document" };
+    default:
+      return assertNever(payload);
+  }
+}
+
+/**
+ * The compile-time proof that {@link changedSubjectOf} covers the whole vocabulary.
+ *
+ * @param value - The value that reached an unreachable arm.
+ * @returns Never; it throws.
+ */
+function assertNever(value: never): never {
+  throw new Error(`unhandled KG event payload: ${JSON.stringify(value)}`);
+}
+
+/** The record an event can change, and its content BEFORE the arm ran — the change witness. */
+export interface PreviousRecord {
+  readonly record: KgNodeState | KgEdgeState | undefined;
+  /** {@link withoutClocks} of the record before the arm, or `null` when the record did not exist yet. */
+  readonly form: string | null;
+}
+
+/**
+ * Capture the record an event can change, and its canonical form, before the arm mutates anything.
+ *
+ * The form is taken BEFORE the fold because the fold owns the state and mutates it in place (S30): a
+ * record's sets are the same objects after the arm as before, so the only faithful witness of "did this
+ * event change a projected column" is a rendering taken first. One record per event, which is what keeps
+ * `updated_at`'s rule exact without keeping the quadratic scan.
+ *
+ * @param state - The projection before the event's arm.
+ * @param subject - The record the payload names.
+ * @returns The record and its form, or `{ record: undefined, form: null }` for a record not yet born.
+ */
+export function previousRecordOf(state: KgGraphState, subject: ChangedSubject): PreviousRecord {
+  if (subject.kind === "document") return { record: undefined, form: null };
+  const record =
+    subject.kind === "node" ? state.nodes.get(subject.key) : state.edges.get(subject.key);
+  return { record, form: record === undefined ? null : withoutClocks(record) };
+}
+
+/**
+ * Stamp the clocks of the record one event names.
+ *
+ * Two changes from the scan this replaces, both required by the mutable fold: the record is FOUND by the
+ * payload ({@link changedSubjectOf}) instead of by comparing everything, and "did it change" is answered
+ * by comparing ONE record's pre-arm form ({@link previousRecordOf}) with its post-arm form. A record whose
+ * content did not change keeps every clock it had, which is the same rule the scan applied.
+ *
+ * @param state - The projection after the event's arm, mutated here.
+ * @param subject - The record the payload names.
+ * @param previous - That record and its form, captured before the arm.
  * @param event - The event, whose `occurredAt` is the only clock any of these columns may take.
- * @returns The projection with the changed record's clocks stamped.
+ * @returns The projection with the record's clocks stamped.
  */
 export function stampClocks(
-  before: KgGraphState,
-  after: KgGraphState,
+  state: KgGraphState,
+  subject: ChangedSubject,
+  previous: PreviousRecord,
   event: StoredEvent<KgEventPayload>,
 ): KgGraphState {
+  if (subject.kind === "document") return state;
   const occurredAt = event.occurredAt.toISOString();
-  const node = [...after.nodes.values()].find((candidate) => {
-    const held = before.nodes.get(candidate.identityKey);
-    return held === undefined || withoutClocks(held) !== withoutClocks(candidate);
-  });
-  if (node !== undefined) {
-    return {
-      ...after,
-      nodes: withNode(after.nodes, {
-        ...node,
-        ...stamped(before.nodes.get(node.identityKey), occurredAt, event.payload, true),
-      }),
-    };
+  if (subject.kind === "node") {
+    const node = state.nodes.get(subject.key);
+    if (node === undefined || unchanged(previous, node)) return state;
+    withNode(state.nodes, { ...node, ...stamped(previous.record, occurredAt, event.payload, true) });
+    return state;
   }
-  const edge = [...after.edges.values()].find((candidate) => {
-    const held = before.edges.get(candidate.streamKey);
-    return held === undefined || withoutClocks(held) !== withoutClocks(candidate);
-  });
-  if (edge === undefined) return after;
-  return {
-    ...after,
-    edges: withEdge(after.edges, {
-      ...edge,
-      ...stamped(before.edges.get(edge.streamKey), occurredAt, event.payload, true),
-    }),
-  };
+  const edge = state.edges.get(subject.key);
+  if (edge === undefined || unchanged(previous, edge)) return state;
+  withEdge(state.edges, { ...edge, ...stamped(previous.record, occurredAt, event.payload, true) });
+  return state;
+}
+
+/**
+ * Whether the record is exactly what it was before the arm ran.
+ *
+ * A fact that leaves the record as it was dates nothing: `updated_at` is the last event that CHANGED a
+ * projected column, so an idempotent event must not move it (the rule the scan applied, now answered from
+ * one record's pre-arm form).
+ *
+ * @param previous - The record and its form, captured before the arm.
+ * @param record - The record after the arm.
+ * @returns True when no projected column moved.
+ */
+function unchanged(previous: PreviousRecord, record: KgNodeState | KgEdgeState): boolean {
+  return previous.form !== null && previous.form === withoutClocks(record);
 }
 
 /** The node clocks, named the way the policy names them. */

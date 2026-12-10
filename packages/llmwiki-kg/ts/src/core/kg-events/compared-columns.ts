@@ -18,7 +18,11 @@
  * than by writing a second one — so "with and without the validity marks" stays an effect of the
  * widening and nothing else (`vintage: "validity"`, S22). `vintage: "s25"` is the birth-only model
  * column this unit minted: it is COMPARED (step 4) and it is NOT part of B2's narrow surface, which
- * is what makes a mutation on it attributable to that column alone.
+ * is what makes a mutation on it attributable to that column alone. `vintage: "catalog"` is S31's
+ * widening: the classification family was EXCLUDED from B2 and unstated by genesis, so a projection
+ * rebuilt from a genesis log lost it INVISIBLY — the one class of loss this feature exists to make
+ * impossible. It is compared now, and it is outside the narrow scope for the same reason the other
+ * two vintages are.
  *
  * ## Why the keys are B2's and never the row's `id`
  *
@@ -35,10 +39,11 @@ export type ComparedType = "text" | "real" | "boolean";
 /**
  * Which widening introduced a column.
  *
- * `b2` — the surface the acceptance criterion started with; `validity` — S22's closure marks, and
- * `s25` — the birth-only model column this unit minted. Never reused, never reordered by taste.
+ * `b2` — the surface the acceptance criterion started with; `validity` — S22's closure marks, `s25` —
+ * the birth-only model column, and `catalog` — S31's classification family. Never reused, never
+ * reordered by taste.
  */
-export type ColumnVintage = "b2" | "validity" | "s25";
+export type ColumnVintage = "b2" | "validity" | "s25" | "catalog";
 
 /** One compared column: its name on both sides, its type, and the widening that put it there. */
 export interface ComparedColumn {
@@ -64,10 +69,27 @@ function column(name: string, type: ComparedType, vintage: ColumnVintage): Compa
   return { name, type, vintage };
 }
 
-/** B2's node columns, S22's validity mark and S25's birth-only model, in the order reports print. */
-const NODE_COLUMNS: readonly ComparedColumn[] = [
-  column("name", "text", "b2"),
-  column("type", "text", "b2"),
+/** The catalog family one row states: one decision, ten columns that move together (S31). */
+const CATALOG_COLUMNS: readonly ComparedColumn[] = [
+  column("classification_state", "text", "catalog"),
+  column("canonical_type", "text", "catalog"),
+  column("support_state", "text", "catalog"),
+  column("jev_choice", "text", "catalog"),
+  column("jev_confidence", "real", "catalog"),
+  column("jev_top_probability", "real", "catalog"),
+  column("jev_model", "text", "catalog"),
+  column("catalog_version", "text", "catalog"),
+  column("classifier_version", "text", "catalog"),
+];
+
+/**
+ * The columns both graph tables state in the same shape: the description, the confidence, the verdict
+ * trio, the validity mark and the birth-only model.
+ *
+ * Written ONCE and spread into both lists, because two copies of a nine-entry tail drift by a column and
+ * the surface then compares two different things depending on which table you ask about.
+ */
+const BOTH_TABLES: readonly ComparedColumn[] = [
   column("description", "text", "b2"),
   column("confidence", "real", "b2"),
   column("ontology_verdict", "text", "b2"),
@@ -77,16 +99,21 @@ const NODE_COLUMNS: readonly ComparedColumn[] = [
   column("extracted_by_model", "text", "s25"),
 ];
 
+/** B2's node columns, S22's validity mark, S25's birth-only model and S31's catalog family. */
+const NODE_COLUMNS: readonly ComparedColumn[] = [
+  column("name", "text", "b2"),
+  column("type", "text", "b2"),
+  ...BOTH_TABLES,
+  ...CATALOG_COLUMNS,
+];
+
 /** The same three families for an edge slot, whose key carries the full identity tuple. */
 const EDGE_COLUMNS: readonly ComparedColumn[] = [
   column("predicate", "text", "b2"),
-  column("description", "text", "b2"),
-  column("confidence", "real", "b2"),
-  column("ontology_verdict", "text", "b2"),
-  column("ontology_rejection_reason", "text", "b2"),
-  column("ontology_offending_type", "text", "b2"),
-  column("retired", "boolean", "validity"),
-  column("extracted_by_model", "text", "s25"),
+  ...BOTH_TABLES,
+  ...CATALOG_COLUMNS,
+  // The edge table's catalog decision carries one column the node's does not.
+  column("compatibility", "text", "catalog"),
 ];
 
 /** The two attribution marks: the closure of one attribute, and the departure of its document. */

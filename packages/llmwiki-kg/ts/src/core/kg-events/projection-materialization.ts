@@ -152,6 +152,30 @@ function extractedModelOf(record: KgNodeState | KgEdgeState): string | null {
   return record.extractedByModel;
 }
 
+/**
+ * The catalog family one record states, as the compared cells that carry it (S31).
+ *
+ * A record with no decision states NULL in every one of them, which is what the table holds for a row
+ * nobody classified — so the comparison is exact in both arms instead of only in the classified one.
+ *
+ * @param classification - The decision the fold holds, or `null` while none was recorded.
+ * @returns The family's cells, in the compared surface's order, WITHOUT the edge-only `compatibility`.
+ */
+function catalogCells(classification: KgNodeState["classification"]): readonly Cell[] {
+  if (classification === null) return [null, null, null, null, null, null, null, null, null];
+  return [
+    classification.state,
+    classification.canonicalType,
+    classification.supportState,
+    classification.readout.choice,
+    classification.readout.confidence,
+    classification.readout.topProbability,
+    classification.readout.model,
+    classification.catalogVersion,
+    classification.classifierVersion,
+  ];
+}
+
 /** The node rows, in the surface's own column order. */
 function nodeRows(nodes: readonly KgNodeState[]): readonly (readonly Cell[])[] {
   return nodes.map((node): readonly Cell[] => [
@@ -165,6 +189,7 @@ function nodeRows(nodes: readonly KgNodeState[]): readonly (readonly Cell[])[] {
     node.offending,
     node.retired,
     extractedModelOf(node),
+    ...catalogCells(node.classification),
   ]);
 }
 
@@ -184,6 +209,8 @@ function edgeRows(edges: readonly KgEdgeState[]): readonly (readonly Cell[])[] {
     edge.offending,
     edge.retired,
     extractedModelOf(edge),
+    ...catalogCells(edge.classification),
+    edge.classification === null ? null : edge.classification.compatibility,
   ]);
 }
 

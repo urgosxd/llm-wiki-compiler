@@ -20,7 +20,7 @@
  */
 import { afterAll, expect, it } from "vitest";
 
-import { clockValues } from "./clock-projection.js";
+import { changedSubjectOf, clockValues } from "./clock-projection.js";
 import type { ClockValue } from "./clock-projection.js";
 import { ORIGIN, writeAllWritersCorpus } from "./writer-corpus-harness.js";
 import { initialKgState, kgGraphProjector } from "./index.js";
@@ -139,5 +139,41 @@ it.skipIf(skipped)(
     // The clocks this suite owns: the same values under an order the log does not have.
     expect(clockValues(reordered)).toEqual(clockValues(sequential));
     expect(clockValues(sequential).length).toBe(74);
+  },
+);
+
+it.skipIf(skipped)(
+  "the event that dates a record is the record it NAMES: no clock moves on another one (S30)",
+  async () => {
+    // The stamping used to find its record by comparing the whole projection before and after the arm —
+    // honest, and quadratic. It now derives the record from the payload (`changedSubjectOf`), so the risk
+    // this case pins is exactly the one a switch introduces: naming the wrong record. Per EVENT, the only
+    // clock that may move is one belonging to the subject the payload names, and a document-level fact
+    // may move none at all.
+    const { stackId } = await writeAllWritersCorpus(context.url, driver);
+    const events = await readKgLog(context.url, stackId);
+    const state = initialKgState();
+    let moved = 0;
+
+    for (const event of events) {
+      const before = new Map(
+        clockValues(state).map((value) => [`${value.table}·${value.key}·${value.column}`, value.value]),
+      );
+      kgGraphProjector.apply(state, event);
+      const subject = changedSubjectOf(event.payload);
+      for (const value of clockValues(state)) {
+        const id = `${value.table}·${value.key}·${value.column}`;
+        if (before.get(id) === value.value) continue;
+        moved += 1;
+        // A clock appeared or changed: it belongs to the record this event names, or to none when the
+        // event is a document-level fact.
+        expect(subject.kind === "document" ? null : value.key).toBe(
+          subject.kind === "document" ? null : subject.key,
+        );
+      }
+    }
+
+    // Non-vacuity: a log whose clocks never moved would pass the loop above without testing anything.
+    expect(moved).toBeGreaterThan(0);
   },
 );

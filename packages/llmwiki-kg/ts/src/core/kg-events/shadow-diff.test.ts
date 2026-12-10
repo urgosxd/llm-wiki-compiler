@@ -45,7 +45,7 @@ import { edgeStreamKey } from "@repo/foundation/graph-events";
 import { afterAll, expect, it } from "vitest";
 
 import { suiteDatabase } from "../../testing/suite-database.js";
-import { canonicalJson, initialKgState, kgGraphProjector } from "./index.js";
+import { canonicalJson, cloneKgState, initialKgState, kgGraphProjector } from "./index.js";
 import type { KgEventPayload, KgGraphState } from "./index.js";
 import { shadowDriver } from "./shadow-emission-harness.js";
 import {
@@ -162,14 +162,17 @@ it.skipIf(skipped)(
 
     const cut = Math.floor(events.length / 2);
     const prefix = fold(events.slice(0, cut));
+    const prefixBytes = canonicalJson(prefix);
+    // The fold OWNS the state it is handed and mutates it (S30), so a resume that must leave the
+    // checkpoint it started from intact copies it once: one copy per snapshot, not one per event.
     const resumed = events.slice(cut).reduce(
       (state, event) => kgGraphProjector.apply(state, event),
-      prefix,
+      cloneKgState(prefix),
     );
     expect(canonicalJson(resumed)).toBe(canonicalJson(first));
     // And the cut is a real one: a prefix alone is not the whole projection, so the assertion above
     // is about continuing a fold rather than about two states that were already equal.
-    expect(canonicalJson(prefix)).not.toBe(canonicalJson(first));
+    expect(prefixBytes).not.toBe(canonicalJson(first));
   },
 );
 

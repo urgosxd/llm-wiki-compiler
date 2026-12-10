@@ -372,6 +372,76 @@ measured growth is QUADRATIC, not linear, because every event copies the project
 log exceeds 1,000 events** — measured 4,535 ms for the fold at 1,006 events in this container, and the
 copy-on-write fold is the reason the ceiling is that low.
 
+S30. **The quadratic fold is a DEFECT, and the checkpoint is not the fix** — ruled by the Manager after
+S29a priced the curve. The ruling, verbatim:
+> BUT THE CULPRIT IS NOT THE MISSING CHECKPOINT, AND THIS IS THE RULING. Your own diagnosis gives it away:
+> each event COPIES the projection's maps, so the pass's cost is the fold's cost. That is a defect in the
+> fold, not a missing feature. A checkpoint laid on top of a quadratic fold moves the constant and leaves
+> the exponent, so the next stack that double the log size pays four times again.
+>
+> SO: FIX THE QUADRATIC FIRST, AND MEASURE THE SAME THREE SIZES AGAINST THE SAME INSTRUMENT.
+> - Stop copying the world per event. Structural sharing, or in-place mutation over an owned state,
+> whichever the fold's contract allows - but the state a pass starts with must not be deep-copied once per
+> applied event.
+> - Keep what made the fold worth having: replay-twice determinism and the order-freedom you just proved.
+> An in-place fold can keep both if the state it mutates is the pass's own.
+> - Re-run 106 / 406 / 1006 and report the three numbers beside the old ones. Linear at a thousand events
+> should be tens of milliseconds, not 4.5 s. If it is not linear, the copy is not the only thing and that
+> is the next finding.
+> - Only then set the ceiling, from the new numbers. If linear at ten thousand is inside the ingest budget,
+> THE CHECKPOINT IS NOT A PRECONDITION OF THE FLIP and S6 phase 4 returns to being future work. Do not
+> carry a checkpoint into this unit on the strength of a quadratic curve that may be one fix away from gone.
+
+S30a. **The fold OWNS the state it is handed and mutates it.** `KgGraphState`'s maps and sets are mutable,
+`withNode` / `withEdge` / `withMember` / `withoutMember` write in place, and `withVersion` raises the
+watermark in place: the two quadratic terms (a full map copy per event, and a full watermark-map copy per
+event) are gone. The property that immutability used to give — "folding leaves the state you handed me
+alone" — moves to `cloneKgState`, one copy per SNAPSHOT instead of one per event, and the two properties
+the ruling names stay MEASURED: `clocks replayed twice: rows=74 identical=true` and `order-free: events=71
+source-clocks=74 reordered-clocks=74`, both green after the change.
+
+S30b. **The clock stamping stops scanning.** It found its record by rendering EVERY record before and after
+each arm — the third quadratic term — and now derives the record from the payload (`changedSubjectOf`),
+with the change witnessed by ONE record's pre-arm form (`previousRecordOf`). The risk a switch introduces
+is pinned rather than trusted, twice: the record the switch names is asserted to be the only one whose
+clocks move, per event over the corpus (`clock-determinism.test.ts`), and the corpus's clock VALUES are
+unchanged from the scan's.
+
+S30c. **The ceiling is set from the new numbers, and the checkpoint is NOT a precondition.** Measured with
+the same instrument, same sizes (L46): the growth is LINEAR, `10,006` events fold in ~90-130 ms, so a
+500 ms per-ingest fold budget is spent at roughly 40,000-55,000 events — an order of magnitude beyond any
+Stack this product has measured. **S6 phase 4 returns to being future work**, and the flip ships without a
+checkpoint; the only ceiling recorded is that one (budget ÷ measured per-event cost), not a blocker.
+
+S31. **The catalog blindness is item 1: genesis declares the family and B2 compares it** — ruled by the
+Manager. The ruling, verbatim:
+> AND THE CATALOG BLINDNESS IS item 1, not a note for later. Genesis does not declare those columns and B2
+> cannot compare them, so a projection rebuilt from a genesis log LOSES them invisibly. Invisible loss on
+> rebuild is the one class this whole feature exists to make impossible, and "the boundary is blind to
+> them" is the boundary's defect rather than an excuse. So, same shape as every vocabulary decision in this
+> feature: extend, do not exclude. Genesis declares the catalog family, B2 compares it, mutation pin
+> proving the comparison bites. If a specific column genuinely cannot be stated, name it and its consumer
+> and it comes to me - do not leave the family out whole.
+
+S31a. **Genesis states the family through the two kinds that already carry it** (`S20d`'s reuse test,
+applied): `NodeClassificationRecorded` / `EdgeClassificationRecorded`, built from the row's nine columns
+(plus the edge's `compatibility`), dated at the run's T0, emitted right after the birth and before the
+attribution. A `classification_state` of NULL means "no decision was recorded", so it states NO event and
+the compared surface holds NULL on both sides — which is why the comparison is exact in both arms.
+A row that held family columns WITHOUT a state is the one cell genesis could not cover: `catalogUnstated`
+counts it in the report instead of dropping it, and no shipped writer produces it.
+
+S31b. **The compared surface gains 10 cells per graph table** under a new `catalog` vintage (S31): the nine
+family columns on both, `compatibility` on the edge. They are OUTSIDE B2's narrow scope, which is what makes
+the mutation attributable. The inventory's old exclusion row for the family is REPLACED rather than deleted:
+the family is compared now, and the row names the mutation that proves it bites.
+
+S31c. **The pin corrupts the FOLD, not the tables** (`catalog-compared.test.ts`): one node's and one edge's
+decision are forged to values that cannot coincide with the live ones, and two instruments must answer —
+the shadow diff reds the nodes and edges surfaces `1/1` while B2's narrow scope stays `0/0` (attribution),
+and the replay writer's per-column report names all nine node columns and all ten edge columns and nothing
+else.
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -393,6 +463,8 @@ copy-on-write fold is the reason the ceiling is that low.
 | T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: pending close-out — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
 
 | T16 | S27-S27d, S28-S28a, S29-S29a | Writer | The genesis backfill (`kg-events/genesis.ts`): one declaration per existing row dated at a recorded T0, idempotent by reading coverage from the log; the refusal messages name the repair (the document to re-ingest, or that the row is outside coverage); the pass's cost PRINTED at three stated log sizes with a named ceiling; and the id race settled by folding both stream orders and by measuring the store's refusal. No (a)+(c), no live writer, no SQL deleted | Commit: pending close-out — DONE, measured. Production condition reproduced: rows written by raw SQL make the shipped ingest ABORT with the document-naming repair text asserted verbatim, and the SAME call SUCCEEDS after `backfillGenesis`, writing `from_entity_id`/`to_entity_id` equal to the seeded ids and replaying `total=0`. Idempotence: a second run appends nothing (`declaredNodes 2 -> 0`, `coveredNodes 2`, log length unchanged). Race: fold order decides in both directions, the store refuses two version-1 declarations for one stream (0 events landed), and a real corpus log has no stream whose versions fall with `seq`. Cost: `106 -> 67.0 ms`, `406 -> 720.0 ms`, `1_006 -> 4_535 ms` (quadratic), ceiling named in S29a/L45 |
+
+| T17 | S30-S30c, S31-S31c | Writer | The fold's quadratic copy removed (in-place mutation over the pass's own state, `cloneKgState` for snapshots, the clock stamping's scan replaced by a payload-derived subject) with replay-twice determinism and order-freedom re-measured; the cost re-run at the same four sizes; the catalog family declared by genesis and COMPARED by B2 under a new `catalog` vintage, pinned by a fold corruption | Commit: pending close-out — DONE, measured. Cost: `106 -> 4.1 ms` (was 67.0), `406 -> 5.1` (was 720.0), `1_006 -> 9.7` (was 4_534.8), `10_006 -> 115.1` (new size) — LINEAR, so the checkpoint is NOT a precondition and S6 phase 4 is future work (S30c/L46). Determinism kept and re-measured (`clocks replayed twice: rows=74 identical=true`, `order-free: events=71 source-clocks=74 reordered-clocks=74`) plus a new pin that the store the stamping dates is the record the event NAMES. Catalog: 52 compared cells in 26 grouped rows (was 33/24), genesis states both kinds, `oneForgedCatalog` reds nodes and edges `1/1` with narrow `0/0`, and the per-column report names all 9 + 10 family columns |
 
 
 ## Boundaries
@@ -523,9 +595,10 @@ boundary compares.
 
 ### Compared columns, and the event that rebuilds each
 
-**33 compared cells, carried by 24 grouped rows** — nodes 9 cells, edges 12, entity-attribution 4,
+**52 compared cells, carried by 26 grouped rows** — nodes 18 cells, edges 22, entity-attribution 4,
 edge-attribution 8, which is exactly the conjunction of the four select lists in
-`shadow-surfaces.ts`. **The grouping convention, stated so the two numbers do not read as an error:**
+`shadow-surfaces.ts`. S31 added the catalog family: nine cells on each graph table (one grouped row each)
+plus the edge's `compatibility`, which is the difference between 33/24 and 52/26. **The grouping convention, stated so the two numbers do not read as an error:**
 a row groups the cells ONE KIND rebuilds together, not one cell per row. Nodes are one cell per row (9
 rows); an edge's two endpoint keys share a row (2 cells), its three identity components `type` /
 `polarity` / `modality` share one (3 cells), and its three verdict columns share one (3 cells), which
@@ -549,6 +622,7 @@ said so, because that is what a rebuild has to reproduce.
 | nodes | `ontology_offending_type` | `NodeDeclared.class.offending`; `NodeTypeRejected.type` (the refused type is what the column stores) | the same, R5 |
 | nodes | `retired` (bool) | `NodeRetired` closes it; `NodeDeclared` / `NodeCorroborated` re-open it | `retireNode`; `revivedNode` from `declareNode` / `corroborateNode` |
 | nodes | `extracted_by_model` | `NodeDeclared.extractedByModel` — the model the INSERT bound, stated by the birth event and by NO later one (S25, S25a); absent for a log written before the field existed (S25c) | `declareNode` (birth-only) |
+| nodes | `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `catalog_version`, `classifier_version` (9 cells) | `NodeClassificationRecorded.classification` — **minted into the boundary by S31**, and stated by genesis for a row that already held one | `recordNodeClassification` (straight assignment: the decision replaces the record's) |
 | edges | `from_key`, `to_key` | the edge claim on `EdgeDeclared` (and on every edge event); the tuple IS the edge's stream key | `declareEdge` (`edgeKeyOf`) |
 | edges | `type`, `polarity`, `modality` | `EdgeDeclared.type` / `.polarity` / `.modality` — identity components, so a different value is a NEW stream (S3, S14) | `declareEdge` |
 | edges | `predicate` | `EdgeDeclared.predicate`, written once and never rewritten (R6 — no later event carries a predicate field) | `declareEdge` |
@@ -557,6 +631,7 @@ said so, because that is what a rebuild has to reproduce.
 | edges | `ontology_verdict`, `ontology_rejection_reason`, `ontology_offending_type` | `EdgeDeclared.class`; `EdgeCorroborated.class` — the edge side has no verdict kind because no writer states an edge verdict on its own (L17's measurement) | `declareEdge`; `corroborateEdge` with R5's `mergedClass` |
 | edges | `retired` (bool) | `EdgeRetired` closes it; `EdgeDeclared` / `EdgeCorroborated` re-open it | `retireEdge`; `revivedEdge` |
 | edges | `extracted_by_model` | `EdgeDeclared.extractedByModel` — birth-only for the same reason and with the same absence rule (S25, S25a) | `declareEdge` (birth-only) |
+| edges | the same nine cells, plus `compatibility` (10 cells) | `EdgeClassificationRecorded.classification` — the edge table's column set is the node's plus the endpoint-compatibility verdict, which is why it is 10 and not 9 (S31) | `recordEdgeClassification` |
 | entity attribution | `identity_key` (key) | the documenting payloads' `documentId` (`NodeDeclared`, `NodeCorroborated`) and `DocumentAttached` / `DocumentDetached` with a node subject | `declaredAttribution` / `assertedAttribution`; `attachDocument`; `detachDocument` |
 | entity attribution | `document_hash` (key) | **not a value the log states**: the events name the document by ID, and the surface resolves the ID to `stack_documents.source_hash` by join. Stated as a finding below | materialization's `left join stack_documents` |
 | entity attribution | `detached` (bool) | `DocumentDetached` (node subject) closes it; `DocumentAttached` re-opens it (S21e's revival) | `detachDocument`; `attachDocument` |
@@ -588,7 +663,7 @@ rebuild could ever agree.
 | nodes, edges | `verified`, `source_kind`, `pipeline` | Outside S2's Alcance. They are carried as `provenance` on the payloads whose writers state them (the backfeed arms), and the projection holds them so the flip can write the column | Forging all three on both tables leaves the widened surface `0/0` (the excluded-columns case); their rebuild is asserted by `writer-emissions.test.ts`, which is the payload half the diff does not see |
 | nodes | `properties` | Carried by `NodeDeclared.properties` and present in `canonicalJson` (so replay determinism covers it), and NOT one of B2's compared columns | Forging `properties` leaves both scopes `0/0` while the canonical form of the rebuild moves — the fact exists, the comparison refuses it by name |
 | nodes | `proposed_type` | The extractor's proposal, superseded by the `type` that was written; outside S2's Alcance, and no writer in the census names it (`writer-scan.ts`'s five) | Forged with the surface staying empty (the excluded-columns case), and a sixth writer setting it would red `verdict-writers.test.ts` before this row could go stale |
-| nodes, edges | `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `jev_classified_at`, `catalog_version`, `classifier_version`, `classification_updated_at`, `compatibility` | The catalog family is its own axis and B2 is blind to it BY CONSTRUCTION. Carried by `NodeClassificationRecorded` / `EdgeClassificationRecorded`, so the flip can write the columns | L28 item 4's measurement: with the classification writer's emission REMOVED, `empty=true` still — the `EXCEPT` cannot see it. The payloads are asserted by `writer-emissions.test.ts`, and widening B2 is a contract decision, not a test edit |
+| nodes, edges | the catalog family — **NO LONGER EXCLUDED** (S31): `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `catalog_version`, `classifier_version` on both tables, plus `compatibility` on the edge. The two CLOCKS the family writes (`jev_classified_at`, `classification_updated_at`) stay excluded for every clock's reason | Compared since S31 (vintage `catalog`), so a rebuild can no longer lose the decision invisibly. The exclusion this row used to describe was the boundary's DEFECT, not a decision: genesis stated nothing and B2 compared nothing, which is invisible loss on rebuild — the one class this feature exists to make impossible | The mutation is the pin: `oneForgedCatalog` corrupts the FOLD for one node and one edge and the shadow diff must red both graph surfaces `1/1` while B2's narrow scope stays `0/0`, with the replay report naming all nine node columns and all ten edge columns (`catalog-compared.test.ts`, measured) |
 | edges | `superseded_at`, `superseded_by`, `superseded_reason` | No writer in the census sets them: the scan finds five files writing these two tables and none names these columns, so there is nothing a kind could state | There is nothing to rebuild because nothing writes them: `… set superseded_at = now()` reds nothing (the excluded-columns case), and a writer that set them would be a sixth writer the scan reports |
 | stack_documents | `forgotten_at` as a TIMESTAMP, and its document-metadata columns: `id`, `stack_id`, `filename`, `storage_path`, `size_bytes`, `content_type`, `source_hash`, `truncated`, `original_length`, **`audit`** (the Group 3 quality-audit JSONB), **`ingested_at`**, `created_at`, and `superseded_at` / `superseded_by` / `superseded_reason` | The boundary's subject is the graph and its attribution, not the document's metadata. `source_hash` is the attribution surface's KEY and is resolved by join; `forgotten_at` is compared as the boolean `forgotten` from `DocumentForgotten`. The two that a catch-all used to hide are named here on purpose: `audit` is a nullable JSONB nothing on these surfaces reads, and `ingested_at` is a clock | Forging `filename` / `size_bytes` / `audit` / `ingested_at` leaves the surface empty; forging `forgotten_at` is the fifth pinned mutation |
 
@@ -4709,3 +4784,83 @@ introduced were fixed by extraction, not baselined). `FALLOW_BASE=032b7fc8 pnpm 
 ceiling above is what it lifts. Genesis does NOT declare the catalog family (`classification_*`, `jev_*`,
 `compatibility`), because B2 is blind to those columns (L28 item 4) — so a projection rebuilt from a genesis log
 loses them, exactly as the boundary cannot see them; widening B2 is a contract decision, not a backfill's.
+
+### L46 — The quadratic was the defect: the fold writes in place and 10,006 events cost 115 ms. And the catalog family is stated by genesis and COMPARED, so a rebuild can no longer lose it invisibly
+
+Two rulings landed in the order given, both measured. No (a)+(c) in this unit: no live projector writer, no
+SQL deleted, no DDL, no row deleted, no data dropped, `packages/foundation/` byte-untouched, no baseline, no
+cast, no `any`, no suppression, no checkpoint. Nothing committed (head stays `8ef4c512`).
+
+**1. The quadratic copy is gone, and the curve is linear (S30).** Three terms were quadratic, not one, and
+all three are removed:
+
+- `withNode` / `withEdge` copied the whole map per event → the maps are MUTATED in place;
+- `withVersion` copied the whole stream-watermark map per event → mutated in place;
+- `stampClocks` rendered EVERY record before and after each arm to find the one that changed → the record is
+  derived from the payload (`changedSubjectOf`), and "did it change" is answered by ONE record's pre-arm form
+  (`previousRecordOf`).
+
+The property immutability gave is now explicit: the fold OWNS the state it is handed, and `cloneKgState`
+gives back "folding leaves the state you handed me alone" at one copy per SNAPSHOT. The two properties the
+ruling named are re-measured, not asserted — same instrument, after the change:
+
+```text
+clocks replayed twice: rows=74 identical=true
+order-free: events=71 source-clocks=74 reordered-clocks=74
+```
+
+and a NEW pin replaces the scan's self-checking: per event over the 71-event corpus, the only clock that may
+move is one belonging to the record `changedSubjectOf` names (and a document-level fact may move none),
+`moved > 0` so the pin is not vacuous.
+
+**The same instrument, the same sizes, old beside new** (the fold's own time; the instrument prints, it does
+not assert, and two runs on this box vary by ~30% — both runs were linear):
+
+```text
+old:  106 →   67.0 ms    406 →  720.0 ms   1_006 → 4_534.8 ms   (quadratic, exponent ≈ 2)
+new:  106 →    4.1 ms    406 →    5.1 ms   1_006 →     9.7 ms
+new: 10_006 → 115.1 ms  (added size, fold; pass 142.7 ms)
+```
+
+9.95x the events for 11.9x the time between 1,006 and 10,006 — LINEAR (the per-event cost DROPS from 38 µs to
+12 µs because the fixed cost amortizes). **Ceiling, set from these numbers (S30c):** a 500 ms per-ingest fold
+budget is spent at roughly 40,000 events, an order of magnitude beyond any Stack this product has measured —
+so **the checkpoint is NOT a precondition of the flip and S6 phase 4 returns to being future work**. The only
+ceiling recorded is that arithmetic, not a blocker.
+
+**2. The catalog family is stated AND compared (S31).** Genesis emits `NodeClassificationRecorded` /
+`EdgeClassificationRecorded` from the row's nine columns (plus the edge's `compatibility`), dated at T0 and
+placed right after the birth; a `classification_state` of NULL states no event, because the table's NULL means
+"no decision was recorded" and the surface then holds NULL on both sides. `catalogUnstated` counts the one
+shape genesis cannot cover (family columns without a state) rather than dropping it.
+
+The boundary gains a `catalog` VINTAGE with 10 cells per graph table — **52 compared cells in 26 grouped rows,
+was 33/24** — and the pin corrupts the FOLD, not the tables:
+
+```text
+catalog pin: nodes 1/1, edges 1/1 on the widened surface; every other surface 0/0
+catalog pin: B2's narrow scope 0/0 on all four surfaces   ← the red is attributable to the widening
+catalog pin: the per-column report names all 9 node columns and all 10 edge columns, and nothing else
+```
+
+The old "the classification family is excluded by construction" row of `## Compared-column inventory` is
+REPLACED, not deleted: the exclusion was the boundary's defect, and the row now names the mutation that shows
+the comparison bites. Genesis's catalog case asserts `classifications=2`, both kinds in the log, and a replay
+of `total=0` with `jev_model: 0` — the "invisible loss" is now a measured zero.
+
+**Gates on this tree.** `vitest run …/src/core/` → **206 files, 1_557 tests, 0 failed**. `vitest run
+…/src/routes/ingest …/routes/backfeed-ontology.test.ts` → **48 files (1 skipped), 253 tests (1 skipped)**.
+`tsc --noEmit` exit 0. `typecheck:kg` → `765 files checked; 0 diagnostics … no regression`. `lint` → `2537
+files scanned; 550 baseline violations in 392 files … no regression` (five `max-lines`/`max-lines-per-function`
+findings this change first introduced were fixed by extraction — `genesis-catalog.ts` is new for that reason —
+not baselined). `FALLOW_BASE=8ef4c512 pnpm run fallow:kg` → `0 dead-code, 0 complexity, 0 duplication
+introduced … (verdict pass)`. **Gate of record** (`TURBO_TELEMETRY_DISABLED=1 … turbo run test --filter=//`,
+Node 24): `Test Files 1356 passed | 4 skipped (1360)`, `Tests 9558 passed | 5 skipped (9563)`, **`1 successful`**
+— one file and four tests more than `8ef4c512`'s `1355 / 9554` (`catalog-compared.test.ts` is the file; its two
+cases plus one in `clock-determinism.test.ts` and one in `genesis.test.ts` are the tests), zero failures.
+
+**Named follow-ups.** (a)+(c) remain. After S31 the only columns a genesis log does not carry are the ones the
+boundary deliberately excludes — the clocks, the review markers, `proposed_type`, the supersession marks and
+the attribution's `document_hash` — and each is named with its reason in `## Compared-column inventory`. Not
+measured: the fold's MEMORY footprint. It is linear in the projection's size rather than in the log's, and no
+case pins that; only time is measured here.

@@ -350,10 +350,7 @@ async function forgeExcludedColumns(url: string, stackId: string): Promise<void>
           extracted_at = extracted_at - interval '1 day', updated_at = updated_at - interval '1 day',
           proposed_type = 'FORGED',
           source_kind = 'forged-kind', pipeline = 'forged-pipeline',
-          classification_state = null, canonical_type = null, support_state = null,
-          jev_choice = 'FORGED', jev_confidence = 0.123456, jev_top_probability = 0.654321,
-          jev_model = 'forged', jev_classified_at = now(), catalog_version = 'forged',
-          classifier_version = 'forged', classification_updated_at = now()
+          jev_classified_at = now(), classification_updated_at = now()
       where stack_id = ${stackId}`,
   );
   await forge(
@@ -362,9 +359,7 @@ async function forgeExcludedColumns(url: string, stackId: string): Promise<void>
       set verified = not verified, extracted_at = extracted_at - interval '1 day',
           created_at = created_at - interval '1 day',
           source_kind = 'forged-kind', pipeline = 'forged-pipeline',
-          superseded_at = now(), superseded_by = 'forged', superseded_reason = 'forged',
-          classification_state = null, canonical_type = null, support_state = null,
-          jev_choice = 'FORGED', compatibility = null
+          superseded_at = now(), superseded_by = 'forged', superseded_reason = 'forged'
       where stack_id = ${stackId}`,
   );
 }
@@ -379,7 +374,7 @@ async function expectForged(url: string, stackId: string): Promise<void> {
   const changed = await inTransaction(url, (tx) =>
     tx.execute<{ rows: number }>(sql`
       select count(*)::int as rows from ontology_entities
-      where stack_id = ${stackId} and pipeline = 'forged-pipeline' and jev_choice = 'FORGED'
+      where stack_id = ${stackId} and pipeline = 'forged-pipeline' and proposed_type = 'FORGED'
     `),
   );
   expect(changed[0]?.rows).toBeGreaterThan(0);
@@ -394,6 +389,10 @@ it.skipIf(skipped)(
     // that the tables can disagree with the log about all of them while the surface stays empty.
     // `extracted_by_model` is deliberately ABSENT from this mutation since S25 moved it onto the
     // compared surface: it has a case of its own above, where forging it must red the nodes surface.
+    // The CLASSIFICATION FAMILY left this mutation for the same reason under S31: it is compared now,
+    // so it has its own case (`catalog-compared.test.ts`), where corrupting the fold must red it.
+    // What remains here — `properties`, `verified`, `proposed_type`, `source_kind`, `pipeline`, the
+    // `jev_*_at` clocks and the supersession marks — is still genuinely excluded.
     const { stackId, measured } = await measuredCorpus(probe.url, driver, forgeExcludedColumns);
     await expectForged(probe.url, stackId);
     expectBothEmpty(measured);

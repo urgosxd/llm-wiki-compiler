@@ -43,12 +43,13 @@ afterAll(async () => {
 });
 
 /**
- * The three log sizes the pass is measured at, in FILLER events on top of the small Stack's own log.
+ * The log sizes the pass is measured at, in FILLER events on top of the small Stack's own log.
  *
- * THREE, not two, because the growth's SHAPE is the finding: two points fit a line as easily as a curve,
- * and the ceiling depends on which it is.
+ * MORE THAN TWO, because the growth's SHAPE is the finding: two points fit a line as easily as a curve, and
+ * the ceiling depends on which it is. `10_000` is there because the ruling's question is whether a linear
+ * fold at ten thousand events is inside an ingest budget — a ceiling cannot be set from smaller sizes alone.
  */
-const SIZES = [100, 400, 1_000] as const;
+const SIZES = [100, 400, 1_000, 10_000] as const;
 
 /** How many envelopes one `append` call carries, so the seeding itself is not one round trip per event. */
 const BATCH = 500;
@@ -143,7 +144,7 @@ async function measurePass(extra: number): Promise<Cost> {
 }
 
 it.skipIf(skipped)(
-  "the pass's fold cost at a stated log size, PRINTED at three sizes (S29)",
+  "the pass's fold cost at a stated log size, PRINTED at four sizes (S29)",
   { timeout: 600_000 },
   async () => {
     const measured: Cost[] = [];
@@ -158,7 +159,7 @@ it.skipIf(skipped)(
 
     // Functional, not temporal: every pass still did its job, so the numbers above measure a working path
     // rather than a broken one that returns early.
-    expect(measured.map((cost) => cost.written)).toEqual([1, 1, 1]);
+    expect(measured.map((cost) => cost.written)).toEqual([1, 1, 1, 1]);
     expect(measured.map((cost) => cost.events)).toEqual([...measured.map((cost) => cost.events)].sort((a, b) => a - b));
     // Non-vacuity: a fold that read nothing would be fast for the wrong reason.
     for (const cost of measured) expect(cost.foldMs).toBeGreaterThan(0);

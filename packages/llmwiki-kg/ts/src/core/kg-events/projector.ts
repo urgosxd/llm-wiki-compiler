@@ -12,6 +12,14 @@
  * database handle here, no `now()`, and no configuration — the only input is the state the previous
  * step produced, which is what makes this a fold.
  *
+ * ## Why `apply` MUTATES the state it is handed (S30)
+ *
+ * It used to return a new projection per event, copying the node/edge maps and the stream-watermark map —
+ * which is O(N²) for a log of N events, measured at 4,535 ms for 1,006 events. The fold now owns the state
+ * it is given and writes in place (`state.ts`'s ownership rule); determinism and order-freedom are
+ * unchanged, because both are properties of the event SEQUENCE, and a caller that must keep an earlier
+ * state takes `cloneKgState` once instead of paying a copy per event.
+ *
  * ## Why the version watermark is checked first
  *
  * The log itself holds no duplicate `(stream, version)`, so the check is not duplicate protection:
@@ -52,7 +60,7 @@ import {
   recordNodeClassification,
   synthesizeDescription,
 } from "./folds-writers.js";
-import { stampClocks } from "./clock-projection.js";
+import { changedSubjectOf, previousRecordOf, stampClocks } from "./clock-projection.js";
 import { initialKgState } from "./state.js";
 import type { KgGraphState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
@@ -77,10 +85,14 @@ function applyKgEvent(
   event: StoredEvent<KgEventPayload>,
 ): KgGraphState {
   if (alreadyApplied(state, event)) return state;
+  // The record this event can change, and its content BEFORE the arm: the fold mutates in place (S30), so
+  // "did it change" has to be witnessed first — one record, never the whole projection.
+  const subject = changedSubjectOf(event.payload);
+  const previous = previousRecordOf(state, subject);
   const folded = foldPayload(state, event.payload);
   // The clocks are dated by the SAME event's `occurredAt` and never by a clock reading: the arm decided
   // WHAT the record is, this decides WHEN each dated column became true (see `clock-projection.ts`).
-  const stamped = stampClocks(state, folded, event);
+  const stamped = stampClocks(folded, subject, previous, event);
   return {
     ...stamped,
     appliedVersions: withVersion(stamped.appliedVersions, event.streamKey, event.streamVersion),
@@ -342,19 +354,22 @@ function alreadyApplied(state: KgGraphState, event: StoredEvent<KgEventPayload>)
 }
 
 /**
- * The same version map with one stream's watermark raised.
+ * The version map with one stream's watermark raised, IN PLACE (S30).
  *
- * @param versions - The watermarks so far.
+ * Copying this map per event was the second quadratic term: its size is the number of streams, so N events
+ * on N streams copied O(N²) entries. The map belongs to the projection, which the fold owns; a caller that
+ * needs an earlier watermark takes {@link cloneKgState}.
+ *
+ * @param versions - The watermarks so far, mutated.
  * @param streamKey - The stream the event belonged to.
  * @param streamVersion - The version this event took.
- * @returns A new map.
+ * @returns The same map.
  */
 function withVersion(
-  versions: ReadonlyMap<string, number>,
+  versions: Map<string, number>,
   streamKey: string,
   streamVersion: number,
-): ReadonlyMap<string, number> {
-  const next = new Map(versions);
-  next.set(streamKey, streamVersion);
-  return next;
+): Map<string, number> {
+  versions.set(streamKey, streamVersion);
+  return versions;
 }

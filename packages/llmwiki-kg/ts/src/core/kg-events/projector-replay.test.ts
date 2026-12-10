@@ -36,7 +36,7 @@ import { casesFor } from "../kg-merge-rule-cases.js";
 import type { MergeRuleCase } from "../kg-merge-rule-cases.js";
 import { eventsFor } from "./case-events.js";
 import { declaredEdge, declaredNode, corroboratedEdge, corroboratedNode, fixtureEvent, sequenceEvents } from "./fixtures.js";
-import { canonicalJson, initialKgState, kgGraphProjector } from "./index.js";
+import { canonicalJson, cloneKgState, initialKgState, kgGraphProjector } from "./index.js";
 import type { KgEventPayload, KgGraphState } from "./index.js";
 
 /** Fold a stored-event list onto a state the caller already produced. */
@@ -122,18 +122,35 @@ describe("idempotence per stream version", () => {
   });
 });
 
-describe("purity", () => {
-  it("the fold does not mutate the state it was handed", () => {
-    const before = kgGraphProjector.apply(
+describe("state ownership (S30)", () => {
+  it("the fold MUTATES the state it is handed, and a clone is what keeps a snapshot", () => {
+    const state = kgGraphProjector.apply(
       initialKgState(),
       fixtureEvent(declaredNode({ confidence: 0.7 }), 1),
     );
-    const snapshot = canonicalJson(before);
-    const after = kgGraphProjector.apply(
-      before,
+    const snapshot = canonicalJson(state);
+
+    // The ownership rule, measured: folding into the state writes into it. That is the trade the linear
+    // fold makes — a copy per event was O(N²) across a log (4,535 ms at 1,006 events) — and it is stated
+    // rather than discovered, because a caller that needs the before must ask for it.
+    const owned = kgGraphProjector.apply(
+      state,
       fixtureEvent(corroboratedNode({ documentId: "doc-second" }), 2),
     );
-    expect(canonicalJson(before)).toBe(snapshot);
-    expect(canonicalJson(after)).not.toBe(snapshot);
+    // The COLLECTIONS are shared and written in place: that is what the fold owns, and it is the reason a
+    // log folds in linear time. (The wrapper object is a fresh 4-field value per event; nothing copies a map.)
+    expect(owned.nodes).toBe(state.nodes);
+    expect(owned.edges).toBe(state.edges);
+    expect(canonicalJson(state)).not.toBe(snapshot);
+
+    // And the snapshot a checkpoint comparison needs is one `cloneKgState` away: the clone folds to the
+    // same bytes as the original, and folding the original further leaves the clone untouched.
+    const kept = cloneKgState(state);
+    const keptBytes = canonicalJson(kept);
+    expect(keptBytes).toBe(canonicalJson(state));
+    kgGraphProjector.apply(state, fixtureEvent(corroboratedNode({ documentId: "doc-third" }), 3));
+    // The clone is untouched by the fold that ran on the original: one copy bought the whole guarantee.
+    expect(canonicalJson(kept)).toBe(keptBytes);
+    expect(canonicalJson(kept)).not.toBe(canonicalJson(state));
   });
 });

@@ -17,6 +17,15 @@
  * `id` is `null` for a declaration written before S26, and absence stays ABSENT (S25c's rule): the
  * fold does not invent an id, and `declared-ids.ts` is what refuses to build a projection on a hole.
  *
+ * ## The ownership rule (S30), which is what makes the fold linear
+ *
+ * The fold MUTATES the state it is handed: the maps and sets here are mutable and `withNode` /
+ * `withEdge` / `withMember` write in place. It used to copy the whole map per event, which cost O(N²)
+ * for N events — 4,535 ms at 1,006 events, measured — and a checkpoint on top of that curve would have
+ * moved the constant and kept the exponent. Determinism and order-freedom are untouched, because they
+ * are properties of the SEQUENCE; what changes is who owns the maps, and {@link cloneKgState} is the
+ * explicit way to keep an earlier state.
+ *
  * ## Why attribution is TWO sets, and why that is the whole of R3's subtlety
  *
  * `documents` is attribution: which documents stated this subject, the fact S2 puts in scope and
@@ -91,7 +100,7 @@ export interface KgNodeState {
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
   /** Documents that stated this node, by id. Attribution, not a contribution count. */
-  readonly documents: ReadonlySet<string>;
+  readonly documents: Set<string>;
   /**
    * Documents that STOPPED being sources of this node (S21, S21a), by id.
    *
@@ -101,9 +110,9 @@ export interface KgNodeState {
    * document never stated, and the replay (S21c) could not reproduce the closed state at all.
    * `DocumentAttached` removes a member from here, which is how a returning source re-opens it.
    */
-  readonly detached: ReadonlySet<string>;
+  readonly detached: Set<string>;
   /** Documents that have already contributed, which is what R3 gates the bump on. */
-  readonly contributors: ReadonlySet<string>;
+  readonly contributors: Set<string>;
   /** The review markers a writer stated, or `null` when its row took the column defaults. */
   readonly provenance: KgProvenance | null;
   /** The catalog decision, or `null` while none was recorded. Its own axis, not the verdict's. */
@@ -142,9 +151,9 @@ export interface KgEdgeState {
   readonly verdict: OntologyVerdict;
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
-  readonly documents: ReadonlySet<string>;
+  readonly documents: Set<string>;
   /** Documents that stopped being sources of this edge (S21, S21a); see {@link KgNodeState}. */
-  readonly detached: ReadonlySet<string>;
+  readonly detached: Set<string>;
   readonly provenance: KgProvenance | null;
   readonly classification: KgEdgeClassification | null;
   /** The model the DECLARING write asked for (S25); birth-only, see {@link KgNodeState}. */
@@ -158,8 +167,8 @@ export interface KgEdgeState {
 
 /** The whole projection: the graph, plus the per-stream watermark a resumed rebuild needs. */
 export interface KgGraphState {
-  readonly nodes: ReadonlyMap<string, KgNodeState>;
-  readonly edges: ReadonlyMap<string, KgEdgeState>;
+  readonly nodes: Map<string, KgNodeState>;
+  readonly edges: Map<string, KgEdgeState>;
   /**
    * The documents that LEFT the Stack, by row id (S23).
    *
@@ -168,9 +177,9 @@ export interface KgGraphState {
    * leaves. A state that inferred this from `detached` could not answer for that document at all,
    * which is the gap the boundary measured (L29).
    */
-  readonly forgottenDocuments: ReadonlySet<string>;
+  readonly forgottenDocuments: Set<string>;
   /** Stream key → the highest `streamVersion` this projection has consumed from it. */
-  readonly appliedVersions: ReadonlyMap<string, number>;
+  readonly appliedVersions: Map<string, number>;
 }
 
 /** A step applied to a folded projection, so a measurement can prove itself able to fail. */
@@ -181,7 +190,9 @@ export type ProjectionStep = (state: KgGraphState) => KgGraphState;
  *
  * A factory and not a shared constant: a rebuild must start from a state no previous run could have
  * mutated, so two folds can never share a `Map` — which is what makes "replay twice, compare bytes"
- * a statement about the fold rather than about aliasing.
+ * a statement about the fold rather than about aliasing. Since the fold MUTATES the state it is handed
+ * (S30, the reason folding is linear), this factory is also the boundary: one fresh state per pass, and
+ * {@link cloneKgState} when a pass must keep an earlier one.
  *
  * @returns A fresh, empty projection.
  */
@@ -195,76 +206,108 @@ export function initialKgState(): KgGraphState {
 }
 
 /**
- * The same map with one entry REPLACED, leaving the input untouched.
+ * Store one node in the projection, in place (S30).
  *
- * @param nodes - The map to copy.
+ * ## Why this mutates, and what that costs the contract
+ *
+ * This used to return a COPY of the whole map, which made folding N events copy O(N²) entries — measured
+ * at 4.5 s for a 1,006-event log (`fold-cost.test.ts`), and quadratic rather than linear. A checkpoint laid
+ * on top of that curve would move the constant and keep the exponent, so the copy had to go. What keeps the
+ * fold trustworthy is unchanged and still measured: two replays of one log agree byte for byte
+ * (`clock-determinism.test.ts`, `projector-replay.test.ts`) and a reordered log folds to the same surface
+ * (`order-free`), because both properties are about the SEQUENCE of events, not about who owns the maps.
+ *
+ * The ownership rule that replaces immutability is stated on {@link KgGraphState}: the fold OWNS the state
+ * it is handed and mutates it. A caller that must keep an earlier state takes {@link cloneKgState} first,
+ * which is one copy per SNAPSHOT instead of one per event.
+ *
+ * @param nodes - The projection's node map, mutated.
  * @param node - The record to store under its own identity.
- * @returns A new map.
+ * @returns The same map, so an arm can state it in one expression.
  */
 export function withNode(
-  nodes: ReadonlyMap<string, KgNodeState>,
+  nodes: Map<string, KgNodeState>,
   node: KgNodeState,
-): ReadonlyMap<string, KgNodeState> {
-  const next = new Map(nodes);
-  next.set(node.identityKey, node);
-  return next;
+): Map<string, KgNodeState> {
+  nodes.set(node.identityKey, node);
+  return nodes;
 }
 
 /**
- * The same edge map with one entry replaced.
+ * Store one edge in the projection, in place; see {@link withNode} for why this mutates.
  *
- * @param edges - The map to copy.
+ * @param edges - The projection's edge map, mutated.
  * @param edge - The record to store under its own stream key.
- * @returns A new map.
+ * @returns The same map.
  */
 export function withEdge(
-  edges: ReadonlyMap<string, KgEdgeState>,
+  edges: Map<string, KgEdgeState>,
   edge: KgEdgeState,
-): ReadonlyMap<string, KgEdgeState> {
-  const next = new Map(edges);
-  next.set(edge.streamKey, edge);
-  return next;
+): Map<string, KgEdgeState> {
+  edges.set(edge.streamKey, edge);
+  return edges;
 }
 
 /**
- * The same set with one member added, and the SAME set when it already has it.
+ * Add one member to a set, in place; see {@link withNode} for why this mutates.
  *
- * Identity when nothing changed, so an idempotent event produces an unchanged record and the fold
- * can return the state it was handed.
- *
- * @param members - The set to extend.
+ * @param members - The set to extend, mutated.
  * @param member - The member to add.
- * @returns A new set, or the input set.
+ * @returns The same set.
  */
-export function withMember(
-  members: ReadonlySet<string>,
-  member: string,
-): ReadonlySet<string> {
-  if (members.has(member)) return members;
-  const next = new Set(members);
-  next.add(member);
-  return next;
+export function withMember(members: Set<string>, member: string): Set<string> {
+  members.add(member);
+  return members;
 }
 
 /**
- * The same set with one member REMOVED, and the SAME set when it does not have it.
+ * Remove one member from a set, in place; see {@link withNode} for why this mutates.
  *
- * The counterpart of {@link withMember}, and it exists for one rule: a document that becomes a
- * source again states `DocumentAttached`, which re-opens a closed attribution. Identity when
- * nothing changed, so a re-delivered attachment leaves the record untouched.
- *
- * @param members - The set to narrow.
+ * @param members - The set to narrow, mutated.
  * @param member - The member to remove.
- * @returns A new set, or the input set.
+ * @returns The same set.
  */
-export function withoutMember(
-  members: ReadonlySet<string>,
-  member: string,
-): ReadonlySet<string> {
-  if (!members.has(member)) return members;
-  const next = new Set(members);
-  next.delete(member);
-  return next;
+export function withoutMember(members: Set<string>, member: string): Set<string> {
+  members.delete(member);
+  return members;
+}
+
+/**
+ * A DEEP copy of a projection: fresh maps, fresh sets, fresh records.
+ *
+ * The one thing mutability takes away is "folding never touches the state you handed me", so it is given
+ * back explicitly, once per snapshot rather than once per event: a caller that must keep an earlier state
+ * (a checkpoint baseline, a comparison, a test that pins the before) copies it and folds into the copy.
+ *
+ * @param state - The projection to copy.
+ * @returns An independent projection with the same content.
+ */
+export function cloneKgState(state: KgGraphState): KgGraphState {
+  const nodes = new Map<string, KgNodeState>();
+  for (const [key, node] of state.nodes) {
+    nodes.set(key, {
+      ...node,
+      documents: new Set(node.documents),
+      detached: new Set(node.detached),
+      contributors: new Set(node.contributors),
+      ...(node.contributedAt === undefined ? {} : { contributedAt: new Map(node.contributedAt) }),
+    });
+  }
+  const edges = new Map<string, KgEdgeState>();
+  for (const [key, edge] of state.edges) {
+    edges.set(key, {
+      ...edge,
+      documents: new Set(edge.documents),
+      detached: new Set(edge.detached),
+      ...(edge.contributedAt === undefined ? {} : { contributedAt: new Map(edge.contributedAt) }),
+    });
+  }
+  return {
+    nodes,
+    edges,
+    forgottenDocuments: new Set(state.forgottenDocuments),
+    appliedVersions: new Map(state.appliedVersions),
+  };
 }
 
 /**

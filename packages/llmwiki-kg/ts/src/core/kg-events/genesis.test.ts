@@ -90,6 +90,11 @@ async function seedDocument(
   return { documentId, names: Object.assign(names, { documentId }) };
 }
 
+/** The event kinds one Stack's log states, in order, for a case that asserts WHICH facts a run appended. */
+async function statedKinds(stackId: string): Promise<readonly string[]> {
+  return (await readKgLog(context.url, stackId)).map((event) => event.payload.eventType);
+}
+
 /** The one edge this suite's ingest asserts. */
 const RELATING = [edge("Alpha", "Beta", "RELATES_TO")];
 
@@ -122,6 +127,8 @@ const SEEDED_REPORT = {
   detachments: 0,
   retirements: 0,
   forgottenDocuments: 0,
+  classifications: 0,
+  unstatedCatalog: 0,
   coveredNodes: 0,
   coveredEdges: 0,
   unaddressed: 0,
@@ -242,8 +249,7 @@ it.skipIf(skipped)(
     expect(report.detachments).toBe(1);
     expect(report.forgottenDocuments).toBe(1);
 
-    const log = await readKgLog(context.url, stackId);
-    const kinds = log.map((event) => event.payload.eventType);
+    const kinds = await statedKinds(stackId);
     expect(kinds.filter((kind) => kind === "NodeRetired")).toHaveLength(1);
     expect(kinds.filter((kind) => kind === "DocumentDetached")).toHaveLength(1);
     expect(kinds.filter((kind) => kind === "DocumentForgotten")).toHaveLength(1);
@@ -252,5 +258,50 @@ it.skipIf(skipped)(
     // merely stored, and it is the half the boundary compares as `retired` / `detached` / `forgotten`.
     const replay = await replayAgainstLive(context.url, [stackId]);
     expect(replay.total).toBe(0);
+  },
+);
+
+it.skipIf(skipped)(
+  "genesis DECLARES the catalog family, so a rebuilt projection does not lose it invisibly (S31)",
+  async () => {
+    const stackId = await driver.newStack();
+    const names = await inTransaction(context.url, (tx) => seedRows(tx, stackId));
+    // The estate as a classifying deployment leaves it: a node decision and an edge decision, the edge
+    // table's `compatibility` included. Written by one `update` and one `insert`, with no events.
+    await inTransaction(context.url, async (tx) => {
+      await tx.execute(sql`
+        update ontology_entities set
+          classification_state = 'classified', canonical_type = 'SERVICE',
+          support_state = 'supported', jev_choice = 'SERVICE', jev_confidence = 0.9,
+          jev_top_probability = 0.8, jev_model = 'jev-model-x', catalog_version = 'catalog-v9',
+          classifier_version = 'classifier-v9'
+        where stack_id = ${stackId} and name = 'Alpha'`);
+      await tx.execute(sql`
+        insert into ontology_relationships (
+          stack_id, from_entity_id, to_entity_id, type,
+          classification_state, canonical_type, compatibility, jev_choice, jev_confidence,
+          jev_top_probability, jev_model, catalog_version, classifier_version
+        ) values (
+          ${stackId}, ${names.get("alpha") ?? ""}, ${names.get("beta") ?? ""}, 'RELATES_TO',
+          'classified', 'USES', 'compatible', 'USES', 0.7, 0.6, 'jev-model-x', 'catalog-v9',
+          'classifier-v9')`);
+    });
+
+    const report = await inTransaction(context.url, (tx) => backfillGenesis(tx, stackId, T0));
+    expect(report.classifications).toBe(2);
+    expect(report.unstatedCatalog).toBe(0);
+
+    const kinds = await statedKinds(stackId);
+    expect(kinds.filter((kind) => kind === "NodeClassificationRecorded")).toHaveLength(1);
+    expect(kinds.filter((kind) => kind === "EdgeClassificationRecorded")).toHaveLength(1);
+
+    // The claim the family's exclusion used to break: the rebuilt projection holds it, so the compared
+    // surface (which includes the ten columns since S31) agrees with the rows.
+    const replay = await replayAgainstLive(context.url, [stackId]);
+    expect(replay.total).toBe(0);
+    const nodes = replay.surfaces.find((surface) => surface.surface === "nodes");
+    expect(nodes?.columns.filter((column) => column.column === "jev_model")).toEqual([
+      { column: "jev_model", differs: 0 },
+    ]);
   },
 );

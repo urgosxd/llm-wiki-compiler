@@ -55,9 +55,12 @@ import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 
 import type { OntologyVerdict } from "../../schema.js";
+import type { CompatibilityState } from "../../schema-open-classification.js";
 import type { RejectionReason } from "../ontology.js";
 import { bindCallerStack } from "../stack_resolver.js";
 import { declaredNodesByName, foldedStack } from "./declared-ids.js";
+import { catalogUnstated, edgeCatalog, nodeCatalog } from "./genesis-catalog.js";
+import type { CatalogColumns } from "./genesis-catalog.js";
 import { createKgEmitter } from "./emitter.js";
 import type { KgEmitter } from "./emitter.js";
 import { edgeKeyOf } from "./streams.js";
@@ -96,6 +99,7 @@ type EntityRow = {
   readonly verdict: OntologyVerdict;
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
+  readonly catalog: CatalogColumns;
 };
 
 /** One edge row, with its endpoints already resolved to their DOMAIN identities. */
@@ -118,6 +122,9 @@ type EdgeRow = {
   readonly verdict: OntologyVerdict;
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
+  readonly catalog: CatalogColumns;
+  /** The edge table's one extra catalog column, which the node's decision does not carry. */
+  readonly compatibility: CompatibilityState | null;
 };
 
 /** One attribution row: the subject it belongs to, its document, and whether it was closed. */
@@ -143,6 +150,14 @@ export interface GenesisReport {
   readonly retirements: number;
   /** `DocumentForgotten` facts stated for document rows already marked. */
   readonly forgottenDocuments: number;
+  /** `NodeClassificationRecorded` / `EdgeClassificationRecorded` facts: the catalog family (S31). */
+  readonly classifications: number;
+  /**
+   * Rows that hold catalog columns while `classification_state` is NULL — a state no shipped writer can
+   * produce, counted rather than dropped if one ever appears: the payload has no way to state a decision
+   * without a state, so those cells would be the one place genesis could not cover.
+   */
+  readonly unstatedCatalog: number;
   /** Rows the log already covered, so this run left them alone. */
   readonly coveredNodes: number;
   readonly coveredEdges: number;
@@ -249,7 +264,13 @@ async function readEntities(tx: DatabaseHandle, stackId: string): Promise<readon
            verified, source_kind as "sourceKind", pipeline,
            extracted_by_model as "extractedByModel", retired_at is not null as retired,
            ontology_verdict as verdict, ontology_rejection_reason as reason,
-           ontology_offending_type as offending
+           ontology_offending_type as offending,
+           jsonb_build_object(
+             'state', classification_state, 'canonicalType', canonical_type,
+             'supportState', support_state, 'choice', jev_choice, 'confidence', jev_confidence,
+             'topProbability', jev_top_probability, 'model', jev_model,
+             'catalogVersion', catalog_version, 'classifierVersion', classifier_version
+           ) as catalog
     from ontology_entities where stack_id = ${stackId} order by id`);
 }
 
@@ -262,7 +283,15 @@ async function readEdges(tx: DatabaseHandle, stackId: string): Promise<readonly 
            edge.source_kind as "sourceKind", edge.pipeline,
            edge.extracted_by_model as "extractedByModel", edge.retired_at is not null as retired,
            edge.ontology_verdict as verdict, edge.ontology_rejection_reason as reason,
-           edge.ontology_offending_type as offending
+           edge.ontology_offending_type as offending,
+           jsonb_build_object(
+             'state', edge.classification_state, 'canonicalType', edge.canonical_type,
+             'supportState', edge.support_state, 'choice', edge.jev_choice,
+             'confidence', edge.jev_confidence, 'topProbability', edge.jev_top_probability,
+             'model', edge.jev_model, 'catalogVersion', edge.catalog_version,
+             'classifierVersion', edge.classifier_version
+           ) as catalog,
+           edge.compatibility
     from ontology_relationships edge
     join ontology_entities source on source.id = edge.from_entity_id
     join ontology_entities target on target.id = edge.to_entity_id
@@ -320,6 +349,8 @@ async function stateAttribution(
 /** Everything one subject's declaration states, so the two loops differ only in how they build it. */
 interface SubjectDeclaration {
   readonly birth: KgEventPayload;
+  /** The catalog decision, when the row states one: its own kind, after the birth and before the rest. */
+  readonly catalog: KgEventPayload | null;
   readonly retirement: KgEventPayload;
   readonly retired: boolean;
   readonly attributed: readonly AttributionRow[];
@@ -342,6 +373,7 @@ function nodeSubject(row: EntityRow, attribution: readonly AttributionRow[]): Su
   });
   return {
     birth: nodeGenesis(row),
+    catalog: nodeCatalog(row.identityKey, row.catalog),
     retirement: { eventType: "NodeRetired", identityKey: row.identityKey },
     retired: row.retired,
     attributed: attribution.filter((one) => one.subjectId === row.id),
@@ -366,6 +398,7 @@ function edgeSubject(row: EdgeRow, attribution: readonly AttributionRow[]): Subj
   });
   return {
     birth: edgeGenesis(row),
+    catalog: edgeCatalog(claim, row.catalog, row.compatibility),
     retirement: { eventType: "EdgeRetired", ...claim },
     retired: row.retired,
     attributed: attribution.filter((one) => one.subjectId === row.id),
@@ -391,6 +424,10 @@ async function declareSubject(
   tally: Tally,
 ): Promise<void> {
   await emitter.emit(declaration.birth);
+  if (declaration.catalog !== null) {
+    await emitter.emit(declaration.catalog);
+    tally.classifications += 1;
+  }
   const stated = await stateAttribution(
     emitter,
     declaration.attach,
@@ -413,6 +450,8 @@ interface Tally {
   detachments: number;
   retirements: number;
   forgottenDocuments: number;
+  classifications: number;
+  unstatedCatalog: number;
   coveredNodes: number;
   coveredEdges: number;
   unaddressed: number;
@@ -444,6 +483,7 @@ async function declareNodes(
       else tally.coveredNodes += 1;
       continue;
     }
+    if (catalogUnstated(row.catalog)) tally.unstatedCatalog += 1;
     await declareSubject(emitter, nodeSubject(row, attribution), tally);
     tally.declaredNodes += 1;
   }
@@ -482,6 +522,10 @@ async function declareEdges(
       tally.unaddressed += 1;
       continue;
     }
+    // `compatibility` is part of the same decision, so it is unstated only when the decision is.
+    if (catalogUnstated(row.catalog) || (row.catalog.state === null && row.compatibility !== null)) {
+      tally.unstatedCatalog += 1;
+    }
     await declareSubject(emitter, edgeSubject(row, attribution), tally);
     tally.declaredEdges += 1;
   }
@@ -517,6 +561,8 @@ export async function backfillGenesis(
     detachments: 0,
     retirements: 0,
     forgottenDocuments: 0,
+    classifications: 0,
+    unstatedCatalog: 0,
     coveredNodes: 0,
     coveredEdges: 0,
     unaddressed: 0,

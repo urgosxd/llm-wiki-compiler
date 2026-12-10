@@ -45,7 +45,7 @@ export { edgeIdentityOf, edgeKeyOf, streamOf } from "./streams.js";
 
 export { kgGraphProjector } from "./projector.js";
 
-export { initialKgState, openDocuments } from "./state.js";
+export { cloneKgState, initialKgState, openDocuments } from "./state.js";
 export type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 
 export { canonicalJson, keyedGraphOf } from "./canonical.js";

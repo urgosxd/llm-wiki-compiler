@@ -109,7 +109,8 @@ function surfaceNamed(name: ComparedSurface["name"]): ComparedSurface {
  *
  * The one place a compared column is mapped from a table column, which is why the diff can never
  * compare a column the live side does not actually have. `confidence` is cast to `real` because the
- * column IS `real`: the fold's value is rounded by the materialized column's own type, not by hand.
+ * column IS `real`: the fold's value is rounded by the materialized column's own type, not by hand —
+ * and so are `jev_confidence` / `jev_top_probability`, for the same reason (S31).
  *
  * @param surface - Which surface.
  * @param stackId - The Stack whose rows are read; every relation is scoped by it.
@@ -118,37 +119,63 @@ function surfaceNamed(name: ComparedSurface["name"]): ComparedSurface {
 export function liveRelation(surface: ComparedSurface, stackId: string): SQL {
   switch (surface.name) {
     case "nodes":
-      return sql`select e.identity_key, e.name, e.type, e.description,
-          e.confidence::real as confidence, e.ontology_verdict, e.ontology_rejection_reason,
-          e.ontology_offending_type, (e.retired_at is not null) as retired, e.extracted_by_model
-        from ontology_entities e where e.stack_id = ${stackId}`;
+      return nodeRelation(stackId);
     case "edges":
-      return sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
-          r.modality, r.predicate, r.description, r.confidence::real as confidence,
-          r.ontology_verdict, r.ontology_rejection_reason, r.ontology_offending_type,
-          (r.retired_at is not null) as retired, r.extracted_by_model
-        from ontology_relationships r
-        join ontology_entities f on f.id = r.from_entity_id
-        join ontology_entities t on t.id = r.to_entity_id
-        where r.stack_id = ${stackId}`;
+      return edgeRelation(stackId);
     case "entity-attribution":
-      return sql`select e.identity_key, d.source_hash as document_hash,
-          (esd.detached_at is not null) as detached, (d.forgotten_at is not null) as forgotten
-        from entity_source_documents esd
-        join ontology_entities e on e.id = esd.entity_id
-        join stack_documents d on d.id = esd.document_id
-        where e.stack_id = ${stackId}`;
+      return entityAttributionRelation(stackId);
     case "edge-attribution":
-      return sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
-          r.modality, d.source_hash as document_hash,
-          (rsd.detached_at is not null) as detached, (d.forgotten_at is not null) as forgotten
-        from relationship_source_documents rsd
-        join ontology_relationships r on r.id = rsd.relationship_id
-        join ontology_entities f on f.id = r.from_entity_id
-        join ontology_entities t on t.id = r.to_entity_id
-        join stack_documents d on d.id = rsd.document_id
-        where r.stack_id = ${stackId}`;
+      return edgeAttributionRelation(stackId);
   }
+}
+
+/** The node rows, on the compared columns (B2's, the validity mark, the model and the catalog family). */
+function nodeRelation(stackId: string): SQL {
+  return sql`select e.identity_key, e.name, e.type, e.description,
+      e.confidence::real as confidence, e.ontology_verdict, e.ontology_rejection_reason,
+      e.ontology_offending_type, (e.retired_at is not null) as retired, e.extracted_by_model,
+      e.classification_state, e.canonical_type, e.support_state, e.jev_choice,
+      e.jev_confidence::real as jev_confidence, e.jev_top_probability::real as jev_top_probability,
+      e.jev_model, e.catalog_version, e.classifier_version
+    from ontology_entities e where e.stack_id = ${stackId}`;
+}
+
+/** The edge rows, keyed on the full identity tuple, with the edge-only `compatibility` (S31). */
+function edgeRelation(stackId: string): SQL {
+  return sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
+      r.modality, r.predicate, r.description, r.confidence::real as confidence,
+      r.ontology_verdict, r.ontology_rejection_reason, r.ontology_offending_type,
+      (r.retired_at is not null) as retired, r.extracted_by_model,
+      r.classification_state, r.canonical_type, r.support_state, r.jev_choice,
+      r.jev_confidence::real as jev_confidence, r.jev_top_probability::real as jev_top_probability,
+      r.jev_model, r.catalog_version, r.classifier_version, r.compatibility
+    from ontology_relationships r
+    join ontology_entities f on f.id = r.from_entity_id
+    join ontology_entities t on t.id = r.to_entity_id
+    where r.stack_id = ${stackId}`;
+}
+
+/** The entity attributions, on the subject's identity and the document's content hash. */
+function entityAttributionRelation(stackId: string): SQL {
+  return sql`select e.identity_key, d.source_hash as document_hash,
+      (esd.detached_at is not null) as detached, (d.forgotten_at is not null) as forgotten
+    from entity_source_documents esd
+    join ontology_entities e on e.id = esd.entity_id
+    join stack_documents d on d.id = esd.document_id
+    where e.stack_id = ${stackId}`;
+}
+
+/** The edge attributions, on the full identity tuple plus the document's content hash. */
+function edgeAttributionRelation(stackId: string): SQL {
+  return sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
+      r.modality, d.source_hash as document_hash,
+      (rsd.detached_at is not null) as detached, (d.forgotten_at is not null) as forgotten
+    from relationship_source_documents rsd
+    join ontology_relationships r on r.id = rsd.relationship_id
+    join ontology_entities f on f.id = r.from_entity_id
+    join ontology_entities t on t.id = r.to_entity_id
+    join stack_documents d on d.id = rsd.document_id
+    where r.stack_id = ${stackId}`;
 }
 
 /**

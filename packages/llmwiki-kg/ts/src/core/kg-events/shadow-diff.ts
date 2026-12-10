@@ -113,6 +113,8 @@ import {
 } from "./projection-materialization.js";
 import { initialKgState } from "./state.js";
 import type { KgGraphState, ProjectionStep } from "./state.js";
+import type { ClassificationState, CompatibilityState, SupportState } from "../../schema-open-classification.js";
+import type { KgClassification, KgEdgeClassification } from "./vocabulary.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
 /** How many differing rows a direction quotes. The count is exact; this only bounds the sample. */
@@ -207,6 +209,119 @@ export function oneTamperedSubject(state: KgGraphState): KgGraphState {
     const dropped = [...edge.documents][0];
     const documents = new Set([...edge.documents].filter((id) => id !== dropped));
     edges.set(edge.streamKey, { ...edge, predicate: `${edge.predicate} tampered`, documents });
+  }
+  return { ...state, nodes, edges };
+}
+
+/** The suffix every forged string carries, so no forged text can coincide with a real one. */
+const FORGED = "-forged";
+
+/** A forged text column: the live value with a suffix no writer produces. */
+function forgedText(live: string | null): string {
+  return `${live ?? ""}${FORGED}`;
+}
+
+/** A forged real column: the live value moved by an amount the writer never adds. */
+function forgedReal(live: number | null): number {
+  return (live ?? 0) + 0.125;
+}
+
+/**
+ * A forged classification state, chosen to DIFFER from the live one.
+ *
+ * The pin requires every column of the family to move, so a forged value that happened to equal the live
+ * one would make the expectation depend on the corpus's own decisions — the fragility the comparison
+ * exists to avoid rather than to reproduce.
+ *
+ * @param live - The state the record holds.
+ * @returns A different state.
+ */
+function forgedState(live: ClassificationState | null): ClassificationState {
+  return live === "classified" ? "pending" : "classified";
+}
+
+/** A forged support state, chosen to differ; see {@link forgedState}. */
+function forgedSupport(live: SupportState | null): SupportState {
+  return live === "supported" ? "unsupported" : "supported";
+}
+
+/** A forged compatibility, chosen to differ; see {@link forgedState}. */
+function forgedCompatibility(live: CompatibilityState | null): CompatibilityState {
+  return live === "compatible" ? "conflict" : "compatible";
+}
+
+/** The decision a record with NO catalog family holds, as the baseline a forgery moves away from. */
+const NO_DECISION: KgEdgeClassification = {
+  state: "pending",
+  canonicalType: null,
+  supportState: null,
+  readout: { choice: null, confidence: null, topProbability: null, model: null },
+  catalogVersion: null,
+  classifierVersion: null,
+  compatibility: null,
+};
+
+/**
+ * The node half of the forgery: every family column moved off the live decision.
+ *
+ * The live decision is normalized ONCE (one fallback for a record nobody classified), so the branches are
+ * one and the columns are a table rather than nine separate `??`s.
+ *
+ * @param live - The decision the record holds, or `null`.
+ * @returns A decision whose every column differs from it.
+ */
+function forgedNodeDecision(live: KgClassification | null): KgClassification {
+  const base: KgClassification = live ?? NO_DECISION;
+  return {
+    state: forgedState(base.state),
+    canonicalType: forgedText(base.canonicalType),
+    supportState: forgedSupport(base.supportState),
+    readout: {
+      choice: forgedText(base.readout.choice),
+      confidence: forgedReal(base.readout.confidence),
+      topProbability: forgedReal(base.readout.topProbability),
+      model: forgedText(base.readout.model),
+    },
+    catalogVersion: forgedText(base.catalogVersion),
+    classifierVersion: forgedText(base.classifierVersion),
+  };
+}
+
+/**
+ * The edge half: the same decision plus the edge table's `compatibility`.
+ *
+ * @param live - The decision the edge holds, or `null`.
+ * @returns A decision whose every column differs from it.
+ */
+function forgedEdgeDecision(live: KgEdgeClassification | null): KgEdgeClassification {
+  const base: KgEdgeClassification = live ?? NO_DECISION;
+  return {
+    ...forgedNodeDecision(base),
+    compatibility: forgedCompatibility(base.compatibility),
+  };
+}
+
+/**
+ * The projection step that FORGES one node's and one edge's catalog decision (S31).
+ *
+ * Named here, beside {@link oneTamperedSubject}, for the same reason: a suite that re-implemented it would
+ * be free to inject a difference the comparator cannot see. Every family column is moved to a value that
+ * CANNOT coincide with the live one, so the pin can require each column by name instead of depending on
+ * what the corpus happened to decide.
+ *
+ * @param state - The folded projection.
+ * @returns The same projection with one node's and one edge's decision replaced.
+ */
+export function oneForgedCatalog(state: KgGraphState): KgGraphState {
+  const node = [...state.nodes.values()][0];
+  const edge = [...state.edges.values()][0];
+  const nodes = new Map(state.nodes);
+  const edges = new Map(state.edges);
+  if (node !== undefined) {
+    nodes.set(node.identityKey, { ...node, classification: forgedNodeDecision(node.classification) });
+  }
+  if (edge !== undefined) {
+    edges.set(edge.streamKey, { ...edge, classification: forgedEdgeDecision(edge.classification) });
   }
   return { ...state, nodes, edges };
 }
