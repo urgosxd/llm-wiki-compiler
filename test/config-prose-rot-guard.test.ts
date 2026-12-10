@@ -25,13 +25,24 @@
  * It reads no documentation, because documentation is consult-only in this
  * repository: prose drift is a reader's problem, never a failing check.
  *
- * Unit tier: file reads, JSON parsing and one directory walk. No child process,
+ * READER — configs are read the way TypeScript reads them, never with a strict
+ * `JSON.parse`. A `tsconfig*.json` may carry comments and trailing commas, and
+ * `tsconfig.foundation-strict.json` carries a block comment that is the reason the
+ * file exists; a strict parser rejects a file the format calls valid, so the guard
+ * died instead of checking. `ts.readConfigFile` is TypeScript's own reader (the one
+ * `tsc -p` uses), and it is paired with an explicit rethrow of the diagnostic it
+ * RETURNS rather than throws: ignoring that error would turn a malformed config
+ * into an empty one, which is a guard that reports green while covering nothing.
+ *
+ * Unit tier: file reads, JSONC config parsing and one directory walk. No child process,
  * no git, no database, no network.
  */
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 /** Repository root, resolved from this file's location so the walk is cwd-independent. */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -115,9 +126,36 @@ function resolveAgainst(configPath: string, baseUrl: string | undefined, target:
   return origin === "." ? target : path.posix.join(origin, target);
 }
 
-/** Read and parse a repository JSON file. */
+/** How a TypeScript diagnostic is rendered here: its own file, line, code and message. */
+const DIAGNOSTIC_HOST: ts.FormatDiagnosticsHost = {
+  getCanonicalFileName: (file) => file,
+  getCurrentDirectory: () => REPO_ROOT,
+  getNewLine: () => "\n",
+};
+
+/**
+ * Read one config file from an absolute path, tolerating the JSONC TypeScript permits.
+ *
+ * Comments and trailing commas are part of the tsconfig format — `tsc -p` accepts
+ * them — so the reader is `ts.readConfigFile`, not `JSON.parse`. No hand-written
+ * comment stripper and no `/,(\s*[}\]])/` replacement: either one corrupts a string
+ * whose text merely looks like a comment or a glob such as `"./src/{a,b}/*.ts"`.
+ *
+ * `ts.readConfigFile` does NOT throw on a bad file; it returns `{ error }` with an
+ * empty config. The error is rethrown here because the alternative is silent: a
+ * malformed config would parse as `{}`, every finder below would walk nothing, and
+ * this file would report green over a guard that had stopped covering anything.
+ * @param absolutePath - Absolute path of the file to read.
+ */
+function readJsoncFile<T>(absolutePath: string): T {
+  const loaded = ts.readConfigFile(absolutePath, ts.sys.readFile);
+  if (loaded.error) throw new Error(ts.formatDiagnostic(loaded.error, DIAGNOSTIC_HOST));
+  return loaded.config as T;
+}
+
+/** Read and parse a repository-relative config file. */
 function readRepositoryJson<T>(relative: string): T {
-  return JSON.parse(readFileSync(path.join(REPO_ROOT, relative), "utf8")) as T;
+  return readJsoncFile<T>(path.join(REPO_ROOT, relative));
 }
 
 /** Every `ignoreExports[].file` in the fallow config that no longer exists. */
@@ -229,6 +267,82 @@ describe("coordination sharedPaths guard", () => {
     ]);
   });
 
+});
+
+/**
+ * A JSONC config carrying both trailing-comma shapes and both alias outcomes.
+ *
+ * Written as file bytes and read back through the reader on purpose: the claim under
+ * test is that a config's comments and trailing commas survive the parse, and a plain
+ * object literal would test the finder while saying nothing about the reader.
+ */
+const JSONC_FIXTURE = `{
+  // A line comment: legal in the tsconfig format, fatal to a strict JSON.parse.
+  "compilerOptions": {
+    /* A block comment, which is the reason tsconfig.foundation-strict.json exists. */
+    "paths": {
+      "live-alias": ["./packages/wiki/src/utils/output.ts",],
+      "gone-alias": ["./src/does-not-exist-at-all.ts"],
+    },
+  },
+}
+`;
+
+/**
+ * Write one fixture into a fresh directory outside the worktree, run `body` on it, remove it.
+ * @param name - Basename the fixture is written under inside the temporary directory.
+ * @param content - Exact bytes to write; the fixture's comments are part of the test.
+ * @param body - Asserts against the fixture while its directory still exists.
+ */
+function withTempConfigFile(name: string, content: string, body: (file: string) => void): void {
+  const root = mkdtempSync(path.join(os.tmpdir(), "config-prose-rot-"));
+  try {
+    const file = path.join(root, name);
+    writeFileSync(file, content);
+    body(file);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+describe("the config reader tolerates the JSONC TypeScript permits", () => {
+  it("still reports a dead alias in a config that carries comments and trailing commas", () => {
+    withTempConfigFile("tsconfig.jsonc-fixture.json", JSONC_FIXTURE, (file) => {
+      const config = readJsoncFile<TsConfigFile>(file);
+      // `findDeadAliasTargets` takes the config's directory from this label and the resolver
+      // is repository-rooted, so the fixture is checked under the root-level name it stands in
+      // for. The message text is therefore that name, not the throwaway absolute path.
+      const configPath = "tsconfig.jsonc-fixture.json";
+      // Exactly one entry: the live alias resolved, so the finder really ran over the parsed
+      // content, and the dead one was reported, so the tolerant reader swallowed nothing.
+      expect(findDeadAliasTargets(configPath, config, filesystemResolver(listRepositoryFiles()))).toEqual([
+        'tsconfig.jsonc-fixture.json compilerOptions.paths["gone-alias"] target does not resolve: ./src/does-not-exist-at-all.ts',
+      ]);
+    });
+  });
+
+  it("still throws on genuinely malformed JSON instead of reading it as an empty config", () => {
+    // The pin on the error path: a reader that ignored it would return `{}` and leave this
+    // whole file green while checking nothing.
+    withTempConfigFile("tsconfig.broken.json", '{ "compilerOptions": { "paths": } }', (file) => {
+      expect(() => readJsoncFile<TsConfigFile>(file)).toThrow(/tsconfig\.broken\.json.*error TS1109/u);
+    });
+  });
+
+  it("keeps a brace-comma glob verbatim and tolerates a trailing comma after an array element", () => {
+    // A hand-rolled `,(\s*[}\]])` replacement would turn this string into
+    // `./packages/wiki/src/{a}/*.ts`; the real TypeScript reader leaves it untouched.
+    // Only the parsed value is asserted here: a literal `{a,}` segment never resolves
+    // under this guard's `*`-only glob, so the finder claim is not made on this alias.
+    withTempConfigFile("tsconfig.glob.json", `{
+  // The trailing comma after the array element is the tolerance under test.
+  "compilerOptions": { "paths": { "glob": ["./packages/wiki/src/{a,}/*.ts",], }, },
+}
+`, (file) => {
+      const config = readJsoncFile<TsConfigFile>(file);
+      expect(config.compilerOptions?.paths?.["glob"]).toEqual(["./packages/wiki/src/{a,}/*.ts"]);
+    });
+  });
 });
 
 describe("guards are not silently vacuous", () => {
