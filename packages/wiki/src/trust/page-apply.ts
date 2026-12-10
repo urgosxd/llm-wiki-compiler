@@ -104,6 +104,188 @@ export type PageRemovalLedger = (request: {
 export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
+ * What one page's REWRITE made true, as the emitter is told it.
+ *
+ * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this run
+ * CREATED, and which pages its FINAL, gate-approved body resolves a link to. An unresolvable
+ * mention is not an edge (S6) and never reaches this port.
+ *
+ * THE LINK SET IS THE WHOLE SET, never a delta against the page's previous body, and that is the
+ * point of this shape. Generation stores a page's new body BEFORE the resolver reads it, so a link
+ * generation typed into — or dropped from — a page is present on BOTH sides of a before/after
+ * comparison and would never be stated by the stage that owns the gate's verdict. The other side of
+ * the comparison is the LOG, which only the emitter holds, so the caller answers "what does the
+ * approved body link to" and the port answers "what does the log already hold". The previous body
+ * stays the baseline for the WRITE decision and is no longer an input to the FACT decision.
+ *
+ * `established`/`withdrawn` remain for a caller that drives the port with a DECLARED delta instead
+ * (the projection's direct-drive cases do), and they answer the same question: the emitter applies
+ * ONE rule to whichever form it is handed, comparing the set against the edges the log currently
+ * holds. A declared delta is applied to the log's state before that comparison, so the two forms
+ * cannot disagree about what becomes a fact.
+ */
+export interface PageTopologyPageFacts {
+  /** Bare slug of the page the facts are about. */
+  readonly slug: string;
+  /** Whether this run created the page, so its node is declared. */
+  readonly created: boolean;
+  /**
+   * Every page slug the page's final, gate-approved body resolves a link to.
+   *
+   * Supplied by the resolver, which owns the resolution rule (S6). When present it is the ONLY
+   * input to the edge decision; `established`/`withdrawn` are then not read.
+   */
+  readonly links?: readonly string[];
+  /** Slugs a caller DECLARED this page's rewrite established, for the delta form of this request. */
+  readonly established?: readonly string[];
+  /** Slugs a caller DECLARED this page's rewrite withdrew, for the delta form of this request. */
+  readonly withdrawn?: readonly string[];
+}
+
+/**
+ * What one page's ORPHANING made true: its identity was superseded by another page's.
+ *
+ * A SECOND CAPABILITY BESIDE the rewrite facts rather than a wider request, because the two facts
+ * have different subjects and arrive from different places in the compile: a rewrite is resolved by
+ * the link resolver, and a merge is decided by concept identity and applied by the orphan pass that
+ * retires the alias page. Folding a merge into the page request would oblige every rewrite to say
+ * "and this page was not just merged", which is a fact it never established.
+ *
+ * The ALIAS page is the subject, and only the alias page: the fact records that one identity ENDED,
+ * which is why the compile orphans that page instead of deleting it. The canonical page is where the
+ * merge POINTS, not where it happened.
+ */
+export type PageTopologyMerge = (request: {
+  /** Bare slug of the page whose identity was superseded. */
+  readonly aliasSlug: string;
+  /** Bare slug of the page that now owns the merged-away names. */
+  readonly canonicalSlug: string;
+}) => Promise<void>;
+
+/**
+ * One page the resolver's index holds, and the links its CURRENT body resolves to.
+ *
+ * THE LINKS COME FROM THE RESOLVER, not from the emitter: which mention resolves to which page is
+ * the resolver's rule (S6), and it is already computed here from the same extractor `pages.links`
+ * is filled with. The emitter's question is a different one -- whether the log has ever stated
+ * this node -- so it receives the answer to the first and decides only the second.
+ */
+export interface PageTopologyIndexEntry {
+  /** Bare slug of the page. */
+  readonly slug: string;
+  /**
+   * Whether THIS RUN created the page, which decides the provenance of the facts stated about it.
+   *
+   * A created page's body was written by this run, in the transaction the facts join, so the facts
+   * genesis states for it are OBSERVED and must not be labelled as a backfill of older table content.
+   * A page this run did not create is in the backfill population: what genesis states about it was
+   * read out of the tables a previous run wrote.
+   */
+  readonly created: boolean;
+  /** Bare slugs of the pages this page's current body resolves a link to. */
+  readonly links: readonly string[];
+  /**
+   * Whether the resolver REWROTE this page in this run, so the source owns its edge facts.
+   *
+   * The reader of this flag is the reconciliation backstop, and the rule it implements is the whole
+   * boundary between the two mechanisms: a page whose final body this run decided states its own
+   * edges from that body, and a page nothing rewrote is the backstop's domain. Both compare the same
+   * resolved link set against the same log state, so if they ever disagree the disagreement is a bug
+   * rather than two policies. Set by the resolver; absent means "this run did not rewrite it".
+   */
+  readonly rewritten?: boolean;
+}
+
+/**
+ * Reconcile this Stack's log against the whole index: a BACKSTOP, never the mechanism of record.
+ *
+ * WHY THIS CAPABILITY EXISTS, AND WHAT IT MAY NEVER BECOME. Emission from a rewrite is bounded by the
+ * set of pages the run REWROTE, so a page nothing rewrote states nothing about itself, and a link the
+ * GENERATION stage typed into (or dropped from) a page with history is not a delta of the resolver's
+ * own read-modify-write either. Reconciliation closes both by comparing the edges the log currently
+ * holds against the edges the index's current bodies resolve to, and stating the difference —
+ * including withdrawing the outgoing edges of a page that VANISHED from the index, which nothing else
+ * can do because a deleted page states no event of its own.
+ *
+ * THAT READ IS THE SECOND ONE THIS FEATURE PERMITS, and the ruling attached to it is binding: it is
+ * ALLOWED as a repair net and FORBIDDEN as the mechanism that keeps the log true. If reconciliation
+ * were the mechanism, the feature would invert — the read model would become the source of truth and
+ * the log a derived transcript repaired on every run (the opposite of S1) — and no diff would reveal
+ * it, because the diff compares exactly those two sides. The mechanism is the source: the resolver's
+ * delta now reconciles each page it REWRITES against the edges the LOG states for it, and states the
+ * difference itself (T11). That is why {@link PageTopologyIndexEntry.rewritten} exists: a page the
+ * run rewrote is the source's, and this backstop does not restate it. Every future read of the read
+ * model inside this feature is a reportable event.
+ *
+ * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index, the
+ * links each page currently resolves to and whether this run CREATED each page -- it holds all three,
+ * and it must not be asked twice how a mention resolves. The implementation decides WHICH of those
+ * facts the log is missing, and that is a question about the LOG (stream history and the edges it
+ * currently holds), never about a count of rows and never about a flag this side could invent.
+ * PROVENANCE is the caller's answer travelling with each entry: reconciliation COVERS a created page
+ * but does not CLAIM it, so its facts are stated as the run's own observations rather than as a
+ * backfill. See {@link PageTopologyIndexEntry.created}.
+ *
+ * THE CONTRACT IS THE PLACEMENT, like {@link PageTopologyEmitter}'s: an implementation is invoked
+ * INSIDE the page batch's transaction and BEFORE the run's rewrites are applied, so the facts commit
+ * or roll back with the pages they describe and the deltas that follow state only what the run moved.
+ * Absent on the file backend, where there is no log.
+ */
+export type PageTopologyReconcile = (request: {
+  /** Every page the resolver's index holds, with the links its current body resolves to. */
+  readonly pages: readonly PageTopologyIndexEntry[];
+}) => Promise<void>;
+
+/**
+ * Append the wiki TOPOLOGY facts a page's write makes true, then the page is written.
+ *
+ * Declared HERE beside {@link PageSink} and {@link PageBatchTransaction}, and for the same
+ * reason: the resolver depends on this module and the trust path must stay usable with no
+ * database at all. The row owner supplies the implementation (`createPageTopologyEmitter`,
+ * which holds the Stack and the handle), and nothing on this side learns where a fact is
+ * stored -- a fact store, a log, and a table are all invisible from here.
+ *
+ * THE CONTRACT IS THE PLACEMENT, not only the shape: an implementation is invoked INSIDE the
+ * page batch's transaction, immediately BEFORE the page it describes is stored, so the facts
+ * commit or roll back with that page. An implementation that opened a transaction of its own
+ * would let the log hold a fact about a page that was never written, which is the split
+ * binding rule 5 forbids.
+ *
+ * CALLABLE for a rewrite's facts, and carrying {@link merge} for the orphaning of a superseded
+ * alias page and {@link PageTopologyReconcile} for the reconciliation of the whole index against the
+ * log. The call shape is kept because five call sites already hand this port to stages that
+ * only ever state a rewrite; the other two are SEPARATE capabilities on the same port rather than
+ * fields of the request, so nothing that states a rewrite has to know a merge or a reconciliation
+ * exists.
+ *
+ * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
+ * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
+ */
+export interface PageTopologyEmitter {
+  /**
+   * State what one page's rewrite made true.
+   *
+   * @param request - The page, and what its rewrite changed.
+   */
+  (request: PageTopologyPageFacts): Promise<void>;
+  /**
+   * State that one page's identity was superseded by another's.
+   *
+   * Called from the pass that ORPHANS the alias page, so the fact and the orphaning commit or roll
+   * back together.
+   */
+  readonly merge: PageTopologyMerge;
+  /**
+   * Reconcile the whole index against the log, before this resolution's rewrites are applied.
+   *
+   * A BACKSTOP: it keeps the log from staying wrong about what the log itself never observed. The
+   * mechanism that keeps it true is the delta, which now compares each rewritten page's approved
+   * link set against the same log state — never this call.
+   */
+  readonly reconcile: PageTopologyReconcile;
+}
+
+/**
  * Clean up the rows a RETRACTED source still owns that are NOT pages.
  *
  * S3 says the blocks die "in the same transaction as its pages", and S4 that the page body, the
