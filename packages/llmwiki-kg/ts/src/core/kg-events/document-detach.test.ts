@@ -42,27 +42,27 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { createDatabase } from "../../db.js";
 import type { Database } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
-import { suiteDatabase } from "../../testing/suite-database.js";
 import { forgetDocumentRows } from "../document-consolidation.js";
 import { fetchContributingDocuments } from "../aks_serializers.js";
 import { detachDocumentAttributions } from "./attribution-detach.js";
 import { canonicalJson, kgGraphProjector, openDocuments } from "./index.js";
 import type { KgGraphState } from "./index.js";
-import { edge, node, shadowDriver, sqlStateOf } from "./shadow-emission-harness.js";
+import {
+  edge,
+  writeForgottenDocument,
+  node,
+  shadowFixtureContext,
+  sqlStateOf,
+} from "./shadow-emission-harness.js";
 import type { DocumentWrite } from "./shadow-emission-harness.js";
-import { describeMeasurement, measureShadowDiff, readKgLog } from "./shadow-diff.js";
+import { measureAndDescribe, readKgLog } from "./shadow-diff.js";
 
-/** This process's database, and the gate every case below shares. */
-const probe = await suiteDatabase("The document-detach suite needs a Postgres database.");
-
-/** The observer for this process's database, and the fixtures it owns. */
-const driver = shadowDriver(probe.url);
-
-/** `true` when there is no database to observe, which is a declared skip and never a pass. */
-const skipped = probe.skipReason !== false;
+/** This process's database, its observer and the skip gate, in one place. */
+const context = await shadowFixtureContext("The document-detach suite needs a Postgres database.");
+const { driver, skipped } = context;
 
 afterAll(async () => {
-  if (!skipped) await driver.dropFixtureStacks();
+  await context.dropFixtures();
 });
 
 /** The document that leaves the Stack: two declarations and the edge between them. */
@@ -182,6 +182,52 @@ function sourceOf(stackId: string, label: string): string {
   return `kg-shadow/${stackId}/${label}.md`;
 }
 
+/**
+ * One document written, with the `seq` a BOUNDED fold stops at.
+ *
+ * The as-of cases need the same three things before they can state anything, and a case that rebuilt
+ * them inline could bound the fold at a `seq` its own write never reached.
+ *
+ * @returns The Stack, the document row, and the log's last `seq`.
+ */
+async function writtenWithBound(): Promise<{
+  readonly stackId: string;
+  readonly documentId: string;
+  readonly bound: string;
+  readonly events: number;
+}> {
+  const stackId = await driver.newStack();
+  const written = await driver.writeDocument(stackId, LEAVING);
+  const log = await readKgLog(context.url, stackId);
+  const bound = log[log.length - 1]?.seq;
+  if (bound === undefined) throw new Error("the log held no event to bound the as-of read");
+  return { stackId, documentId: written.documentId, bound, events: log.length };
+}
+
+/** The Stack's log folded up to `bound`, or as it stands when no bound is named. */
+function foldAt(stackId: string, bound?: string) {
+  return withClient(context.url, (client) =>
+    createDatabase(client).transaction((tx: Database) =>
+      replayAll(
+        createEventStore(tx),
+        kgGraphProjector,
+        bound === undefined ? { stackId, graphKind: "kg" } : { stackId, graphKind: "kg", upToSeq: bound },
+      ),
+    ),
+  );
+}
+
+/**
+ * The projection presents the document on all three subjects and closes nothing — the as-of claim.
+ *
+ * @param state - The projection the bounded fold produced.
+ * @param documentId - The document that is still attached there.
+ */
+function expectAttached(state: KgGraphState, documentId: string): void {
+  expect(attributed(state)).toEqual([[documentId], [documentId], [documentId]]);
+  expect(closed(state)).toEqual([[], [], []]);
+}
+
 /** The documents a projection still presents as sources, sorted, across every subject. */
 function attributed(state: KgGraphState): readonly string[][] {
   return [
@@ -204,23 +250,23 @@ it.skipIf(skipped)(
     const written = await driver.writeDocument(stackId, LEAVING);
 
     // The precondition, measured so the case cannot be true about an empty corpus.
-    const before = await attributionCounts(probe.url, stackId);
+    const before = await attributionCounts(context.url, stackId);
     expect(before).toEqual({
       entities: { present: 2, closed: 0 },
       edges: { present: 1, closed: 0 },
     });
 
-    const outcome = await detach(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    const outcome = await detach(context.url, stackId, sourceOf(stackId, LEAVING.label));
 
     // The inverted number the ruling asks for: nothing left, nothing erased.
     expect(outcome).toEqual({ entityAttributions: 2, edgeAttributions: 1 });
-    const after = await attributionCounts(probe.url, stackId);
+    const after = await attributionCounts(context.url, stackId);
     expect(after.entities).toEqual({ present: 2, closed: 2 });
     expect(after.edges).toEqual({ present: 1, closed: 1 });
 
     // `contributed_at` is untouched, so the row still says WHICH document stated the subject and
     // when — the closure is a validity mark and not a rewrite.
-    const stamps = await withClient(probe.url, (client) =>
+    const stamps = await withClient(context.url, (client) =>
       createDatabase(client).transaction((tx: Database) =>
         tx.execute<{ contributed: string; detached: string | null }>(sql`
           select contributed_at::text as contributed, detached_at::text as detached
@@ -237,14 +283,12 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "a replay reproduces the closed attribution state exactly, and the diff is empty on all four surfaces (S21c)",
   async () => {
-    const stackId = await driver.newStack();
-    const written = await driver.writeDocument(stackId, LEAVING);
     // S23: the FORGET, not the bare closure — `forgotten` compares the DOCUMENT's own fact now.
-    await forget(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    const { stackId, documentId } = await writeForgottenDocument(context.url, driver, LEAVING);
 
     // Two folds of one log, inside one transaction, are byte-identical — and the fold CONSUMED the
     // log, so "the same bytes" is not two empty states agreeing.
-    const folds = await withClient(probe.url, (client) =>
+    const folds = await withClient(context.url, (client) =>
       createDatabase(client).transaction(async (tx: Database) => [
         await replayAll(createEventStore(tx), kgGraphProjector, { stackId, graphKind: "kg" }),
         await replayAll(createEventStore(tx), kgGraphProjector, { stackId, graphKind: "kg" }),
@@ -258,60 +302,34 @@ it.skipIf(skipped)(
     // The closed state is REPRODUCED rather than merely stable: every attribution the tables closed
     // is closed in the fold, and the fold presents no document the reads would not serve.
     const state = firstFold.state;
-    expect(closed(state)).toEqual([
-      [written.documentId],
-      [written.documentId],
-      [written.documentId],
-    ]);
+    expect(closed(state)).toEqual([[documentId], [documentId], [documentId]]);
     expect(attributed(state)).toEqual([[], [], []]);
-    const live = await attributionCounts(probe.url, stackId);
+    const live = await attributionCounts(context.url, stackId);
     expect(live.entities).toEqual({ present: 2, closed: 2 });
     expect(live.edges).toEqual({ present: 1, closed: 1 });
 
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const measured = await measureAndDescribe(context.url, stackId);
     expect(measured.empty).toBe(true);
 
     // The document's OWN validity is in the projection too, at its own grain (S23): the forget that
     // closed these attributions also marked this row, and the log states the document as forgotten.
-    expect([...state.forgottenDocuments]).toEqual([written.documentId]);
+    expect([...state.forgottenDocuments]).toEqual([documentId]);
   },
 );
 
 it.skipIf(skipped)(
   "an AS-OF read taken before the closure still sees the document attached (S21c)",
   async () => {
-    const stackId = await driver.newStack();
-    const written = await driver.writeDocument(stackId, LEAVING);
-    const before = await readKgLog(probe.url, stackId);
-    const bound = before[before.length - 1]?.seq;
-    if (bound === undefined) throw new Error("the log held no event before the closure");
-    await detach(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    const { stackId, documentId, bound } = await writtenWithBound();
+    await detach(context.url, stackId, sourceOf(stackId, LEAVING.label));
 
     // The two folds differ in exactly the fact the closure states: the bound sees the attachment
     // OPEN, the unbounded read sees it CLOSED, and neither is an empty state. The optional bound is
     // spread rather than passed as `undefined`, which is this tree's idiom for an absent optional
     // property under `exactOptionalPropertyTypes`.
-    const asOf = await withClient(probe.url, (client) =>
-      createDatabase(client).transaction((tx: Database) =>
-        replayAll(createEventStore(tx), kgGraphProjector, {
-          stackId,
-          graphKind: "kg",
-          upToSeq: bound,
-        }),
-      ),
-    );
-    expect(attributed(asOf.state)).toEqual([
-      [written.documentId],
-      [written.documentId],
-      [written.documentId],
-    ]);
-    expect(closed(asOf.state)).toEqual([[], [], []]);
-    const now = await withClient(probe.url, (client) =>
-      createDatabase(client).transaction((tx: Database) =>
-        replayAll(createEventStore(tx), kgGraphProjector, { stackId, graphKind: "kg" }),
-      ),
-    );
+    const asOf = await foldAt(stackId, bound);
+    expectAttached(asOf.state, documentId);
+    const now = await foldAt(stackId);
     expect(attributed(now.state)).toEqual([[], [], []]);
     expect(now.consumed).toBeGreaterThan(asOf.consumed);
   },
@@ -323,7 +341,7 @@ it.skipIf(skipped)(
     const stackId = await driver.newStack();
     const written = await driver.writeDocument(stackId, LEAVING);
     const entityIds = async () =>
-      withClient(probe.url, (client) =>
+      withClient(context.url, (client) =>
         createDatabase(client).transaction(async (tx: Database) =>
           (
             await tx.execute<{ id: string }>(sql`
@@ -335,7 +353,7 @@ it.skipIf(skipped)(
 
     // The served attribution list, exactly as the entity list endpoint builds it.
     const served = async (ids: readonly string[]) =>
-      withClient(probe.url, (client) =>
+      withClient(context.url, (client) =>
         createDatabase(client).transaction((tx: Database) => fetchContributingDocuments(tx, ids)),
       );
 
@@ -344,7 +362,7 @@ it.skipIf(skipped)(
     const before = await served(ids);
     expect([...before.values()]).toEqual([[written.documentId], [written.documentId]]);
 
-    await detach(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    await detach(context.url, stackId, sourceOf(stackId, LEAVING.label));
 
     // The row is still stored — the case above counts it — and nothing is served from it. A document
     // list is keyed only for entities that HAVE a serving attribution, so an entity whose every
@@ -352,7 +370,7 @@ it.skipIf(skipped)(
     const after = await served(ids);
     expect(after.size).toBe(0);
     expect([...after.values()]).toEqual([]);
-    expect((await attributionCounts(probe.url, stackId)).entities).toEqual({
+    expect((await attributionCounts(context.url, stackId)).entities).toEqual({
       present: 2,
       closed: 2,
     });
@@ -362,26 +380,22 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "a FORGET closes the document, its attribution and its graph rows — all three present and closed (S21e)",
   async () => {
-    const stackId = await driver.newStack();
-    const written = await driver.writeDocument(stackId, LEAVING);
-    const before = await readKgLog(probe.url, stackId);
-    const bound = before[before.length - 1]?.seq;
-    if (bound === undefined) throw new Error("the log held no event before the forget");
+    const { stackId, documentId, bound, events } = await writtenWithBound();
 
     // Before the forget the document is OPEN: `forgotten_at` is a validity mark and nothing has
     // marked it yet, which is the state the as-of read below has to still see.
-    expect(await documentMarks(probe.url, stackId)).toEqual([{ id: written.documentId, closed: false }]);
+    expect(await documentMarks(context.url, stackId)).toEqual([{ id: documentId, closed: false }]);
 
-    await forget(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    await forget(context.url, stackId, sourceOf(stackId, LEAVING.label));
 
     // The DOCUMENT row is PRESENT and CLOSED — a delete would answer zero here.
-    expect(await documentMarks(probe.url, stackId)).toEqual([{ id: written.documentId, closed: true }]);
+    expect(await documentMarks(context.url, stackId)).toEqual([{ id: documentId, closed: true }]);
     // Its attribution and its graph rows, by the same rule.
-    expect(await attributionCounts(probe.url, stackId)).toEqual({
+    expect(await attributionCounts(context.url, stackId)).toEqual({
       entities: { present: 2, closed: 2 },
       edges: { present: 1, closed: 1 },
     });
-    expect(await graphMarks(probe.url, stackId)).toEqual({
+    expect(await graphMarks(context.url, stackId)).toEqual({
       entities: { present: 2, closed: 2 },
       edges: { present: 1, closed: 1 },
     });
@@ -390,7 +404,7 @@ it.skipIf(skipped)(
     // retirements, one detachment per attribution, and the DOCUMENT-level fact (S23). Sorted,
     // because the detachment statement is an `update … returning` and the ORDER of the rows it
     // closed is the planner's business, not part of the fact.
-    const appended = (await readKgLog(probe.url, stackId)).slice(before.length);
+    const appended = (await readKgLog(context.url, stackId)).slice(events);
     expect(appended.map((event) => event.eventType).sort()).toEqual([
       "DocumentDetached",
       "DocumentDetached",
@@ -403,52 +417,40 @@ it.skipIf(skipped)(
 
     // And an as-of read taken BEFORE the forget still sees the document attached and OPEN: the
     // bounded fold presents it on all three subjects and closes nothing.
-    const asOf = await withClient(probe.url, (client) =>
-      createDatabase(client).transaction((tx: Database) =>
-        replayAll(createEventStore(tx), kgGraphProjector, { stackId, graphKind: "kg", upToSeq: bound }),
-      ),
-    );
-    expect(attributed(asOf.state)).toEqual([
-      [written.documentId],
-      [written.documentId],
-      [written.documentId],
-    ]);
-    expect(closed(asOf.state)).toEqual([[], [], []]);
+    expectAttached((await foldAt(stackId, bound)).state, documentId);
   },
 );
 
 it.skipIf(skipped)(
   "a raw document delete is still REFUSED while attribution points at it — which is why the forget marks (S21b)",
   async () => {
-    const stackId = await driver.newStack();
-    const written = await driver.writeDocument(stackId, LEAVING);
-    await forget(probe.url, stackId, sourceOf(stackId, LEAVING.label));
+    const { stackId, documentId } = await writeForgottenDocument(context.url, driver, LEAVING);
 
     // The forget no longer deletes, so the two statements that still try are the ones the schema
     // must refuse: the forget's own old statement, and `routes/documents/delete.ts`'s, which is a
     // WRITE path this round does not own. Both are measured here so the refusal is pinned by the
     // schema rather than by the code that stopped issuing them.
-    const byStoragePath = await refusalOf(probe.url, sql`
+    const byStoragePath = await refusalOf(context.url, sql`
       delete from stack_documents
       where stack_id = ${stackId} and storage_path = ${sourceOf(stackId, LEAVING.label)}
     `);
     expect(sqlStateOf(byStoragePath)).toBe("23503");
     expect(constraintOf(byStoragePath)).toBe("entity_source_documents_document_id_fkey");
 
-    const byId = await refusalOf(probe.url, sql`
+    const byId = await refusalOf(context.url, sql`
       delete from stack_documents
-      where id = ${written.documentId} and stack_id = ${stackId}
+      where id = ${documentId} and stack_id = ${stackId}
       returning storage_path
     `);
     expect(sqlStateOf(byId)).toBe("23503");
     expect(constraintOf(byId)).toBe("entity_source_documents_document_id_fkey");
 
     // Both refusals left the closed rows closed and present, which is the whole point.
-    expect(await attributionCounts(probe.url, stackId)).toEqual({
+    expect(await attributionCounts(context.url, stackId)).toEqual({
       entities: { present: 2, closed: 2 },
       edges: { present: 1, closed: 1 },
     });
-    expect(await documentMarks(probe.url, stackId)).toEqual([{ id: written.documentId, closed: true }]);
+    expect(await documentMarks(context.url, stackId)).toEqual([{ id: documentId, closed: true }]);
   },
 );
 

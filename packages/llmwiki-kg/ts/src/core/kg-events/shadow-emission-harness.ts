@@ -36,11 +36,13 @@ import type { Database } from "../../db.js";
 import type { AKSEntityDto } from "../../dto.js";
 import { FixtureStacks } from "../../routes/fixture-tenant.js";
 import { withClient } from "../../testing/per-run-database.js";
+import { suiteDatabase } from "../../testing/suite-database.js";
 import { bindCallerStack } from "../stack_resolver.js";
 import { readEntities } from "../graph_read.js";
 import {
   consolidateEntityRows,
   consolidateRelationshipRowsDetailed,
+  forgetDocumentRows,
   registerDocumentRow,
 } from "../document-consolidation.js";
 import type {
@@ -50,6 +52,9 @@ import type {
 } from "../document-consolidation.js";
 import { createKgEmitter } from "./emitter.js";
 import { kgEnvelope } from "./envelope.js";
+import { initialKgState, kgGraphProjector } from "./index.js";
+import type { KgGraphState } from "./index.js";
+import { readKgLog } from "./shadow-diff.js";
 import type { NodeDeclaredPayload } from "./vocabulary.js";
 
 /** One document's assertions, in the shape the write path takes them. */
@@ -152,6 +157,107 @@ export function traceOf(
 /** Runs `work` inside one transaction on the suite's database. */
 export function inTransaction<T>(url: string, work: (tx: Database) => Promise<T>): Promise<T> {
   return withClient(url, (client) => createDatabase(client).transaction(work));
+}
+
+/** This process's suite database, its observer, and the skip gate a database-backed suite shares. */
+export interface ShadowFixtureContext {
+  readonly url: string;
+  readonly driver: ShadowDriver;
+  readonly skipped: boolean;
+  /** Drop every fixture Stack this suite created; a no-op when the gate is skipping. */
+  dropFixtures(): Promise<void>;
+}
+
+/**
+ * The preamble every database-backed KG suite needs, in one place.
+ *
+ * Four declarations — the per-process database, the observer, the skip flag and the `afterAll` that
+ * drops the fixtures — were copied into every suite, and a suite that got one of them wrong would
+ * measure a Stack it never dropped or report a skip as a pass. One factory keeps the four together.
+ *
+ * @param headline - The first line of the refusal when no database can be obtained.
+ * @returns The context the suite's cases use.
+ */
+export async function shadowFixtureContext(headline: string): Promise<ShadowFixtureContext> {
+  const probe = await suiteDatabase(headline);
+  const driver = shadowDriver(probe.url);
+  const skipped = probe.skipReason !== false;
+  return {
+    url: probe.url,
+    driver,
+    skipped,
+    dropFixtures: async () => {
+      if (!skipped) await driver.dropFixtureStacks();
+    },
+  };
+}
+
+/**
+ * One document row and its own validity mark, as the table holds them.
+ *
+ * A type alias rather than an interface for the reason {@link StoredKgEvent} gives: the row reader
+ * binds it as `execute`'s row type, which only an object type satisfies.
+ */
+export type DocumentMark = {
+  readonly id: string;
+  readonly forgotten: boolean;
+};
+
+/**
+ * Fold one Stack's COMMITTED log, the way a rebuild does.
+ *
+ * Every suite that compares a projection with the tables needs this step, and a second copy of it is
+ * a second definition of "rebuild" — the fold is the one shipped projector, not a local reduce.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The Stack whose log is folded.
+ * @returns The projection the log states.
+ */
+export async function foldedLog(url: string, stackId: string): Promise<KgGraphState> {
+  const events = await readKgLog(url, stackId);
+  return events.reduce((state, event) => kgGraphProjector.apply(state, event), initialKgState());
+}
+
+/**
+ * The document rows a Stack holds, with their own validity mark, read off the table.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The Stack the rows belong to.
+ * @returns One record per row, ordered by id.
+ */
+export async function documentMarks(url: string, stackId: string): Promise<readonly DocumentMark[]> {
+  return inTransaction(url, async (tx) =>
+    (
+      await tx.execute<DocumentMark>(sql`
+        select id, (forgotten_at is not null) as forgotten
+        from stack_documents
+        where stack_id = ${stackId}
+        order by id
+      `)
+    ).map((row) => ({ id: row.id, forgotten: row.forgotten })),
+  );
+}
+
+/**
+ * One document written through the shipped path and then FORGOTTEN source-wide, in its own Stack.
+ *
+ * The prologue of every case that measures a departure, in one call: a case that wrote its own three
+ * statements could forget the wrong source and still measure a green.
+ *
+ * @param url - This process's suite database.
+ * @param driver - The observer whose Stack is written.
+ * @param write - The document to write.
+ * @returns The Stack and the document row the write resolved to.
+ */
+export async function writeForgottenDocument(
+  url: string,
+  driver: ShadowDriver,
+  write: DocumentWrite,
+): Promise<{ readonly stackId: string; readonly documentId: string }> {
+  const stackId = await driver.newStack();
+  const written = await driver.writeDocument(stackId, write);
+  await inTransaction(url, (tx) => forgetDocumentRows(tx, stackId, documentSourceOf(stackId, write.label)));
+  return { stackId, documentId: written.documentId };
 }
 
 /**

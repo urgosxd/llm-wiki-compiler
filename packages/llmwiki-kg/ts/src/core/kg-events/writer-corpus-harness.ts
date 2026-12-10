@@ -58,6 +58,8 @@ import {
 import { writeSynthesizedDescription } from "../../routes/synthesize/description.js";
 import type { Database } from "../../db.js";
 import type { EdgeClaim } from "./vocabulary.js";
+import { measureAndDescribe } from "./shadow-diff.js";
+import type { ShadowMeasurement } from "./shadow-diff.js";
 import {
   documentSourceOf,
   edge,
@@ -476,6 +478,28 @@ export async function forgetCorpusSource(url: string, stackId: string): Promise<
   const source = documentSourceOf(stackId, DOOMED.label);
   await inTransaction(url, (tx) => forgetDocumentRows(tx, stackId, source));
   return source;
+}
+
+/**
+ * The whole corpus, an optional mutation of it, and one printed measurement.
+ *
+ * Every acceptance case is that sequence: seed all five writers, forge one disagreement (or none),
+ * measure both scopes, quote the report. Written once here because a suite that hand-rolled it could
+ * measure a Stack it never seeded and still print a green.
+ *
+ * @param url - This process's suite database.
+ * @param driver - The observer of that database.
+ * @param mutate - Optional staging of the disagreement this case is about, on the same url.
+ * @returns The Stack, so a case can read more of it, and the measurement.
+ */
+export async function measuredCorpus(
+  url: string,
+  driver: ShadowDriver,
+  mutate?: (url: string, stackId: string) => Promise<void>,
+): Promise<{ readonly stackId: string; readonly measured: ShadowMeasurement }> {
+  const { stackId } = await writeAllWritersCorpus(url, driver);
+  if (mutate !== undefined) await mutate(url, stackId);
+  return { stackId, measured: await measureAndDescribe(url, stackId) };
 }
 
 /**

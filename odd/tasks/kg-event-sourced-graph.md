@@ -193,7 +193,7 @@ that shows the exclusion is deliberate (`## Compared-column inventory`).
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
-| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md` |
 
 ## Boundaries
 
@@ -3261,3 +3261,94 @@ The pre-commit hook ran `fallow:ci` **without** a base (`origin` does not resolv
 the L29 finding): it compared the whole tree and passed, which is a statement about the tree and not
 about this changeset. The changeset verdict is the one measured with `FALLOW_BASE=33f10f28`:
 0 dead-code, 0 complexity, 0 duplication.
+### L33 — The fallow gate this branch was quoting was the wrong sibling, and this slice's own line is now zero
+
+Two deliverables, no behaviour change: zero this slice's `fallow:kg` contribution, and record the
+attribution where a maintainer meets it (`docs/fallow-gates.md`, "Two gates whose names differ by one
+suffix, and whose scope does not"). Nothing was committed, pushed or merged; the head stays
+`a050de81`. **The 111 were not touched** — they are named here as the feature's own debt blocking
+slice 2, which is a separate task.
+
+**The attribution, with the base named on both sides.**
+
+| gate | root | base | verdict |
+| --- | --- | --- | --- |
+| `fallow:ci` | `--root .` | `FALLOW_BASE=33f10f28` | `0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)` |
+| `fallow:kg` | `--root packages/llmwiki-kg/ts` | `FALLOW_BASE=9a6630d6` (main) | `111 dead-code, 1 complexity, 20 duplication introduced … (verdict fail)` |
+| `fallow:kg` | `--root packages/llmwiki-kg/ts` | `FALLOW_BASE=13d1480d` (this slice's pre-merge tip) | `0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)` |
+
+**The reading this corrects, and why it was wrong.** The round before last recorded the 112/1/29 as
+"inherited" and moved on. That was wrong, and the Manager measured it wrong in the way that matters:
+`main` clean at `b5c13a30` in a detached worktree holding nothing of the branch gives
+`MAIN@b5c13a30 vs base=33f10f28 → dead_code=0 complexity=0 duplication=0 changed=14` and
+`MAIN@b5c13a30 vs base=4c58737e → dead_code=0 complexity=0 duplication=0 changed=1`. Two bases, both
+`0/0/0`: **`fallow:kg` is green on `main`**, so `b5c13a30..HEAD` is this feature's own contribution
+and the files it names are the last slice's, not the feature's. Why the earlier reading survived: the
+branch had been quoting **the wrong sibling**. `fallow:ci` scans `--root .` and `fallow:kg` scans
+`--root packages/llmwiki-kg/ts`; the two names differ by one suffix and the scope does not match at
+all, so a pass on one was never evidence about the other — and "the fallow gate is green" was said
+every round for five rounds. It is the fifth instance of this feature's pattern (a criterion met over
+a population it cannot fail on), and the first one where the mismatched population is a GATE.
+
+**It is not the "declared gate nobody ever read" class.** That class, which `AGENTS.md` documents for
+run creation, is a gate whose declaration is all there is: never executed, no verdict ever produced, a
+green that is silence. This gate runs, resolves a base, prints an attribution block and fails with
+exit 1 — the middle row above is that failure. The defect is narrower: a red verdict never reached a
+report because the wrong sibling was quoted. Nothing needed building.
+
+**Deliverable 1, the zeroing.** Measured against the pre-merge tip the slice was
+`dead_code=1, complexity=0, duplication=7`; it is now `0/0/0` and the gate passes:
+
+```text
+Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since 13d1480d952409f3897c22217b56237020b0dc34 (verdict pass; 101 dead-code, 1 complexity, 10 duplication inherited, not counted)
+```
+
+At the `main` base the number is unchanged in dead code and LOWER in duplication, so the 111 stay
+visibly a separate argument:
+
+```text
+Fallow CI: 111 dead-code, 1 complexity, 20 duplication introduced since 9a6630d6fcdd52969b5824bfef16a1ac9b4033f3 (verdict fail; 0 dead-code, 0 complexity, 10 duplication inherited, not counted)
+```
+
+**The 1: consumed, not deleted.** The finding the tool attributes to this slice was one unused TYPE
+export — `DocumentForgottenPayload` at `kg-events/index.ts:32`, the new kind's payload, published
+through the barrel and named by nobody. It is now CONSUMED where the constant belongs: a typed
+`DEPARTURE: DocumentForgottenPayload` in `document-forget.test.ts`, imported from `./index.js` and used
+by the three fold cases that staged that payload inline three times. A payload type the public surface
+does not name is a payload type nobody has checked is exported. **The three `fixtures.ts` exports the
+handoff named are NOT this slice's:** `FIXTURE_OCCURRED_AT`, `FIRST_DOCUMENT` and `detachedNode` are
+used inside their own module (`fixtureEvent`, `documentOf`, and `KG_EVENT_SAMPLES`), so the tool lists
+them as exports with no EXTERNAL consumer; at base `13d1480d` they are part of the inherited set, and
+deleting them would delete sample coverage the vocabulary test relies on. They were left alone, and so
+was `detachedEdge`, which is genuinely unreferenced — inherited, and outside this round.
+
+**The 7: extracted into the existing harness modules, no suppression, no exclusion.**
+
+| clone group (new vs `13d1480d`) | absorbed by |
+| --- | --- |
+| the per-process preamble (database, driver, skip flag, `afterAll`) across the two document-forget suites | `shadow-emission-harness.ts` → `shadowFixtureContext(headline)`, used by `document-detach`, `document-forget`, `document-forget-boundary` |
+| `foldLog` + the document-mark read, duplicated between `document-forget` and `document-forget-boundary` | `shadow-emission-harness.ts` → `foldedLog(url, stackId)` and `documentMarks(url, stackId)` |
+| `newStack` + `writeDocument` + `forget` prologue, twice inside `document-detach` | `shadow-emission-harness.ts` → `writeForgottenDocument(url, driver, write)` |
+| the "measure, then `console.log(describeMeasurement(...))`" pair, in every suite that prints evidence | `shadow-diff.ts` → `measureAndDescribe(url, stackId)` |
+| the corpus prologue (seed all five writers, mutate, measure, print), duplicated between `shadow-diff` and `shadow-diff-validity` | `writer-corpus-harness.ts` → `measuredCorpus(url, driver, mutate?)` |
+| the "document mark alone disagrees" assertion block, twice inside `document-forget-boundary` | its own `expectDocumentMarkDiffers(measured)` (1/1 on one subject) |
+| the same block, twice inside `shadow-diff-validity` | its own `expectDocumentMarkDiffers(measured)` (2/2 on the corpus) |
+
+The two assertion helpers stay local because they assert different counts about different populations —
+sharing them would have been the same defect as the gate pairing, one level down. The clone count is 0
+at both bases (7 → 0 at `13d1480d`; 29 → 20 at `main`, lower because the extractions also retired groups
+this slice had not introduced).
+
+**Gates, every one on this final tree.** `vitest run …/kg-events/` → **19 files, 201 tests, 0 failed**.
+`vitest run …/src/core/` → **197 files, 1523 tests, 0 failed**. `tsc --noEmit` exit 0. `typecheck:kg` →
+`746 files checked; 0 diagnostics baselined across 0 entries … no regression`. `typecheck:tests` → red
+ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17). `lint` → `2518
+files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`.
+`fallow:kg` at both bases above. `document-detach.test.ts`'s `expect(measured.empty).toBe(true)` is
+still byte-identical (`git diff` carries no hunk touching it; the file re-flowed it to line 312).
+
+**Still open, named.** The 111/1/20 at `main` are this feature's debt and they block slice 2 — a
+separate task with its own plan, not a hygiene round. The operational rule the record now carries:
+quote each fallow gate with its own scope and its own base, and reproduce a number at ≥2 bases before
+calling it a regression, because accumulated debt and a base-selection artifact look identical in a
+single run.

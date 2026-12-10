@@ -518,6 +518,26 @@ export async function measureShadowDiff(
 }
 
 /**
+ * Measure one Stack's boundary and PRINT the report, which is the evidence each case quotes.
+ *
+ * The pair "measure, then `console.log(describeMeasurement(...))`" is repeated by every case that
+ * asserts on a measurement, and a suite that stopped printing would still pass while quoting nothing.
+ * One call keeps the evidence and the assertion in one place.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The Stack being measured.
+ * @returns What the measurement observed, already printed.
+ */
+export async function measureAndDescribe(
+  url: string,
+  stackId: string,
+): Promise<ShadowMeasurement> {
+  const measured = await measureShadowDiff(url, stackId);
+  console.log(describeMeasurement(measured));
+  return measured;
+}
+
+/**
  * The body of one measurement, factored out so the transaction wrapper stays one statement.
  *
  * @param tx - The caller's transaction.

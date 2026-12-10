@@ -402,6 +402,65 @@ this git repository`, exit 2 — loud, which is the right failure, but it means 
 gate cannot run at all until a local ref of the base's name exists. The step makes
 sure `main` does, at the event's commit.
 
+### Two gates whose names differ by one suffix, and whose scope does not
+
+The fifth instance of one pattern in the KG event-sourced graph feature, and the first one this
+page can name from both sides: **`fallow:ci` and `fallow:kg` are not the same gate, and a pass on
+one was never evidence about the other.** They differ by one suffix in the name and by the whole
+root in the invocation — `fallow:ci` runs `--root .` (the repository), `fallow:kg` runs
+`--root packages/llmwiki-kg/ts` (one package, with its own `.fallowrc.json` and its own three
+baselines). For five rounds the branch quoted "the fallow gate" as green, every time meaning the
+repo-wide one, while the package-scoped one was the gate that had something to say about the KG.
+A green sibling is not a measurement, it is a differently-scoped measurement that happened to pass.
+
+**The base on both sides, because the number means nothing without it.**
+
+| gate | root | base | verdict |
+| --- | --- | --- | --- |
+| `fallow:ci` | `--root .` | `FALLOW_BASE=33f10f28` | `0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)` |
+| `fallow:kg` | `--root packages/llmwiki-kg/ts` | `FALLOW_BASE=9a6630d6` (main) | `111 dead-code, 1 complexity, 20 duplication introduced … (verdict fail)` |
+| `fallow:kg` | `--root packages/llmwiki-kg/ts` | `FALLOW_BASE=13d1480d` (this slice's pre-merge tip) | `0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)` |
+
+The first two rows are the finding: the same tree, two gates, one green and one red, and the red one
+was measured against `main` exactly as the green one was.
+
+### Is the KG gate green on `main`? Yes — measured, and it decided the attribution
+
+The question was whether the 111 are **inherited** (the package gate was red before this branch) or
+**ours** (this feature accumulated them). It is answerable only by measuring `main` itself, so it was
+measured in a detached worktree holding nothing of the branch, at two bases:
+
+```text
+MAIN@b5c13a30 vs base=33f10f28 → dead_code=0 complexity=0 duplication=0 changed=14
+MAIN@b5c13a30 vs base=4c58737e → dead_code=0 complexity=0 duplication=0 changed=1
+```
+
+Two bases, both `0/0/0`: `fallow:kg` **is** green on `main`, so the debt is this feature's own and
+`b5c13a30..HEAD` is the window that attributes it. The earlier "inherited" reading was wrong for a
+reason worth keeping: the 111 appear only when the KG gate is run at all, and the branch had been
+quoting the repo-wide gate, whose 0 was true and about a different population.
+
+**This is NOT the "declared gate nobody ever read" class** that `AGENTS.md` documents for run
+creation. That class is a gate whose declaration is the only thing that exists — the command is
+never executed and no verdict is ever produced, so a green is silence. Here the gate runs, it
+resolves its base, it prints an attribution block and it can fail (`verdict fail`, exit 1, as the
+middle row above does), and a red one was produced on every run that was asked for it. The defect is
+narrower and nastier: **a red gate never reached a report, because the wrong sibling was quoted.**
+Nothing needed building; something needed reading.
+
+### The rule this earns
+
+1. **Quote each fallow gate with its own scope and its own base.** "The fallow gate is green" is not
+   a statement. `fallow:ci` at `--root .` and `fallow:kg` at `--root packages/llmwiki-kg/ts` are two
+   claims, and a delivery that changes a package owes the package gate.
+2. **Reproduce a number at ≥2 bases before calling it a regression or an inheritance**, because
+   accumulated debt and a base-selection artifact look identical in a single run — the one thing that
+   separates them is whether the number survives a second, deliberately different base. The pair
+   above (`33f10f28` and `4c58737e`) is that check.
+3. **A base is part of the claim.** `FALLOW_BASE` unset means the merge-base with the remote-tracking
+   `main`, which on a checkout with no `origin` falls back to the last-known cached state — a real
+   condition recorded on this page already. A verdict quoted without its base cannot be re-derived.
+
 ### A checkout with no `origin`: the pre-commit pass is not a statement about the change
 
 **This is a repository condition, not an accident of one worktree.** The clone these worktrees are cut

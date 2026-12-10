@@ -40,8 +40,8 @@ import { forgetDocumentRows } from "../document-consolidation.js";
 import { detachDocumentAttributions } from "./attribution-detach.js";
 import { documentSourceOf, inTransaction, node, shadowDriver } from "./shadow-emission-harness.js";
 import type { DocumentWrite } from "./shadow-emission-harness.js";
-import { DOOMED, ORIGIN, writeAllWritersCorpus } from "./writer-corpus-harness.js";
-import { describeMeasurement, measureShadowDiff, readKgLog } from "./shadow-diff.js";
+import { DOOMED, ORIGIN, measuredCorpus } from "./writer-corpus-harness.js";
+import { measureAndDescribe, readKgLog } from "./shadow-diff.js";
 import type { ShadowDiff, ShadowMeasurement, SurfaceDiff } from "./shadow-diff.js";
 
 /** This process's database, and the gate every case below shares. */
@@ -73,6 +73,22 @@ function expectBothEmpty(measured: ShadowMeasurement): [ShadowDiff, ShadowDiff] 
   expect(measured.diff).toEqual(ALL_EMPTY);
   expect(measured.narrow).toEqual(ALL_EMPTY);
   return [measured.diff, measured.narrow];
+}
+
+/**
+ * The DOCUMENT's mark alone on the corpus: the entity surface differs 2/2, the narrow scope is blind.
+ *
+ * The two cases that stage a forgotten document (one re-opened, one never forgotten) assert the same
+ * pair, so a copy in each is a copy that can drift from the surface it describes.
+ *
+ * @param measured - What the measurement observed.
+ */
+function expectDocumentMarkDiffers(measured: ShadowMeasurement): void {
+  expect(measured.narrow).toEqual(ALL_EMPTY);
+  expect(measured.diff.entityAttribution).toEqual({
+    logNotInTable: { count: 2, sample: expect.any(Array) },
+    tableNotInLog: { count: 2, sample: expect.any(Array) },
+  });
 }
 
 /** Run one statement against the suite's database, so a case can make the tables lie. */
@@ -174,17 +190,11 @@ it.skipIf(skipped)(
       await tx.execute(sql`update stack_documents set forgotten_at = now()
         where stack_id = ${stackId} and forgotten_at is null`);
     });
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const measured = await measureAndDescribe(probe.url, stackId);
 
     expect(measured.empty).toBe(false);
-    // B2's surface is blind: the rows are closed on both sides, so the row FILTER cannot see it.
-    expect(measured.narrow).toEqual(ALL_EMPTY);
-    // The disagreement is the DOCUMENT's mark and nothing else: `detached` says true on both sides.
-    expect(measured.diff.entityAttribution).toEqual({
-      logNotInTable: { count: 2, sample: expect.any(Array) },
-      tableNotInLog: { count: 2, sample: expect.any(Array) },
-    });
+    // B2's surface is blind to the mark, and the disagreement is the DOCUMENT's alone.
+    expectDocumentMarkDiffers(measured);
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached=true");
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=false");
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached=true");
@@ -196,9 +206,7 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "the widened surface is a gate on the corpus: every validity column agrees, and so does B2's (S22, S22a)",
   async () => {
-    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const { measured } = await measuredCorpus(probe.url, driver);
 
     expect(measured.events).toBe(71);
     expect(measured.empty).toBe(true);
@@ -213,10 +221,9 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "a retired row the tables call OPEN reds the nodes surface, and B2's surface cannot see it (S22, S22c)",
   async () => {
-    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-    await reopenNode(probe.url, stackId, "solo one");
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+      reopenNode(url, stackId, "solo one"),
+    );
 
     expect(measured.empty).toBe(false);
     expect(measured.narrow).toEqual(ALL_EMPTY);
@@ -232,10 +239,9 @@ it.skipIf(skipped)(
 );
 
 it.skipIf(skipped)("a retired edge slot the tables call OPEN reds the edges surface, and only it (S22)", async () => {
-  const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-  await reopenEdge(probe.url, stackId, "solo one", "solo two");
-  const measured = await measureShadowDiff(probe.url, stackId);
-  console.log(describeMeasurement(measured));
+  const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+    reopenEdge(url, stackId, "solo one", "solo two"),
+  );
 
   expect(measured.narrow).toEqual(ALL_EMPTY);
   expect(measured.emptyNarrow).toBe(true);
@@ -251,10 +257,9 @@ it.skipIf(skipped)("a retired edge slot the tables call OPEN reds the edges surf
 it.skipIf(skipped)(
   "a closed attribution the tables call OPEN reds the surface on the MARK, which B2 saw as a row (S22)",
   async () => {
-    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-    await reopenAttribution(probe.url, stackId, "solo one", documentSourceOf(stackId, DOOMED.label));
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+      reopenAttribution(url, stackId, "solo one", documentSourceOf(stackId, DOOMED.label)),
+    );
 
     expect(measured.diff.entityAttribution).toEqual({
       logNotInTable: { count: 1, sample: [expect.stringContaining('identity_key="solo one"')] },
@@ -275,10 +280,9 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "an attribution the tables call CLOSED reds the same surface in the other direction (S22)",
   async () => {
-    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-    await closeAttribution(probe.url, stackId, "alpha", documentSourceOf(stackId, ORIGIN.label));
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+      closeAttribution(url, stackId, "alpha", documentSourceOf(stackId, ORIGIN.label)),
+    );
 
     expect(measured.diff.entityAttribution.logNotInTable.count).toBe(1);
     expect(measured.diff.entityAttribution.tableNotInLog.count).toBe(1);
@@ -289,16 +293,11 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "a document the tables call OPEN reds both attribution surfaces: B2's surface is blind to the mark (S22, S23)",
   async () => {
-    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-    await reopenDocument(probe.url, stackId, documentSourceOf(stackId, DOOMED.label));
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+      reopenDocument(url, stackId, documentSourceOf(stackId, DOOMED.label)),
+    );
 
-    expect(measured.narrow).toEqual(ALL_EMPTY);
-    expect(measured.diff.entityAttribution).toEqual({
-      logNotInTable: { count: 2, sample: expect.any(Array) },
-      tableNotInLog: { count: 2, sample: expect.any(Array) },
-    });
+    expectDocumentMarkDiffers(measured);
     expect(measured.diff.edgeAttribution.logNotInTable.count).toBe(1);
     expect(measured.diff.edgeAttribution.tableNotInLog.count).toBe(1);
     // The FIFTH pinned column, attributable on its own: the attributions agree that they are
@@ -319,8 +318,7 @@ it.skipIf(skipped)(
     await driver.writeDocument(stackId, EMPTY_SOURCE);
     const empty = await readKgLog(probe.url, stackId);
     await forget(probe.url, stackId, documentSourceOf(stackId, EMPTY_SOURCE.label));
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const measured = await measureAndDescribe(probe.url, stackId);
 
     // The limit that survives S23 is the KEY's, not the fact's: an attribution surface keyed on
     // `(identity, document)` has no row for a document that attributed nothing, so there is nothing
@@ -336,53 +334,65 @@ it.skipIf(skipped)(
   },
 );
 
+/**
+ * Forge every column the inventory excludes, on both tables, in one statement each.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The corpus Stack being forged.
+ */
+async function forgeExcludedColumns(url: string, stackId: string): Promise<void> {
+  await forge(
+    url,
+    sql`update ontology_entities
+      set properties = '{"forged": true}'::jsonb, verified = not verified,
+          created_at = created_at - interval '1 day', last_seen_at = last_seen_at - interval '1 day',
+          extracted_at = extracted_at - interval '1 day', updated_at = updated_at - interval '1 day',
+          proposed_type = 'FORGED', extracted_by_model = 'forged-model',
+          source_kind = 'forged-kind', pipeline = 'forged-pipeline',
+          classification_state = null, canonical_type = null, support_state = null,
+          jev_choice = 'FORGED', jev_confidence = 0.123456, jev_top_probability = 0.654321,
+          jev_model = 'forged', jev_classified_at = now(), catalog_version = 'forged',
+          classifier_version = 'forged', classification_updated_at = now()
+      where stack_id = ${stackId}`,
+  );
+  await forge(
+    url,
+    sql`update ontology_relationships
+      set verified = not verified, extracted_at = extracted_at - interval '1 day',
+          created_at = created_at - interval '1 day', extracted_by_model = 'forged-model',
+          source_kind = 'forged-kind', pipeline = 'forged-pipeline',
+          superseded_at = now(), superseded_by = 'forged', superseded_reason = 'forged',
+          classification_state = null, canonical_type = null, support_state = null,
+          jev_choice = 'FORGED', compatibility = null
+      where stack_id = ${stackId}`,
+  );
+}
+
+/**
+ * The rows really changed — otherwise the zeros below are a statement that matched no row.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The Stack the forge ran in.
+ */
+async function expectForged(url: string, stackId: string): Promise<void> {
+  const changed = await inTransaction(url, (tx) =>
+    tx.execute<{ rows: number }>(sql`
+      select count(*)::int as rows from ontology_entities
+      where stack_id = ${stackId} and pipeline = 'forged-pipeline' and jev_choice = 'FORGED'
+    `),
+  );
+  expect(changed[0]?.rows).toBeGreaterThan(0);
+}
+
 it.skipIf(skipped)(
   "the EXCLUDED columns are excluded on purpose: forging every one of them leaves the surface 0/0 (S22, S23)",
   async () => {
-    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
-    // `## Compared-column inventory`'s exclusion rows as one measurement. Each column below is named
-    // by the boundary's own header as deliberately NOT compared — the clock, the review markers, the
-    // classification family, the extractor's proposal, the supersession marks — and the proof that
-    // the exclusion is a decision rather than an omission is that the tables can disagree with the
-    // log about all of them while the widened surface stays empty. If any of them were on the
-    // surface, this case would be red and the inventory row would be false.
-    await forge(
-      probe.url,
-      sql`update ontology_entities
-        set properties = '{"forged": true}'::jsonb, verified = not verified,
-            created_at = created_at - interval '1 day', last_seen_at = last_seen_at - interval '1 day',
-            extracted_at = extracted_at - interval '1 day', updated_at = updated_at - interval '1 day',
-            proposed_type = 'FORGED', extracted_by_model = 'forged-model',
-            source_kind = 'forged-kind', pipeline = 'forged-pipeline',
-            classification_state = null, canonical_type = null, support_state = null,
-            jev_choice = 'FORGED', jev_confidence = 0.123456, jev_top_probability = 0.654321,
-            jev_model = 'forged', jev_classified_at = now(), catalog_version = 'forged',
-            classifier_version = 'forged', classification_updated_at = now()
-        where stack_id = ${stackId}`,
-    );
-    await forge(
-      probe.url,
-      sql`update ontology_relationships
-        set verified = not verified, extracted_at = extracted_at - interval '1 day',
-            created_at = created_at - interval '1 day', extracted_by_model = 'forged-model',
-            source_kind = 'forged-kind', pipeline = 'forged-pipeline',
-            superseded_at = now(), superseded_by = 'forged', superseded_reason = 'forged',
-            classification_state = null, canonical_type = null, support_state = null,
-            jev_choice = 'FORGED', compatibility = null
-        where stack_id = ${stackId}`,
-    );
-    // The mutation is REAL: the tables changed, so the zeros below are the surface refusing these
-    // columns by name and not the statement matching no row.
-    const changed = await inTransaction(probe.url, (tx) =>
-      tx.execute<{ rows: number }>(sql`
-        select count(*)::int as rows from ontology_entities
-        where stack_id = ${stackId} and pipeline = 'forged-pipeline' and jev_choice = 'FORGED'
-      `),
-    );
-    expect(changed[0]?.rows).toBeGreaterThan(0);
-
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    // `## Compared-column inventory`'s exclusion rows as one measurement: the clock, the review
+    // markers, the classification family, the extractor's proposal and the supersession marks are NOT
+    // compared by name, and the proof that the exclusion is a decision rather than an omission is
+    // that the tables can disagree with the log about all of them while the surface stays empty.
+    const { stackId, measured } = await measuredCorpus(probe.url, driver, forgeExcludedColumns);
+    await expectForged(probe.url, stackId);
     expectBothEmpty(measured);
   },
 );

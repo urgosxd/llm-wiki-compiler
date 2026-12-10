@@ -26,32 +26,28 @@ import { sql } from "drizzle-orm";
 
 import { afterAll, expect, it } from "vitest";
 
-import { suiteDatabase } from "../../testing/suite-database.js";
 import { forgetDocumentRow, forgetDocumentRows } from "../document-consolidation.js";
 import { detachDocumentAttributions } from "./attribution-detach.js";
 import {
+  documentMarks,
   documentSourceOf,
+  foldedLog,
   inTransaction,
   node,
-  shadowDriver,
+  shadowFixtureContext,
 } from "./shadow-emission-harness.js";
 import type { DocumentWrite } from "./shadow-emission-harness.js";
-import { describeMeasurement, measureShadowDiff, readKgLog } from "./shadow-diff.js";
+import { measureAndDescribe, readKgLog } from "./shadow-diff.js";
 import type { ShadowMeasurement } from "./shadow-diff.js";
-import { initialKgState, kgGraphProjector } from "./index.js";
-import type { KgGraphState } from "./index.js";
 
-/** This process's database, and the gate every case below shares. */
-const probe = await suiteDatabase("The document-forget boundary suite needs a Postgres database.");
-
-/** The observer for this process's database, and the fixtures it owns. */
-const driver = shadowDriver(probe.url);
-
-/** `true` when there is no database to observe, which is a declared skip and never a pass. */
-const skipped = probe.skipReason !== false;
+/** This process's database, its observer and the skip gate, in one place. */
+const context = await shadowFixtureContext(
+  "The document-forget boundary suite needs a Postgres database.",
+);
+const { driver, skipped } = context;
 
 afterAll(async () => {
-  if (!skipped) await driver.dropFixtureStacks();
+  await context.dropFixtures();
 });
 
 /** The document every case forgets: one declaration and no edge, so the numbers stay small. */
@@ -62,28 +58,6 @@ class SyntheticRollback extends Error {
   constructor(readonly observed: { readonly events: number; readonly marked: string | null }) {
     super("synthetic rollback after the mark and the fact");
   }
-}
-
-/** Fold the Stack's committed log, the way a rebuild does. */
-async function foldLog(stackId: string): Promise<KgGraphState> {
-  const events = await readKgLog(probe.url, stackId);
-  return events.reduce((state, event) => kgGraphProjector.apply(state, event), initialKgState());
-}
-
-/** The document's own validity mark, read off the table rather than inferred. */
-async function documentState(
-  stackId: string,
-): Promise<{ readonly id: string; readonly forgotten: boolean }[]> {
-  return inTransaction(probe.url, async (tx) =>
-    (
-      await tx.execute<{ id: string; forgotten: boolean }>(sql`
-        select id, (forgotten_at is not null) as forgotten
-        from stack_documents
-        where stack_id = ${stackId}
-        order by id
-      `)
-    ).map((row) => ({ id: row.id, forgotten: row.forgotten })),
-  );
 }
 
 /** The empty side of a comparison: nothing differs, and nothing is quoted. */
@@ -107,9 +81,20 @@ function expectNarrowBlind(measured: ShadowMeasurement): void {
   expect(measured.narrow).toEqual(ALL_EMPTY);
 }
 
+/**
+ * The document's mark alone disagrees, on ONE subject: 1/1 on the entity surface, narrow blind.
+ *
+ * @param measured - What the measurement observed.
+ */
+function expectDocumentMarkDiffers(measured: ShadowMeasurement): void {
+  expectNarrowBlind(measured);
+  expect(measured.diff.entityAttribution.logNotInTable.count).toBe(1);
+  expect(measured.diff.entityAttribution.tableNotInLog.count).toBe(1);
+}
+
 /** Forget one source the way production does, in one transaction. */
 function forget(stackId: string, source: string): Promise<void> {
-  return inTransaction(probe.url, (tx) => forgetDocumentRows(tx, stackId, source));
+  return inTransaction(context.url, (tx) => forgetDocumentRows(tx, stackId, source));
 }
 
 it.skipIf(skipped)(
@@ -119,8 +104,8 @@ it.skipIf(skipped)(
     // is what "the same transaction" has to mean for a mark and a fact that may not come apart.
     const atomic = await driver.newStack();
     const written = await driver.writeDocument(atomic, LEAVING);
-    const before = (await readKgLog(probe.url, atomic)).length;
-    const failure = await inTransaction(probe.url, async (tx) => {
+    const before = (await readKgLog(context.url, atomic)).length;
+    const failure = await inTransaction(context.url, async (tx) => {
       await forgetDocumentRows(tx, atomic, documentSourceOf(atomic, LEAVING.label));
       const events = await tx.execute<{ eventType: string }>(sql`
         select event_type as "eventType" from public.graph_events
@@ -137,25 +122,22 @@ it.skipIf(skipped)(
     }
     expect(failure.observed.events).toBe(1);
     expect(failure.observed.marked).not.toBeNull();
-    expect((await readKgLog(probe.url, atomic)).length).toBe(before);
+    expect((await readKgLog(context.url, atomic)).length).toBe(before);
 
     // (ii) NO SECOND PATH. The closure alone closes the attribution and states NO document fact — a
     // state the log describes truthfully, because the document did not leave — and marking the row
     // directly, with no event, is the defect the boundary answers for.
     const drifted = await driver.newStack();
     await driver.writeDocument(drifted, LEAVING);
-    await inTransaction(probe.url, async (tx) => {
+    await inTransaction(context.url, async (tx) => {
       await detachDocumentAttributions(tx, drifted, { source: documentSourceOf(drifted, LEAVING.label) });
       await tx.execute(sql`update stack_documents set forgotten_at = now()
         where stack_id = ${drifted} and forgotten_at is null`);
     });
-    const measured = await measureShadowDiff(probe.url, drifted);
-    console.log(describeMeasurement(measured));
+    const measured = await measureAndDescribe(context.url, drifted);
 
     expect(measured.empty).toBe(false);
-    expectNarrowBlind(measured);
-    expect(measured.diff.entityAttribution.logNotInTable.count).toBe(1);
-    expect(measured.diff.entityAttribution.tableNotInLog.count).toBe(1);
+    expectDocumentMarkDiffers(measured);
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached=true");
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("forgotten=true");
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=false");
@@ -168,17 +150,16 @@ it.skipIf(skipped)(
     const stackId = await driver.newStack();
     const written = await driver.writeDocument(stackId, LEAVING);
     // The single-row form, which is the path `DELETE /stacks/:stackId/documents/:doc_id` takes.
-    await inTransaction(probe.url, (tx) => forgetDocumentRow(tx, stackId, written.documentId));
+    await inTransaction(context.url, (tx) => forgetDocumentRow(tx, stackId, written.documentId));
 
-    const state = await foldLog(stackId);
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const state = await foldedLog(context.url, stackId);
+    const measured = await measureAndDescribe(context.url, stackId);
 
     // The reason the empty is worth anything: the projection KNOWS the document left, it is not empty
     // of subjects, and the table's own mark agrees with it.
     expect([...state.forgottenDocuments]).toEqual([written.documentId]);
     expect(state.nodes.size).toBe(1);
-    expect(await documentState(stackId)).toEqual([{ id: written.documentId, forgotten: true }]);
+    expect(await documentMarks(context.url, stackId)).toEqual([{ id: written.documentId, forgotten: true }]);
     expect(measured.events).toBeGreaterThan(0);
     expect(measured.empty).toBe(true);
     expect(measured.emptyNarrow).toBe(true);
@@ -192,17 +173,14 @@ it.skipIf(skipped)(
     await driver.writeDocument(stackId, LEAVING);
     // The log says this document never left; the tables say it did. The existing corpus case forges
     // the mirror of this (a forgotten document re-opened), so the column is pinned from both sides.
-    await inTransaction(probe.url, (tx) =>
+    await inTransaction(context.url, (tx) =>
       tx.execute(sql`update stack_documents set forgotten_at = now()
         where stack_id = ${stackId} and forgotten_at is null`),
     );
-    const measured = await measureShadowDiff(probe.url, stackId);
-    console.log(describeMeasurement(measured));
+    const measured = await measureAndDescribe(context.url, stackId);
 
-    expectNarrowBlind(measured);
     // `detached` agrees (false on both sides): the only disagreeing cell is the document's mark.
-    expect(measured.diff.entityAttribution.logNotInTable.count).toBe(1);
-    expect(measured.diff.entityAttribution.tableNotInLog.count).toBe(1);
+    expectDocumentMarkDiffers(measured);
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached=false");
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=false");
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("forgotten=true");
@@ -215,7 +193,7 @@ it.skipIf(skipped)(
   async () => {
     const stackId = await driver.newStack();
     const written = await driver.writeDocument(stackId, LEAVING);
-    const declared = await inTransaction(probe.url, async (tx) =>
+    const declared = await inTransaction(context.url, async (tx) =>
       (
         await tx.execute<{ confidence: number }>(sql`
           select confidence::real as confidence from ontology_entities
@@ -227,8 +205,8 @@ it.skipIf(skipped)(
     // attribution is re-opened, and the entity upsert bumps the column.
     await driver.writeDocument(stackId, LEAVING);
 
-    const state = await foldLog(stackId);
-    const table = await inTransaction(probe.url, async (tx) =>
+    const state = await foldedLog(context.url, stackId);
+    const table = await inTransaction(context.url, async (tx) =>
       (
         await tx.execute<{ confidence: number }>(sql`
           select confidence::real as confidence from ontology_entities
@@ -248,6 +226,6 @@ it.skipIf(skipped)(
     expect(table).toBeCloseTo(0.75, 6);
     expect(state.nodes.get("leaving")?.confidence).toBeCloseTo(0.7, 6);
     // And the row this divergence is physically about is the one the forget had marked.
-    expect((await documentState(stackId)).map((row) => row.id)).toEqual([written.documentId]);
+    expect((await documentMarks(context.url, stackId)).map((row) => row.id)).toEqual([written.documentId]);
   },
 );
