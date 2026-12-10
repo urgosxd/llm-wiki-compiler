@@ -520,6 +520,16 @@ async function findStartEntity(
  * Deliberately left as one statement: it is a single `with recursive` CTE whose
  * seed, recursion and final projection all reference `walk`, so splitting it would
  * obscure rather than clarify the query.
+ *
+ * ## Why the recursion joins the TARGET entity
+ *
+ * `retirementClause("r")` hides a closed RELATIONSHIP, and that is not enough: a subject's validity
+ * is its own mark, so an edge that is still open could reach an entity this Stack has closed. The
+ * walk used to step there and name it — the anchor was already filtered
+ * (`pickEntityIdByName` splices the same clause), so the step INTO a closed subject was the leak,
+ * and every walk that passed through it continued past it. The inner join on the target entity is
+ * the fix and it is also the reason the endpoint name joins below it are safe: both endpoints of
+ * every step are LIVE by construction, so the walk cannot present a closed subject.
  */
 function walkStatement(
   stackId: string,
@@ -557,6 +567,7 @@ function walkStatement(
       join ontology_relationships r
         on r.from_entity_id = w.current_entity_id
         ${retirementClause("r")}
+      join ontology_entities to_entity on to_entity.id = r.to_entity_id ${retirementClause("to_entity")}
       where r.stack_id = ${stackId}
         and not r.to_entity_id = any(w.visited)
         and w.depth < ${maxDepth}

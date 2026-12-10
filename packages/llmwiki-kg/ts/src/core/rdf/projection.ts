@@ -265,20 +265,31 @@ async function readEntityRows(
 /**
  * Read the Stack's relationship rows, superseded ones included, ordered by id.
  *
+ * SUPERSESSION is stated, not filtered — and RETIREMENT filters the edge and BOTH its endpoints.
+ * An edge's own mark answers only half the question: `source-forget.ts` never closes a row it cannot
+ * attribute, so an edge a backfeed wrote stays open off an entity a forget closed. Projected alone it
+ * would ship a quad pointing at an entity IRI this projection does not declare, and it would be
+ * counted in `relationshipCount` beside an `entityCount` that excluded it. The two inner joins are
+ * the rule: this read returns exactly the edges it can present with both ends.
+ *
  * @param tx - Handle carrying the read.
  * @param stackId - The Stack whose rows are read.
- * @returns Every relationship row of the Stack, ordered. Supersession is stated, not filtered.
+ * @returns Every relationship row of the Stack, ordered, with both endpoints live.
  */
 async function readRelationshipRows(
   tx: Database,
   stackId: string,
 ): Promise<readonly ProjectedRelationshipRow[]> {
   return await tx.execute<ProjectedRelationshipRow>(sql`
-    select id, type, from_entity_id, to_entity_id, superseded_at
-    from ontology_relationships
-    where stack_id = ${stackId}
-      ${retirementClause()}
-    order by id
+    select r.id, r.type, r.from_entity_id, r.to_entity_id, r.superseded_at
+    from ontology_relationships r
+    join ontology_entities from_entity on from_entity.id = r.from_entity_id
+    join ontology_entities to_entity on to_entity.id = r.to_entity_id
+    where r.stack_id = ${stackId}
+      ${retirementClause("r")}
+      ${retirementClause("from_entity")}
+      ${retirementClause("to_entity")}
+    order by r.id
   `);
 }
 

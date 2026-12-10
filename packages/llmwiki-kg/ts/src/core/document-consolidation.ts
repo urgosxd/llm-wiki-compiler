@@ -6,7 +6,6 @@ import type { Database } from "../db.js";
 import { existingEdge, forceColumnsOf } from "./relationship-edge-slot.js";
 import type { EdgeLookupRow } from "./relationship-edge-slot.js";
 import * as kgEvents from "./kg-events/index.js";
-import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import {
   retireGraphRowsOnlySupportedBy,
@@ -147,6 +146,24 @@ const DOCUMENT_PIPELINE = "llamaindex-schema-extraction";
  *   one, which is how homonyms stay apart (S29).
  * - without one, the oracle's `lower(name)` match, unchanged, so a caller that does
  *   not resolve identities behaves exactly as before.
+ *
+ * ## Neither lookup filters `retired_at`, and that is the REVIVAL rule
+ *
+ * A retired row is kept (`db/migration_kg_retirement.sql`), so `unique_identity_per_stack`
+ * — which has no retirement filter — still sees it. A lookup that spliced
+ * `retirementClause()` would therefore answer "no row" while the INSERT it decides is
+ * refused with `23505`: a re-ingest of a forgotten source, and a brand-new source
+ * declaring the same identity, both failed that way, which is the defect this comment
+ * closes. A retired identity is still the SAME identity, and the constraint knows it even
+ * when the filter pretends it does not, so both branches find the row and the write
+ * REVIVES it: {@link entityUpdateSql} clears the mark, and the log states the
+ * corroboration a replay needs to revive the projection too.
+ *
+ * The name fallback keeps its own rule and loses only the filter, and it had to: a caller
+ * that resolves no identity binds `lower(btrim(name))` as the key of the INSERT it decides,
+ * so a filtered lookup sent exactly that INSERT into the constraint. Measured, both
+ * branches, before the change: `duplicate key value violates unique constraint
+ * "unique_identity_per_stack"` with `Key (stack_id, identity_key)=(…, alpha)`.
  */
 async function findExistingEntity(
   tx: DatabaseHandle,
@@ -158,7 +175,6 @@ async function findExistingEntity(
       select id, confidence, description, ontology_verdict, identity_key
       from ontology_entities
       where stack_id = ${stackId} and identity_key = ${entity.identityKey}
-        ${retirementClause()}
     `);
     return byKey[0];
   }
@@ -166,7 +182,6 @@ async function findExistingEntity(
     select id, confidence, description, ontology_verdict, identity_key
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${entity.name})
-      ${retirementClause()}
   `);
   return rows[0];
 }
@@ -209,6 +224,11 @@ function noteRefusal(
  * three class columns are derived from those same two values in this one statement, so the
  * triple they write can never disagree — the CHECK is not relied on to catch a half-update.
  *
+ * `retired_at = null` is the REVIVAL: the row exists because a retired row is kept, and an
+ * ingest that states the subject again re-opens its validity. Without it the write would
+ * bump a row no read serves, and the log's corroboration would state a fact the table does
+ * not hold — the divergence this feature exists to remove.
+ *
  * `returning id, ontology_verdict` is what makes the stored class OBSERVABLE to the caller:
  * the class rule above is decided in SQL, so the caller cannot compute it from its input.
  *
@@ -233,6 +253,7 @@ function entityUpdateSql(
     update ontology_entities
     set confidence = ${nextConfidence},
         description = ${nextDescription},
+        retired_at = null,
         last_seen_at = now(),
         updated_at = now(),
         type = case
@@ -704,10 +725,8 @@ function relationshipUpsertSql(
     )
     on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
     do update set
-      confidence = greatest(
-        ontology_relationships.confidence,
-        excluded.confidence
-      ),
+      confidence = greatest(ontology_relationships.confidence, excluded.confidence),
+      retired_at = null,
       description = case
         when excluded.confidence > ontology_relationships.confidence
         then excluded.description
@@ -732,6 +751,10 @@ function relationshipUpsertSql(
  *
  * The three ontology columns are bound exactly as the entity insert binds them, so an edge
  * the ontology refused is a ROW with its reason instead of a counter that describes nothing.
+ *
+ * `retired_at = null` is the revival, exactly as it is on the entity update: an edge slot this
+ * Stack closed is re-opened by the assertion that states it again, because the row is kept and
+ * the constraint keeps answering for it.
  *
  * ## The class is enforced HERE as well as in memory, because accepted must win
  *

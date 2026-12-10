@@ -29,7 +29,9 @@ import {
   corroboratedEdge,
   declaredEdge,
   declaredNode,
+  corroboratedNode,
   rejectedClass,
+  retiredEdge,
   synthesizedDescription,
   retiredNode,
   sequenceEvents,
@@ -257,6 +259,46 @@ describe("the new kinds name the stream of their own subject", () => {
   it("approving a node never opens a second stream for it", () => {
     const state = fold([declaredNode({}), approvedNode({}), synthesizedDescription({ description: "x" })]);
     expect([...state.appliedVersions.keys()]).toEqual([streamOf(declaredNode({})).streamKey]);
+  });
+});
+
+/**
+ * REVIVAL, the rule T11's correction round added to the fold with the write path.
+ *
+ * A retired row is kept, so the next source that states the identity updates THAT row (the unique
+ * constraint sees it whether or not a lookup does), the statement clears the mark, and the log's
+ * corroboration must do the same — otherwise a replay rebuilds a subject no read serves. Validity is
+ * closed by `…Retired` and re-opened by the fact that re-establishes the subject; a declaration that
+ * lands on a closed subject re-opens it and rewrites nothing else, because a second declaration is
+ * not an upsert (S14).
+ */
+describe("a retired subject is revived by the fact that re-establishes it", () => {
+  it("a corroboration from a NEW document opens a closed node and bumps it once", () => {
+    const state = fold([declaredNode({ confidence: 0.7 }), retiredNode(), corroboratedNode({ documentId: "doc-second" })]);
+    expect(nodeOf(state).retired).toBe(false);
+    expect(nodeOf(state).confidence).toBe(0.75);
+  });
+
+  it("a RE-DELIVERED corroboration opens it without moving the confidence", () => {
+    const state = fold([declaredNode({}), retiredNode(), corroboratedNode()]);
+    expect(nodeOf(state).retired).toBe(false);
+    expect(nodeOf(state).confidence).toBe(0.7);
+  });
+
+  it("a declaration landing on a closed node opens it and rewrites nothing else", () => {
+    const state = fold([
+      declaredNode({ name: "alpha", confidence: 0.9 }),
+      retiredNode(),
+      declaredNode({ name: "renamed", confidence: 0.1 }),
+    ]);
+    expect(nodeOf(state).retired).toBe(false);
+    expect(nodeOf(state).name).toBe("alpha");
+    expect(nodeOf(state).confidence).toBe(0.9);
+  });
+
+  it("a corroboration opens a closed edge slot", () => {
+    const state = fold([declaredEdge({}), retiredEdge({}), corroboratedEdge({ documentId: "doc-second" })]);
+    expect(edgeOf(state).retired).toBe(false);
   });
 });
 

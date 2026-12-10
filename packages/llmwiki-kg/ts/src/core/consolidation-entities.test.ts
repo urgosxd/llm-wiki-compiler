@@ -257,5 +257,36 @@ describe.skipIf(skipReason !== false)("consolidateBackfeedProposal entities (liv
         expect(rows[0]?.type).toBe("first-type");
         expect(rows[0]?.confidence).toBeCloseTo(0.8, 6);
       });
+
+      /**
+       * A RETIRED row is still the identity (S20c: a forget closes validity, it does not erase).
+       *
+       * The mark is set directly rather than through `core/source-forget.ts` because the precondition
+       * is all this case needs: this suite owns the backfeed writer, and how the row came to be closed
+       * is not what the assertions are about.
+       */
+      it("revives a retired row the proposal names instead of inserting a second identity", async () => {
+        await runner()((tx) =>
+          consolidateBackfeedProposal(tx, stackId, [entity("Retired", { confidence: 0.5 })], []),
+        );
+        await database().execute(sql`
+          update ontology_entities set retired_at = now()
+          where stack_id = ${stackId} and name = 'Retired'`);
+
+        const result = await runner()((tx) =>
+          consolidateBackfeedProposal(tx, stackId, [entity("Retired")], []),
+        );
+
+        // `unique_identity_per_stack` has no retirement filter, so a lookup that filtered the closed
+        // row would answer "absent", insert, and die with 23505: the row the constraint sees is the
+        // row the lookup must see, and the update re-opens it.
+        expect(result.entitiesAbsorbed).toBe(1);
+        expect(await entities()).toHaveLength(1);
+        const [row] = await database().execute<{ retired: boolean; confidence: number }>(sql`
+          select retired_at is not null as retired, confidence
+          from ontology_entities where stack_id = ${stackId} and name = 'Retired'`);
+        // Re-opened, and the 0.1 bump ran on the stored 0.5 rather than on a fresh insert.
+        expect(row).toEqual({ retired: false, confidence: 0.6 });
+      });
   },
 );

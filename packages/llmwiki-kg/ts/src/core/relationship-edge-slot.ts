@@ -32,7 +32,6 @@ import { sql } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import { claimForceOf } from "./claim-force.js";
-import { retirementClause } from "./retirement-filter.js";
 import type { OntologyVerdict } from "../schema.js";
 
 /** The stored row a write's slot already holds, before this run's verdict is applied. */
@@ -87,10 +86,23 @@ export function forceColumnsOf(
  * verdict DISAGREES with the stored one is answerable only from both sides, and this is the one read
  * that holds the stored side before the upsert overwrites nothing.
  *
+ * ## No `retirementClause()`, and this read is why
+ *
+ * This is a LOOKUP that FEEDS A WRITE DECISION: its answer chooses the fact the emitter states — a
+ * free slot is an `EdgeDeclared`, an occupied one an `EdgeCorroborated` — so filtering the closed
+ * rows would answer "free" for a slot the upsert is about to MERGE into, and the log would state a
+ * declaration for a slot that exists. The damage is not the event name: a declaration re-opens a
+ * closed subject and rewrites nothing (S14, R6), so the second source's confidence would never reach
+ * the projection while the table held `greatest(stored, incoming)` — a column S7 compares. Measured
+ * before the clause was removed: table `0.8999999761581421`, fold `0.7`. A retired row is still the
+ * row the constraint sees, so the lookup must see it too; the upsert then revives it.
+ *
+ * The retirement filter belongs on READS that serve a graph, not on this one.
+ *
  * @param tx - Transaction carrying the read.
  * @param stackId - The Stack whose rows are read.
  * @param slot - The endpoints, the folded label and the force the write states.
- * @returns The stored row, or `undefined` when the slot is free.
+ * @returns The stored row, or `undefined` when the slot is genuinely free.
  */
 export async function existingEdge(
   tx: DatabaseHandle,
@@ -105,7 +117,6 @@ export async function existingEdge(
       and type = ${slot.type}
       and polarity is not distinct from ${slot.polarity}
       and modality is not distinct from ${slot.modality}
-      ${retirementClause()}
   `);
   return rows[0];
 }

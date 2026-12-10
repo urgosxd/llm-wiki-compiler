@@ -4,8 +4,9 @@
 graphs, its two time axes, its stream-identity encoder, its append-only barriers, and what a replay
 can answer in the abstract. This page records the **KG dimension's** own state on this branch: what
 it writes, what reads still answer from, the measurement that says the log is faithful — over B1's
-population, one Stack and four documents, and NOT over the four other production writers of the same
-two tables — and the decisions the flip is waiting on. It does not restate the store; where a fact
+population, one Stack and four documents, and NOT over the three production writers of the same
+two tables that still emit nothing, nor over the forget writer's attribution half — and the decisions
+the flip is waiting on. It does not restate the store; where a fact
 lives there, this page names it instead of repeating it.
 
 Nothing here is a proposal. It records what is in the tree at this branch and the parts that are
@@ -65,8 +66,8 @@ the distance the acceptance criterion asked to close and the flip has not closed
 
 **Scope first, so the numbers below are not read as more than they are: this criterion measures
 B1's population.** It says the log rebuilds the graph the document-extraction path wrote; it says
-nothing about the four other production writers of the same tables (see "Why the flip is not in
-this branch").
+nothing about the three production writers of the same tables that still emit nothing, nor about the
+forget writer's attribution half (see "Why the flip is not in this branch").
 
 S7 asks for two things: a shadow projection rebuilt from the log that `EXCEPT`s empty against the
 live tables **in both directions**, and a replay twice that is byte-identical. Both are measured by
@@ -110,13 +111,19 @@ and are not evidence about any corpus it did not see.
 `id`, the four clock columns, `verified`, `proposed_type`, `classification_state`,
 `extracted_by_model`, `source_kind`, `pipeline` — are **invisible to the diff**: a log that rebuilt
 them wrongly would still `EXCEPT` empty, so the criterion says nothing about them. Second, the
-population is B1's: the document-extraction write path only. A corpus that a KV-writing route had
-also touched would be red for a reason the log never claimed to answer, and that boundary is
-MEASURED rather than described, so it cannot pass silently: `shadow-diff-boundary.test.ts` ingests
-two nodes, forgets the source through `forgetDocumentRows`, and asserts the entities are gone, the
-log's length is unchanged, no event ends in `Retired`, and the diff reports
-`nodes.logNotInTable.count === 2` with `empty === false`. That case is green while the vocabulary
-has no delete event and is the alarm for the day it gains one.
+48-event corpus's population is B1's: the document-extraction write path only. A corpus that a
+KV-writing route had also touched would be red for a reason the log never claimed to answer, and
+that boundary is MEASURED rather than described, so it cannot pass silently:
+`shadow-diff-boundary.test.ts` ingests two nodes, forgets the source through `forgetDocumentRows`,
+and asserts both halves of what a forget now is. **The graph half is green:** both rows survive with
+`retired_at` set, the log gains `EdgeRetired` and two `NodeRetired` and no further event, and both
+graph surfaces report `logNotInTable = 0` and `tableNotInLog = 0` in both directions — the forget
+writer's effect on the compared surface is carried by the log. **The attribution half is red, and
+that is the alarm this case still is:** the `stack_documents` delete cascades before any mark
+exists, so the log states two node attributions and one edge attribution no row holds any more —
+`entityAttribution.logNotInTable.count === 2`, `edgeAttribution.logNotInTable.count === 1`, and
+`empty === false`. The case turns green the day the document side gains a validity mark to close
+instead of a row to delete, and it names that change instead of letting the claim rot in prose.
 
 ## The confidence caveat: `real` against float64
 
@@ -133,6 +140,39 @@ each replace this with something that can no longer see a confidence defect.
 
 **A reader who rebuilds this diff without that cast will see a red that is not a defect.** That is
 the whole reason both sides carry it.
+
+## The identity a forget must not fork
+
+A retirement filter belongs on reads that SERVE a graph, never on a lookup that decides which fact a
+write states: a filtered lookup answers "unknown" for a subject the Stack still holds, the resolver
+then mints a second identity, and the forget has forked the stream instead of closing a validity.
+T11 removed that filter from two write-decision lookups — `loadKnownIdentities`
+(`routes/ingest/request.ts`) and `core/consolidation.ts`'s backfeed lookups — and the SHAPE of stored
+key that makes the filter fatal is a measurement, not an assertion in a header.
+
+**The discriminating shape is a stored key that is not the derivation of its own name.** A row held
+under `acme corp` for the name `Acme Corporation` — what a rename produces under S4, where the key is
+fixed at declaration and nothing recalculates it — is forgotten and the mention resolved the way
+`compile-chunks` resolves it. With the filter removed the resolution is
+`{"resolution":"matched","written":"acme corp","rows":[{"subject":"acme corp","retired":false}]}`:
+one row, open. With the filter restored the same case ends with TWO rows, `acme corp` still closed
+beside a live `acme corporation`, and the write side reports `expected 'acme corporation' to be 'acme
+corp'`.
+
+**A `#ctx:`-disambiguated key does NOT discriminate, and saying so is part of the finding.** A row
+held as `jordan#ctx:legal`, forgotten, and then mentioned with the same mention context answers
+`matched` / `jordan#ctx:legal` without the filter and `new` / `jordan#ctx:legal` with it — and lands
+on the stored row and revives it **either way**, because a disambiguated mention re-derives its own
+key and the write path finds the row by the very key it derives. So the fix protects **renames and
+keys the name no longer derives**, not disambiguated identities: an earlier reading of this record
+implied the `#ctx:` case was the risk, and it is the case that cannot fail.
+
+Both files are in the tree and are read differently on purpose.
+`source-forget-revival.test.ts` pins the OUTCOME of the discriminating shape — the single row that
+must survive, plus the revivals, the occupied slot, the backfeed writer, and the read filters that
+must stay minimal. `source-forget-fork-shape.test.ts` is the DIFFERENTIAL: both shapes, each printing
+the resolution and the resulting rows, so "shape B cannot discriminate" is observed rather than
+argued. Its two printed lines are the measurement quoted above.
 
 ## The two vocabulary gaps, and why the answer was payload fields
 
@@ -165,19 +205,21 @@ also write these tables) and fails if this table's population drifts.
 
 | Writer | What it really writes | What the log cannot state |
 | --- | --- | --- |
-| `core/document-consolidation.ts` | the document-extraction path: the rows AND the three verdict columns, and the only writer that emits | nothing; it emits today |
+| `core/document-consolidation.ts` | the document-extraction path: the rows AND the three verdict columns, and the writer that emits the declaration, corroboration, verdict and attribution kinds | nothing; it emits today |
 | `core/consolidation.ts` | backfeed approval: `insert`/`update` of `confidence`, `description`, `verified`, `last_seen_at` (`:150`, `:175`, `:228`) | a corroboration with **no source document** — no `DocumentAttached`, and no event at all |
 | `routes/synthesize/description.ts` | `update ontology_entities set description, updated_at` (`:193`) | a description written with no source document |
 | `routes/ingest/persist-classification.ts` | the CLASSIFICATION columns — `classification_state`, `canonical_type`, `support_state`, `compatibility`, `jev_*`, `catalog_version`, `classifier_version`, `classification_updated_at` (`:200-215`, `:241-252`) — and **not** the verdict columns | **a coverage gap, not a vocabulary gap**: no event carries any of those columns, and none of them is on B2's compared surface |
-| `core/source-forget.ts`, composed by `forgetDocumentRows` | `delete from ontology_entities` / `ontology_relationships` | a hard DELETE: no event in S3 states one |
+| `core/source-forget.ts`, composed by `forgetDocumentRows` | the two closures, `retireGraphRowsOnlySupportedBy` / `retireRelationshipsOnlySupportedBy`: `update … set retired_at = now()` for the subjects this source alone supported, **and** the command's unchanged `stack_documents` delete | the closures: nothing — `NodeRetired` / `EdgeRetired` state exactly that fact and the path emits them. The delete: **the attribution rows it cascades**, measured `entityAttribution 2 → 0` and `edgeAttribution 1 → 0` across one forget, which no event states — which is why T11 is `partial` and S7 is not claimed over this writer |
 
 Two of these are present-tense **vocabulary** gaps that block the flip: a source-less description
 (`routes/synthesize/description.ts:193` — and `description` IS on B2's compared surface, so this one
 sits inside the criterion's own column set) and a source-less corroboration from backfeed
 (`core/consolidation.ts:150`, `:175`, `:228`). The third is a different KIND of gap — a **coverage**
 gap: the classification columns `persist-classification.ts` really rewrites are carried by no event
-and are, separately, outside B2's surface. The fourth is the hard DELETE carried above by follow-up
-1. None of them is missing effort; each is a vocabulary or coverage decision to make first.
+and are, separately, outside B2's surface. The fourth is the **attribution half of the forget**: its
+graph rows are closed and stated now, while the `stack_documents` cascade still destroys attribution
+rows no event states (follow-up 1). None of them is missing effort; each is a vocabulary, coverage or
+document-validity decision to make first.
 
 **The edge-verdict gap is not on this list, and an earlier revision of this record put it here by
 mistake.** No production writer outside `core/document-consolidation.ts` names a verdict column at
@@ -185,10 +227,12 @@ all — measured, see the same suite — and that one writer states the edge's c
 itself, which is the payload field recorded above. So nothing is waiting for an `EdgeTypeRejected`
 to become emittable; what waits is a classification writer with no column set in the vocabulary.
 
-**S7 is not met over this table's population; it is met over B1's population.** That sentence is the
-deliverable, not a caveat: the criterion measures a faithful log over the document-extraction path,
-and the four writers above are the measured distance between that path and `graph_events` being the
-source of truth. Nothing about the eight zeros claims more than the corpus it ran on.
+**S7 is not met over this table's population; it is met over B1's population plus the forget's graph
+half.** That sentence is the deliverable, not a caveat: the criterion measures a faithful log over the
+document-extraction path and over the two closures a forget states, and the three still-silent
+writers above plus the forget's attribution half are the measured distance between that and
+`graph_events` being the source of truth. Nothing about the eight zeros claims more than the corpus
+it ran on.
 
 ## The `typecheck:kg` gate, and why it is red here
 
@@ -214,18 +258,26 @@ those two branch-local diagnostics, and zero from this feature's files" — neve
 
 ## Named follow-ups
 
-1. **The forget path, and the retirement events nothing produces.** `forgetDocumentRows` /
-   `core/source-forget.ts` DELETE rows, and no event in S3's vocabulary states a hard delete, so the
-   path emits nothing; if its facts must be in the log, `NodeRetired` / `EdgeRetired` close validity
-   instead and that is a vocabulary decision, not a patch. And per S14's second half, which is
-   unproduced for the same reason: **`EdgeRetired` has no producer anywhere in the tree.** Re-typing
-   an edge correctly opens a NEW stream (`EdgeDeclared`, measured in the corpus), so the pair S14
-   asks for is emitted one half at a time — the old stream is never closed, which a reader of the
-   log would see as two live claims rather than a correction. **The gap is scheduled, not permanent:
-   T11**, this branch's own task row for the forget path, gives both kinds a producer by making
-   `core/source-forget.ts` emit `NodeRetired` / `EdgeRetired` in place of its DELETE, so an old stream
-   is closed when the source that alone supported it is forgotten — not at the moment of the re-typing
-   itself.
+1. **The forget path's ATTRIBUTION half, and the one half of S14 nothing emits at re-typing time.**
+   `forgetDocumentRows` / `core/source-forget.ts` no longer DELETEs its graph rows: the two closures
+   set `retired_at` and the path emits `NodeRetired` / `EdgeRetired`, so **both kinds have a
+   producer** and the graph half of S20c is met. What is still missing is the ATTRIBUTION.
+   `stack_documents` carries no validity mark to close and its `on delete cascade` still takes
+   `entity_source_documents` 2 → 0 and `relationship_source_documents` 1 → 0 across the forget,
+   measured; S20c forbids destroying an attribution row in the same sentence it forbids destroying a
+   node or an edge, so that half is BLOCKED on a decision this branch may not make — which is why
+   T11 is `partial`, not done, and why S7 is not claimed over this writer. The split is a number in
+   `shadow-diff-boundary.test.ts`, not a sentence here: `nodes` and `edges` at
+   `logNotInTable = 0` and `tableNotInLog = 0` in both directions, against
+   `entityAttribution.logNotInTable.count === 2` and `edgeAttribution.logNotInTable.count === 1` with
+   `empty === false`.
+
+   Re-typing an edge is still ONE event at re-typing time, and the reason is narrower than "nothing
+   produces `EdgeRetired`": the producer that exists is the forget's. A re-typing opens a NEW stream
+   (`EdgeDeclared`, measured in the corpus) and closes nothing at the moment of the re-typing, so a
+   reader of the log sees two live claims until a forget of the source that alone supported the old
+   edge closes it. Closing the old stream AT the re-typing is a command-layer decision, and it is not
+   what T11's half did.
 2. **The KV-writing routes outside B1.** `routes/ingest/persist-classification.ts`,
    `routes/reclassify/*`, `routes/synthesize/description.ts` and backfeed approval write KV rows the
    log does not carry yet; each needs its event (see the table above) before it can be in the

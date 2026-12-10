@@ -16,7 +16,6 @@ import type { Request, Response } from "express";
 
 import { MAX_EXTRACTION_CHARS, hasZipSignature } from "../../core/files.js";
 import type { ExtractionContract } from "../../core/graph-extraction.js";
-import { retirementClause } from "../../core/retirement-filter.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { KnownIdentity } from "../../core/identity/types.js";
 import type { Database } from "../../db.js";
@@ -245,6 +244,19 @@ export async function findDocument(
  * two same-named rows as unresolvable, and a differently ordered list would make
  * that decision depend on the planner.
  *
+ * ## No `retirementClause()`, because this read decides the key a WRITE uses
+ *
+ * `resolveIdentityKeys` turns this list into the `identity_key` every mention is WRITTEN with, so a
+ * filtered list is a write decision made blind to what the Stack has already minted. A retired row
+ * is kept (`db/migration_kg_retirement.sql`) and IS the identity; hiding it here makes the resolver
+ * fall back to the key derived from the mention, and a subject the Stack already holds gains a
+ * SECOND identity — silently, because the first one's rows and attribution have moved with the
+ * forget. That is the fork S4, S28 and S43 forbid. Measured: a row keyed `acme corp` for the name
+ * `Acme Corporation`, forgotten and then re-ingested, resolved `new` and wrote `acme corporation`
+ * beside it; with the clause gone it resolves `matched` to `acme corp` and the write revives that
+ * row. Identity is not a read-time property: LIVENESS decides what is served, and this list decides
+ * what is written.
+ *
  * @param tx - Transaction carrying the read.
  * @param stackId - Stack whose identities are read.
  * @returns One entry per entity row: its id, its stored key and its display name.
@@ -258,7 +270,6 @@ export async function loadKnownIdentities(
     select id, identity_key, name
     from ontology_entities
     where stack_id = ${stackId}
-      ${retirementClause()}
     order by name, id
   `);
   return rows.map((row) => ({ id: row.id, identityKey: row.identity_key, name: row.name }));

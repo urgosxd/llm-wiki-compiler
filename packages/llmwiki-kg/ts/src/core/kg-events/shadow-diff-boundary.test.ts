@@ -1,34 +1,38 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/kg-events/shadow-diff-boundary.test.ts
- * @description S7, S13 and B1 at the one boundary the acceptance criterion does NOT cover: the
- * forget path DELETEs rows while the log states nothing about them, so the shadow diff goes RED —
- * and that red is the measurement, not a defect.
+ * @description S7, S20b and S20c at the boundary the acceptance criterion still cannot cover: a
+ * forget CLOSES validity instead of deleting, the log states it, and the ATTRIBUTION surface is
+ * where the diff stays red because the `stack_documents` delete still cascades its attribution rows
+ * away.
  *
  * ## What this file is for
  *
- * `shadow-diff.test.ts` measures a faithful log over B1's population and says nothing about a
- * writer outside it. `core/document-consolidation.ts`'s `forgetDocumentRows` is exactly such a
- * writer: it removes the graph rows a source alone supported, and S3's vocabulary has no event that
- * states a hard delete — `NodeRetired` / `EdgeRetired` close validity and keep the subject, which
- * is a different fact. So a Stack that was ingested and then forgotten holds two entities and a log
- * that still declares them, and `EXCEPT` reports exactly that.
+ * `shadow-diff.test.ts` measures a faithful log over the document-extraction corpus and says nothing
+ * about a source that is then forgotten. This case is that boundary written down as numbers, and it
+ * had TWO halves after T11:
  *
- * This case is the boundary written down as a number: the entities are GONE from the tables, the
- * log's length is UNCHANGED, no event ends in `Retired`, and the diff reports
- * `nodes.logNotInTable.count === 2`.
+ * 1. **The graph rows are still there, closed, and the log states it.** The node and the edge keep
+ *    their rows with `retired_at` set, the log gains `NodeRetired` / `EdgeRetired`, and both graph
+ *    surfaces of the diff stay EMPTY in both directions. Before T11 this case asserted the opposite
+ *    — the rows were gone while the log still declared them, `nodes.logNotInTable.count === 2` — and
+ *    that assertion was the alarm S20c answered.
+ * 2. **The attribution rows are NOT still there.** `stack_documents` carries no validity mark, its
+ *    delete is out of this task's scope, and the four `on delete cascade` children go with it — so
+ *    the log still states two node attributions and one edge attribution that no row holds any more.
+ *    `entityAttribution.logNotInTable` and `edgeAttribution.logNotInTable` are that number, and they
+ *    are the reason the attribution half of S20c is BLOCKED rather than met: a "row survives with its
+ *    attribution" pin cannot be written while the document delete destroys the attribution instead.
  *
- * **It stays green until the vocabulary gains a delete event, and turns red the day the log starts
- * carrying the forget path — which is the alarm, not a failure.** Its purpose is that the gap
- * cannot be closed silently: whoever adds that event sees this case and updates the boundary it
- * states, instead of the record's claim rotting in prose.
+ * The file is deliberately still an ALARM: when the document side gains a mark, half 2 goes green
+ * and this case names the change instead of the record's claim rotting in prose.
  *
- * ## Why `origin` here holds two nodes and no edges
+ * ## Why `origin` holds two nodes and one edge
  *
- * The count asserted is per surface, and the point is the FORGET, not the merge rules those other
- * corpora cover. Two nodes with one support each are the whole of the rule: `retireGraphRowsOnlySupportedBy`
- * deletes exactly the entities nothing else supports, their attribution rows cascade with the
- * document row, and the log keeps both declarations. An edge would add a second deletion path to
- * reason about without adding a claim.
+ * The count asserted is per surface, and the point is the RETIREMENT, not the merge rules those other
+ * corpora cover. Two nodes with one support each plus the edge between them is the whole of the rule:
+ * `retireGraphRowsOnlySupportedBy` closes exactly the entities nothing else supports,
+ * `retireRelationshipsOnlySupportedBy` closes exactly the edge this source alone stated, and the
+ * attribution rows cascade away with the document row.
  */
 import { afterAll, expect, it } from "vitest";
 
@@ -37,7 +41,7 @@ import type { Database } from "../../db.js";
 import { suiteDatabase } from "../../testing/suite-database.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { forgetDocumentRows } from "../document-consolidation.js";
-import { node, shadowDriver } from "./shadow-emission-harness.js";
+import { edge, node, shadowDriver } from "./shadow-emission-harness.js";
 import type { DocumentWrite } from "./shadow-emission-harness.js";
 import { describeMeasurement, measureShadowDiff, readKgLog } from "./shadow-diff.js";
 
@@ -54,10 +58,11 @@ afterAll(async () => {
   if (!skipped) await driver.dropFixtureStacks();
 });
 
-/** The document the case forgets: two declarations, each with its own source attribution. */
+/** The document the case forgets: two declarations and the edge between them. */
 const FORGOTTEN: DocumentWrite = {
   label: "origin",
   nodes: [node("Alpha"), node("Beta")],
+  edges: [edge("Alpha", "Beta", "RELATES_TO")],
 };
 
 /**
@@ -77,7 +82,7 @@ function forget(url: string, stackId: string, source: string): Promise<void> {
 }
 
 it.skipIf(skipped)(
-  "the forget path removes rows the log still declares, and states no event (S7, S13, B1)",
+  "the forget path closes validity and states it, while the attribution surface stays red (S7, S20b, S20c)",
   async () => {
     const stackId = await driver.newStack();
     await driver.writeDocument(stackId, FORGOTTEN);
@@ -85,30 +90,38 @@ it.skipIf(skipped)(
     // The precondition the case would otherwise be true about for the wrong reason: the rows exist,
     // and the log holds the declarations that put them there.
     const before = await driver.countsOf(stackId);
-    expect(before.entities).toBe(2);
+    expect(before).toEqual({ entities: 2, edges: 1, events: expect.any(Number) });
     const logBefore = await readKgLog(probe.url, stackId);
-    expect(logBefore.length).toBeGreaterThan(0);
 
     await forget(probe.url, stackId, `kg-shadow/${stackId}/${FORGOTTEN.label}.md`);
 
-    // The rows are gone …
+    // The rows are STILL THERE — a delete would answer zero here — and the log states each closure.
     const after = await driver.countsOf(stackId);
-    expect(after.entities).toBe(0);
-    expect(after.edges).toBe(0);
-
-    // … and the log is exactly what it was: same length, same types, nothing Retired.
+    expect(after.entities).toBe(2);
+    expect(after.edges).toBe(1);
     const logAfter = await readKgLog(probe.url, stackId);
-    expect(logAfter.length).toBe(logBefore.length);
-    expect(logAfter.map((event) => event.eventType)).toEqual(
-      logBefore.map((event) => event.eventType),
-    );
-    expect(logAfter.filter((event) => event.eventType.endsWith("Retired"))).toHaveLength(0);
+    expect(logAfter.map((event) => event.eventType).slice(logBefore.length)).toEqual([
+      "EdgeRetired",
+      "NodeRetired",
+      "NodeRetired",
+    ]);
 
-    // … so the projection built from the log no longer matches the tables, in ONE direction.
+    // The two GRAPH surfaces agree in both directions, and the ATTRIBUTION surfaces are the ones
+    // the document cascade empties: two node attributions and one edge attribution left the tables
+    // while the log still states them.
     const measured = await measureShadowDiff(probe.url, stackId);
     console.log(describeMeasurement(measured));
     expect(measured.empty).toBe(false);
-    expect(measured.diff.nodes.logNotInTable.count).toBe(2);
-    expect(measured.diff.nodes.tableNotInLog.count).toBe(0);
+    expect(measured.diff.nodes).toEqual({ logNotInTable: noRows(), tableNotInLog: noRows() });
+    expect(measured.diff.edges).toEqual({ logNotInTable: noRows(), tableNotInLog: noRows() });
+    expect(measured.diff.entityAttribution.logNotInTable.count).toBe(2);
+    expect(measured.diff.edgeAttribution.logNotInTable.count).toBe(1);
+    expect(measured.diff.entityAttribution.tableNotInLog.count).toBe(0);
+    expect(measured.diff.edgeAttribution.tableNotInLog.count).toBe(0);
   },
 );
+
+/** The empty side of a comparison: nothing differs, and nothing is quoted. */
+function noRows(): { readonly count: number; readonly sample: readonly string[] } {
+  return { count: 0, sample: [] };
+}

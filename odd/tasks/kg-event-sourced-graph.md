@@ -99,7 +99,7 @@ S20e. `packages/foundation/src/graph-events/` is out of bounds: if a gate can on
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 | T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | pending close-out (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17) |
-| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | pending |
+| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | partial — FIRST HALF only: the graph closures mark instead of deleting and state `NodeRetired`/`EdgeRetired`, with the four-claim evidence (L19). The attribution half is BLOCKED on the `stack_documents` delete decision, measured: `entity_source_documents` 2→0 and `relationship_source_documents` 1→0 across the forget, because its four children cascade and the table carries no validity mark. Correction round closed the verifier's two blockers — revival in the write path and fold, and no read naming a closed subject (L20); round two closed the re-verifier's pair — the occupied slot states a corroboration and replays its confidence, and the backfeed writer revives instead of 500ing (L21). Round three closed L21's three write-decision sweep findings — the retired endpoint, the retired identity the resolver must keep seeing, and the closed edge slot — with the fork probe and five mutants, and repaired the interrupted probe's three type diagnostics to a clean `typecheck:kg` (L22). Round four adopted the verifier's two probe files as permanent cases and repaired the record's three falsified claims plus the fork finding (L23); the ATTRIBUTION half is still blocked. Commit: pending close-out |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 
 ## Boundaries
@@ -1381,3 +1381,560 @@ sentence was added there.
 entry. The one checkable claim — the gate's current output — was OBSERVED rather than asserted, and
 quoted above. Gate run for this task: `pnpm run lint` (see the handoff); no test suite was run, because
 two Markdown files cannot change a test outcome and the task's verification contract named none.
+
+L19. **T11, first half: the forget CLOSES validity and states it — the graph rows survive, and the
+ATTRIBUTION half is measured as blocked** (S20c the constraint, S20b/B1 the population, S20d the
+reuse rule). Six files: `core/source-forget.ts` (the change), two suites it owns
+(`core/source-forget.test.ts` rewritten to the mark, `core/kg-events/shadow-diff-boundary.test.ts`
+turned over) and one new suite (`core/source-forget-events.test.ts`, 7 cases), plus two suites on the
+consumer side that encoded the DELETE (`packages/api/src/host/api-ingest-retraction.test.ts`,
+`packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`). **The `stack_documents`
+delete was NOT touched, no DDL was added, `schema.sql` and `packages/foundation/` are byte-untouched,
+and nothing was committed — the head stays `7d232a3c`.**
+
+**What the two closures do now.** `retireRelationshipsOnlySupportedBy` and
+`retireGraphRowsOnlySupportedBy` are `update … set retired_at = now()` with their predicates spliced
+EXACTLY as they were (`relationshipSupportedOnlyBy` / `entitySupportedOnlyBy`, character for
+character) plus `retirementClause()` — the one exported `and retired_at is null` fragment — so an
+already-closed row is not re-stamped. Each closure emits on the caller's transaction: `NodeRetired`
+per closed identity, and, for the edge, a CTE that returns the update and joins the endpoints for
+their IDENTITY KEYS (an edge stream is the full identity tuple, and a uuid cannot be rebuilt from the
+log). `stateRetirements` binds the Stack and builds ONE emitter per call, so the version seed and the
+in-memory next-version map behave exactly as they do on the ingest path. No new kind: T10's mapping
+already ruled that `NodeForgotten`/`EdgeForgotten` restate this fact (S20d).
+
+**The order stopped being load-bearing, and the header says so instead of the old cascade.** With a
+`DELETE`, an entity delete cascaded its edges and their support rows, so the relationship statement
+had to run first. An `UPDATE` fires no `on delete` action, so either closure can run first and
+produce the same rows, marks and events; the composition in `forgetDocumentRows` keeps its historical
+order and nothing depends on it. `document-consolidation.ts` is outside this task's surfaces, which is
+the second reason that order was not moved.
+
+**The count helpers keep the SAME spliced predicate, and lost the arm the cascade used to need.**
+`countEntitiesRetiredBy` / `countRelationshipsRetiredBy` splice the identical fragments plus
+`retirementClause()`, so they answer what the closure WILL close, and 0 afterwards — not because the
+rows left, but because the support rows the predicate is made of go with the source's document rows.
+The relationship count's SECOND arm (edges carried by a retired entity) is GONE: it existed because
+an entity `DELETE` took its edges with it, a mark takes nothing, and a count that kept the arm would
+report an edge the closure leaves alone. Read every caller: `packages/api/src/host/api-retraction.ts`
+still reports the pair as `entitiesRemoved` / `relationshipsRemoved` on the same bound transaction,
+and its numbers are unchanged for the retraction population measured there.
+
+**RED, quoted (first run, the tree as handed over: two DELETEs, no events).** `Test Files 1 failed
+(1) / Tests 6 failed (6)`, and every failure is the bar itself:
+`expected [] to deeply equal [ { subject: 'alpha', retired: true }, …(1) ]` (the rows are gone);
+`expected { nodes: [], edges: [] } to deeply equal { nodes: [ 'carried' ], edges: [ 'alpha->gamma
+RELATES_TO', 'carried->alpha RELATES_TO' ] }` (nothing is stated);
+`expected [ { subject: 'alpha', …(1) }, …(1) ] to deeply equal []` (the fold has subjects the tables
+do not, which is the direction a delete INVERTS; after the change the same comparison is equal in both
+directions); `expected [ false, false ] to deeply equal [ true, true ]` (the fold never marks);
+`expected { entities: +0, edges: +0 } to deeply equal { entities: 2, edges: 1 }`; and the re-ingest
+probe answered `sqlState=undefined` because the delete had left nothing to collide with.
+
+**GREEN: the four claims, one case each, `core/source-forget-events.test.ts` 7/7.**
+
+1. the node and the edge are STILL THERE, closed: `nodeValidity` = `alpha:retired, beta:retired`,
+   `edgeValidity` = `alpha->beta RELATES_TO:retired`, and the log states
+   `{ nodes: ['alpha','beta'], edges: ['alpha->beta RELATES_TO'] }`;
+2. EXACTLY the predicates' subjects and nothing else: a corpus where a forgotten source and a
+   surviving source share `Alpha`, `Beta`, `Gamma` and the edge `Alpha->Beta` states
+   `{ nodes: ['carried'], edges: ['alpha->gamma RELATES_TO', 'carried->alpha RELATES_TO'] }` —
+   `Alpha->Beta` is the edge an over-eager closure would have closed, and it is not in the set;
+3. a REPLAY reproduces the retired state exactly: `replayAll` over the whole log gives the same
+   identity SET and the same flag per subject as the live rows, nodes and edges, both directions;
+4. an AS-OF read still sees the fact OPEN: `replayAll(…, { upToSeq: <seq of the last pre-forget
+   event> })` folds `[false, false]` / `[false]`, the same call without the bound folds `[true,
+   true]`, and the two differ — so the case is about the bound and not about two empty states
+   agreeing.
+   A fifth case pins the retry: a repeated forget appends NOTHING (the predicate reads support rows
+   that went with the document row), which is the PRESERVE half of the old idempotent delete.
+
+**The boundary alarm T10 left on, turned over and re-stated, with its new number.**
+`shadow-diff-boundary.test.ts` printed, after the change:
+
+```
+shadow-diff: events=11 nodes=2 edges=1 entity-attribution=2 edge-attribution=1
+nodes: log-not-in-table=0 table-not-in-log=0
+edges: log-not-in-table=0 table-not-in-log=0
+entity-attribution: log-not-in-table=2 table-not-in-log=0
+  identity_key="beta", document_hash="unknown-document:52e7ab3c-…"
+edge-attribution: log-not-in-table=1 table-not-in-log=0
+  from_key="alpha", to_key="beta", type="RELATES_TO", polarity=null, modality=null, document_hash="unknown-document:52e7ab3c-…"
+shadow-diff: empty=false
+```
+
+The two GRAPH surfaces are empty in both directions — where the file used to assert
+`nodes.logNotInTable.count === 2` — and the ATTRIBUTION surfaces are the ones the document cascade
+empties. That is S20b's remaining gap in one measurement.
+
+**The cascade, measured before and after (S20c's attribution half).** One document, two nodes and the
+edge between them, forgotten:
+`before={"entities":2,"retiredEntities":0,"edges":1,"retiredEdges":0,"entityAttribution":2,"edgeAttribution":1}`
+→ `after={"entities":2,"retiredEntities":2,"edges":1,"retiredEdges":1,"entityAttribution":0,"edgeAttribution":0}`.
+So a "row survives WITH its attribution" pin is writable for `ontology_entities` and
+`ontology_relationships` only: those two keep every row and gain the mark, and a pin can assert both
+the row and `retired_at`. It is NOT writable for `entity_source_documents` or
+`relationship_source_documents`: `stack_documents` carries no validity mark (`superseded_at/by/reason`
+is the CLAIM axis and the A2 staleness suites assert nothing writes it), its four children are `on
+delete cascade` (`schema.sql:89`, `:217`, `:685`, `:1299`), and the delete must not be changed, so
+every attribution row leaves in the same commit that closes the graph rows. The document-side
+question is NOT decided here and not decided by accident: no statement of this task touches it.
+
+**Three findings the measurement produced, all reported rather than absorbed.**
+
+1. **A re-ingest of a retired identity now collides, and no gate but this case sees it.** After a
+   forget, `findExistingEntity` splices `retirementClause()` and therefore does not see the retired
+   row, while `unique_identity_per_stack` does: the second write of the same document answered
+   SQLSTATE `23505` (measured, `source-forget-reingest: sqlState=23505`). Under the delete it
+   inserted cleanly. `db/migration_kg_retirement.sql`'s own header says a retired row is kept "so a
+   returning source clears it through the row's ordinary write path" — that path does not clear it
+   today, and reconciling the two is a write-path decision (a reactivation arm in
+   `document-consolidation.ts`, or a partial unique constraint) that this task may not make. The case
+   is written as an ALARM: it goes red the day the reactivation lands.
+2. **A retirement cascades nothing, so an edge that merely hung off a retired entity stays OPEN.**
+   Two cases pin it on the same zero-support corpus: the count answers 1 where the delete answered 2,
+   and after the forget both unattributed edges are still rows with `retired_at` NULL. Closing them
+   would state that this source alone stated them, which is false, and the bar names only the
+   predicates' subjects. A reader that reaches `ontology_relationships` through an endpoint join and
+   filters only the outer row now meets an edge whose endpoint is closed; every production read
+   splices `retirementClause()` on BOTH sides already (46 of 48 statements; the two exceptions are
+   this module's counts, which are not reads of the graph).
+3. **A retired entity's `entity_pages` parent link survives with it.** That table's row is
+   `entity_id … on delete cascade`, so the delete used to take it; a mark takes nothing, and the
+   wiki-side suite now pins `1` where it asserted `0`. Nothing in this feature deletes it (S20c), and
+   a reader of `entity_pages` must filter the entity's own mark — which is the same follow-up class
+   as finding 1 and is stated where the case is (the wiki dimension, not this task's surfaces).
+
+**Expectation changes, named rather than made silently — every one encodes the DELETE the ruling
+forbids.** (a) `core/source-forget.test.ts`: its read helpers now splice the same
+`retired_at is null` the readers use (`entityNames`, `edgeLabels`, `edgeSupporters`, `edgeIds`), and
+`rowCounts` splits live from closed so "the row is still there and marked" is a number instead of a
+claim; the two cascade cases were rewritten to the T11 truth (`leaves that edge open, because a mark
+cascades nothing`) and the count case to ONE. (b) `core/kg-events/shadow-diff-boundary.test.ts`: the
+alarm's direction rotated — rows kept and stated, attribution still red — with the numbers above.
+(c) `packages/api/src/host/api-ingest-retraction.test.ts`: `readRows` now counts what a client is
+SERVED (`retired_at is null`), which is that file's subject; 4 of 13 cases changed and all 13 pass.
+(d) `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`: `observed` reads the mark
+and the parent link's survival is pinned as finding 3 above; 3/3 pass.
+
+**Gates, every one run on the final tree.** Gate 1 `vitest run …/src/core/` → **188 files, 1466
+tests, 0 failed**; gate 2 `vitest run …/src/routes/` → **102 passed | 3 skipped files, 614 passed | 4
+skipped tests, 0 failed**; gate 3 `tsc --noEmit` exit 0; gate 4 `typecheck:kg` exit 1 with EXACTLY the
+two BRANCH-LOCAL foundation diagnostics this branch's import creates under the kg
+`exactOptionalPropertyTypes` (`event-store.ts:452`, `replay.ts:200`; `main` green at `a75a7ae0`, fix
+upstream on `fix/foundation-typecheck-kg`, L18) and zero from anything this task touched — the first
+run DID red three of mine (`Validity`/`CascadeCounts` declared as interfaces, which the row reader's
+`Record<string, unknown>` constraint refuses), fixed as type aliases, not baselined; gate 5
+`typecheck:tests` red ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts`
+(S17); gate 6 `lint` ratchet **2488 files, no regression** (one measured fix: `source-forget.test.ts`
+came in at 419 code lines, trimmed under the 399 cap by removing the redundant retired-id helper and
+compressing declarations, not by suppressing the rule); gate 7 `fallow:ci` against `d5173379` pass — 0 dead-code, 0
+complexity, 0 duplication introduced, with L3's standing caveat that `--changed-since` reads git and
+the new suite is still UNTRACKED. Run additionally and NOT in the contract, because they are the
+suites that encode the DELETE and no gate covers them: `api-ingest-retraction.test.ts` 13/13,
+`api-source-retraction-both-dimensions.test.ts` 3/3, `page-removal-retires-graph.test.ts` 3/3.
+
+**Stale prose left behind, reported and not edited (outside this task's surfaces).**
+`core/document-consolidation.ts`'s `forgetDocumentRows` doc block still says the two helpers "remove"
+rows and that "an entity delete cascades its edges"; `packages/wiki/src/dimensions/kg/index.ts`'s
+`deleteGraphRows` / `retireSourceGraphRows` docs say "deleted" and describe the cascade;
+`packages/api/src/host/api-retraction.ts`'s `removedBody` says the numbers are "what the retirement is
+about to delete"; `packages/api/src/host/api-source-retraction.ts`'s header says the routine "deletes
+the graph rows"; `test/dimensions/kg-forget.test.ts`'s header calls the whole trace deleted;
+`core/retirement-filter.ts`'s `RetirementAlias` note still says the `edge` alias is absent because
+"this task must not touch" the statement — now it is an `UPDATE`, and the closure splices the
+unqualified form for exactly that reason (one legend, no alias union member invented outside that
+module).
+
+**What is NOT met, and what was not run.** S20c's ATTRIBUTION clause is not met and is not claimed:
+the graph half is, the attribution rows still leave with the document cascade, and the document-side
+decision is the Lead's. S7/S20b is not met by this task: the two graph surfaces are empty after a
+forget, the two attribution surfaces are not, and T12 is where the five-writer diff is measured. The
+full suite was not run (neither tier is in this task's contract); the two consumer suites above were
+run by name, not as their packages. Nothing was pushed, merged or committed.
+
+L20. **T11 correction round: the verifier's two blockers are closed — revival in the write path AND the
+fold, and no read presents a closed subject** (S20c still the constraint; S20b still unmet for the
+attribution surfaces; S20d unchanged). Six tracked files plus the two measurement suites, **no DDL, no
+`schema.sql`, no touch of the `stack_documents` delete, nothing committed — head stays `7d232a3c`.**
+The Manager's ruling governed both defects (revival is intended; the edge stays open and the READ is
+what changes), and the two measurements that contradicted a hand-off detail are recorded below rather
+than smoothed over.
+
+**Defect 1, closed in the write path and mirrored in the fold.** `findExistingEntity` no longer
+splices `retirementClause()` — in BOTH branches, and the name fallback had to change too, measured:
+it binds `lower(btrim(name))` as the key of the INSERT it decides, so a filtered lookup sent that
+INSERT into `unique_identity_per_stack` with `23505` and `Key (stack_id, identity_key)=(…, alpha)`
+(both probes quoted below). `entityUpdateSql` and `relationshipUpsertSql` now set `retired_at = null`:
+an ingest that states the subject again re-opens its validity, and the log states the same fact so a
+replay does. The fold mirrors it in four arms — `declareNode`/`declareEdge` re-open a closed subject
+and rewrite nothing else (a second declaration is not the upsert S14 forbids), `corroborateNode`/
+`corroborateEdge` re-open it and apply their own rule (a re-delivered corroboration opens without
+moving the confidence, which is what stops a replay inflating a node).
+
+**Defect 1, the ONE hand-off detail the measurement contradicts.** The probes were asked to assert the
+revived row "with the log carrying a `NodeDeclared` for it". It carries a `NodeCorroborated`, and that
+is the honest event: the row is NOT re-inserted (the corroboration UPDATE runs its confidence,
+description and mark), and a second `NodeDeclared` on one stream is the upsert S14 forbids — `folds.ts`
+refuses it by design and T4 pinned that. The probes therefore assert `{ declared: 0, corroborated: 1 }`
+after the retirement, which fails if either half changes. **A second asymmetry, measured and named as
+a follow-up:** the EDGE revival states `EdgeDeclared`, because the slot lookup
+(`core/relationship-edge-slot.ts`'s `existingEdge`) still applies the retirement filter and answers
+"free" for a closed slot. The fold re-opens the slot either way, so the state is right and the event
+is one the ruling sanctions; that file is outside this round's surfaces, and the probe pins the
+measured shape so the follow-up reds the day it lands.
+
+**Defect 2, closed on the read side only.** The walk's recursion now INNER joins the target entity
+with `retirementClause("to_entity")`, so it cannot step to or through a closed subject — the anchor was
+already filtered (`pickEntityIdByName` splices the clause), which is why only the step INTO a closed
+entity leaked. The RDF projection's relationship read joins BOTH endpoints with the clause, so
+`relationshipCount` counts only edges it can present, and no quad names an entity IRI the projection
+does not declare. **The two readers the verifier called safe are left alone, with why:**
+`core/stack_graph.ts`'s `loadEdges` and `routes/aks/export.ts` both restrict each edge to
+`from_entity_id = any(<ids>) and to_entity_id = any(<ids>)` where those ids come from their own
+`retirementClause()`-filtered entity read, so both endpoints are LIVE by construction — nothing to fix.
+The edge itself keeps `retired_at is null`: `source-forget.ts`'s header owns that rule (absence of
+attribution is not ownership), and closing it would state a fact the source never established.
+
+**The three probes, RED, quoted from the tree before the fix** (`11 tests | 4 failed`):
+`× admits a brand-new source resolving no identity key … → promise rejected "Error: Failed query:"`,
+caused by `PostgresError: duplicate key value violates unique constraint "unique_identity_per_stack"`
+with `detail: 'Key (stack_id, identity_key)=(…, alpha) already exists.'` — and the same for the
+identity branch and the edge case; and the Defect-2 case printed
+`walk from Gamma: [{"from_entity":"Gamma","relationship":"APPROVES","to_entity":"Alpha",…}]` against
+`expected [] to deeply equal []`, i.e. the verifier's measurement reproduced with the walk naming a
+closed subject. GREEN after the fix: `source-forget-events.test.ts` **12/12** — revival (name branch,
+identity branch, edge slot, each with the fold compared to the LIVE marks), the rolled-back forget, and
+two read cases (the walk plus the projection's counts).
+
+**Mutants, one per claim, each restored byte-for-byte (sha256 quoted before and after by the script):**
+
+- **M1** identity-branch lookup re-gains `retirementClause()`: `× admits a brand-new source that
+  resolved the identity key` with `23505` / `unique_identity_per_stack`.
+- **M2** name-fallback lookup re-gains it: `× … resolving no identity key, and clears the mark`, same
+  `23505`. This is the measurement that justified changing the fallback too.
+- **M3** `entityUpdateSql` drops `retired_at = null`: both node revival cases red on the mark
+  (`"retired": true` where `false` was expected); the edge case stays green, so the split is real.
+- **M4** `relationshipUpsertSql` drops it: `× revives the edge the same way`, `"retired": true`.
+- **M5a/M5b/M5c/M5d** the four fold arms, each separately: the new `folds-writers.test.ts` block
+  (`a retired subject is revived by the fact that re-establishes it`, 4 cases) reds exactly the arm
+  that was removed — corroboration-with-new-document, corroboration re-delivered, declaration,
+  edge — and the events-suite replay-vs-live comparison reds with M5a.
+- **M6** the walk's target join removed: `walk from Gamma: [{…"to_entity":"Alpha"…}]` and
+  `× does not walk to a closed endpoint`, the verifier's exact shape.
+- **M7** the projection's endpoint joins removed: `× counts only the edges it can present with both
+  ends → expected { entities: 1, relationships: 2 } to deeply equal { entities: 1, relationships: 0 }`.
+- **M8** `stateRetirements` made a no-op: `× writes both facts inside the transaction and commits
+  neither → expected { marked: 2, events: 8 } to deeply equal { marked: 2, events: 11 }` — the probe
+  observes INSIDE the transaction (so it cannot pass for a closure that wrote nothing) and then
+  requires neither fact to survive the rollback.
+- **NOT CONSTRUCTED, stated plainly: the "appends left the caller's transaction" mutant.** Every form
+  needs a second connection, and the routine cannot reach one: the suite's URL lives only in the test
+  process (`AKS_TEST_DATABASE_URL` is unset in the worker, so a mutant that built its own client
+  failed with `connect ECONNREFUSED 127.0.0.1:5432` and the probe passed for the wrong reason), and a
+  bare pool handle makes the emitter refuse the unbound append before the marks matter. The property
+  is therefore enforced by construction (both statements take the caller's `tx`) and observed by the
+  probe, not mutation-pinned; the two attempted mutants and their outcomes are recorded here rather
+  than claimed as a red.
+
+**Gates, all on the final tree.** Gate 1 `vitest run …/src/core/` → **188 files, 1475 tests, 0 failed**
+(1466 at L19 → 1475 now: the one alarm case removed, and ten added — 3 revival, 1 rolled-back,
+2 read and the 4-case fold block). Gate 2 `vitest run …/src/routes/` → **102 passed |
+3 skipped files, 614 passed | 4 skipped, 0 failed** — the walk's new join meets every traverse suite
+without one expectation moving. Gate 3 `vitest run packages/api/src/host/api-ingest-retraction.test.ts
+packages/api/src/host/api-source-retraction-both-dimensions.test.ts
+packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts` → **3 files, 19 tests, 0 failed**;
+the count-asserting-suites grep (`documentsRemoved|entitiesRemoved|relationshipsRemoved|count…RetiredBy`
+across `*.test.ts`) returns exactly `api-ingest-retraction.test.ts` and `source-forget.test.ts`, both
+green. Gate 4 `tsc --noEmit` exit 0; `typecheck:kg` exit 1 with EXACTLY the two BRANCH-LOCAL foundation
+diagnostics (`event-store.ts:452`, `replay.ts:200`; L18) and zero from anything this round touched —
+the first run DID red one of mine (`retirementClause` left unused in `document-consolidation.ts` after
+both lookups stopped filtering), removed rather than baselined; `typecheck:tests` red ONLY on the
+pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet **2488 files,
+no regression** after three measured fixes (`relationshipUpsertSql` back under 39 code lines,
+`graph_read.ts` back under 399, and the events suite split into a shared corpus helper plus two read
+cases to clear a 59-line function and a 408-line file — no suppression, no baseline); `fallow:ci`
+against `d5173379` pass, with L3's standing caveat that `--changed-since` reads git and the measurement
+suites are still UNTRACKED.
+
+**Still open, not claimed.** S20c's ATTRIBUTION clause: unchanged and undecided (the `stack_documents`
+delete is out of bounds and its cascade still takes `entity_source_documents` 2→0 and
+`relationship_source_documents` 1→0). S7/S20b: the two graph surfaces are empty after a forget and the
+two attribution surfaces are not; T12 measures the five-writer diff. Named follow-ups from this round:
+the slot lookup's retirement filter (one file, needs a surface grant) and the stale prose L19 lists
+plus `core/relationship-edge-slot.ts`'s own doc. The full suite was not run; the three consumer suites
+above were run by name. Nothing was pushed, merged or committed.
+
+L21. **T11 correction round 2: the re-verifier's two blockers are closed — an occupied slot states a
+corroboration and replays its confidence, and the SECOND writer revives instead of 500ing** (S20c,
+S20d, S7's confidence column). Four tracked files (two production, one test, one document) and **no
+DDL, no `schema.sql`, no touch of the `stack_documents` delete, nothing committed — head stays
+`7d232a3c`.**
+
+**Blocker A — a write-decision lookup that filtered retired rows, measured as a lost confidence.**
+`core/relationship-edge-slot.ts`'s `existingEdge` spliced `retirementClause()`, so a CLOSED slot read
+as free and `stateEdge` chose `EdgeDeclared` where the fact is a corroboration; a declaration re-opens
+a closed subject and rewrites nothing (S14/R6), so `greatest(0.7, 0.9)` never reached the projection
+while the table held `0.9` — a column S7 compares. The clause is gone (with its import, and the
+docblock now says why: a retirement filter belongs on reads that SERVE a graph, not on a lookup that
+chooses which fact a write states), the sole consumer (`slotBeforeWrite`, `document-consolidation.ts`)
+is unchanged, and the write now states `EdgeCorroborated`. **Two of my own pins asserted the defect and
+are replaced, not adjusted:** the old case compared only `retired` and asserted
+`not.toContain("EdgeCorroborated")`; the case now is the verifier's, asserting the event pair AND the
+confidence, plus one assertion of mine — the fold's value must equal the TABLE's, so the number is
+compared with the row rather than with a literal.
+
+**Blocker B — the second writer, on the same identity.** `core/consolidation.ts`'s `findExistingEntity`
+still spliced the clause and its `update` had no revival arm, so an approved backfeed naming a
+retired entity answered "absent", inserted, and died on `unique_identity_per_stack` — reachable by
+retracting a source and then approving a proposal naming its entity, and reproduced at HEAD as
+`absorbed`. Both changes are the same two as the document path: the lookup finds the retired row
+(no filter, with the reason in the docblock) and `updateEntity` sets `retired_at = null`. **Nothing
+else in that path needed redesign** — no new statement, no new event, no second writer.
+
+**Mutants, each restored byte-for-byte with the sha256 quoted before → after.**
+
+- **A, the event:** the slot lookup re-gained `${retirementClause()}` →
+  `sha256 before=235d230e3f8c12554dbbe3b0a0199a047bb6da032195d30a925ebc2b10e9a190 mutant=ecfbab1c…
+  restored=235d230e…`, and
+  `× an occupied slot is a corroboration > states the corroboration an occupied slot is, and replays
+  the confidence the table holds → expected [ 'EdgeRetired', 'NodeRetired', …(9) ] to include
+  'EdgeCorroborated'`.
+- **A2, the CONFIDENCE alone** (the same mutant, with the two event assertions relaxed for that run
+  only, so the number is observed without the name masking it):
+  `edge confidence: table=0.9 fold=0.7` and
+  `× … → expected 0.7 to be close to 0.9, received difference is 0.20000000000000007, but expected
+  5e-7`. That is the verifier's `0.8999999761581421 vs 0.7` reproduced, and it is why the pin carries
+  both assertions: either one catches the defect, and the confidence one is the S7 claim.
+- **B, the backfeed:** the lookup re-gained the clause →
+  `sha256 before=8ebaa6e9a0709a023e27f86e36d03418573a188934b5232e540db71cd033dd8c mutant=329656cc…
+  restored=8ebaa6e…`, and
+  `× the backfeed writer revives the identity it names > absorbs a backfeed proposal naming a
+  forgotten entity → promise rejected "Error: Failed query:"` with
+  `code: '23505' … constraint_name: 'unique_identity_per_stack', detail: 'Key (stack_id,
+  identity_key)=(…, alpha) already exists.'` on the backfeed INSERT (`parameters: [ …, 'Alpha',
+  'concept', null, '0.8', 'backfeed', 'human-review' ]`).
+
+**The sweep the task asked for** — `grep -rn retirementClause packages/llmwiki-kg/ts/src | grep -v
+test`, every site with a verdict. **Write-decision lookups (the same defect class, REPORTED and not
+fixed, both outside this round's named changes):**
+
+| Site | Verdict |
+| --- | --- |
+| `core/consolidation.ts:98` `findEntityIdByName` | **write decision** — resolves a backfeed relationship ENDPOINT; a retired endpoint answers `undefined`, so `absorbRelationship` silently SKIPS the relationship instead of absorbing it. No `23505` (the FK targets the existing row), so it is a silent skip rather than a 500. |
+| `routes/ingest/request.ts:261` `loadKnownIdentities` | **write decision** — feeds `resolveIdentityKeys`, which decides the key each mention is WRITTEN with; a retired identity is excluded, so the resolver answers "unknown" and derives the bare `lower(btrim(name))` key, which for a name the Stack holds under a disambiguated key (`jordan#ctx:…`) forks the identity the S28/S43 rule exists to keep. Latent, not measured here. |
+| `core/consolidation.ts` `absorbRelationship` (upsert, no clause) | **missing revival arm** — a backfeed absorbed onto a CLOSED edge slot updates confidence and leaves `retired_at` set. Same class as Blocker B's second half, one statement away; reported, not fixed. |
+
+**Read filters (fine, untouched):** `core/graph_read.ts:497` (`pickEntityIdByName`, the walk's anchor
+and the entity-detail lookups — a read; the writes it gates are updates by id, skipped rather than
+colliding), `:569`, `:570` (the target join added in L20), `:671`, `:725`; `core/health/attribution.ts`
+(`:294`, `:296`, `:298`); `core/health/endpoint-integrity.ts` (`:117`, `:145`);
+`core/link-candidates/pairs.ts` (`:186`, `:216`); `core/lint/graph-cycles.ts:90`;
+`core/lint/missing-relation.ts` (`:167`, `:257`); `core/lint/orphan-entity.ts` (`:195`, `:203`, `:208`,
+`:235`); `core/lint/relationship-consistency.ts:89`; `core/page/context-read.ts` (`:37`, `:67`, `:70`,
+`:88`, `:91`); `core/rdf/projection.ts` (`:260`, `:289`, `:290`, `:291`); `core/stack_graph.ts`
+(`:207`, `:238`, `:279`); `core/contradiction/neighbourhood-on-transaction.ts` (`:138`, `:173` — the
+change-set projection read; the writes it feeds address the rows it selected);
+`core/source-forget.ts` (`:216`, `:248` — the closures' own idempotence guard, which CLOSES rows;
+`:301`, `:328` — the counts); `mcp/accept-finding.ts:387` (a count); `routes/aks/context.ts` (`:363`,
+`:395`, `:421`); `routes/aks/export.ts` (`:189`, `:219`); `routes/pages/all-pages.ts:33`;
+`routes/ingest/stack-totals.ts` (`:48`, `:52`); `routes/reclassify/select.ts` (`:375`, `:409`, `:410`,
+`:412` — selection, and the writes address the ids selected); `routes/synthesize/backfill.ts:122`
+(candidate selection, same reason); `routes/synthesize/description.ts` (`:140`, `:252`);
+`routes/synthesize/one-entity.ts:56`. Every one serves a graph, a count or a selection; none can make a
+write collide with a constraint it cannot see.
+
+**A structural change lint forced, stated rather than smuggled.** The probes had grown the suite to 436
+code lines and one describe to 62: the file now splits the revival subjects into two describes (the
+document path; the occupied slot and the backfeed) and the helpers were compacted — the same cases and
+the same assertions, no new file, no suppression, no baseline. `lint` is green at 2488 files.
+
+**Gates, all on the final tree.** Gate 1 `vitest run …/src/core/` → **188 files, 1476 tests, 0
+failed**; gate 2 `vitest run …/src/routes/` → **102 passed | 3 skipped files, 614 passed | 4 skipped,
+0 failed** — the removed slot filter meets every reclassify/ingest suite without an expectation
+moving; gate 3 the three consumer suites → **3 files, 19 tests, 0 failed**; `tsc --noEmit` exit 0;
+`typecheck:kg` exit 1 with EXACTLY the two BRANCH-LOCAL foundation diagnostics (`event-store.ts:452`,
+`replay.ts:200`; L18) and none from anything this round touched; `typecheck:tests` red ONLY on the
+pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet 2488 files,
+no regression; `fallow:ci` against `d5173379` pass with L3's standing untracked-suite caveat.
+
+**Still open, not claimed.** S20c's ATTRIBUTION clause (unchanged, undecided). S7/S20b over the five
+writers (T12). The three sweep findings above. The full suite was not run; the consumer suites were
+run by name. Nothing was pushed, merged or committed.
+
+L22. **T11 round 3: the identity fork is measured and pinned, and L21's three write-decision sweep
+findings are closed with five mutants** (S20c the constraint, S20b still unmet for the attribution
+surfaces, S4/S28/S43 the fork the resolver must not permit). The round was interrupted by a host
+reboot, so its uncommitted work was FINISHED, not redone: **all three named fixes were already landed
+in the worktree and each was re-measured rather than trusted** — `findEntityIdByName` has no
+`retirementClause()` (`consolidation.ts:86-105`), `loadKnownIdentities` has none
+(`request.ts:238-274`), and `absorbRelationship`'s upsert carries `retired_at = null`
+(`consolidation.ts:263`). What did need work: the probe's three `typecheck:kg` diagnostics, the probe's
+own RED design, and the lint cap. **No DDL, no `schema.sql`, no `stack_documents` delete, nothing
+committed — head stays `507999f6`.**
+
+**The type diagnostics are GONE by narrowing, not by silencing.** `typecheck:kg` printed three, all in
+the probe (`:613` TS2339 on `IdentityResolution`, `:622` TS18048 + TS2339), and the gate is now
+`731 files checked; 0 diagnostics baselined across 0 entries … no regression.` The clone of
+`.identityKey` through an `if (status !== "matched") throw` became a status-narrowing helper instead:
+`keyOfResolution(resolution)` refuses an `undefined`/`undecided` answer and RETURNS the key of
+`matched` **and** `new`. So `new` is not thrown away — it is the forged key, and letting it through is
+what moves the failure from a status to the rows, which is the measurement S4/S28 are about. No cast,
+no `any`, no `@ts-expect-error`, no baseline entry.
+
+**THE FORK, and its RED in rows.** A row held under `acme corp` for the name `Acme Corporation` is
+forgotten, the mention is resolved exactly as `compile-chunks` does (`loadKnownIdentities` →
+`resolveIdentities`), and the second ingest writes the resolved key. GREEN: one row, open,
+`{"subject":"acme corp","retired":false}`. M2 — `loadKnownIdentities` re-gains `${retirementClause()}`,
+`sha256 before=f21d62541a51ffc2d0ad0ba7f122782f800b158971733a087ddd614d2c93dce1
+mutant=4c71ad28276363ef2fea7d5a9941f50f7c0cda1b614019e1cfabf7055f46cfa0
+restored=f21d6254…` — gives exactly what the hand-off asked for, TWO rows and a second distinct key:
+
+```
+AssertionError: expected [ Array(2) ] to deeply equal [ { subject: 'acme corp', …(1) } ]
+  [ { "retired": true, "subject": "acme corp" },
++   { "retired": false, "subject": "acme corporation" } ]
+```
+
+and, in the same mutant with the rows assertion relaxed for that run only, the write-side half:
+`expected 'acme corporation' to be 'acme corp'`. Either assertion catches it; both are kept.
+
+**The `#ctx:` shape the hand-off named CANNOT discriminate, and that is now MEASURED, not argued.** On
+a row held as `jordan#ctx:legal`, the same case answered
+`{"status":"matched",…,"identityKey":"jordan#ctx:legal"}` without the clause and
+`{"status":"new","ref":"m1","identityKey":"jordan#ctx:legal"}` WITH it, and stayed green in both runs:
+a disambiguated mention re-derives its own key, so the write path finds the row by the very key it
+derives and nothing forks. The discriminator is the case the anchor rule exists for — a stored key
+that is NOT the derivation of its name, which is what a RENAME produces under S4. The probe's header
+now carries both measurements.
+
+**Where the other two write-decision probes belong, and why they MOVED.** They were pinned in the
+events suite; `core/consolidation-relationships.test.ts` and `core/consolidation-entities.test.ts` own
+that writer (endpoint resolution, confidence aggregation, entity absorption), so a probe about it
+belongs beside its neighbours. They set `retired_at = now()` directly and say so: the precondition is
+all those cases need, and `source-forget.ts` is a DOCUMENT-side command those suites do not exercise.
+The mandatory fork probe stays in the events suite, because there the forget IS the subject.
+
+- **M1**, `findEntityIdByName` re-gains the clause: `× resolves a retired endpoint instead of skipping
+  the relationship → expected +0 to be 1` (the approved fact vanishes with no error and no row), and
+  nothing else reds.
+- **M4**, `updateEntity` drops `retired_at = null`: `× revives a retired row the proposal names →
+  expected { retired: true, confidence: 0.6 } to deeply equal { retired: false, confidence: 0.6 }` —
+  the 0.1 bump ran on the stored row while no read would ever serve it.
+- **M3**, the `absorbRelationship` upsert drops `retired_at = null`: `× reopens a closed edge slot it
+  absorbs onto → expected { type: 'linked', …(8) } to match object { retired: false, confidence: 0.9 }`.
+- **M5**, `greatest(stored, excluded)` → `excluded.confidence`: two reds,
+  `× raises the confidence of an existing edge to the stronger value only → expected 0.3 to be 0.9`
+  and `× reopens a closed edge slot … → expected 0.5 to be 0.9`, so "merges" is observed as a rule and
+  not as a coincidental equality.
+- Every mutant restored byte-for-byte, `sha256` quoted before/mutant/after for each run; the three
+  mutations of `consolidation.ts` all returned to `e1ecee0962dabc2f1d5b994cec21a8e7e8feeeef971ce2262c11d6c3d2944aab`.
+- **The backfeed writer still emits NO event** — T10 declared its kinds, T12 wires them — and the
+  revived-slot case says so in place: its LOG-side fidelity is T12's, and it pins the ROW.
+
+**A structural change lint forced, stated rather than smuggled.** The interrupted round had grown the
+events suite past `max-lines` (483 counted lines, cap 399). The three backfeed cases moved to the files
+above and the readers were re-bound through the existing `onStack` helper (one binding instead of a
+`withClient`→`createDatabase`→`bindCallerStack` trio each, and `foldedEdges` inlined), leaving the
+events suite 13 cases of its own. `lint` is green at 2488 files.
+
+**Gates, all on the final tree.** Gate 1 `vitest run …/src/core/` → **188 files, 1479 tests, 0
+failed** (1476 at L21 — that count was taken at `7d232a3c`; the three extra are `main`'s, arriving in
+this tree's merge, and three cases changed FILE without changing the total); gate 2 `vitest run
+…/src/routes/` → **102 passed | 3 skipped files, 614 passed | 4 skipped, 0 failed**; gate 3 the three
+consumer suites → **3 files, 19 tests, 0 failed**; `tsc --noEmit` exit 0; `typecheck:kg` **0
+diagnostics** (the bar, not a baseline); `typecheck:foundation` exit 0; `typecheck:tests` red ONLY on
+the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet 2488
+files, no regression; `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0 duplication
+introduced. Focused before the broad ones: `source-forget-events.test.ts` 13/13, the two consolidation
+suites 16/16.
+
+**Still open, not claimed.** S20c's ATTRIBUTION clause (unchanged, undecided — the `stack_documents`
+delete is out of bounds and its cascade still takes `entity_source_documents` 2→0 and
+`relationship_source_documents` 1→0). S7/S20b over the five writers (T12). The full suite was not run;
+the routes, core and consumer tiers above were. A throwaway `pgvector/pgvector:pg16` container was
+started for this round's database work and is named in the hand-off rather than deleted, since
+deletion is not this worker's. Nothing was pushed, merged or committed.
+
+L23. **T11 round 4: the verifier's two probe files are permanent cases and the record's three
+falsified claims are repaired** (S20c's graph half, S20b still unmet for the attribution surfaces,
+S4/S10 the fork). An independent verifier returned **no blocker** on the staged work — 5/5 claims
+confirmed, 3 mutants re-run by hand — and left exactly two things to place: the probes it wrote and
+three claims in `docs/kg-event-sourced-graph.md` that this half falsified. **Two new test files and one
+document; no production file, no DDL, no `schema.sql`, no baseline, nothing committed — head stays
+`507999f6` with T11's 17 paths still staged.**
+
+**Adopted, and the TDD it already carries instead of a new RED.** `source-forget-revival.test.ts`
+(8 cases) and the fork differential arrived with their RED observed: the verifier measured **8/8 green
+on the staged tree and 6/8 red against `507999f6`**, and the two that stay green are the unchanged
+read invariants (the two-deep walk, and the closed endpoint neither walked nor counted) — PRESERVE
+pins, not new behaviour. This round placed them; it did not author a second RED, and it did not weaken
+an assertion to make a file pass. **No import or path needed adapting**: the probes were written
+against this tree's layout and compiled on the first run (`2 files, 10 tests, 0 failed`), so the only
+edits were to their headers — the fork file's `@file` path and its "scratch-only" line, and the
+revival file's provenance plus the two paragraphs that say which file owns what.
+
+**Why two files and not one.** `source-forget-events.test.ts` owns the COMMAND (which subjects the two
+predicates name, the four claims, the rollback, the attribution counts the cascade destroys) and
+`source-forget-revival.test.ts` owns the LIFECYCLE that follows it (revival in the write path and the
+fold, the occupied slot, the backfeed writer, the identity a resolver must keep seeing, the minimal
+read filters) — different questions about one command, neither repeating the other's assertion, so
+both stay and each header says so. The fork probe stays a THIRD file, `source-forget-fork-shape.test.ts`
+(`2 tests`), rather than being folded into the revival suite: the revival file pins the OUTCOME of one
+shape, while the differential pins both shapes and prints each resolution and its rows, so "a `#ctx:`
+key cannot discriminate" is a measurement instead of an argument in a header. Folding it in would put a
+claim about a non-discriminator beside a claim about a discriminator where a reader cannot tell which
+assertion is load-bearing.
+
+**The three claims repaired in the record, and what replaced them.** (1) The boundary paragraph said
+no event ends in `Retired` and called the case "the alarm for the day it gains one": after this half
+`source-forget` DOES emit, so it now states the split the case actually pins — the graph half green
+(rows kept and marked, `EdgeRetired` + two `NodeRetired`, both graph surfaces `logNotInTable = 0` and
+`tableNotInLog = 0`) and the attribution half red (`entityAttribution.logNotInTable.count === 2`,
+`edgeAttribution.logNotInTable.count === 1`, `empty === false`), with the case still an alarm for the
+document mark. (2) The writer table's `source-forget` row said `delete from ontology_entities` /
+`ontology_relationships` and "a hard DELETE: no event in S3 states one"; it now says the two closures
+close validity and the path emits `NodeRetired`/`EdgeRetired`, and that the ATTRIBUTION rows are still
+destroyed by the `stack_documents` delete — measured `entityAttribution 2 → 0`, `edgeAttribution 1 →
+0` — which is why T11 is `partial` and S7 is not claimed over this writer. (3) Follow-up 1 said
+`EdgeRetired` "has no producer anywhere in the tree" and quoted the old
+`nodes.logNotInTable.count === 2` assertion; it now records the producer this half added, the numbers
+the boundary case pins, and the narrower surviving gap — the producer is the FORGET's, so a re-typing
+still closes nothing at re-typing time. Four neighbouring sentences that the same change falsified were
+corrected in the same act rather than left contradicting the repaired row: the header's "four other
+production writers" (the still-silent three, plus the forget's attribution half), the writer table's
+"the only writer that emits", "the fourth is the hard DELETE", and "S7 is met over B1's population"
+(now B1's population plus the forget's graph half).
+
+**The fork finding, in the form it was measured.** The discriminating shape is **a stored key that is
+not the derivation of its own name** — `acme corp` stored for the name `Acme Corporation`, which is
+what a rename produces under S4. Forgotten and then resolved as `compile-chunks` resolves it, the
+write lands on `acme corp` and the Stack keeps ONE row, open
+(`{"resolution":"matched","written":"acme corp","rows":[{"subject":"acme corp","retired":false}]}`);
+under M2 (`loadKnownIdentities` re-gaining `retirementClause()`) the same case ends with two rows.
+**A `#ctx:`-disambiguated mention does NOT discriminate**: it re-derives its own key, so it lands on
+the stored row and revives it in both runs — measured this round as
+`{"resolution":"matched","written":"jordan#ctx:legal",…}` and printed for both shapes. The fix
+therefore protects **renames and derived keys, not disambiguated identities**, and the record now says
+so where an earlier revision implied otherwise.
+
+**Lint forced a split, stated rather than suppressed.** As adopted, the revival file had one describe
+at 49 counted lines and another at 40 against `max-lines-per-function` 39: the three revival subjects
+became three describes (node, closed slot, backfeed) and the two read cases became two, with every
+`it` and every assertion byte-identical — no new file, no suppression, no baseline, no assertion
+deleted.
+
+**Gates, all on the final tree.** Gate 1 `vitest run …/source-forget-revival.test.ts
+…/source-forget-events.test.ts` → **2 files, 21 tests, 0 failed** (8 + 13). Gate 2
+`vitest run …/src/core/` → **190 files, 1489 tests, 0 failed** (188/1479 at L22, plus the two adopted
+files and their ten cases). Gate 3 `typecheck:kg` → `733 files checked; 0 diagnostics baselined across
+0 entries … no regression`, exit 0 (731 at L22). Gate 4 `typecheck:tests` → red ONLY on the
+pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`
+(S17). Gate 5 `lint` → `2490 files scanned; 550 baseline violations in 392 files … no regression`,
+exit 0. Gate 6 `git status --short`: the two new files are the only additions this round made, beside
+T11's staged 17 paths and the two documents.
+
+**Still open, not claimed.** S20c's ATTRIBUTION clause (the `stack_documents` delete is out of bounds;
+`entity_source_documents` 2→0 and `relationship_source_documents` 1→0 stand), S7/S20b over the five
+writers (T12), and the re-typing half of S14 above. The full suite was not run; the core tree is the
+tier this round's gates name. Nothing was pushed, merged or committed.

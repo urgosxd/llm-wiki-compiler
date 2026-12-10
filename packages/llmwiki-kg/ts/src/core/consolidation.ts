@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../db.js";
-import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import type {
   BackfeedEntityProposalDto,
@@ -85,6 +84,14 @@ type EntityLookupRow = {
  * Used only for relationship endpoints that the proposal itself did not carry —
  * Python looks those up against the existing ontology and skips the relationship
  * when the name is unknown rather than inventing an entity.
+ *
+ * ## No `retirementClause()`, because this read decides WHETHER A WRITE HAPPENS
+ *
+ * A retired row is kept and is still the identity, so filtering it here answered "unknown" and
+ * `absorbRelationship` skipped the relationship — a fact the user approved, gone with no error and
+ * no row. Measured: a backfeed naming two entities a forget had closed absorbed 0 of 1
+ * relationships; with the clause gone it absorbs 1. The filter belongs on reads that SERVE a graph,
+ * never on the lookup that decides what a writer produces.
  */
 async function findEntityIdByName(
   tx: Database,
@@ -95,7 +102,6 @@ async function findEntityIdByName(
     select id
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${name})
-      ${retirementClause()}
   `);
   return rows[0]?.id;
 }
@@ -105,6 +111,15 @@ async function findEntityIdByName(
  *
  * `lower(name) = lower(%s)` is the Python lookup, so `Billing Service` and
  * `billing service` are the same entity.
+ *
+ * ## No `retirementClause()`: a retired identity is still the identity
+ *
+ * This lookup feeds a WRITE DECISION (update the row, or insert a new one), so filtering the closed
+ * rows made a proposal naming a retired entity answer "absent": the INSERT it decided was then
+ * refused by `unique_identity_per_stack`, which has no retirement filter — the same `23505` the
+ * document path had, reached through the backfeed command. Measured at HEAD as `absorbed` and on
+ * this branch as `duplicate key value violates unique constraint "unique_identity_per_stack"`. The
+ * row the constraint sees is the row this lookup must see, and {@link updateEntity} re-opens it.
  */
 async function findExistingEntity(
   tx: Database,
@@ -115,7 +130,6 @@ async function findExistingEntity(
     select id, confidence, description
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${name})
-      ${retirementClause()}
   `);
   return rows[0];
 }
@@ -124,6 +138,11 @@ async function findExistingEntity(
  * Rewrites the confidence, description and audit columns of an existing entity.
  *
  * Returns the id so the name map can be filled.
+ *
+ * `retired_at = null` is the REVIVAL, mirroring `document-consolidation.ts`'s corroboration update:
+ * the row is kept by a retirement, so a backfeed proposal that names it re-opens its validity in the
+ * same statement that states the new confidence. Without it the absorption would bump a row no read
+ * serves.
  */
 async function updateEntity(
   tx: Database,
@@ -151,6 +170,7 @@ async function updateEntity(
     set confidence = ${nextConfidence},
         description = ${nextDescription},
         verified = true,
+        retired_at = null,
         last_seen_at = now(),
         updated_at = now()
     where id = ${existing.id}
@@ -240,6 +260,7 @@ async function absorbRelationship(
         excluded.confidence
       ),
       verified = true,
+      retired_at = null,
       description = case
         when excluded.confidence > ontology_relationships.confidence
         then excluded.description

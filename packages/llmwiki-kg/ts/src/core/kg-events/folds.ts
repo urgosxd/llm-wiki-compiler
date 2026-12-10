@@ -102,13 +102,18 @@ function assertedAttribution(
 /**
  * `NodeDeclared` — the INSERT: the identity, its name, type, properties, provenance and class.
  *
+ * A declaration that lands on a subject the log already holds changes ONE thing and only when it is
+ * needed: a CLOSED subject is re-opened. The record's identity, type, predicate, confidence and
+ * attribution stay as the first declaration fixed them — a second declaration is not an upsert
+ * (S14), and merging it would rewrite what the first source established.
+ *
  * @param state - The projection so far.
  * @param payload - The declaration.
- * @returns The projection holding the new node, or the state unchanged when the identity was
- *   already declared.
+ * @returns The projection holding the new node, the revived node, or the state unchanged.
  */
 export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): KgGraphState {
-  if (state.nodes.has(payload.identityKey)) return state;
+  const declared = state.nodes.get(payload.identityKey);
+  if (declared !== undefined) return revivedNode(state, declared);
   const node: KgNodeState = {
     identityKey: payload.identityKey,
     name: payload.name,
@@ -124,6 +129,34 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     retired: false,
   };
   return { ...state, nodes: withNode(state.nodes, node) };
+}
+
+/**
+ * The projection with one CLOSED node re-opened, or the state unchanged when it was already live.
+ *
+ * The ONE effect a fact about an existing subject may have on its validity, shared by the two node
+ * events that state one: validity is closed by `NodeRetired` and re-opened by the assertion that
+ * establishes the subject again, so a replay revives what an ingest revived.
+ *
+ * @param state - The projection so far.
+ * @param node - The node the event names.
+ * @returns The projection with the node open.
+ */
+function revivedNode(state: KgGraphState, node: KgNodeState): KgGraphState {
+  if (!node.retired) return state;
+  return { ...state, nodes: withNode(state.nodes, { ...node, retired: false }) };
+}
+
+/**
+ * The projection with one CLOSED edge re-opened, or the state unchanged when it was already live.
+ *
+ * @param state - The projection so far.
+ * @param edge - The edge the event names.
+ * @returns The projection with the edge open.
+ */
+function revivedEdge(state: KgGraphState, edge: KgEdgeState): KgGraphState {
+  if (!edge.retired) return state;
+  return { ...state, edges: withEdge(state.edges, { ...edge, retired: false }) };
 }
 
 /**
@@ -144,13 +177,17 @@ export function corroborateNode(
 ): KgGraphState {
   const node = state.nodes.get(payload.identityKey);
   if (node === undefined) return state;
-  if (node.contributors.has(payload.documentId)) return state;
+  // A re-delivery contributes nothing — but a CLOSED subject it names is open again, because the
+  // ingest that stated it is what re-established it. The confidence still does not move: revival is
+  // not a corroboration of the number, which is what stops a replay from inflating one to 1.0.
+  if (node.contributors.has(payload.documentId)) return revivedNode(state, node);
   const next: KgNodeState = {
     ...node,
     confidence: bumpedNodeConfidence(node.confidence),
     description: nodeDescription(node.description, payload.description),
     documents: withMember(node.documents, payload.documentId),
     contributors: withMember(node.contributors, payload.documentId),
+    retired: false,
   };
   return { ...state, nodes: withNode(state.nodes, next) };
 }
@@ -240,13 +277,18 @@ export function retireNode(state: KgGraphState, payload: NodeRetiredPayload): Kg
 /**
  * `EdgeDeclared` — the INSERT of one edge slot, with its predicate and its provenance.
  *
+ * A declaration on a slot the log already holds re-opens it when it is CLOSED and changes nothing
+ * else, the same rule `declareNode` states: the predicate and the identity stay as the first
+ * declaration left them (R6, S14).
+ *
  * @param state - The projection so far.
  * @param payload - The declaration.
- * @returns The projection holding the new edge, or the state unchanged when the slot was declared.
+ * @returns The projection holding the new edge, the revived edge, or the state unchanged.
  */
 export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): KgGraphState {
   const streamKey = edgeKeyOf(payload);
-  if (state.edges.has(streamKey)) return state;
+  const declared = state.edges.get(streamKey);
+  if (declared !== undefined) return revivedEdge(state, declared);
   const edge: KgEdgeState = {
     streamKey,
     from: payload.from,
@@ -296,6 +338,7 @@ export function corroborateEdge(
     ),
     documents: assertedAttribution(edge.documents, payload.documentId),
     provenance: payload.provenance ?? edge.provenance,
+    retired: false,
   };
   return { ...state, edges: withEdge(state.edges, next) };
 }

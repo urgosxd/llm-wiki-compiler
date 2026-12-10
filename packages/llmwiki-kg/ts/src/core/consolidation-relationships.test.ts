@@ -58,6 +58,7 @@ describe.skipIf(skipReason !== false)("consolidateBackfeedProposal relationships
           confidence: number;
           description: string | null;
           verified: boolean;
+          retired: boolean;
           source_kind: string | null;
           pipeline: string | null;
           from_name: string;
@@ -66,6 +67,7 @@ describe.skipIf(skipReason !== false)("consolidateBackfeedProposal relationships
       > {
         return database().execute(sql`
           select r.type, r.confidence, r.description, r.verified,
+                 r.retired_at is not null as retired,
                  r.source_kind, r.pipeline,
                  f.name as from_name, t.name as to_name
           from ontology_relationships r
@@ -180,6 +182,64 @@ describe.skipIf(skipReason !== false)("consolidateBackfeedProposal relationships
         const updated = await relationships();
         expect(updated[0]?.confidence).toBe(0.95);
         expect(updated[0]?.description).toBe("the strongest description");
+      });
+
+      /**
+       * A RETIRED endpoint is still the identity (S20c: a forget closes validity, it does not erase).
+       *
+       * The mark is set directly rather than through `core/source-forget.ts` because the precondition
+       * is what this file needs and the forget is a DOCUMENT-side command: this suite owns the backfeed
+       * writer, and how a row came to be closed is not what any assertion below is about.
+       */
+      it("resolves a retired endpoint instead of skipping the relationship", async () => {
+        await runner()((tx) =>
+          consolidateBackfeedProposal(tx, stackId, [entity("ClosedFrom"), entity("ClosedTo")], []),
+        );
+        await database().execute(sql`
+          update ontology_entities set retired_at = now()
+          where stack_id = ${stackId} and name in ('ClosedFrom', 'ClosedTo')`);
+
+        const result = await runner()((tx) =>
+          consolidateBackfeedProposal(
+            tx,
+            stackId,
+            [],
+            [relationship("ClosedFrom", "ClosedTo", { type: "approves", confidence: 0.9 })],
+          ),
+        );
+
+        // A skipped relationship is a fact the reviewer approved that vanishes with no error and no
+        // row: `retirementClause()` on the endpoint lookup answered "unknown" for a kept identity.
+        expect(result.relationshipsAbsorbed).toBe(1);
+        expect((await relationships()).map((edge) => `${edge.from_name}->${edge.to_name} ${edge.type}`)).toEqual([
+          "ClosedFrom->ClosedTo approves",
+        ]);
+      });
+
+      it("reopens a closed edge slot it absorbs onto, and keeps the greater confidence", async () => {
+        const absorb = (confidence: number): Promise<unknown> =>
+          runner()((tx) =>
+            consolidateBackfeedProposal(
+              tx,
+              stackId,
+              [entity("SlotFrom"), entity("SlotTo")],
+              [relationship("SlotFrom", "SlotTo", { type: "linked", confidence })],
+            ),
+          );
+        await absorb(0.7);
+        await database().execute(sql`
+          update ontology_relationships set retired_at = now() where stack_id = ${stackId}`);
+
+        await absorb(0.9);
+        // New knowledge on a row that is still closed is the defect the revival arm closes: the mark
+        // is cleared by the statement that states the new confidence. NOTE: this writer emits NO event
+        // yet (T10 declared its kinds, T12 wires them), so the row is what it writes today.
+        expect((await relationships())[0]).toMatchObject({ retired: false, confidence: 0.9 });
+
+        await absorb(0.5);
+        // `greatest(stored, excluded)` and not `excluded`: a WEAKER approval leaves the number where
+        // the stronger one put it.
+        expect((await relationships())[0]?.confidence).toBe(0.9);
       });
   },
 );

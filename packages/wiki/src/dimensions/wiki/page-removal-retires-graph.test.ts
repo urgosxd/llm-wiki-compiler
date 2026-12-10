@@ -12,6 +12,16 @@
  * this file runs the production batch with the seams `resolvePageSeams` resolves, exactly as the
  * compiler does, and reads the result back with SQL over the contract's tables.
  *
+ * ## What the retirement is, since T11 of the KG event-sourced graph
+ *
+ * The batch now CLOSES the block entity's validity (`retired_at`) instead of deleting the row, so
+ * `observed` reads through the predicate every graph reader splices — `retired_at is null` — and a
+ * closed entity is absent from the three surfaces exactly as a deleted one used to be. Two
+ * consequences are pinned rather than assumed: the ROW survives, and so does its `entity_pages`
+ * parent link, because a mark fires no `on delete cascade`. Nothing in this feature deletes
+ * either row, and a reader of `entity_pages` must filter the entity's mark itself — stated here
+ * because the old cascade used to do that job and now nothing does.
+ *
  * ## Why the fixture writes the graph rows itself
  *
  * The creation path is T3's pin (`dimensions/kg/block-entities-wiring.test.ts`), and re-driving the
@@ -22,10 +32,11 @@
  *
  * ## What each case discriminates
  *
- * C1 — the block entity is gone after the batch commits, while the same Stack's shared entity and
- *      its parent link are not.
- * C2 — the parent link is removed by the `entity_id … on delete cascade` and nothing else: the
- *      survivor's own link is still there and the retired entity's is gone.
+ * C1 — the block entity is OUT OF THE READS after the batch commits, while the same Stack's shared
+ *      entity and its parent link are not.
+ * C2 — the retired entity's parent link survives WITH its row (a mark cascades nothing), and the
+ *      survivor's own link is untouched, so the link's absence from the served surface is the
+ *      entity's mark doing the work rather than a cascade.
  * C3 — the transaction: the retirement is made to run and then fail, so a retirement that opened
  *      its own transaction leaves the entity deleted while the page comes back with the rollback.
  *      The retry after it then lands both, so the survival above cannot be a batch that never
@@ -225,13 +236,14 @@ async function observed(harness: KgPostgresHarness): Promise<Observed> {
     sql`select slug from wiki.pages where stack_id = ${stackId}`,
   );
   const entities = await harness.db.execute<{ name: string }>(
-    sql`select name from ontology_entities where stack_id = ${stackId}`,
+    sql`select name from ontology_entities
+         where stack_id = ${stackId} and retired_at is null`,
   );
   const links = await harness.db.execute<{ link: string }>(sql`
     select entity.name || '->' || page.entity_name as link
     from entity_pages page
     join ontology_entities entity on entity.id = page.entity_id
-    where page.stack_id = ${stackId}
+    where page.stack_id = ${stackId} and entity.retired_at is null
   `);
   return {
     pages: pages.map((row) => row.slug).sort(),
@@ -249,7 +261,7 @@ function seededState(): Observed {
   };
 }
 
-/** What {@link observed} answers once the retired source's page and graph rows are gone. */
+/** What {@link observed} answers once the retired source's page is gone and its entity is closed. */
 function retiredState(): Observed {
   return { pages: [], entities: [SHARED], links: [`${SHARED}->${SHARED_PAGE}`] };
 }
@@ -269,9 +281,9 @@ async function supportersOf(harness: KgPostgresHarness, entityId: string): Promi
 /**
  * The production cleanup, made to run and THEN fail, and the batch driven with it.
  *
- * Running first is what makes the failure late: the entity rows are really deleted on the
- * transaction before it throws, so a retirement that opened a transaction of its own commits that
- * deletion and the rollback restores only the page.
+ * Running first is what makes the failure late: the entity marks are really written on the
+ * transaction before it throws, so a retirement that opened a transaction of its own commits those
+ * marks and the rollback restores only the page.
  *
  * @param root - Scratch project root holding the state file the draft reads.
  * @param harness - The Stack the batch runs in.
@@ -293,13 +305,15 @@ describe("a page removal retires the graph rows its source alone supported", () 
     await withStack("page-removal-graph", async (harness) => {
       const seeded = await seed(harness);
       await overSeededRoot(harness, async (root) => await removeSourcePage(root, harness));
-      // The page went, the block entity went with it, and the shared entity is untouched.
+      // The page went, the block entity left the reads with it, and the shared entity is untouched.
+      // The retired ROW is still there — `retired_at` is the mark, not a delete — and `observed`
+      // reads what a reader is served.
       expect(await observed(harness)).toEqual(retiredState());
       expect(await supportersOf(harness, seeded.sharedEntityId)).toEqual([OTHER]);
     });
   });
 
-  it("removes the parent link through the entity cascade, and the survivor's stays", async () => {
+  it("leaves the parent link with its retired entity, and the survivor's stays", async () => {
     await withStack("page-removal-graph-cascade", async (harness) => {
       const seeded = await seed(harness);
       await overScratchRoot(async (root) => {
@@ -307,12 +321,14 @@ describe("a page removal retires the graph rows its source alone supported", () 
         expect((await observed(harness)).links).toHaveLength(2);
         await removeSourcePage(root, harness);
       });
-      // Only the survivor's link is left, so the dead entity's row went with the entity itself.
+      // Only the survivor's link is SERVED, because the retired entity is closed — and the retired
+      // entity's link row is still there, which is the difference S20c makes: no statement here may
+      // delete it, so a reader of `entity_pages` reaches it and must filter the entity's mark.
       expect((await observed(harness)).links).toEqual([`${SHARED}->${SHARED_PAGE}`]);
-      const orphaned = await harness.db.execute<{ n: number }>(
+      const surviving = await harness.db.execute<{ n: number }>(
         sql`select count(*)::int as n from entity_pages where entity_id = ${seeded.blockEntityId}`,
       );
-      expect(orphaned[0]?.n).toBe(0);
+      expect(surviving[0]?.n).toBe(1);
     });
   });
 
@@ -321,7 +337,8 @@ describe("a page removal retires the graph rows its source alone supported", () 
       await seed(harness);
       await overSeededRoot(harness, async (root) => {
         await removeAndFailLate(root, harness);
-        // One commit or neither: the page is back, and so is the entity and its parent link.
+        // One commit or neither: the page is back, and so is the entity and its parent link — the
+        // marks are rolled back with them.
         expect(await observed(harness)).toEqual(seededState());
         await removeSourcePage(root, harness);
       });

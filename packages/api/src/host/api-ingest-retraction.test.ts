@@ -12,6 +12,14 @@
  * for what the removal did: the endpoint measures its own counts from the database for exactly that
  * reason, and this file refuses to believe them.
  *
+ * ## Why the graph counts filter `retired_at is null`
+ *
+ * A removal CLOSES a graph row's validity (`retired_at`, T11 of the KG event-sourced graph) instead
+ * of deleting it, so the row is still there and the reads no longer serve it. `readRows` measures
+ * what a client is SERVED — the same predicate every graph reader splices — which is the claim
+ * these cases are about; the surviving row and its mark are measured in the KG's own suite, not
+ * here. The document row is still deleted, so its count keeps its old meaning.
+ *
  * ## Why the provider is a double and the deformation is not
  *
  * The ingest pays for chunking, embedding and extraction, so a run needs a provider; the stub
@@ -199,7 +207,7 @@ async function markByHand(world: World): Promise<void> {
   }
 }
 
-/** One `count(*)` over the tables the removal must move, on the suite's own handle. */
+/** One `count(*)` over what the removal must move out of the READS, on the suite's own handle. */
 async function readRows(world: World): Promise<RemovalRows> {
   const { db, close } = createDimensionsDatabase();
   const count = async (statement: SQL): Promise<number> =>
@@ -209,9 +217,9 @@ async function readRows(world: World): Promise<RemovalRows> {
       documents: await count(sql`select count(*)::int as n from stack_documents
         where stack_id = ${world.stackId} and storage_path = ${world.source}`),
       entities: await count(sql`select count(*)::int as n from ontology_entities
-        where stack_id = ${world.stackId}`),
+        where stack_id = ${world.stackId} and retired_at is null`),
       relationships: await count(sql`select count(*)::int as n from ontology_relationships
-        where stack_id = ${world.stackId}`),
+        where stack_id = ${world.stackId} and retired_at is null`),
     };
   } finally {
     await close();
@@ -279,9 +287,9 @@ describe("a retraction the endpoint applies", () => {
     });
   }, 120_000);
 
-  it("leaves no document row and no graph row of that source behind", async () => {
+  it("leaves no document row and closes every graph row of that source", async () => {
     await withWorld(async (world) => {
-      // Non-vacuity: the same instrument must see the rows BEFORE they are retired.
+      // Non-vacuity: the same instrument must see the rows BEFORE their validity is closed.
       expect(await readRows(world)).not.toEqual(NOTHING);
 
       expect((await retract(world, world.source)).status).toBe(200);
@@ -428,8 +436,9 @@ describe("an edge only the retracted source stated", () => {
       const answer = await retract(world, world.source);
 
       expect(answer.status).toBe(200);
-      // MEASURED, not reported by the route: the source's document row and the edge it alone
-      // stated are gone, and every entity it shares with the surviving source is still there.
+      // MEASURED, not reported by the route: the source's document row is gone and the edge it
+      // alone stated is out of the reads (its row survives, closed), while every entity it shares
+      // with the surviving source is still served.
       expect(await readRows(world)).toEqual({ documents: 0, entities: 3, relationships: 2 });
       // The edge is retired by its own attribution — both endpoints survive — and the number is
       // the count of edges the retirement retires, not the Stack-wide difference.
