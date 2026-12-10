@@ -348,7 +348,7 @@ async function forgeExcludedColumns(url: string, stackId: string): Promise<void>
       set properties = '{"forged": true}'::jsonb, verified = not verified,
           created_at = created_at - interval '1 day', last_seen_at = last_seen_at - interval '1 day',
           extracted_at = extracted_at - interval '1 day', updated_at = updated_at - interval '1 day',
-          proposed_type = 'FORGED', extracted_by_model = 'forged-model',
+          proposed_type = 'FORGED',
           source_kind = 'forged-kind', pipeline = 'forged-pipeline',
           classification_state = null, canonical_type = null, support_state = null,
           jev_choice = 'FORGED', jev_confidence = 0.123456, jev_top_probability = 0.654321,
@@ -360,7 +360,7 @@ async function forgeExcludedColumns(url: string, stackId: string): Promise<void>
     url,
     sql`update ontology_relationships
       set verified = not verified, extracted_at = extracted_at - interval '1 day',
-          created_at = created_at - interval '1 day', extracted_by_model = 'forged-model',
+          created_at = created_at - interval '1 day',
           source_kind = 'forged-kind', pipeline = 'forged-pipeline',
           superseded_at = now(), superseded_by = 'forged', superseded_reason = 'forged',
           classification_state = null, canonical_type = null, support_state = null,
@@ -392,6 +392,8 @@ it.skipIf(skipped)(
     // markers, the classification family, the extractor's proposal and the supersession marks are NOT
     // compared by name, and the proof that the exclusion is a decision rather than an omission is
     // that the tables can disagree with the log about all of them while the surface stays empty.
+    // `extracted_by_model` is deliberately ABSENT from this mutation since S25 moved it onto the
+    // compared surface: it has a case of its own above, where forging it must red the nodes surface.
     const { stackId, measured } = await measuredCorpus(probe.url, driver, forgeExcludedColumns);
     await expectForged(probe.url, stackId);
     expectBothEmpty(measured);
@@ -446,5 +448,42 @@ it.skipIf(skipped)(
     // Both scopes, both directions: the revived row is OPEN in the log as well, so the boundary
     // reports agreement rather than two opinions about the column the flip depends on.
     expectBothEmpty(measured);
+  },
+);
+
+/**
+ * Forge one node's stored model, which is the column S25 moved onto the compared surface.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The corpus Stack being forged.
+ */
+function forgeModel(url: string, stackId: string): Promise<void> {
+  return forge(
+    url,
+    sql`update ontology_entities set extracted_by_model = 'forged-model'
+      where stack_id = ${stackId} and identity_key = 'alpha'`,
+  );
+}
+
+it.skipIf(skipped)(
+  "the birth-only model is a COMPARED column: a forged one reds the nodes surface and B2's stays 0/0 (S25 step 4)",
+  async () => {
+    // Step 4 of the Manager's decision, as a number: minting a field and leaving it excluded would
+    // have built the answer without the check, because the boundary would report empty while the
+    // projection disagreed. `extracted_by_model` therefore enters the COMPARED surface in the same
+    // change that mints it, and this is the mutation that shows the gate can fail on it: the tables
+    // name a model the log never stated, one row, one column, nothing else moved.
+    const { measured } = await measuredCorpus(probe.url, driver, forgeModel);
+    const nodes = measured.diff.nodes;
+    expect([nodes.logNotInTable.count, nodes.tableNotInLog.count]).toEqual([1, 1]);
+    const quoted = [...nodes.logNotInTable.sample, ...nodes.tableNotInLog.sample].join("\n");
+    expect(quoted).toContain("extracted_by_model=");
+    // B2's surface never compared this column, so the widening is what sees it — and the rest of the
+    // widened surface stays empty, which is what makes the red attributable to this column alone.
+    expect(measured.narrow).toEqual(ALL_EMPTY);
+    expect(measured.diff.edges).toEqual(NO_DIFFERENCE);
+    expect(measured.diff.entityAttribution).toEqual(NO_DIFFERENCE);
+    expect(measured.diff.edgeAttribution).toEqual(NO_DIFFERENCE);
+    // Restore is implicit in the next measurement: the corpus's own case is green beside this one.
   },
 );

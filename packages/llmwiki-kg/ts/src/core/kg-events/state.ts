@@ -83,6 +83,15 @@ export interface KgNodeState {
   readonly provenance: KgProvenance | null;
   /** The catalog decision, or `null` while none was recorded. Its own axis, not the verdict's. */
   readonly classification: KgClassification | null;
+  /**
+   * The model the DECLARING write asked for, or `null` when the log carries none (S25).
+   *
+   * Birth-only: `extracted_by_model` is bound on the INSERT and never on the UPDATE, so this field is
+   * set by `declareNode` and by nothing else. A `null` means ABSENT — either the declaration stated
+   * no model, or the event predates the field — and it is materialized as such, never filled from the
+   * environment.
+   */
+  readonly extractedByModel: string | null;
   readonly retired: boolean;
 }
 
@@ -107,6 +116,8 @@ export interface KgEdgeState {
   readonly detached: ReadonlySet<string>;
   readonly provenance: KgProvenance | null;
   readonly classification: KgEdgeClassification | null;
+  /** The model the DECLARING write asked for (S25); birth-only, see {@link KgNodeState}. */
+  readonly extractedByModel: string | null;
   readonly retired: boolean;
 }
 

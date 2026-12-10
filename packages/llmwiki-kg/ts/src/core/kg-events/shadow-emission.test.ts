@@ -35,6 +35,7 @@ import { afterAll, expect, it } from "vitest";
 import { edgeStreamKey, nodeStreamKey } from "@repo/foundation/graph-events";
 
 import { suiteDatabase } from "../../testing/suite-database.js";
+import { extractionModel } from "../llm/endpoints.js";
 import { edge, node, shadowDriver, traceOf } from "./shadow-emission-harness.js";
 
 /** This process's database, and the gate every case below shares. */
@@ -132,6 +133,8 @@ it.skipIf(skipped)("carries the declaring document's own facts, not a merged val
     properties: {},
     documentId,
     class: { verdict: "accepted", reason: null, offending: null },
+    // S25: the declaration states the model the INSERT bound, derived ONCE by the pass.
+    extractedByModel: extractionModel(),
   });
   expect(events[2]?.payload).toEqual({
     eventType: "DocumentAttached",

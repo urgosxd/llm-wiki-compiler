@@ -130,6 +130,8 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     detached: new Set<string>(),
     provenance: payload.provenance ?? null,
     classification: null,
+    // S25: the birth-only model, absent when the declaration states none or the event predates it.
+    extractedByModel: payload.extractedByModel ?? null,
     retired: false,
   };
   return { ...state, nodes: withNode(state.nodes, node) };
@@ -312,6 +314,8 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     detached: new Set<string>(),
     provenance: payload.provenance ?? null,
     classification: null,
+    // S25: birth-only, exactly as the node declaration states it.
+    extractedByModel: payload.extractedByModel ?? null,
     retired: false,
   };
   return { ...state, edges: withEdge(state.edges, edge) };

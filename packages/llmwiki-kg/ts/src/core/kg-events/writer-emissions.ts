@@ -127,6 +127,9 @@ export function reviewedNodeDeclaration(
     documentId: null,
     class: ACCEPTED_CLASS,
     provenance,
+    // The backfeed INSERT binds no `extracted_by_model` (measured on the oracle: an absorbed row
+    // reads NULL), so the declaration states the ABSENCE, never the current configuration (S25).
+    extractedByModel: null,
   };
 }
 
@@ -194,6 +197,9 @@ function reviewedEdgeDeclaration(
     documentId: null,
     class: ACCEPTED_CLASS,
     provenance,
+    // The backfeed INSERT binds no `extracted_by_model` at all (measured on the oracle: an absorbed
+    // row reads NULL), so the declaration states the ABSENCE and not the current configuration.
+    extractedByModel: null,
   };
 }
 

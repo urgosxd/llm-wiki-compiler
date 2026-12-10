@@ -46,7 +46,7 @@ describe("the class an assertion carries", () => {
 
 describe("the events one assertion states", () => {
   it("declares the node's own facts, with no properties because the INSERT binds none", () => {
-    expect(nodeDeclaration(node("Alpha"), "alpha", "document-id")).toEqual({
+    expect(nodeDeclaration(node("Alpha"), "alpha", "document-id", "test-model")).toEqual({
       eventType: "NodeDeclared",
       identityKey: "alpha",
       name: "Alpha",
@@ -56,6 +56,7 @@ describe("the events one assertion states", () => {
       properties: {},
       documentId: "document-id",
       class: ACCEPTED_CLASS,
+      extractedByModel: "test-model",
     });
   });
 
@@ -72,7 +73,7 @@ describe("the events one assertion states", () => {
       type: "RELATES_TO",
       polarity: null,
       modality: null,
-    }, "relates_to", "document-id");
+    }, "relates_to", "document-id", "test-model");
 
     expect(declared).toMatchObject({
       eventType: "EdgeDeclared",

@@ -84,6 +84,11 @@
  * `NodeRetired` / `EdgeRetired` close the SUBJECT's validity, not one attribution's. No existing
  * kind can state "this document, and not this node, stopped being a source".
  *
+ * `extractedByModel` is the seventh addition and the first that is not a kind: S25 added a FIELD to
+ * the two declaration payloads rather than minting an event, because the fact it carries is the birth
+ * of a row the declaration already states — the precedent is `identity_key`, which is a chosen column
+ * AND the identity its `NodeDeclared` states.
+ *
  * `DocumentForgotten` is the sixth, and S23 is its reason: the vocabulary was extended a SECOND
  * time because a compared column had no event that rebuilds it. `stack_documents.forgotten_at` is
  * that column, and S20d's reuse test fails in both directions again, measured rather than argued:
@@ -200,6 +205,17 @@ export interface NodeDeclaredPayload {
   readonly class: KgClass;
   /** The review markers, when the declaring writer named those columns instead of defaulting them. */
   readonly provenance?: KgProvenance;
+  /**
+   * The model the DECLARING write asked for, and only that write (S25).
+   *
+   * BIRTH-ONLY, because `extracted_by_model` is bound on the INSERT and never on the UPDATE
+   * (`document-consolidation.ts` reproduces the Python update statement, which does not touch it), so
+   * a corroboration, an approval, a synthesis or a catalog decision must not move it. The field is
+   * OPTIONAL and absence means ABSENT: events written before S25 carry no model, and their value is
+   * not recoverable — an upcast that filled it from the current configuration would reintroduce the
+   * environment dependency the field exists to remove.
+   */
+  readonly extractedByModel?: string | null;
 }
 
 /**
@@ -293,6 +309,8 @@ export interface EdgeDeclaredPayload extends EdgeClaim {
   readonly documentId: string | null;
   readonly class: KgClass;
   readonly provenance?: KgProvenance;
+  /** The model the DECLARING write asked for (S25); birth-only, and absent when the log predates it. */
+  readonly extractedByModel?: string | null;
 }
 
 /**

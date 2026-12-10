@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
 import { existingEdge, forceColumnsOf } from "./relationship-edge-slot.js";
+import { ACCEPTED_WINS_SET } from "./accepted-wins-sql.js";
 import type { EdgeLookupRow } from "./relationship-edge-slot.js";
 import * as kgEvents from "./kg-events/index.js";
 import { contributionConfidence, contributionDescription } from "./kg-events/merges.js";
@@ -376,6 +377,7 @@ async function insertEntity(
   tx: DatabaseHandle,
   stackId: string,
   entity: ConsolidationEntity,
+  extractedByModel: string,
 ): Promise<WrittenRow> {
   const inserted = await tx.execute<StoredVerdictRow>(sql`
     insert into ontology_entities (
@@ -386,7 +388,7 @@ async function insertEntity(
     )
     values (
       ${stackId}, ${entity.name}, ${entity.type}, ${entity.description},
-      ${entity.confidence}, ${extractionModel()},
+      ${entity.confidence}, ${extractedByModel},
       ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
       ${kgEvents.declaredIdentityKey(entity)}, ${entity.proposedType ?? null},
       ${entity.classificationState ?? null},
@@ -445,6 +447,9 @@ export async function consolidateEntityRows(
   // One emitter for the pass: it holds this transaction's next version per stream, and the
   // events it appends commit or roll back with the rows below (S8).
   const emitter = kgEvents.createKgEmitter(tx, stackId);
+  // ONE derivation for the whole pass (S25), bound into `extracted_by_model` and stated by the
+  // declaration exactly as `declaredIdentityKey` is both the column and the identity its event states.
+  const extractedByModel = extractionModel();
 
   const nameToId = new Map<string, string>();
   // Keyed by ROW id, so two extractions that fold onto one entity are counted once, and the
@@ -462,7 +467,7 @@ export async function consolidateEntityRows(
     let written: WrittenRow | undefined;
     let entityId: string;
     if (existing === undefined) {
-      written = await insertEntity(tx, stackId, entity);
+      written = await insertEntity(tx, stackId, entity, extractedByModel);
       entityId = written.id;
     } else {
       entityId = existing.id;
@@ -483,7 +488,7 @@ export async function consolidateEntityRows(
     // What this write decided, stated in the SAME transaction: a declaration for a new row, a
     // corroboration for a contribution that decided something, and nothing at all for a replay —
     // no statement ran, so the log states no fact (see `kg-events/consolidation-emissions.ts`).
-    await kgEvents.stateEntity(emitter, documentId, entity, existing, decided);
+    await kgEvents.stateEntity(emitter, documentId, entity, existing, decided, extractedByModel);
     // An entity whose contribution was a REPLAY runs no statement at all, so `written` is
     // undefined and nothing is counted: its stored class was decided by an earlier ingest.
     if (written !== undefined) verdictByRow.set(entityId, written.verdict);
@@ -619,39 +624,6 @@ function noteCollision(
   });
 }
 
-/**
- * The `do update set` fragment that makes an acceptance survive a collision.
- *
- * A fragment and not three cases inline, so the three columns stay visibly ONE decision:
- * they are all derived from the same two verdicts — the stored row's and `excluded`'s —
- * which is what stops the triple from disagreeing. `ontology_rejection_reason_requires_rejected`
- * refuses a rejected row with no reason and an accepted row with one, so three independent
- * cases that disagreed would turn a re-ingest into a failed transaction instead of a
- * merely wrong class.
- *
- * The rule, in one direction only: the row is accepted once EITHER side accepts it. A
- * stored acceptance is never downgraded to a refusal, and a stored refusal IS upgraded when
- * a later document is admitted — a refusal is not permanent. Two rejections on one identity
- * keep the STORED one, the first this Stack ever recorded, for the same reason the predicate
- * is kept: `do update` does not rewrite what the first writer established.
- */
-const ACCEPTED_WINS_SET = sql`
-  ontology_verdict = case
-    when (ontology_relationships.ontology_verdict = 'accepted' or excluded.ontology_verdict = 'accepted')
-    then 'accepted'
-    else 'rejected'
-  end,
-  ontology_rejection_reason = case
-    when (ontology_relationships.ontology_verdict = 'accepted' or excluded.ontology_verdict = 'accepted')
-    then null
-    else ontology_relationships.ontology_rejection_reason
-  end,
-  ontology_offending_type = case
-    when (ontology_relationships.ontology_verdict = 'accepted' or excluded.ontology_verdict = 'accepted')
-    then null
-    else ontology_relationships.ontology_offending_type
-  end
-`;
 
 /**
  * The two column values a write reports about the row it wrote.
@@ -701,6 +673,7 @@ function onlyRow<T>(rows: readonly T[], what: string): T {
   return row;
 }
 
+
 /**
  * The relationship insert-or-update, with {@link ACCEPTED_WINS_SET} bound into it.
  *
@@ -717,6 +690,7 @@ function relationshipUpsertSql(
   stackId: string,
   ids: { readonly fromId: string; readonly toId: string },
   relationship: ConsolidationRelationship,
+  extractedByModel: string,
 ) {
   return sql`
     insert into ontology_relationships (
@@ -729,7 +703,7 @@ function relationshipUpsertSql(
     values (
       ${stackId}, ${ids.fromId}, ${ids.toId}, ${relationship.type},
       ${relationship.description}, ${relationship.confidence},
-      ${extractionModel()}, ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
+      ${extractedByModel}, ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
       ${relationship.predicate ?? null}, ${relationship.identityKey ?? null},
       ${relationship.classificationState ?? null},
       ${relationship.ontologyVerdict ?? "accepted"},
@@ -798,8 +772,11 @@ async function upsertRelationshipRow(
   stackId: string,
   ids: { readonly fromId: string; readonly toId: string },
   relationship: ConsolidationRelationship,
+  extractedByModel: string,
 ): Promise<WrittenRow> {
-  const rows = await tx.execute<StoredVerdictRow>(relationshipUpsertSql(stackId, ids, relationship));
+  const rows = await tx.execute<StoredVerdictRow>(
+    relationshipUpsertSql(stackId, ids, relationship, extractedByModel),
+  );
   const { id, ontology_verdict: verdict } = onlyRow(rows, "upsert into ontology_relationships");
   return { id, verdict };
 }
@@ -849,6 +826,7 @@ export async function consolidateRelationshipRowsDetailed(
   // One emitter for the pass, and the endpoints' identities read ONCE: every event names endpoints
   // by `identity_key`, because a database-owned uuid cannot be rebuilt from the log (B2).
   const emitter = kgEvents.createKgEmitter(tx, stackId);
+  const extractedByModel = extractionModel(); // ONE derivation for the pass (S25).
   const endpoints = await kgEvents.endpointKeys(tx, stackId, extracted, nameToId);
   let written = 0;
   const collisions: RelationCollision[] = [];
@@ -872,7 +850,7 @@ export async function consolidateRelationshipRowsDetailed(
     // exact condition under which {@link ACCEPTED_WINS_SET} keeps the old class.
     noteRefusal(stored, relationship.ontologyVerdict, disagreedIds);
 
-    const row = await upsertRelationshipRow(tx, stackId, { fromId, toId }, relationship);
+    const row = await upsertRelationshipRow(tx, stackId, { fromId, toId }, relationship, extractedByModel);
     // The attribution is recorded HERE, in the same pass and on the same transaction as the
     // edge itself, and it FAILS CLOSED: a support row that cannot be written aborts this
     // transaction, so an ingest never lands an edge nothing could ever retire. `nameToId`
@@ -880,7 +858,7 @@ export async function consolidateRelationshipRowsDetailed(
     const attributed = await recordRelationshipSupport(tx, stackId, row.id, nameToId);
     // What this write decided, stated in the same transaction: a declaration for a FREE slot, a
     // corroboration for an occupied one, and an attribution only when the support row is NEW.
-    await kgEvents.stateEdge(emitter, relationship, endpoints, stored, nameToId, attributed);
+    await kgEvents.stateEdge(emitter, relationship, endpoints, stored, nameToId, attributed, extractedByModel);
     verdictByRow.set(row.id, row.verdict);
     written += 1;
   }

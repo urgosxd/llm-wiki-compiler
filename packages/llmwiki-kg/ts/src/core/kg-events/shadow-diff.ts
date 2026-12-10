@@ -104,15 +104,16 @@ import {
   nodeSides,
 } from "./shadow-surfaces.js";
 import type { ScopedSides } from "./shadow-surfaces.js";
-import { closedDocuments, initialKgState, openDocuments } from "./state.js";
-import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
+import {
+  attributionCounts,
+  createProjectionTables,
+  dropProjectionTables,
+  materializeProjection,
+  shadowTarget,
+} from "./projection-materialization.js";
+import { initialKgState } from "./state.js";
+import type { KgGraphState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
-
-/** One value bound into a materialized row: the three shapes these columns hold. */
-type Cell = string | number | boolean | null;
-
-/** The key an attribution takes when its document id names no `stack_documents` row. */
-const MISSING_DOCUMENT_PREFIX = "unknown-document:";
 
 /** How many differing rows a direction quotes. The count is exact; this only bounds the sample. */
 const SAMPLE_ROWS = 12;
@@ -256,160 +257,6 @@ async function surfaceDiff(tx: DatabaseHandle, projected: SQL, live: SQL): Promi
   };
 }
 
-/** Drop this session's shadow tables, so a second measurement starts from nothing. */
-async function dropTempTables(tx: DatabaseHandle): Promise<void> {
-  for (const table of ["nodes", "edges", "entity_attribution", "edge_attribution"]) {
-    await tx.execute(sql.raw(`drop table if exists pg_temp.kg_shadow_${table}`));
-  }
-}
-
-/** The four tables a measurement materializes into, on the caller's transaction. */
-async function createTempTables(tx: DatabaseHandle): Promise<void> {
-  await tx.execute(sql`
-    create temp table pg_temp.kg_shadow_nodes (
-      identity_key text primary key, name text, type text, description text, confidence real,
-      ontology_verdict text, ontology_rejection_reason text, ontology_offending_type text,
-      retired boolean not null
-    ) on commit drop`);
-  await tx.execute(sql`
-    create temp table pg_temp.kg_shadow_edges (
-      from_key text, to_key text, type text, polarity text, modality text, predicate text,
-      description text, confidence real, ontology_verdict text, ontology_rejection_reason text,
-      ontology_offending_type text, retired boolean not null
-    ) on commit drop`);
-  await tx.execute(sql`
-    create temp table pg_temp.kg_shadow_entity_attribution (
-      identity_key text, document_hash text, detached boolean not null,
-      forgotten boolean not null
-    ) on commit drop`);
-  await tx.execute(sql`
-    create temp table pg_temp.kg_shadow_edge_attribution (
-      from_key text, to_key text, type text, polarity text, modality text, document_hash text,
-      detached boolean not null, forgotten boolean not null
-    ) on commit drop`);
-}
-
-/** A `values (...), (...)` list, so one statement materializes a whole collection. */
-function valuesFragment(rows: readonly (readonly Cell[])[]): SQL {
-  const tuples = rows.map((row) => sql`(${sql.join(row.map((value) => sql`${value}`), sql`, `)})`);
-  return sql.join(tuples, sql`, `);
-}
-
-/** Materialize the folded nodes. */
-async function insertNodes(tx: DatabaseHandle, nodes: readonly KgNodeState[]): Promise<void> {
-  const rows = nodes.map((node): readonly Cell[] => [
-    node.identityKey,
-    node.name,
-    node.type,
-    node.description,
-    node.confidence,
-    node.verdict,
-    node.reason,
-    node.offending,
-    node.retired,
-  ]);
-  if (rows.length === 0) return;
-  await tx.execute(sql`
-    insert into pg_temp.kg_shadow_nodes (identity_key, name, type, description, confidence,
-      ontology_verdict, ontology_rejection_reason, ontology_offending_type, retired)
-    values ${valuesFragment(rows)}`);
-}
-
-/** Materialize the folded edges. */
-async function insertEdges(tx: DatabaseHandle, edges: readonly KgEdgeState[]): Promise<void> {
-  const rows = edges.map((edge): readonly Cell[] => [
-    edge.from,
-    edge.to,
-    edge.type,
-    edge.polarity,
-    edge.modality,
-    edge.predicate,
-    edge.description,
-    edge.confidence,
-    edge.verdict,
-    edge.reason,
-    edge.offending,
-    edge.retired,
-  ]);
-  if (rows.length === 0) return;
-  await tx.execute(sql`
-    insert into pg_temp.kg_shadow_edges (from_key, to_key, type, polarity, modality, predicate,
-      description, confidence, ontology_verdict, ontology_rejection_reason, ontology_offending_type,
-      retired)
-    values ${valuesFragment(rows)}`);
-}
-
-/**
- * Materialize the node attributions, resolving each document id to the source's own identity.
- *
- * The join is the point: a document id that names no row keeps a `unknown-document:<id>` key, so it
- * shows up as a difference instead of vanishing into an inner join. EVERY document is materialized,
- * closed ones included (S22): the closure is the `detached` column, not a row that is filtered away,
- * because a surface that drops closed rows cannot disagree with the tables about the mark.
- *
- * `forgotten` is the DOCUMENT's mark, read from the fold's own set (S23) and never recomputed from
- * `detached`: the two marks are two facts, and a comparison that derived one from the other could
- * only ever agree with itself.
- */
-async function insertEntityAttribution(
-  tx: DatabaseHandle,
-  nodes: readonly KgNodeState[],
-  forgotten: ReadonlySet<string>,
-): Promise<void> {
-  const rows = nodes.flatMap((node) =>
-    [...node.documents].map((document): readonly Cell[] => [
-      node.identityKey,
-      document,
-      node.detached.has(document),
-      forgotten.has(document),
-    ]),
-  );
-  if (rows.length === 0) return;
-  await tx.execute(sql`
-    insert into pg_temp.kg_shadow_entity_attribution (identity_key, document_hash, detached,
-      forgotten)
-    select claim.identity_key,
-           coalesce(d.source_hash, ${MISSING_DOCUMENT_PREFIX} || claim.document_id),
-           claim.detached, claim.forgotten
-    from (values ${valuesFragment(rows)}) as claim(identity_key, document_id, detached, forgotten)
-    left join stack_documents d on d.id = claim.document_id::uuid`);
-}
-
-/** Materialize the edge attributions, on the full identity tuple plus the document's hash. */
-async function insertEdgeAttribution(
-  tx: DatabaseHandle,
-  edges: readonly KgEdgeState[],
-  forgotten: ReadonlySet<string>,
-): Promise<void> {
-  const rows = edges.flatMap((edge) =>
-    [...edge.documents].map((document): readonly Cell[] => [
-      edge.from,
-      edge.to,
-      edge.type,
-      edge.polarity,
-      edge.modality,
-      document,
-      edge.detached.has(document),
-      forgotten.has(document),
-    ]),
-  );
-  if (rows.length === 0) return;
-  await tx.execute(sql`
-    insert into pg_temp.kg_shadow_edge_attribution (from_key, to_key, type, polarity, modality,
-      document_hash, detached, forgotten)
-    select claim.from_key, claim.to_key, claim.type, claim.polarity, claim.modality,
-           coalesce(d.source_hash, ${MISSING_DOCUMENT_PREFIX} || claim.document_id), claim.detached,
-           claim.forgotten
-    from (values ${valuesFragment(rows)}) as claim(from_key, to_key, type, polarity, modality,
-      document_id, detached, forgotten)
-    left join stack_documents d on d.id = claim.document_id::uuid`);
-}
-
-/** How many attributions the projection PRESENTS, across every subject. */
-function attributionCount(sets: readonly (readonly string[])[]): number {
-  return sets.reduce((total, members) => total + members.length, 0);
-}
-
 /** `true` when every surface agrees in both directions. */
 function isEmptyDiff(diff: ShadowDiff): boolean {
   return [diff.nodes, diff.edges, diff.entityAttribution, diff.edgeAttribution].every(
@@ -447,12 +294,10 @@ async function diffAgainstTables(
   stackId: string,
   state: KgGraphState,
 ): Promise<ShadowScopes> {
-  await dropTempTables(tx);
-  await createTempTables(tx);
-  await insertNodes(tx, [...state.nodes.values()]);
-  await insertEdges(tx, [...state.edges.values()]);
-  await insertEntityAttribution(tx, [...state.nodes.values()], state.forgottenDocuments);
-  await insertEdgeAttribution(tx, [...state.edges.values()], state.forgottenDocuments);
+  const target = shadowTarget();
+  await dropProjectionTables(tx, target);
+  await createProjectionTables(tx, target);
+  await materializeProjection(tx, state, target);
   const nodes = await measureSides(tx, nodeSides(stackId));
   const edges = await measureSides(tx, edgeSides(stackId));
   const entityAttribution = await measureSides(tx, entityAttributionSides(stackId));
@@ -555,22 +400,15 @@ async function measureInTransaction(
   const folded = events.reduce((state, event) => kgGraphProjector.apply(state, event), initialKgState());
   const state = project(folded);
   const scopes = await diffAgainstTables(tx, stackId, state);
+  const presented = attributionCounts(state);
   return {
     events: events.length,
     projectedNodes: state.nodes.size,
     projectedEdges: state.edges.size,
-    projectedEntityAttribution: attributionCount(
-      [...state.nodes.values()].map((node) => openDocuments(node)),
-    ),
-    projectedEdgeAttribution: attributionCount(
-      [...state.edges.values()].map((edge) => openDocuments(edge)),
-    ),
-    projectedEntityAttributionClosed: attributionCount(
-      [...state.nodes.values()].map((node) => closedDocuments(node)),
-    ),
-    projectedEdgeAttributionClosed: attributionCount(
-      [...state.edges.values()].map((edge) => closedDocuments(edge)),
-    ),
+    projectedEntityAttribution: presented.entityAttribution,
+    projectedEdgeAttribution: presented.edgeAttribution,
+    projectedEntityAttributionClosed: presented.closedEntityAttribution,
+    projectedEdgeAttributionClosed: presented.closedEdgeAttribution,
     diff: scopes.widened,
     narrow: scopes.narrow,
     empty: isEmptyDiff(scopes.widened),

@@ -103,6 +103,7 @@ export function incomingIdentityKey(relationship: ConsolidationRelationship): st
  * @param entity - The entity as the document asserted it.
  * @param existing - The row the identity already occupied, or `undefined` for a new row.
  * @param contributed - Whether the contribution row was actually inserted.
+ * @param extractedByModel - The model the INSERT bound, so the declaration states the ROW's value.
  */
 export async function stateEntity(
   emitter: KgEmitter,
@@ -110,10 +111,11 @@ export async function stateEntity(
   entity: ConsolidationEntity,
   existing: StoredIdentity | undefined,
   contributed: boolean,
+  extractedByModel: string | null,
 ): Promise<void> {
   if (existing === undefined) {
     const identityKey = declaredIdentityKey(entity);
-    await emitter.emit(nodeDeclaration(entity, identityKey, documentId));
+    await emitter.emit(nodeDeclaration(entity, identityKey, documentId, extractedByModel));
     await stateVerdict(emitter, entity, identityKey);
     if (contributed) await emitter.emit(nodeAttachment(identityKey, documentId));
     return;
@@ -248,6 +250,7 @@ function edgeClaimOf(
  * @param stored - The row the slot already held, or `undefined` when the slot was free.
  * @param names - The entity pass's map, which carries the document id when there is one.
  * @param attributed - Whether the attribution insert actually inserted.
+ * @param extractedByModel - The model the INSERT bound, so a DECLARATION states the ROW's value.
  */
 export async function stateEdge(
   emitter: KgEmitter,
@@ -256,13 +259,14 @@ export async function stateEdge(
   stored: StoredIdentity | undefined,
   names: SupportBearingNames,
   attributed: boolean,
+  extractedByModel: string | null,
 ): Promise<void> {
   const documentId = names.documentId;
   if (documentId === undefined) return;
   const claim = edgeClaimOf(relationship, endpoints);
   const fact =
     stored === undefined
-      ? edgeDeclaration(relationship, claim, incomingIdentityKey(relationship), documentId)
+      ? edgeDeclaration(relationship, claim, incomingIdentityKey(relationship), documentId, extractedByModel)
       : edgeCorroboration(relationship, claim, documentId);
   await emitter.emit(fact);
   if (attributed) await emitter.emit(edgeAttachment(claim, documentId));

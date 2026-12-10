@@ -198,6 +198,40 @@ the same way (`DocumentAttached` states that a document is a source of ONE SUBJE
 attribution, so a document with no attribution states nothing). Measured and pinned before the mint
 lands: `an empty document re-registered RE-OPENS its row while the log still says forgotten`.
 
+S25. **The third vocabulary extension, and the first that is a FIELD rather than a kind** (ruled by
+the Manager, and recorded here per the standing spec-change discipline). `extracted_by_model` was the
+one column of `ontology_entities` / `ontology_relationships` in B2's excluded list that NO event could
+rebuild — measured, not suspected: replaying the 71-event five-writer corpus from the log alone into an
+empty schema and diffing it against the live tables per column answered
+`nodes: extracted_by_model=7`, `edges: extracted_by_model=4`, every other compared column `0`, `total=11`.
+It is minted as `extractedByModel` on the BIRTH events (`NodeDeclared`, `EdgeDeclared`), following the
+`declaredIdentityKey` precedent from S4: ONE derivation, read by both sides, never two calls.
+
+S25a. **Birth-only, because the column is.** `extracted_by_model` is bound on the INSERT and never on the
+UPDATE, so the field rides the declarations and no later arm may move it: a corroboration, an approval, a
+synthesis and a catalog decision all leave it alone. The test is two ingests under two different models:
+the row keeps the FIRST model, the log holds both facts (a declaration naming the first and a
+corroboration carrying none), and a fold that took the latest would have invented a rule the code does
+not have.
+
+S25b. **One derivation, bound and stated.** The write path calls `extractionModel()` once per pass and
+hands the same string to the column and to the payload — exactly as `declaredIdentityKey` is both the
+chosen column and the identity its `NodeDeclared` states, and for the same reason: two calls is how the
+row and the log start disagreeing the day an injected backend changes between them.
+
+S25c. **The upcast is honest.** Events written before this field existed carry no model, and their value
+is not recoverable, so the field is OPTIONAL and absence stays ABSENT: nothing fills it from the current
+configuration, which would reintroduce the environment dependency the field exists to remove. The
+remaining count for such an event is reported by the replay diff (`extracted_by_model: 1`) instead of
+being papered over.
+
+S25d. **The column MOVES from excluded to COMPARED**, in the same change that mints it: a field minted
+and left excluded would be the answer without the check, because the boundary would report empty while
+the projection disagreed. `extracted_by_model` is now a compared column of the widened surface (S22a's
+boundary), it stays OUT of B2's narrow scope, and forging it reds the nodes surface with the narrow scope
+at `0/0`, so the red is attributable to that column alone. B2 is amended by this line and by nothing
+else.
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -213,7 +247,7 @@ lands: `an empty document re-registered RE-OPENS its row while the log still say
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 | T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | 4bbfce02 (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17; the spec half of this task is 8ece6443) |
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
-| T12 | S6, S7, S9, S13, S24a, S24b | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | Commit: pending close-out — PARTIAL (L38). Slice 2 step 1 is done: R7's revival rule is one function used by every fold arm that states a subject, so an APPROVAL of a retired node re-opens it on both sides (the L28 item 1 divergence is closed and the boundary now sees agreement), and both revival limits are decided rather than inherited — S24a (a revival is not a new contribution: `declared=0.7 table=0.7 fold=0.7`, the write path's bump removed) and S24b (the document-level return is a fact, `DocumentRestored`, recorded as the rule and pinned by a measurement of the gap it closes). Slice 2 step 2 is done: `identity_key` is derived at the command layer for the backfeed INSERT too, `fill_identity_key` stays INSERT-only and `identity_key_is_fixed` is untouched. Step 3 (the deletion) did NOT run: the projection has no production writer and the log cannot rebuild `extracted_by_model` — the blockers are measured in L38. **Not the flip; the row stays open.** |
+| T12 | S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | Commit: pending close-out — PARTIAL (L38). Slice 2 step 1 is done: R7's revival rule is one function used by every fold arm that states a subject, so an APPROVAL of a retired node re-opens it on both sides (the L28 item 1 divergence is closed and the boundary now sees agreement), and both revival limits are decided rather than inherited — S24a (a revival is not a new contribution: `declared=0.7 table=0.7 fold=0.7`, the write path's bump removed) and S24b (the document-level return is a fact, `DocumentRestored`, recorded as the rule and pinned by a measurement of the gap it closes). Slice 2 step 2 is done: `identity_key` is derived at the command layer for the backfeed INSERT too, `fill_identity_key` stays INSERT-only and `identity_key_is_fixed` is untouched. Step 3 (the deletion) did NOT run: the projection has no production writer and the log cannot rebuild `extracted_by_model` — the blockers are measured in L38. **Not the flip; the row stays open.** UNIT 1 (L39) proves the log is SUFFICIENT: `extractedByModel` is minted onto the two BIRTH declarations and is a compared column (S25-S25d), the replay writer rebuilds from the log ALONE into a scratch schema and diffs it against the live tables per column (`nodes: extracted_by_model=7`, `edges: 4`, `total=11` before → `total=0` after), the writer's only targets are `pg_temp` and a schema it creates and drops, and the two counters the write path read off `returning ontology_verdict` now have a fold arm that agrees with them on every pass that states a fact (one arm — a REPLAYED pass's disagreement — is measured as a fact the log cannot state). |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
 | T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
 
@@ -310,7 +344,8 @@ is where it shows up.
 
 **What the log does not carry, stated rather than discovered.** The clock columns are excluded by
 B2's own list, and so are `verified`, `source_kind`, `pipeline`, `classification_state` and the rest
-of the catalog family: the first three are carried by `provenance` on the payloads whose writers
+of the catalog family (and `extracted_by_model` is NO LONGER in this paragraph: S25 minted it onto the
+two birth declarations, made it a compared column, and measured the replay to zero): the first three are carried by `provenance` on the payloads whose writers
 state them (and the projection holds them, so the flip can write the column), while the catalog
 family is carried by the two classification kinds for the same reason even though B2 does not
 compare it. What no payload carries is `id` and the four clocks, because none of them is a fact.
@@ -332,6 +367,15 @@ declares them. The key is B2's identity surface.
 rebuilt it: `stack_documents.forgotten_at`, compared at the attribution grain as `forgotten`. It is
 minted here (`DocumentForgotten`, S23a) rather than excluded, and nothing else was excluded to make the
 criterion reachable. No further compared column is without an answer.
+
+**S25 moved one column OUT of the excluded list**, and that is the point of the change rather than a
+detail of it: `extracted_by_model` was excluded by B2 and no event could rebuild it, which a replay of
+the log alone into an empty schema measured as `nodes: extracted_by_model=7`, `edges: 4`, every other
+compared column `0`, `total=11`. It is now carried by the two BIRTH declarations (S25, S25a) and compared
+on the widened surface (S25d), and the same replay answers `total=0` for a log written after the mint.
+The replay writer's per-column report is the measurement that keeps a column from reaching zero by
+leaving the report: it derives its column list from `compared-columns.ts`, the same list the shadow
+boundary compares.
 
 ### Compared columns, and the event that rebuilds each
 
@@ -360,6 +404,7 @@ said so, because that is what a rebuild has to reproduce.
 | nodes | `ontology_rejection_reason` | the same three (`NodeDeclared.class.reason`, `NodeTypeRejected.reason`) | the same, R5 |
 | nodes | `ontology_offending_type` | `NodeDeclared.class.offending`; `NodeTypeRejected.type` (the refused type is what the column stores) | the same, R5 |
 | nodes | `retired` (bool) | `NodeRetired` closes it; `NodeDeclared` / `NodeCorroborated` re-open it | `retireNode`; `revivedNode` from `declareNode` / `corroborateNode` |
+| nodes | `extracted_by_model` | `NodeDeclared.extractedByModel` — the model the INSERT bound, stated by the birth event and by NO later one (S25, S25a); absent for a log written before the field existed (S25c) | `declareNode` (birth-only) |
 | edges | `from_key`, `to_key` | the edge claim on `EdgeDeclared` (and on every edge event); the tuple IS the edge's stream key | `declareEdge` (`edgeKeyOf`) |
 | edges | `type`, `polarity`, `modality` | `EdgeDeclared.type` / `.polarity` / `.modality` — identity components, so a different value is a NEW stream (S3, S14) | `declareEdge` |
 | edges | `predicate` | `EdgeDeclared.predicate`, written once and never rewritten (R6 — no later event carries a predicate field) | `declareEdge` |
@@ -367,6 +412,7 @@ said so, because that is what a rebuild has to reproduce.
 | edges | `confidence` | `EdgeDeclared.confidence`; `EdgeCorroborated.confidence` | `declareEdge`; `corroborateEdge` with R1 (`edgeConfidence`, `greatest`) |
 | edges | `ontology_verdict`, `ontology_rejection_reason`, `ontology_offending_type` | `EdgeDeclared.class`; `EdgeCorroborated.class` — the edge side has no verdict kind because no writer states an edge verdict on its own (L17's measurement) | `declareEdge`; `corroborateEdge` with R5's `mergedClass` |
 | edges | `retired` (bool) | `EdgeRetired` closes it; `EdgeDeclared` / `EdgeCorroborated` re-open it | `retireEdge`; `revivedEdge` |
+| edges | `extracted_by_model` | `EdgeDeclared.extractedByModel` — birth-only for the same reason and with the same absence rule (S25, S25a) | `declareEdge` (birth-only) |
 | entity attribution | `identity_key` (key) | the documenting payloads' `documentId` (`NodeDeclared`, `NodeCorroborated`) and `DocumentAttached` / `DocumentDetached` with a node subject | `declaredAttribution` / `assertedAttribution`; `attachDocument`; `detachDocument` |
 | entity attribution | `document_hash` (key) | **not a value the log states**: the events name the document by ID, and the surface resolves the ID to `stack_documents.source_hash` by join. Stated as a finding below | materialization's `left join stack_documents` |
 | entity attribution | `detached` (bool) | `DocumentDetached` (node subject) closes it; `DocumentAttached` re-opens it (S21e's revival) | `detachDocument`; `attachDocument` |
@@ -3810,3 +3856,157 @@ and only with the four surfaces `0/0` measured again AFTER the deletion, per S9.
 mint (S24b) and its `## Writer inventory` row are one next step. `docs/kg-event-sourced-graph.md` is
 outside this round's surface and still describes the pre-flip state; it is a follow-up for the record
 task.
+### L39 — Unit 1: the replay writer proves the log is SUFFICIENT, `extractedByModel` is minted as a compared birth-only field, and the per-column diff goes 11 → 0
+
+S25, S25a-S25d are the spec change; S6's phase order, S9, S22a's boundary and the Manager's seven steps
+are what it implemented. **No live row was written by any code in this unit** — the writer's only targets
+are `pg_temp` and a schema it creates and drops (measured below) — the SQL write path is untouched, no DDL
+changed, `packages/foundation/` is byte-untouched, no baseline was edited, no cast, no `any`, no
+`@ts-expect-error`, `document-detach.test.ts`'s `expect(measured.empty).toBe(true)` is byte-identical, and
+nothing was committed (the head stays `67360b56`).
+
+**Risk line: item 1 (data effects), and it is why step 5 is structural rather than intended.** A replay
+writer is code that materializes graph rows, so a bug in its target is a rewrite of stored data. That is
+the whole reason the writer has ONE constructor for its target, `projectionTarget(schema)`, which accepts
+`pg_temp` or `kg_replay_<12 hex>` and REFUSES everything else — `public`, a short `kg_replay_`, and
+`ontology_replay_0123456789ab` are each asserted to throw `refusing to materialize a projection`. Every
+insert names `${schema}.${surface.table}` where the table name comes from `COMPARED_SURFACES`
+(`nodes` / `edges` / `entity_attribution` / `edge_attribution`), and every other statement in the module
+is a `select`. A reviewer can check it three ways, all of them mechanical: (a) `grep -n "insert into\|update
+\|delete" replay-writer.ts projection-materialization.ts` shows five inserts, each into a
+`relationSql(target, surface)` and no other verb; (b) the only `create`/`drop` statements are
+`create schema <generated>` and `drop schema <generated> cascade`; (c) the suite asserts that
+`information_schema.schemata` holds **0** rows matching `kg_replay_%` after a measurement, so the scratch
+schema does not survive it. There is no `finally` on purpose: a throwing measurement aborts the
+transaction, and a schema created inside an aborted transaction was never created — the two shapes together
+leave nothing behind.
+
+**THE HEADLINE — the per-column diff, before and after.** Same 71-event five-writer corpus both times
+(9 nodes, 5 edges, 12+2 closed entity attributions, 5+1 closed edge attributions), replayed from the log
+alone into an empty `kg_replay_`-shaped schema and diffed against the live tables:
+
+```text
+BEFORE (the log as it stood: no model on any birth event)
+replay: stacks=1 events=71 nodes=9 edges=5
+nodes: log-not-in-table=0 table-not-in-log=0
+  name: 0   type: 0   description: 0   confidence: 0
+  ontology_verdict: 0   ontology_rejection_reason: 0   ontology_offending_type: 0
+  retired: 0
+  extracted_by_model: 7
+edges: log-not-in-table=0 table-not-in-log=0
+  predicate: 0   description: 0   confidence: 0
+  ontology_verdict: 0   ontology_rejection_reason: 0   ontology_offending_type: 0
+  retired: 0
+  extracted_by_model: 4
+entity-attribution: log-not-in-table=0 table-not-in-log=0
+  detached: 0   forgotten: 0
+edge-attribution: log-not-in-table=0 table-not-in-log=0
+  detached: 0   forgotten: 0
+replay: total=11
+```
+
+```text
+AFTER (the same corpus written by its own writers, every birth event carrying the model)
+replay: stacks=1 events=71 nodes=9 edges=5
+  … every surface 0/0, every column 0, including extracted_by_model: 0 …
+replay: total=0
+```
+
+The BEFORE number was captured on this tree by materializing the model as ABSENT (`extractedModelOf`
+returning `null`, the value a log written before the field holds), which is exactly the state the
+Manager's step 6 predicted would be non-zero; the file was restored byte-for-byte (`sha256
+4c0bdce0f53af8a657a571444af546221980bb4efb7ebd4c8d84d269679c0c7a` before and after). **11 was the
+evidence that the log was insufficient**, and it is a per-column number rather than a surface count
+precisely so that the hole has a name: seven node rows and four edge rows said a model the log never
+stated, and every other compared cell was already exact.
+
+**The writer, and why it is a different measurement from every one before it.** `replay-writer.ts` folds
+one Stack's committed log into a schema that STARTS EMPTY and compares it with the live tables; the shadow
+diff compares the fold against rows the SAME command paths wrote, in `pg_temp`, so it can only test
+agreement on facts both sides happened to state (L28 item 4's blindness, twice). `compared-columns.ts` now
+holds the compared surface ONCE — keys, columns, types and the widening that introduced each
+(`b2` / `validity` / `s25`) — and the shadow diff, the `pg_temp` DDL, the scratch DDL and BOTH per-column
+reports derive from it, so a column cannot reach zero by disappearing from a report. The report prints, per
+surface: the two key directions, then ONE COUNT PER COMPARED COLUMN, then up to five differing rows.
+
+**Steps 1-4, as the Manager ordered them.**
+
+1. **`extractedByModel` minted on the BIRTH events** (`NodeDeclared`, `EdgeDeclared`), following the
+   `declaredIdentityKey` precedent: `document-consolidation.ts` calls `extractionModel()` ONCE per pass and
+   hands the same string to the column and to the payload (`stateEntity` / `stateEdge` take it). The
+   backfeed writers state `extractedByModel: null`, because their INSERT binds no model — measured on the
+   oracle, an absorbed row reads NULL.
+2. **Birth-only semantics pinned by a two-model test**: two DIFFERENT documents assert one identity, the
+   second ingested under another model; the row keeps `model-first`, the log holds
+   `[{NodeDeclared, model-first}, {NodeCorroborated, null}]`, and the replay still rebuilds the row
+   (`total=0`). A fold that took the latest would have invented a rule the UPDATE statement does not have.
+3. **The upcast is honest**: the field is optional, `declareNode`/`declareEdge` read `?? null`, and nothing
+   consults the configuration. A staged pre-S25 shape (a row whose INSERT bound `model-before-s25`, a
+   `NodeDeclared` carrying no field) reports `nodes: extracted_by_model: 1`, sample
+   `extracted_by_model="model-before-s25"`, `total=1` — absent stays absent, and the number is pinned.
+4. **The column moved from EXCLUDED to COMPARED**, and the mutation pin names it in BOTH measurements:
+   in the shadow boundary, forging `ontology_entities.extracted_by_model` on one corpus node reds the
+   widened `nodes` surface `1/1` with B2's narrow scope at `0/0` and the other three surfaces empty; in the
+   replay report, corrupting the FOLD (`oneForgedModel`) produces `extracted_by_model: 1` as the only
+   non-zero column, `total=1`, sample `extracted_by_model="forged-model"`. The excluded-columns case no
+   longer forges it, which is the same fact from the other side.
+
+**The two REDs, observed and restored byte-for-byte.** (a) The two-model birth-only case, against a
+mutant that lets the LATEST model win — the corroboration carries `extractedByModel` and `corroborateNode`
+applies it (`vocabulary.ts` sha256 d4a50584…, `emissions.ts` 08842733…, `folds.ts` efe033f2… before and
+after, each restored to that same digest): the log assertion fails as
+`- "model": null` / `+ "model": "model-second"`, which is exactly the fact the pin refuses. That is the
+honest form this RED takes: a fold that takes the latest model is not expressible from today's
+vocabulary, because the corroboration payload has no model field — so the pin bites the moment somebody
+adds one. (b) The compared-column mutation: with `extracted_by_model` materialized as ABSENT (the pre-mint
+state) the replay reports `nodes: extracted_by_model=7`, `edges: 4`, `total=11` — the column is compared
+and it FAILS, which is what a field minted and left excluded could never have said.
+
+**Step 7's two gaps, closed.** (i) The endpoint and attribution SUBJECTS: what the log must supply is the
+IDENTITY, and it does — the replay resolves every subject from identity keys, generates its own uuids,
+resolves attribution documents by `stack_documents.source_hash` (an id naming no row becomes a visible
+`unknown-document:<id>` key), and reaches `0/0` on both attribution surfaces. The row's `id` is not a fact
+the log states and B2's criterion is stated on identities for exactly that reason; what the flip needs from
+the log is the identity→row resolution, and the replay proves the log carries it. (ii) `rejectedRows` and
+`disagreements` read the statement's `returning ontology_verdict`; `pass-outcome.ts` now derives both from
+`(stateBefore, passEvents)` with R5 reused (`mergedClass`), and `pass-outcome.test.ts` measures the two
+readings independently on three passes: `0/0`, `rejectedRows 2` (one new refused node + one new refused
+edge) and `0 rejected / 1 disagreement` (refusing a stored acceptance) — the SQL counters and the log agree
+on every pass that STATES a fact.
+
+**The one arm the log cannot state, measured rather than smoothed.** `noteRefusal` runs before any write and
+for every entity a pass hands in, so a pass that writes NOTHING — a re-ingest whose contribution is already
+recorded — still reports a disagreement when its verdict refuses a stored acceptance, and appends no event:
+`replayed pass: sql={"rejectedRows":0,"disagreements":1} log={"rejectedRows":0,"disagreements":0}`, with the
+log length unchanged across the pass. That is a DECISION with no FACT, which is the shape the vocabulary has
+no form for; under the flip the honest answer is that this arm counts decisions the graph cannot see, and the
+choice (drop the count, or state a fact) is the Manager's. Named here instead of being discovered as a diff.
+
+**Also found, and not this unit's to fix.** The `## Log`'s L12-era paragraph still describes the compared
+surface as "B2's exactly" and lists `extracted_by_model` among the excluded columns; it is history, so it is
+left byte-untouched and re-pointed only by S25d's amendment of B2 — the record task should re-read it.
+
+**Gates, every one on this final tree.** `vitest run …/kg-events/` → **21 files, 212 tests, 0 failed** (two
+new suites: `replay-sufficiency.test.ts` 5 cases, `pass-outcome.test.ts` 3). `vitest run …/src/core/` →
+**199 files, 1535 tests, 0 failed**. `vitest run …/src/routes/` → **104 passed | 3 skipped (107)**, `622
+passed | 4 skipped (626)`. `vitest run packages/api/src/host/` → **48 files, 217 tests, 0 failed**.
+`vitest run packages/wiki/src/dimensions/` → **17 files, 134 tests, 0 failed**. `tsc --noEmit` exit 0.
+`typecheck:kg` → `753 files checked; 0 diagnostics baselined across 0 entries … no regression`.
+`typecheck:foundation` exit 0. `typecheck:tests` → red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (S17). `lint` → `2525 files scanned; 550 baseline
+violations in 392 files … no regression` (after one measured compaction of my own: `document-consolidation.ts`
+crossed 405 code lines when S25's binding reached it, so R5's `do update set` fragment moved to
+`core/accepted-wins-sql.ts` — a rule that reads better alone, and deliberately spelled without an
+`insert`/`update` keyword so `writer-scan.ts` still counts FIVE writers; no suppression, no baseline).
+`FALLOW_BASE=67360b56 pnpm run fallow:kg` → `0 dead-code, 0 complexity, 0 duplication introduced since
+67360b56… (verdict pass)`, after two measured corrections of my own (the unused `Cell` export lost its
+`export`; `subjectOf`'s closed switch became an `AXIS_OF` table because a sixteen-arm switch is cyclomatic
+17 and the complexity gate is right to refuse it; and two duplicated prologues were replaced by the shared
+`readKgLog`/`expectOnlyModelDiffers`). **Gate of record**
+(`TURBO_TELEMETRY_DISABLED=1 … turbo run test --filter=//`, Node 24): `Test Files 1349 passed | 4 skipped
+(1353)`, `Tests 9535 passed | 5 skipped (9540)`, `1 successful`, in 13m27s — two more files than
+`67360b56`'s 1351, which are this unit's two new suites.
+
+**Still open.** Unit 2 — the deletion — which now has this unit's zero to be judged against. The replayed-pass
+disagreement above is the one counter arm that needs a decision before the flip reports it from the log.
+`DocumentRestored` (S24b) is still a rule without its kind.

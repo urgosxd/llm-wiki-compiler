@@ -94,15 +94,23 @@ export function decidedClass(asserted: AssertedClassFacts): KgClass {
 /**
  * `NodeDeclared` for one INSERT.
  *
+ * `extractedByModel` is the value the INSERT BOUND into `extracted_by_model`, passed in rather than
+ * derived here: the write path calls `extractionModel()` once and hands the same string to the column
+ * and to this event, exactly as `declaredIdentityKey` is both the column and the identity the event
+ * states. Two derivations would let the row and the log start disagreeing the day an injected backend
+ * changes between them (S25).
+ *
  * @param asserted - The node the document asserted.
  * @param identityKey - The key the row is fixed at (S4), stated and never recalculated.
  * @param documentId - The document that stated it.
+ * @param extractedByModel - The model the INSERT bound; `null` when there is none.
  * @returns The declaration.
  */
 export function nodeDeclaration(
   asserted: AssertedNodeFacts,
   identityKey: string,
   documentId: string,
+  extractedByModel: string | null,
 ): NodeDeclaredPayload {
   return {
     eventType: "NodeDeclared",
@@ -114,6 +122,7 @@ export function nodeDeclaration(
     properties: NO_PROPERTIES,
     documentId,
     class: decidedClass(asserted),
+    extractedByModel,
   };
 }
 
@@ -165,6 +174,7 @@ export function nodeVerdict(
  * @param claim - The five components that identify the edge, in DOMAIN identity keys.
  * @param identityKey - The predicate-derived key the row stores.
  * @param documentId - The document that stated it.
+ * @param extractedByModel - The model the INSERT bound, passed in for the reason `nodeDeclaration` gives.
  * @returns The declaration, with the class the INSERT bound.
  */
 export function edgeDeclaration(
@@ -172,6 +182,7 @@ export function edgeDeclaration(
   claim: EdgeClaim,
   identityKey: string,
   documentId: string,
+  extractedByModel: string | null,
 ): EdgeDeclaredPayload {
   return {
     eventType: "EdgeDeclared",
@@ -182,6 +193,7 @@ export function edgeDeclaration(
     confidence: asserted.confidence,
     documentId,
     class: decidedClass(asserted),
+    extractedByModel,
   };
 }
 
