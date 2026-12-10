@@ -108,32 +108,68 @@ export function declaredNodesByName(state: KgGraphState): ReadonlyMap<string, Kg
 }
 
 /**
- * One endpoint as a fact, or a REFUSAL that names it.
+ * What an operator can do about an endpoint the log cannot state (S27).
+ *
+ * A refusal an operator cannot act on is a second defect wearing the first one's clothes, so the repair
+ * is part of the message and each site states its own: the write path can name the document that
+ * supports the row, a replay can name the cursor, and both name the genesis backfill, which is the
+ * repair that exists for an estate the log never covered.
+ */
+export interface EndpointRepair {
+  /** What to do when the log declares no such subject at all. */
+  readonly undeclared: string;
+  /** What to do when it declares the subject without an address (a pre-S26 declaration). */
+  readonly unaddressed: string;
+}
+
+/** The repair for a row that exists in the tables and not in the log: the genesis backfill (S27). */
+export const GENESIS_REPAIR: EndpointRepair = {
+  undeclared:
+    "the row is outside this log's coverage: run the genesis backfill for the Stack " +
+    "(backfillGenesis), or re-ingest the document that states it",
+  unaddressed:
+    "its declaration predates the row-id mint (S26), and genesis cannot rewrite an existing " +
+    "declaration: re-declare the subject on a stream that states ids",
+};
+
+/** The repair for a SUBSET replay: the declaration exists, the subset this replay folded does not hold it. */
+const REPLAY_REPAIR: EndpointRepair = {
+  undeclared:
+    "the subset this replay folded does not cover it: replay from the start of the Stack's log, or " +
+    "from a checkpoint before its declaration",
+  unaddressed: "its declaration predates the row-id mint (S26), so no replay reproduces the row's address",
+};
+
+/**
+ * One endpoint as a fact, or a REFUSAL that names it AND the repair.
  *
  * The two refusals are separate messages because they are separate deficiencies: a log that never
- * declared the subject at all, and a declaration that predates the field. Both name the endpoint, both
- * stop the caller, and neither substitutes a value — a NULL foreign key is a row nobody can join, and
- * a guessed id is corruption that reads as data.
+ * declared the subject at all, and a declaration that predates the field. Both name the endpoint and
+ * both name what an operator can do, and neither substitutes a value — a NULL foreign key is a row
+ * nobody can join, and a guessed id is corruption that reads as data.
  *
  * @param declared - The node the log declares for this endpoint, or `undefined` when it declares none.
  * @param endpoint - The endpoint as the thing being resolved named it (a document's spelling, or an
  *   edge claim's identity key), quoted back verbatim so the refusal is actionable.
+ * @param repair - What to do about each deficiency, stated by the caller that knows it.
  * @returns The endpoint's identity and id.
  * @throws {Error} When the log declares no such subject, or declares it without an id.
  */
 function declaredEndpointOf(
   declared: KgNodeState | undefined,
   endpoint: string,
+  repair: EndpointRepair,
 ): DeclaredEndpoint {
   if (declared === undefined) {
     throw new Error(
-      `the edge endpoint "${endpoint}" is not declared by this log, so the edge's row id cannot be ` +
-        "resolved from it",
+      `the edge endpoint "${endpoint}" is not declared by this log, so its row id cannot be resolved: ` +
+        repair.undeclared,
     );
   }
   if (declared.id === null) {
     throw new Error(
-      `the edge endpoint "${endpoint}" was declared without a row id, so no rebuild reproduces it`,
+      `the edge endpoint "${endpoint}" was declared without a row id, so no rebuild reproduces it: ` +
+        repair.unaddressed,
     );
   }
   return { identityKey: declared.identityKey, id: declared.id };
@@ -144,14 +180,16 @@ function declaredEndpointOf(
  *
  * @param declared - The log's nodes, keyed by lower-cased name ({@link declaredNodesByName}).
  * @param name - The endpoint as the document spelled it.
+ * @param repair - What to do about each deficiency, computed by the caller that can name it.
  * @returns The endpoint's identity and id.
- * @throws {Error} When the log cannot state either, naming the endpoint.
+ * @throws {Error} When the log cannot state either, naming the endpoint and the repair.
  */
 export function declaredEndpointByName(
   declared: ReadonlyMap<string, KgNodeState>,
   name: string,
+  repair: EndpointRepair = GENESIS_REPAIR,
 ): DeclaredEndpoint {
-  return declaredEndpointOf(declared.get(name.toLowerCase()), name);
+  return declaredEndpointOf(declared.get(name.toLowerCase()), name, repair);
 }
 
 /**
@@ -165,15 +203,17 @@ export function declaredEndpointByName(
  *
  * @param declared - The log's nodes, keyed by lower-cased name.
  * @param name - The endpoint as the proposal spelled it.
+ * @param repair - What to do when it states no address.
  * @returns The endpoint, or `undefined` when the log declares no such subject.
  * @throws {Error} When the log declares it and its declaration states no id.
  */
 export function declaredEndpointIn(
   declared: ReadonlyMap<string, KgNodeState>,
   name: string,
+  repair: EndpointRepair = GENESIS_REPAIR,
 ): DeclaredEndpoint | undefined {
   const node = declared.get(name.toLowerCase());
-  return node === undefined ? undefined : declaredEndpointOf(node, name);
+  return node === undefined ? undefined : declaredEndpointOf(node, name, repair);
 }
 
 /**
@@ -186,12 +226,12 @@ export function declaredEndpointIn(
  * at rows that are not there.
  *
  * @param state - The folded projection, complete or not.
- * @throws {Error} Naming the first endpoint the log cannot state.
+ * @throws {Error} Naming the first endpoint the log cannot state, and the repair (replay from the start).
  */
 export function assertEndpointsDeclared(state: KgGraphState): void {
   for (const edge of state.edges.values()) {
     for (const endpoint of [edge.from, edge.to]) {
-      declaredEndpointOf(state.nodes.get(endpoint), endpoint);
+      declaredEndpointOf(state.nodes.get(endpoint), endpoint, REPLAY_REPAIR);
     }
   }
 }

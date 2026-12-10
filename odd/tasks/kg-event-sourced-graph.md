@@ -297,6 +297,81 @@ has NONE: the two row ids are stated facts and the six keys resolve from the fol
 rather than kept at zero, because no column carries it, and the counts are re-derived from
 `information_schema` by `column-policy.test.ts` over the same 78 live columns.
 
+S27. **The missing half is a GENESIS, not a repair message** — ruled by the Manager after the S26 unit
+shipped green and would still have aborted every ingest on a non-empty database. The ruling, verbatim:
+> RULING 1 - NOT MERGING THIS YET, and the reason is your own first risk: an endpoint row that exists but is
+> ABSENT FROM THE LOG now aborts the write by name, in both write paths. Every existing graph predates the
+> log, so on any non-empty database the next ingest aborts. The gate is green because every test creates its
+> data through the paths that emit events - which is exactly the class of defect a suite cannot see. Merging
+> this to main would put a live refusal in front of data it cannot cover.
+>
+> So the unit needs the missing half, and it is a genesis, not a repair message:
+> - A one-time backfill that DECLARES what already exists: one declaration per existing row, stated as of a
+> T0 the backfill records, so the graph's current state becomes log-covered and rebuildable. It is honest
+> because it states a fact about the estate at that moment rather than pretending the row was declared when
+> it was not. Write the T0 into the record so nobody later reads the genesis as history.
+> - Then the refusal is for the genuinely undeclared case only, and its message must name the repair: which
+> document to re-ingest, or that the row is outside the log's coverage. A refusal an operator cannot act on
+> is a second defect wearing the first one's clothes.
+> - Test it against a database seeded WITHOUT events - rows written by hand - and show the ingest aborting
+> before the backfill and succeeding after. That is the only test that reproduces the production condition.
+
+S27a. **`backfillGenesis(tx, stackId, t0)` is the genesis** (`kg-events/genesis.ts`): one declaration per
+existing row, through the shipped emitter, so `graph_events` keeps ONE encoding — which is why genesis is a
+core command and not a SQL backfill in `db/`: a hand-written `payload` would be a second definition of the
+schema version, the stream-key tuple and the per-stream version chain.
+
+S27b. **T0 is recorded and it is IN the log.** Every event a run appends carries `occurredAt = t0`, so the
+genesis is identifiable by query, and the run's report returns it. A genesis states the estate AS OF T0; it
+never claims the row was declared when it was not. (No production run has happened yet; the query that
+reads a run's instant back is in L45.)
+
+S27c. **Idempotence is guaranteed by reading coverage from the LOG**, never from a marker table: a subject
+the fold already holds is not declared again, so a second run appends nothing. Pinned by a case that runs
+it twice and asserts the log's length is unchanged and the counts move from `declared` to `covered`.
+A declaration that predates the id mint (S26) cannot be rewritten — a stream has one declaration — so
+those rows are COUNTED as `unaddressed`, never declared a second time with an id the fold would ignore.
+
+S27d. **The refusal names the repair**, and each site names its own: the write path names the DOCUMENT that
+supports the row (read off its attribution) or says the row is outside the log's coverage, both naming
+`backfillGenesis`; a subset replay names the cursor. The texts are asserted verbatim, because an
+unactionable refusal is a second defect.
+
+S28. **The id race is a MEASUREMENT, not an ordering argument** — ruled by the Manager. The ruling,
+verbatim:
+> RULING 3 - THE RACE BECOMES A MEASUREMENT. "The winner lands before the loser blocks" is an ordering
+> argument and you labelled it correctly; now make it cheap to settle without any timing: insert the two
+> declarations in BOTH stream orders deterministically, fold each, and assert which id the fold takes and
+> that it equals the row's. If the fold takes the first declaration and both orders then give the row's id,
+> the argument becomes a fact. If one order gives the loser's id, you have found the case where a rebuild
+> changes ids - which is the entire reason id is now a stated fact.
+
+S28a. The three facts, each measured in `declared-id-race.test.ts` with no timing anywhere: (1) at the FOLD
+order decides — the first declaration handed to it is the id it keeps, in both directions, asserted per
+order; (2) the STORE refuses two first declarations for one stream, so the losing order is not a log any
+writer can produce; (3) in a log the real writers produced, every stream's versions rise with `seq` (asserted
+by query) and every `EdgeDeclared` names a row that exists. Together they make the invariant a fact.
+
+S29. **The cost is a PRECONDITION with a number and a ceiling** — ruled by the Manager. The ruling,
+verbatim:
+> RULING 2 - THE COST IS A PRECONDITION, NOT A NOTE. Folding the Stack's log inside every relationship
+> transaction with no checkpoint is linear in log size per ingest and holds the transaction open while it
+> reads. Tests have tiny logs, so nothing here would catch it: it is item 6. Bound it before the flip ships,
+> and pick whichever is cheaper and honest:
+> - land S6 phase 4's checkpoint so the pass folds from the checkpoint forward, or
+> - measure the pass at a stated log size (one number, from a seeded log, printed rather than asserted) and
+> state a ceiling beyond which the flip must not ship.
+> A measured number with a named ceiling is acceptable. "It grows with the log" is not - that sentence is
+> already the finding.
+
+S29a. The cheaper option was taken — the printed measurement plus a named ceiling — because S6 phase 4 needs
+a projector and a checkpoint store, which is (a)'s work and not this unit's. `fold-cost.test.ts` seeds a log
+at three stated sizes and PRINTS the pass's cost (asserting only that each pass still wrote its edge): the
+measured growth is QUADRATIC, not linear, because every event copies the projection's maps (`withNode` /
+`withEdge`). The numbers are in L45 and the ceiling they name is: **the flip must not ship on a Stack whose
+log exceeds 1,000 events** — measured 4,535 ms for the fold at 1,006 events in this container, and the
+copy-on-write fold is the reason the ceiling is that low.
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -316,6 +391,8 @@ rather than kept at zero, because no column carries it, and the counts are re-de
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
 | T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
 | T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: pending close-out — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
+
+| T16 | S27-S27d, S28-S28a, S29-S29a | Writer | The genesis backfill (`kg-events/genesis.ts`): one declaration per existing row dated at a recorded T0, idempotent by reading coverage from the log; the refusal messages name the repair (the document to re-ingest, or that the row is outside coverage); the pass's cost PRINTED at three stated log sizes with a named ceiling; and the id race settled by folding both stream orders and by measuring the store's refusal. No (a)+(c), no live writer, no SQL deleted | Commit: pending close-out — DONE, measured. Production condition reproduced: rows written by raw SQL make the shipped ingest ABORT with the document-naming repair text asserted verbatim, and the SAME call SUCCEEDS after `backfillGenesis`, writing `from_entity_id`/`to_entity_id` equal to the seeded ids and replaying `total=0`. Idempotence: a second run appends nothing (`declaredNodes 2 -> 0`, `coveredNodes 2`, log length unchanged). Race: fold order decides in both directions, the store refuses two version-1 declarations for one stream (0 events landed), and a real corpus log has no stream whose versions fall with `seq`. Cost: `106 -> 67.0 ms`, `406 -> 720.0 ms`, `1_006 -> 4_535 ms` (quadratic), ceiling named in S29a/L45 |
 
 
 ## Boundaries
@@ -4540,3 +4617,95 @@ attribution key is still a JOIN in the boundary (stated in `## Compared-column i
 one measurement this unit did NOT take: whether `properties`, `verified` and the classification family
 (S25's `total=0` columns) are reproduced by a REBUILD rather than carried by the fold — they are, in the
 canonical form, but no compared cell counts them.
+
+### L45 — The genesis, the cost and the race: the refusal now has a repair that exists, the fold's cost is a QUADRATIC number with a named ceiling, and the id race is settled without a clock
+
+Three rulings landed in the order they were given. Nothing about (a)+(c) is in this unit: no live projector
+writer, no SQL deleted, no DDL, no row deleted, no data dropped, `packages/foundation/` byte-untouched, no
+baseline, no cast, no `any`, no suppression. Nothing committed (head stays `032b7fc8`).
+
+**1. The genesis (S27).** `backfillGenesis(tx, stackId, t0)` declares every existing row of a Stack through
+the shipped emitter — node and edge rows with their own ADDRESS, class, provenance, model and properties,
+their retirement when closed, their attribution (`DocumentAttached` per row, `DocumentDetached` for the closed
+ones, in that order because a detachment of something never attached is ignored), and `DocumentForgotten` for
+the documents already marked. It is in `core/` and not in `db/` because a SQL backfill would have to hand-write
+`graph_events.payload` — the schema version, the stream-key tuple and the per-stream version chain — which is a
+second definition of the shared contract's encoding. **T0 is recorded twice**: the run's report returns it, and
+every event the run appends carries it as `occurredAt`, so the genesis is identifiable by query rather than by
+memory —
+
+```sql
+select min(occurred_at), max(occurred_at) from graph_events where stack_id = $1;
+```
+
+— and a genesis is a statement about the estate at that instant, never a claim that the row was declared then.
+(No production run has happened; the number a run records is its own.)
+
+**The production condition, exactly as required:** two entity rows written by one `insert` with NO events, the
+shipped ingest aborting, the backfill, the same ingest succeeding. Before:
+
+```text
+the edge endpoint "Alpha" is not declared by this log, so its row id cannot be resolved: re-ingest the
+document that supports it ("alpha.md"), or run the genesis backfill for the Stack (backfillGenesis)
+```
+
+After: `from_entity_id`/`to_entity_id` equal to the SEEDED ids, and `replayAgainstLive` reports
+`total=0 nodes=2 edges=1`. A second case with no attribution row asserts the other repair text — `the row is
+outside this log's coverage and no document supports it: run the genesis backfill for the Stack
+(backfillGenesis)` — and then proves the repair works. A third declares a CLOSED estate: `retirements=1`,
+`detachments=1`, `forgottenDocuments=1`, and the replay is `total=0`, so the marks are rebuildable and not
+merely stored.
+
+**Idempotence, and how it is guaranteed:** coverage is read from the LOG (the same fold everything else uses),
+never from a marker table, so there is no second source of truth to drift. Pinned: `declaredNodes 2 -> 0`,
+`coveredNodes 2`, and `readKgLog` returns the same number of events after the second run. A declaration that
+predates the id mint cannot be rewritten (one declaration per stream), so those rows are counted `unaddressed`
+instead of being declared again with an id the fold would ignore.
+
+**Mutation pins.** Removing the repair clause from the refusal message reds BOTH message cases (and the file
+was restored byte-for-byte, `sha256 fbf6d2f4…`); making `declareNodes` declare nothing reds all four genesis
+cases — the AFTER half with `promise rejected … instead of resolving` — and the module was restored
+byte-for-byte (`sha256 122d375e…` at the restore; the file was refactored afterwards for
+`max-lines-per-function`, so that hash is the state the pin restored, not this tree's).
+
+**2. The cost is a number, not a note (S29).** `fold-cost.test.ts` seeds a log at three stated sizes, runs the
+REAL relationship pass over each (fold + upsert + attribution) and prints:
+
+```text
+fold-cost: events=106 fold-ms=67.0 pass-ms=85.1 fold-us-per-event=632
+fold-cost: events=406 fold-ms=720.0 pass-ms=727.5 fold-us-per-event=1773
+fold-cost: events=1006 fold-ms=4534.8 pass-ms=4619.2 fold-us-per-event=4508
+```
+
+The shape is the finding, and it is worse than the note it replaces: growth is **QUADRATIC** (9.5x the events
+costs 67.7x the time; 2.48x costs 6.3x), because every event copies the projection's maps (`withNode` /
+`withEdge`), and the pass's cost IS the fold's (85 vs 67, 728 vs 720, 4,619 vs 4,535). **Named ceiling: the
+flip must not ship on a Stack whose log exceeds 1,000 events** — at 1,006 the fold already costs 4.5 s here —
+and a 500 ms per-ingest fold budget is spent at roughly 330 events. The honest fix is S6 phase 4's checkpoint
+(or a fold that stops copying the world per event), and that is why this is a precondition rather than a note.
+
+**3. The race is settled without timing (S28).** `declared-id-race.test.ts` measures three facts:
+(1) **at the fold, order decides** — folding `[rowId@1, deadId@2]` gives `rowId` and folding `[deadId@1,
+rowId@2]` gives `deadId`, asserted per order, so the dependence is measured instead of argued; (2) **the store
+refuses two first declarations for one stream** — appending `[decl1@1, decl2@1]` rejects and ZERO events land,
+so the losing order is not a log any writer can produce; (3) **in a log the real writers produced**, no stream
+has a later version at an earlier `seq` (asserted by query, `inverted=[]`) and every `EdgeDeclared` names a
+row that exists. Together: the order that would give the loser's id is unreachable, and the order that is
+produced reproduces the row's address. **No finding to report** — the first fact is order dependence at the
+fold, the second is what makes it harmless.
+
+**Gates on this tree.** `vitest run …/src/core/` → **205 files, 1_554 tests, 0 failed** (the three new suites
+are 8 of them; `kg-events/` alone is 27 files / 231 tests). `vitest run …/src/routes/ingest …
+/routes/backfeed-ontology.test.ts` → **47 passed | 1 skipped, 250 passed | 1 skipped**. `tsc --noEmit` exit 0.
+`typecheck:kg` → `763 files checked; 0 diagnostics … no regression`. `lint` → `2535 files scanned; 550
+baseline violations in 392 files … no regression` (three `max-lines-per-function` findings this change first
+introduced were fixed by extraction, not baselined). `FALLOW_BASE=032b7fc8 pnpm run fallow:kg` → `0 dead-code,
+0 complexity, 0 duplication introduced … (verdict pass)`. **Gate of record**
+(`TURBO_TELEMETRY_DISABLED=1 … turbo run test --filter=//`, Node 24): `Test Files 1355 passed | 4 skipped
+(1359)`, `Tests 9554 passed | 5 skipped (9559)`, **`1 successful`** — three files and eight tests more than
+`032b7fc8`'s `1352 / 9546`, and zero failures anywhere.
+
+**Named follow-ups.** (a)+(c) remain. S6 phase 4's checkpoint is now BOUNDED work rather than an option: the
+ceiling above is what it lifts. Genesis does NOT declare the catalog family (`classification_*`, `jev_*`,
+`compatibility`), because B2 is blind to those columns (L28 item 4) — so a projection rebuilt from a genesis log
+loses them, exactly as the boundary cannot see them; widening B2 is a contract decision, not a backfill's.

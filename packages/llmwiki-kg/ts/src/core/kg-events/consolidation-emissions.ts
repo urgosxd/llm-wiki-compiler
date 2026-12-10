@@ -36,6 +36,7 @@
  * does perform is the log itself.
  */
 import type { DatabaseHandle } from "@repo/foundation";
+import { sql } from "drizzle-orm";
 
 import { deriveIdentityKey } from "../identity/key.js";
 import { forceColumnsOf } from "../relationship-edge-slot.js";
@@ -46,7 +47,8 @@ import {
   declaredNodesByName,
   foldedStack,
 } from "./declared-ids.js";
-import type { DeclaredEndpoint } from "./declared-ids.js";
+import { GENESIS_REPAIR } from "./declared-ids.js";
+import type { DeclaredEndpoint, EndpointRepair } from "./declared-ids.js";
 import { edgeAttachment, edgeCorroboration, edgeDeclaration } from "./emissions.js";
 import { nodeAttachment, nodeCorroboration, nodeDeclaration, nodeVerdict } from "./emissions.js";
 import type { KgEmitter } from "./emitter.js";
@@ -155,12 +157,57 @@ async function stateVerdict(
 }
 
 /**
+ * The repair for an endpoint row the log does not cover, naming the DOCUMENT that supports it when one does.
+ *
+ * The refusal is only actionable if it says what to do, and the cheapest true answer is the document the
+ * operator can re-ingest: the row's own attribution names it. When no document supports the row — a
+ * hand-written row, an imported one, a backfeed with no source — the honest answer is that it is outside
+ * the log's coverage, and the genesis backfill is the command that covers it (S27).
+ *
+ * @param tx - Transaction carrying the read.
+ * @param stackId - The Stack the row belongs to.
+ * @param entityId - The row the extraction named.
+ * @returns The repair, with the supporting documents quoted when there are any.
+ */
+async function repairFor(
+  tx: DatabaseHandle,
+  stackId: string,
+  entityId: string,
+): Promise<EndpointRepair> {
+  const rows = await tx.execute<{ readonly name: string | null }>(sql`
+    select coalesce(document.filename, document.storage_path) as name
+    from entity_source_documents attribution
+    join stack_documents document on document.id = attribution.document_id
+    where attribution.entity_id = ${entityId} and attribution.stack_id = ${stackId}
+    order by attribution.contributed_at, document.id
+    limit 3
+  `);
+  const sources = rows.flatMap((row) => (row.name === null ? [] : [row.name]));
+  if (sources.length === 0) {
+    return {
+      ...GENESIS_REPAIR,
+      undeclared:
+        "the row is outside this log's coverage and no document supports it: run the genesis " +
+        "backfill for the Stack (backfillGenesis)",
+    };
+  }
+  const quoted = sources.map((name) => `"${name}"`).join(", ");
+  return {
+    ...GENESIS_REPAIR,
+    undeclared:
+      `re-ingest the document that supports it (${quoted}), or run the genesis backfill for the ` +
+      "Stack (backfillGenesis)",
+  };
+}
+
+/**
  * Every endpoint this pass must name, resolved from the LOG rather than from the table (S26).
  *
  * One fold per pass rather than one per edge, and the map it returns carries BOTH halves the pass
  * needs: the identity the edge claim states and the row id its foreign key holds. A name the pass
- * holds in `known` but the log never declared is REFUSED by that name — the row exists and no event
- * describes it, so a rebuild could not reproduce the edge that names it.
+ * holds in `known` but the log never declared is REFUSED by that name, with the repair an operator can
+ * perform (S27) — the row exists and no event describes it, so a rebuild could not reproduce the edge
+ * that names it.
  *
  * An endpoint the extraction never emitted is not in `known` and is therefore absent from the map;
  * the caller SKIPS such an edge, which is the behaviour `consolidate_relationships` has always had
@@ -171,7 +218,7 @@ async function stateVerdict(
  * @param relationships - The assertions about to be written.
  * @param known - Folded entity name → row id, as this pass's entity half built it.
  * @returns Lower-cased endpoint name → its identity and id, for the endpoints in scope.
- * @throws {Error} Naming an endpoint the log declares no id for.
+ * @throws {Error} Naming an endpoint the log declares no id for, and the repair.
  */
 export async function declaredEndpoints(
   tx: DatabaseHandle,
@@ -191,11 +238,13 @@ export async function declaredEndpoints(
   const inScope = [...spelled].filter(([key]) => known.has(key));
   if (inScope.length === 0) return new Map();
   const declared = declaredNodesByName(await foldedStack(tx, stackId));
-  return new Map(
-    inScope.map(
-      ([key, name]) => [key, declaredEndpointByName(declared, name)] as const,
-    ),
-  );
+  const resolved = new Map<string, DeclaredEndpoint>();
+  for (const [key, name] of inScope) {
+    const entityId = known.get(key) ?? "";
+    const repair = await repairFor(tx, stackId, entityId);
+    resolved.set(key, declaredEndpointByName(declared, name, repair));
+  }
+  return resolved;
 }
 
 /**
