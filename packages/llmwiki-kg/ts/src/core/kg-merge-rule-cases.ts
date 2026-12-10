@@ -387,7 +387,7 @@ export function expectedOf(ruleCase: MergeRuleCase): Projection {
  * @param projection - What the live write path left, as {@link MergeRuleDriver.observeCase} reports it.
  * @returns The same graph on the columns and the key the log has to rebuild.
  */
-export function normalizeObserved(projection: Projection): KeyedGraph {
+function normalizeObserved(projection: Projection): KeyedGraph {
   return keyedGraphOfRows(projection.nodes, projection.edges);
 }
 

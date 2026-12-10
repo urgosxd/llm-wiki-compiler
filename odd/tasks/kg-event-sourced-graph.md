@@ -193,7 +193,7 @@ that shows the exclusion is deliberate (`## Compared-column inventory`).
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
-| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`) |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
 
 ## Boundaries
 
@@ -3528,3 +3528,125 @@ thinness is depth, not coverage: the endpoint case exercises the short-circuit b
 (the no-chunks form), so if a future edit made the endpoint return chunks in some OTHER shape the
 assertion would not notice — that shape is pinned by the context suites' existing envelope assertions
 (`CONTEXT_KEYS`, entity keys), which are in the same gate.
+
+### L36 — TRIAGE ONLY: the 111 sorted into three buckets, nothing deleted
+
+The debt a fast-forward handed to main is now enumerated rather than inherited blindly:
+`odd/tasks/kg-fallow-debt-triage.md` lists all 111 unused exports/types of `packages/llmwiki-kg/ts` with
+name, file, kind, bucket and the per-name evidence. Reproduced against the older main first —
+`FALLOW_BASE=9a6630d6 pnpm run fallow:kg` still reads `111 dead-code, 1 complexity, 20 duplication
+(verdict fail)`; at `FALLOW_BASE=73cb0d6f` it reads `0/0/0` because main now owns the debt, not because
+it was paid.
+
+**Counts: A = 92, B = 0, C = 19. B-without-test = 0.**
+
+The B check was mechanical, not argued: none of the 111 names appears in
+`test/sdk/published-dimensions-port.test.ts`, `packages/api/src/dimensions/port.ts`,
+`packages/wiki/src/sdk/compiler-composition.ts` or `packages/wiki/src/dimensions/types.ts` — 0 hits over
+111 names × 4 files. So the risk bucket B was written for (a published name with no consumer, i.e. an
+untested public surface rather than dead code) does not exist on this population: the 111 are the barrel
+of one internal module (`src/core/kg-events/index.ts` holds 81 of them) plus helpers and constants that
+nothing outside `core/kg-events/` names. Two names that first looked reachable were re-checked and are
+false matches — `DOCUMENTS` against the string literal `"DOCUMENTS"` in `default_ontology.ts`, and
+`JsonValue` against a different, local `JsonValue` in
+`packages/api/src/parity/openapi-ingest/document.ts`.
+
+The 19 C rows are kept, each with its consuming file in the triage document; they are live definitions
+whose BARREL RE-EXPORT is the dead thing. `normalizeObserved` sits in C rather than A because the
+measurement could not separate a sibling test's reach from an internal call, and uncertainty goes to C.
+
+**Nothing was deleted, pinned or edited this round** — the document is the deliverable. The deletions
+(92 A rows: 81 barrel lines, plus definitions with no sibling import) and the re-run of the gate of
+record are a separate, later commit, and that commit owes the proof this one does not have.
+
+
+### L37 — The 111 became 0: the barrel trimmed to 23, 30 definitions de-exported, and the rule written as prose
+
+The debt L36 only triaged is paid. `fallow --root packages/llmwiki-kg/ts audit --format json --gate
+new-only -q --changed-since 9a6630d6` reads **`dead_code_introduced: 0`**, down from **111** on this
+same base; `FALLOW_BASE=73cb0d6f pnpm run fallow:kg` reads `0 dead-code, 0 complexity, 0 duplication
+(verdict pass)`; and the gate of record is green on the final tip.
+
+**Two numbers moved because they were measured at the edit instead of read off the table.**
+
+*One — the kept set is 23 names, not 19.* The triage predicted 19 and the decision repeated it, but
+19 was the C-bucket count, and C was defined by names reached OUTSIDE `core/kg-events/`. The barrel's
+consumers are not one: `core/document-consolidation.ts` is the only one outside the directory and it
+names 8 (`declaredIdentityKey`, `endpointKeys`, `incomingIdentityKey`, `stateEdge`, `stateEntity`,
+`createKgEmitter`, `detachDocumentAttributions`, `markDocumentsForgotten`), while **12 sibling suites
+plus `shadow-emission-harness.ts` import through `./index.js` from inside the directory** and name 15
+more (`initialKgState`, `kgGraphProjector`, `KgGraphState`, `KgEdgeState`, `KgNodeState`,
+`openDocuments`, `streamOf`, `edgeKeyOf`, `edgeIdentityOf`, `kgEnvelope`, `KgEventPayload`,
+`KgEventType`, `DocumentForgottenPayload`, `canonicalJson`, `keyedGraphOf`). The rule — the set is
+whatever the import statements name — is what produced 23, so 23 is right and 19 was the snapshot's
+reading; the triage document's count is annotated as superseded rather than left to contradict the
+code. The barrel went from **104 exported names to 23**, which is exactly the 81 dead re-exports the
+gate had counted.
+
+*Two — "the 11 unreferenced definitions" is 30.* No reading of the triage reproduces 11; what the
+barrel's 81 dead re-exports were sitting on is 30 definitions that nothing imported. **28 lost only
+their `export` keyword** — they are still used inside their own module (3 in `fixtures.ts`, 3 in
+`merges.ts`, 2 in `projector.ts`, 3 in `shadow-diff.ts`, 2 in `streams.ts`, 9 in
+`writer-corpus-harness.ts`, 6 in `writer-emissions.ts`) — and **2 were deleted outright** because
+nothing referenced them at all, not even a sibling: `detachedEdge` and `RACING_STREAM_KEY`. 81 + 30 =
+**111**, the whole table accounted for row by row. Each name was re-grepped at the edit; the two false
+matches the triage flagged were the two that needed a record, and both have one beside the change:
+`DOCUMENTS` is the corpus the harness drives itself (it lost the `export`, it is not deleted) with the
+unrelated relation-type STRING in `core/default_ontology.ts:164` noted above it, and `JsonValue`'s
+double in `packages/api/src/parity/openapi-ingest/document.ts:28` is written in the barrel's header,
+where a reader tempted to add the name back is standing.
+
+**The two rows that changed bucket on re-grep.** `staysAdmitted` (`merges.ts`) and `normalizeObserved`
+(`kg-merge-rule-cases.ts`) were bucket C — "reachable, not through the port". The re-grep found no
+importer of either: the hits in `document-consolidation.ts` and `kg-merge-rules-entities.test.ts` are
+prose ABOUT the rule, plus a same-named local SQL constant in the first, and each name's other hit is
+its own internal call. So C was the triage's declared uncertainty and not a consumer, and both lost
+their `export`. `normalizeObserved` sits outside this round's edit surfaces, so its one keyword needed
+a second authorization (the manager's option 1) and was re-grepped once more immediately before the
+edit: declaration + its own call at `:404`, no import statement anywhere, and no suppression, no
+baseline edit and no `@ts-expect-error` was used to reach the zero.
+
+**The numbers, quoted rather than summarised.** Before, at `1cf43d51` against base `9a6630d6`:
+`unused_exports 78`, `unused_types 52`, `dead_code_issues 131` — that 131 is 78 + 52 + the report's 1
+circular dependency, and the decision's "78 + 53 = 131" has the type count one high. Restricted to
+`introduced`: 61 exports + 50 types = **111**. After: `unused_exports 17`, `unused_types 2`,
+`dead_code_issues 20` (17 + 2 + 1), `introduced` **0**. The shared report gate on the same JSON shows
+only dead-code moving: **`111 dead-code, 1 complexity, 20 duplication`** before, **`0 dead-code, 1
+complexity, 20 duplication`** after — the complexity and duplication counts are identical on both
+sides because this diff neither created nor removed one, and they are the branch's own history
+against the older main, not this round's.
+
+**The gate of record, and the five failures that were not this change.** `TURBO_TELEMETRY_DISABLED=1
+corepack pnpm exec turbo run test --filter=//` on the final tip under the shell's Node `v22.23.2`:
+`Test Files 2 failed | 1345 passed | 4 skipped (1351)`, `Tests 5 failed | 9518 passed | 5 skipped
+(9528)`, failed. The five are two suites — `test/hooks-wiring.test.ts` (2) and
+`scripts/pnpm-invocation.test.ts` (3) — and one mechanism: this repository's git hooks re-exec under
+Node 24 and prepend `pre-commit:` / `pre-push: re-executing under …` to stderr, so a verbatim-stderr
+assertion and an exit-0 assertion both fail; the repo declares `engines: ^24` and pnpm warns
+`Unsupported engine: wanted {"node":"^24"}` in the same shell. Neither suite reads a file this change
+touches. Both mechanisms were confirmed rather than argued: the same two suites under Node `v24.21.0`
+give `2 passed`, `27 passed`; and the **same gate command** with Node 24 on `PATH` gives `Test Files
+1347 passed | 4 skipped (1351)`, `Tests 9523 passed | 5 skipped (9528)`, **`1 successful`** in
+12m46s — the same 1351 files and 9528 tests, with zero failures. `tsc --noEmit` 0, `typecheck:kg`
+`746 files checked; 0 diagnostics`, `lint` `2518 files scanned; 550 baseline violations; no
+regression`; and `packages/llmwiki-kg` alone is `361 passed | 3 skipped (364)` files and `2750 passed
+| 4 skipped (2754)` tests.
+
+**The rule, written where a maintainer meets it, as prose and not as a pin.** `docs/kg-event-sourced-graph.md`
+gains the section "An index re-exports only what a consumer imports through it": an index re-exports
+only what a consumer imports through it, and adding a name to it requires a consumer — the set is
+measured from the import statements, never chosen, and a re-export with no caller is a floor under a
+part of the module nobody has decided to depend on. `docs/README.md` gains the one pointer, as the
+engineering-records row this record never had (the table listed 19 records for 20 files; it lists 20
+now). **No test, no snapshot, no drift check**: documentation here is consult-only, and the gate that
+counts unused exports is the enforcement — a drift check would certify the record's form and not its
+truth. The 19 C-bucket callers were not touched; they import their defining modules directly, which is
+the shape this trim leaves behind as the normal one.
+
+**What this revealed about the boundary.** The barrel's width was never a contract: 104 names against
+23 real consumers, and a second layer of 30 `export`s behind the 81 dead re-exports, i.e. the same
+mistake one level down. Nothing in the 111 was reachable from the published dimension port or the SDK
+surface, so no untested public surface was hidden here (L36's measurement); what was hidden is that
+this module's "public API" was mostly a habit. Still not measured: the published port stays untouched
+by construction and no gate here re-checks it, and `normalizeObserved`'s de-export is recorded only by
+this gate — a future importer will be caught by the same gate, not by a test.

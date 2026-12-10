@@ -69,7 +69,7 @@ import {
 import type { DocumentWrite, ShadowDriver, WriteOutcome } from "./shadow-emission-harness.js";
 
 /** The versions every classification decision in the corpus was made under. */
-export const CORPUS_CLASSIFICATION: ClassificationWriteContext = {
+const CORPUS_CLASSIFICATION: ClassificationWriteContext = {
   stackId: "",
   catalogVersion: "catalog-v1",
   classifierVersion: "classifier-v1",
@@ -132,7 +132,7 @@ export const CORROBORATOR: DocumentWrite = {
 export const REPLAYED: DocumentWrite = ORIGIN;
 
 /** The same pair, a DIFFERENT type: a new stream, which is what re-typing is (S3, S14). */
-export const RETYPED: DocumentWrite = {
+const RETYPED: DocumentWrite = {
   label: "retyped",
   nodes: [node("Alpha"), node("Beta")],
   edges: [
@@ -158,10 +158,17 @@ export const DOOMED: DocumentWrite = {
 };
 
 /** The documents, in write order: the extraction path first, then the source a forget closes. */
-export const DOCUMENTS: readonly DocumentWrite[] = [ORIGIN, CORROBORATOR, REPLAYED, RETYPED, DOOMED];
+/*
+ * The corpus is defined in its own module and exported no further: `DOCUMENTS` was re-exported
+ * through the `kg-events` barrel once and nothing imported it, and the only repo-wide match for the
+ * name outside this directory is the unrelated relation-type STRING `"DOCUMENTS"` in
+ * `core/default_ontology.ts:164` — a false match, not a consumer. Adding a consumer is what would
+ * justify exporting it.
+ */
+const DOCUMENTS: readonly DocumentWrite[] = [ORIGIN, CORROBORATOR, REPLAYED, RETYPED, DOOMED];
 
 /** The entities an approved proposal declares, and the ones it confirms on the second approval. */
-export const REVIEW_ENTITIES = [
+const REVIEW_ENTITIES = [
   {
     name: "Review Alpha",
     type: "service",
@@ -179,7 +186,7 @@ export const REVIEW_ENTITIES = [
 ] as const;
 
 /** The edge the same proposal asserts, then corroborates with a higher confidence (R1, R2). */
-export const REVIEW_EDGE = {
+const REVIEW_EDGE = {
   from_entity: "Review Alpha",
   to_entity: "Review Beta",
   type: "RELATES_TO",
@@ -188,7 +195,7 @@ export const REVIEW_EDGE = {
 } as const;
 
 /** The second approval: a longer description (R4), a higher edge confidence and its own words (R2). */
-export const REVIEW_SECOND_ENTITIES = [
+const REVIEW_SECOND_ENTITIES = [
   {
     name: "Review Alpha",
     type: "service",
@@ -199,7 +206,7 @@ export const REVIEW_SECOND_ENTITIES = [
 ] as const;
 
 /** The approved proposal's second relationship: the same slot, a stronger assertion. */
-export const REVIEW_SECOND_EDGE = {
+const REVIEW_SECOND_EDGE = {
   from_entity: "Review Alpha",
   to_entity: "Review Beta",
   type: "RELATES_TO",
@@ -316,7 +323,7 @@ async function edgeRowOf(
 }
 
 /** The two rows a classification addresses, read in the Stack's own transaction. */
-export async function classificationTargets(
+async function classificationTargets(
   url: string,
   stackId: string,
 ): Promise<ClassificationTargets> {
@@ -474,7 +481,7 @@ export async function writeClassifications(
  * @param stackId - The Stack the source belongs to.
  * @returns The source path that was forgotten.
  */
-export async function forgetCorpusSource(url: string, stackId: string): Promise<string> {
+async function forgetCorpusSource(url: string, stackId: string): Promise<string> {
   const source = documentSourceOf(stackId, DOOMED.label);
   await inTransaction(url, (tx) => forgetDocumentRows(tx, stackId, source));
   return source;

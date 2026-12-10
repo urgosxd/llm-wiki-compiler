@@ -30,7 +30,7 @@ import { randomUUID } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 
-import { createEventStore, nodeStreamKey } from "@repo/foundation/graph-events";
+import { createEventStore } from "@repo/foundation/graph-events";
 import { createClient, createDatabase } from "../../db.js";
 import type { Database } from "../../db.js";
 import type { AKSEntityDto } from "../../dto.js";
@@ -544,6 +544,3 @@ export function sqlStateOf(error: unknown): string | undefined {
   }
   return undefined;
 }
-
-/** The one identity the parity suites declare, so a stream key is stated once. */
-export const RACING_STREAM_KEY = nodeStreamKey("racing subject");

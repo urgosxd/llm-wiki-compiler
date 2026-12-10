@@ -142,7 +142,7 @@ export interface ShadowDiff {
 }
 
 /** One comparison in both scopes: S22's widened boundary, and B2's surface as it stood before it. */
-export interface ShadowScopes {
+interface ShadowScopes {
   /** B2's columns PLUS the validity marks, with closed attributions on both sides. */
   readonly widened: ShadowDiff;
   /** B2's columns only, with a closed attribution on neither side. */
@@ -411,7 +411,7 @@ function attributionCount(sets: readonly (readonly string[])[]): number {
 }
 
 /** `true` when every surface agrees in both directions. */
-export function isEmptyDiff(diff: ShadowDiff): boolean {
+function isEmptyDiff(diff: ShadowDiff): boolean {
   return [diff.nodes, diff.edges, diff.entityAttribution, diff.edgeAttribution].every(
     (surface) => surface.logNotInTable.count === 0 && surface.tableNotInLog.count === 0,
   );
@@ -442,7 +442,7 @@ async function measureSides(
  * @param state - The folded projection.
  * @returns S22's widened surfaces and B2's narrow ones, each in both directions.
  */
-export async function diffAgainstTables(
+async function diffAgainstTables(
   tx: DatabaseHandle,
   stackId: string,
   state: KgGraphState,

@@ -41,7 +41,7 @@ import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type { KgClass } from "./vocabulary.js";
 
 /** The bump one new contribution adds to a node's confidence (R3). */
-export const NODE_CONFIDENCE_BUMP = 0.05;
+const NODE_CONFIDENCE_BUMP = 0.05;
 
 /**
  * The bump an approved proposal adds to an existing node's confidence.
@@ -51,7 +51,7 @@ export const NODE_CONFIDENCE_BUMP = 0.05;
  * rule with a different number and a different gate is a different fact, which is why it is stated
  * by `NodeApproved` rather than by `NodeCorroborated` (S5, S20d).
  */
-export const APPROVAL_CONFIDENCE_BUMP = 0.1;
+const APPROVAL_CONFIDENCE_BUMP = 0.1;
 
 /**
  * R1 — the edge confidence after one more assertion: never lower than either side.
@@ -127,7 +127,7 @@ export function approvedNodeConfidence(stored: number): number {
  * @param incoming - The verdict this assertion carries.
  * @returns True when the row is accepted after the merge.
  */
-export function staysAdmitted(stored: OntologyVerdict, incoming: OntologyVerdict): boolean {
+function staysAdmitted(stored: OntologyVerdict, incoming: OntologyVerdict): boolean {
   return stored === "accepted" || incoming === "accepted";
 }
 

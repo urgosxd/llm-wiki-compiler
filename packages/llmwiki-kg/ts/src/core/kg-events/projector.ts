@@ -62,7 +62,7 @@ import type { KgEventPayload } from "./vocabulary.js";
  * A constant because it must not drift: renaming it orphans the checkpoint it is stored against and
  * silently restarts the next rebuild from zero.
  */
-export const KG_PROJECTOR_NAME = "kg-graph";
+const KG_PROJECTOR_NAME = "kg-graph";
 
 /**
  * Fold one event into the projection.
@@ -71,7 +71,7 @@ export const KG_PROJECTOR_NAME = "kg-graph";
  * @param event - One event, at the schema version this build reads.
  * @returns The next state, or the SAME state when the event was already applied.
  */
-export function applyKgEvent(
+function applyKgEvent(
   state: KgGraphState,
   event: StoredEvent<KgEventPayload>,
 ): KgGraphState {

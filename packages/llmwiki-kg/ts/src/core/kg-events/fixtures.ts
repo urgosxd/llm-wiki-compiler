@@ -57,7 +57,7 @@ import type {
 } from "./vocabulary.js";
 
 /** The instant every fixture states as `occurredAt`: fixed, so two folds serialize identically. */
-export const FIXTURE_OCCURRED_AT = new Date("2024-01-01T00:00:00.000Z");
+const FIXTURE_OCCURRED_AT = new Date("2024-01-01T00:00:00.000Z");
 
 /** The tenant every fixture event was "written" under. The fold ignores it; the envelope needs one. */
 const FIXTURE_STACK_ID = "00000000-0000-4000-8000-000000000000";
@@ -66,7 +66,7 @@ const FIXTURE_STACK_ID = "00000000-0000-4000-8000-000000000000";
 const FIXTURE_RECORDED_AT = "2024-01-01T00:00:00.000000+00:00";
 
 /** The document a fixture attributes an assertion to when the test does not name one. */
-export const FIRST_DOCUMENT = "doc-first";
+const FIRST_DOCUMENT = "doc-first";
 
 /**
  * The review markers a backfeed approval writes: `verified = true`, `source_kind = 'backfeed'`,
@@ -276,21 +276,12 @@ export function attachedEdge(card: EdgeCard = {}): DocumentAttachedPayload {
 }
 
 /** `DocumentDetached` on a node: the document stopped being a source of it (S21). */
-export function detachedNode(
+function detachedNode(
   card: { readonly identityKey?: string; readonly documentId?: string } = {},
 ): DocumentDetachedPayload {
   return {
     eventType: "DocumentDetached",
     subject: { kind: "node", identityKey: card.identityKey ?? DEFAULT_IDENTITY },
-    documentId: card.documentId ?? FIRST_DOCUMENT,
-  };
-}
-
-/** `DocumentDetached` on an edge. */
-export function detachedEdge(card: EdgeCard = {}): DocumentDetachedPayload {
-  return {
-    eventType: "DocumentDetached",
-    subject: { kind: "edge", identity: { ...claimOf(card) } },
     documentId: card.documentId ?? FIRST_DOCUMENT,
   };
 }

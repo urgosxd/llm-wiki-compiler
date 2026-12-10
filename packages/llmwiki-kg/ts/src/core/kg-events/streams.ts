@@ -73,7 +73,7 @@ export function edgeKeyOf(claim: EdgeClaim): string {
  * @returns The node stream key.
  * @throws InvalidStreamKeyError when the identity normalizes to nothing.
  */
-export function nodeKeyOf(identityKey: string): string {
+function nodeKeyOf(identityKey: string): string {
   return nodeStreamKey(identityKey);
 }
 
@@ -89,7 +89,7 @@ export function nodeKeyOf(identityKey: string): string {
  * @param subject - The node or edge the document was attached to.
  * @returns That subject's stream.
  */
-export function streamOfSubject(subject: AttachmentSubject): KgStream {
+function streamOfSubject(subject: AttachmentSubject): KgStream {
   return subject.kind === "node"
     ? { streamKind: "node", streamKey: nodeKeyOf(subject.identityKey) }
     : { streamKind: "edge", streamKey: edgeKeyOf(subject.identity) };

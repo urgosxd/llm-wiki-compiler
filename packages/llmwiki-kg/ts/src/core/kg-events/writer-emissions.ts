@@ -167,7 +167,7 @@ export function nodeApproval(
  * @param predicate - The verb the row will carry as its predicate.
  * @returns The key the row stores.
  */
-export function predicateIdentityKey(predicate: string): string {
+function predicateIdentityKey(predicate: string): string {
   return predicate.trim().toLowerCase();
 }
 
@@ -179,7 +179,7 @@ export function predicateIdentityKey(predicate: string): string {
  * @param provenance - The review markers the INSERT bound.
  * @returns The declaration.
  */
-export function reviewedEdgeDeclaration(
+function reviewedEdgeDeclaration(
   claim: EdgeClaim,
   relationship: ReviewedEdge,
   provenance: KgProvenance,
@@ -208,7 +208,7 @@ export function reviewedEdgeDeclaration(
  * @param provenance - The review markers the UPDATE bound.
  * @returns The corroboration.
  */
-export function reviewedEdgeCorroboration(
+function reviewedEdgeCorroboration(
   claim: EdgeClaim,
   relationship: ReviewedEdge,
   provenance: KgProvenance,
@@ -324,7 +324,7 @@ export function edgeClassification(
 }
 
 /** One row id, resolved to its domain identity. A type alias because `execute` binds it as a row. */
-export type StoredIdentityRow = {
+type StoredIdentityRow = {
   readonly id: string;
   readonly identityKey: string;
 };
@@ -337,7 +337,7 @@ export type StoredIdentityRow = {
  * @param ids - The row ids a fact names.
  * @returns Row id → `identity_key`, for the ids that name a row of this Stack.
  */
-export async function identityKeysOf(
+async function identityKeysOf(
   tx: DatabaseHandle,
   stackId: string,
   ids: readonly string[],
@@ -385,7 +385,7 @@ export async function edgeSlotOccupied(
  * One stored edge's identity tuple. A type alias, not an interface: `execute` binds its row type to
  * `Record<string, unknown>`, which an interface has no implicit index signature for.
  */
-export type StoredEdgeClaimRow = {
+type StoredEdgeClaimRow = {
   readonly from: string;
   readonly to: string;
   readonly type: string;

@@ -376,6 +376,35 @@ also adds a strict check so the class cannot recur. This branch therefore expect
 once that fix lands, and until then the gate must be read as a diagnostic LIST — green means "exactly
 those two branch-local diagnostics, and zero from this feature's files" — never as an exit code.
 
+## An index re-exports only what a consumer imports through it
+
+The rule this feature's barrel broke, and the reason it is recorded as prose rather than as a check:
+**an index re-exports only what a consumer imports through it, and adding a name to it requires a
+consumer.** `core/kg-events/index.ts` is a door, and a door is worth its width only if something
+walks through it. A name re-exported because it looked useful, because a sibling might want it
+later, or because the module "should" publish its whole vocabulary is a re-export with no caller —
+and a re-export with no caller is not a contract, it is a floor under a part of the module nobody
+has decided to depend on. The set of names in an index is therefore whatever its consumers' import
+statements name; it is measured from them, never chosen.
+
+The barrel had 81 unused re-exports against a base where the package was green: the whole
+vocabulary, every emission builder, every merge helper, every writer-inventory row. Trimming it to
+the 23 names its importers actually name — `core/document-consolidation.ts` for the eight write-path
+symbols, and `shadow-emission-harness.ts` plus the sibling suites for the fifteen fold, stream,
+state and comparison symbols — left the definitions behind those re-exports `export`ed while nothing
+imported them, which is the second half of the same violation and the reason 30 definitions lost
+their `export` keyword in the same act. Direct is the healthy shape: a sibling that needs
+`applyKgEvent` names `projector.ts`, and a reader can see where the code lives.
+
+**The enforcement is the gate that counts unused exports, and it now runs.** `pnpm run fallow:kg`
+reports a name added to that file without a consumer, naming the line, so the rule does not depend
+on this paragraph being read. What it deliberately does NOT have is a test: not a snapshot of the
+export list, not a drift check, not a `docs` probe. Documentation in this repository is consult-only
+— a test that fails when a record and the code disagree certifies the record's form and not its
+truth, and it makes every later honest edit pay for the last dishonest one. Where a rule can be
+gated, the gate is the enforcement; where it can only be explained, the explanation is the
+enforcement.
+
 ## Named follow-ups
 
 1. **A forget is a fact on every layer it touches, and the two delete statements it replaced.**
