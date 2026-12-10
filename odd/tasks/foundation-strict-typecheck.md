@@ -37,9 +37,9 @@ Branch: `fix/foundation-typecheck-kg`, base `a75a7ae0`.
 
 | ID | Spec | Route | Commit | Status |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | worker | pending close-out | done |
-| T2 | S2, S3 | worker | pending close-out | done |
-| T3 | S5 | worker | pending close-out | done |
+| T1 | S1 | worker | `8044ca5c` | done |
+| T2 | S2, S3 | worker | `6a1274f1` (primary; `816d37f2` is a follow-up adding the two input pins) | done |
+| T3 | S5 | worker | `91b02257` (primary; follow-ups `b97069a5` and `ebe4e8ce`) | done |
 | T4 | S4 | verification-only | verdict recorded at branch HEAD; no source commit, nothing applied | done |
 
 ## Evidence measured before the first write
@@ -220,3 +220,25 @@ Load-bearing, proven in a scratch copy under `$TMPDIR` and never in the worktree
 Restoring both scratch configs to the worktree's bytes (`diff -q` clean on both) returned `2 passed (2)` files and `33 passed (33)` tests, so each failure was the property and not the edit. The scratch directory, with its `node_modules` symlink unlinked first, was removed afterwards.
 
 In the worktree, after the pins: `node scripts/test-partition.ts unit | grep -c 'static-gates.test.ts'` → `1` and `... integration | grep -c ...` → `0`, so the tier did not move; `pnpm exec vitest run scripts/static-gates.test.ts test/control-gates.test.ts` → 2 files, 33 tests passed (11 + 22); `pnpm run lint` → `2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`.
+
+### L13 — close-out (T1–T4)
+
+Every task is done and every commit below is on `a75a7ae0..HEAD`. The head this entry is written against is `816d37f2`, the last of the seven; this commit adds only this document, its filled `Commit` cells and this entry.
+
+The commits, from `git log a75a7ae0..HEAD`.
+
+- `b2b7df19` — this feature document.
+- `8044ca5c` — **T1**: the two fixes in `event-store.ts`/`replay.ts` plus the characterisation pin.
+- `6a1274f1` — **T2**: `tsconfig.foundation-strict.json`, `typecheck:foundation`, `STATIC_GATES` membership, the CI step, the pre-commit hook, and their wiring pins.
+- `91b02257` — **T3**: the engineering record and the repaired six→seven claims.
+- `b97069a5` — the `docs/fallow-gates.md` step-count repair (T3 follow-up, `L10`).
+- `ebe4e8ce` — the S5 blocker fix in `docs/turborepo.md` (T3 follow-up, `L11`).
+- `816d37f2` — the two durable pins: root include/exclude, KG strict flags (T2 follow-up, `L12`).
+
+**Verifier verdicts, as returned.** T1's work unit: **S1 PASS, no blocker**. T2's work unit: **S2 PASS, S3 PASS, no blocker**. Whole feature: **S1, S2, S3, S4 and S6 pass; S5 a blocker** — one false sentence in `docs/turborepo.md`, which presented the KG program's zero `graph-events` files as a property of that program rather than of this tree. That was corrected in `ebe4e8ce`, together with two further sentences in the same section that had inherited the same error (the inventory's KG row and the section's opening line), both named in `L11`.
+
+**Gates on the delivered tree.** `pnpm run typecheck:foundation` → exit `0`, no output. `pnpm run typecheck:kg` → exit `0`, `693 files checked; 0 diagnostics baselined across 0 entries …; no regression`. `pnpm exec tsc --noEmit` → exit `0`. `pnpm run gates:static` → `1 of 7 failed — typecheck:tests`, with `typecheck:foundation ok 5.6 s` in its table. `pnpm exec vitest run scripts/static-gates.test.ts test/control-gates.test.ts` → 2 files, 33 tests, 0 failed. `pnpm run lint` → `2450 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`. `pnpm run fallow:ci` → verdict pass, 0 dead-code, 0 complexity, 0 duplication. `pnpm run release:check-docs` → exit `0`. `pnpm --filter @repo/foundation test` → `Test Files 813 passed | 4 skipped (817)`, `Tests 4960 passed | 5 skipped (4965)`, 0 failed, 0 timeouts, exit `0`. The `+1` test over the `a75a7ae0` baseline of `4959` is the characterisation pin; no file count changed.
+
+**Failed, skipped or pending, stated plainly.** (a) `typecheck:tests` is red inside `gates:static` on `packages/wiki/src/ingest/web-error-redaction.test.ts` (`1 diagnostics exceeds baseline 0`): pre-existing, explicitly out of scope, not touched, and `test-typecheck-baseline.json` is unchanged. (b) `test/hooks-wiring.test.ts` reports 2 of 11 failing **on this host**, both asserting a commit's stderr byte for byte against the `commit-msg` hook's Node-24 re-exec notice; the same file passes 11/11 under Node 24, and the failures reproduce with `pre-commit` at its `HEAD` content — environmental and pre-existing. (c) The foundation suite was run **five times** across this feature and two of those runs were red on a 30-second timeout in `test/lint-report-only.test.ts`, a file this branch never touches: `packages/wiki/src` contains no `graph_events` reference at all, so the new pin's trigger table lock cannot reach that path, and the pin's own file passed in 8.5 s in the same run. `a75a7ae0` is green and the delivered tree is green, so this is recorded as a **residual flakiness observation with the mechanism excluded**, not as a pass.
+
+**Residual exposure, named rather than glossed.** The strict program's resolved file set is pinned by its **inputs** — the root include/exclude pair and the four flags — and not by a compiler run, deliberately: the probe that would assert it moves `scripts/static-gates.test.ts` into the integration tier, measured in `L7`. A TypeScript resolution change, as opposed to a config edit, therefore remains uncaught. Turbo does not run this gate and is not claimed to. Nothing was pushed, merged or branched off; no `--no-verify` was used; no baseline file was touched.
