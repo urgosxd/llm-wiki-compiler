@@ -37,6 +37,7 @@
     "test:watch": "vitest",
     "typecheck:tests": "node scripts/typecheck-tests.ts",
     "typecheck:tests:update": "node scripts/typecheck-tests.ts --update",
+    "typecheck:foundation": "tsc -p tsconfig.foundation-strict.json --noEmit",
     "typecheck:kg": "node scripts/kg-typecheck.ts",
     "typecheck:kg:update": "node scripts/kg-typecheck.ts --update",
     "lint": "node scripts/lint-ratchet.ts",
