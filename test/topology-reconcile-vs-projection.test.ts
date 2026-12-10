@@ -1,0 +1,334 @@
+/**
+ * @file T13 of `odd/tasks/wiki-event-sourced-topology.md` (S7, D1): the verifier's advisory B — the
+ * log must not gain a fact that justifies nothing.
+ *
+ * ## The defect this file is the red line for
+ *
+ * `ConceptMerged` ends the alias page's identity, and the PROJECTOR acts on that: `retireNode` in
+ * `topology-projection.ts` closes every interval incident to the alias, so `wiki.page_links` stops
+ * holding those edges as current the moment the merge is in the log. The fold the EMITTER works
+ * from (`loadWikiStreamVersions`, `topology-events.ts`) reads the same log and, before this task,
+ * tracked only the two link events — so the merge closed an edge in the projection that the log's
+ * own fold still reported as held. The next reconciliation then "repaired" a difference that did
+ * not exist and appended a `LinkWithdrawn` for each incident edge the merge had already closed.
+ *
+ * That is the failure class no diff compares. The topology stayed RIGHT (the projection was already
+ * correct) and the diff stayed EMPTY, because both sides were right; only the LOG drifted, gaining a
+ * fact that justifies nothing. This file therefore asserts ABSENCE, not equality: after a merge the
+ * next reconcile over the same index appends ZERO rows of any type.
+ *
+ * WHY THE ABSENCE IS NOT VACUOUS. A reconcile that stated nothing because the log held nothing
+ * would pass the same assertion. So each case first asserts the POPULATION: the log holds the
+ * incident edges' `LinkEstablished` facts and no withdrawal for either (the merge is what closed
+ * them, not a link fact), and the projection holds them CLOSED with their rows intact. The
+ * reconcile's silence is then silence about edges that really exist and really were closed.
+ *
+ * ## Why a real database, the real emitter and the real projector
+ *
+ * The claim is about three things a fake would let pass while each was refused or absent: an append
+ * lands only inside a tenant-bound transaction, `wiki.page_links` is written under its own policy,
+ * and the projection is folded from the log by `replayAll`. So every case runs against the shared
+ * per-run database, drives the PRODUCTION port (`createPageTopologyEmitter`) inside the same batch
+ * scope the resolver uses, and rebuilds through `rebuildWikiPageLinks`.
+ *
+ * ## Why the merge is a capability call and not a whole compile
+ *
+ * The redundancy is a property of ONE fold and ONE append; a compile would add a corpus fixture and
+ * nothing to the claim. The merge is stated through `port.merge`, which is exactly what the orphan
+ * pass calls in production (`concept-merged-emission.test.ts` owns that path's own evidence), and
+ * the index the reconcile is handed is the resolver's answer — the alias is absent from it by design
+ * because the compile ORPHANS that page instead of deleting it (D3).
+ *
+ * ## When this file may skip
+ *
+ * Same conditions as the sibling database suites: `createKgPostgresHarness` throws the actionable
+ * "no database" failure unless `LLMWIKI_TEST_ALLOW_NO_DATABASE=1`, and the cases below register
+ * themselves as SKIPPED when the harness reports the database unreachable.
+ */
+import { sql } from "drizzle-orm";
+import { afterAll, beforeEach, expect, it } from "vitest";
+
+import type { DatabaseHandle } from "@repo/foundation";
+import { createEventStore } from "@repo/foundation/graph-events";
+
+import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
+import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
+import type { PageTopologyIndexEntry } from "../packages/wiki/src/trust/page-apply.js";
+import { withPageBatchTransaction } from "../packages/wiki/src/dimensions/wiki/page-batch-transaction.js";
+import { createPageTopologyEmitter } from "../packages/wiki/src/dimensions/wiki/topology-emission.js";
+import { loadWikiStreamVersions } from "../packages/wiki/src/dimensions/wiki/topology-events.js";
+import {
+  projectWikiTopology,
+  rebuildWikiPageLinks,
+  type WikiTopologyProjection,
+} from "../packages/wiki/src/dimensions/wiki/topology-projection.js";
+import { wikiPageId } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
+
+const harness = await createKgPostgresHarness("wiki-reconcile-vs-projection");
+const { db, stackId, reachable } = harness;
+
+/** The alias page the merge ends, the page it links to and is linked from, and its successor. */
+const ALIAS = "vector-db";
+const KEEPER = "embedding-index";
+const CANONICAL = "vector-database";
+
+/** One edge of a topology, as `[fromPageId, toPageId]`. */
+type Edge = readonly [string, string];
+
+/** One row of the difference between the projection and the index, and which side holds it. */
+interface Difference {
+  readonly direction: string;
+  readonly edge: string;
+}
+
+beforeEach(async () => {
+  if (!reachable) return;
+  // An EMPTY log and an empty projection for this Stack, so "zero rows appended" and "three rows
+  // written" are statements about one case rather than about which case ran first.
+  await db.execute(sql`delete from public.graph_events where stack_id = ${stackId}::uuid`);
+  await db.execute(sql`delete from wiki.page_links where stack_id = ${stackId}::uuid`);
+  await db.execute(sql`delete from wiki.page_nodes where stack_id = ${stackId}::uuid`);
+});
+
+afterAll(async () => {
+  // Hygiene, not isolation: this process owns its database, and the delete cascades to every row
+  // keyed by the Stack it created.
+  await harness.cleanup();
+});
+
+/**
+ * Run one unit inside the page batch scope, as the production seam builds it.
+ *
+ * The role is dropped to the application role and the tenant is bound in the SAME transaction,
+ * which is the shape `wiki.page_links`' policy and `public.graph_events`' insert policy both
+ * require: the harness connects as a superuser, under which every policy is inert.
+ *
+ * @param work - The unit of work, given the tenant-bound handle.
+ * @returns Whatever the unit returned, after the commit.
+ */
+async function inScope<T>(work: (tx: DatabaseHandle) => Promise<T>): Promise<T> {
+  return await asAppRole(harness, async (tx) => {
+    await tx.execute(sql`select set_config('app.stack_id', ${stackId}, true)`);
+    const handle = tx as unknown as DatabaseHandle;
+    return await withPageBatchTransaction(handle, () => work(handle));
+  });
+}
+
+/**
+ * State the corpus the merge closes edges of: the alias and its two incident edges, plus one edge
+ * the merge does not touch.
+ *
+ * `links` is the whole approved link set, the form the resolver supplies, so the page's declaration
+ * and its unstated edges come from one call each.
+ */
+async function stageCorpus(): Promise<void> {
+  await inScope(async () => {
+    const port = createPageTopologyEmitter(db, stackId);
+    await port({ slug: ALIAS, created: true, links: [KEEPER] });
+    await port({ slug: KEEPER, created: true, links: [ALIAS, CANONICAL] });
+    await port({ slug: CANONICAL, created: true, links: [] });
+  });
+}
+
+/** State the merge that supersedes the alias, in a SECOND emission scope. */
+async function mergeAlias(): Promise<void> {
+  // A second scope, and a pause between them, so the merge's instant is strictly after the
+  // establishments': a same-instant pair is a zero-length interval, which the projection drops
+  // ENTIRELY (a row asserting a validity of no time is the same fact as no row at all).
+  await new Promise((settle) => setTimeout(settle, 5));
+  await inScope(async () => {
+    await createPageTopologyEmitter(db, stackId).merge({ aliasSlug: ALIAS, canonicalSlug: CANONICAL });
+  });
+}
+
+/**
+ * The index the reconcile is handed once the alias is orphaned.
+ *
+ * The alias is ABSENT, and so is the link into it: the resolver's index is what a mention resolves
+ * against, and an orphaned page is filtered out of it (D3), so a page naming it resolves nothing.
+ * These are the resolver's own semantics, not a fixture convenience.
+ */
+const POST_MERGE_INDEX: readonly PageTopologyIndexEntry[] = [
+  { slug: KEEPER, created: false, links: [CANONICAL] },
+  { slug: CANONICAL, created: false, links: [] },
+];
+
+/** The projection the log states right now, folded and written nowhere. */
+async function project(): Promise<WikiTopologyProjection> {
+  return await projectWikiTopology(createEventStore(db), stackId);
+}
+
+/** Rebuild BOTH projection tables from the log, on a tenant-bound transaction. */
+async function rebuild(): Promise<WikiTopologyProjection> {
+  return await inScope((tx) => rebuildWikiPageLinks(createEventStore(db), tx, stackId));
+}
+
+/**
+ * The edges a projection holds as CURRENT.
+ *
+ * `validTo === null` is the projection's own rule for "this edge is topology", and a closed
+ * interval is history, which is exactly what the merge's closed edges became.
+ *
+ * @param projection - The projection to read.
+ * @returns The current edges, ordered as the projection sorts them.
+ */
+function currentOf(projection: WikiTopologyProjection): Edge[] {
+  return projection.links
+    .filter((row) => row.validTo === null)
+    .map((row) => [row.fromPageId, row.toPageId] as const);
+}
+
+/** The edges an index's resolved links state, as qualified page-id pairs. */
+function indexEdges(index: readonly PageTopologyIndexEntry[]): Edge[] {
+  return index.flatMap((page) => page.links.map((to) => [wikiPageId(page.slug), wikiPageId(to)] as const));
+}
+
+/**
+ * Every row `wiki.page_links` holds for this Stack, as exact text.
+ *
+ * Read on the harness connection, which bypasses the policy: this asserts what was STORED. The
+ * instants are compared at full precision because two rebuilds of ONE log have to produce the same
+ * bytes, not merely the same number of rows.
+ *
+ * @returns The rows as JSON, ordered, instants in ISO text.
+ */
+async function rowFingerprint(): Promise<string> {
+  const stamp = (column: string): string =>
+    `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+  const rows = await db.execute(sql.raw(
+    `select from_page_id, to_page_id, ${stamp("valid_from")} as valid_from,` +
+      ` coalesce(${stamp("valid_to")}, 'open') as valid_to from wiki.page_links` +
+      ` where stack_id = '${stackId}' order by from_page_id, to_page_id`,
+  ));
+  return JSON.stringify(rows);
+}
+
+/** How many rows each event type this Stack's wiki log holds. */
+async function tally(): Promise<Record<string, number>> {
+  const rows = (await db.execute(sql`
+    select event_type as "eventType", count(*)::int as "count"
+    from public.graph_events
+    where stack_id = ${stackId}::uuid and graph_kind = 'wiki'
+    group by 1
+  `)) as unknown as readonly { readonly eventType: string; readonly count: number }[];
+  return Object.fromEntries(rows.map((row) => [row.eventType, row.count]));
+}
+
+/**
+ * The difference between two edge sets, in BOTH directions.
+ *
+ * One `EXCEPT` per direction, in memory: a row only the projection holds and a row only the index
+ * holds are distinguishable instead of cancelling out.
+ *
+ * @param projected - The edges the projection derived from the log holds as current.
+ * @param index - The edges the index resolves.
+ * @returns One entry per difference, either direction; empty when the two topologies agree.
+ */
+function diffOf(projected: readonly Edge[], index: readonly Edge[]): Difference[] {
+  const label = ([from, to]: Edge): string => `${from} -> ${to}`;
+  const inIndex = new Set(index.map(label));
+  const inProjection = new Set(projected.map(label));
+  const only = (left: readonly string[], right: ReadonlySet<string>, direction: string): Difference[] =>
+    left.filter((edge) => !right.has(edge)).map((edge) => ({ direction, edge }));
+  return [
+    ...only([...inProjection], inIndex, "log_not_in_index"),
+    ...only([...inIndex], inProjection, "index_not_in_log"),
+  ].sort((one, other) => (one.edge < other.edge ? -1 : one.edge > other.edge ? 1 : 0));
+}
+
+it.skipIf(!reachable)(
+  "states NOTHING on the reconcile AFTER a merge, because the merge already closed its edges",
+  async () => {
+    await stageCorpus();
+    await mergeAlias();
+
+    // THE POPULATION FIRST, because an absence over an empty log proves nothing. The log holds the
+    // three establishments and the merge, and NOT one withdrawal: the two edges incident to the
+    // alias were closed by the MERGE, in the projector, and the log never said anything about it.
+    expect(await tally()).toEqual({ ConceptDeclared: 3, ConceptMerged: 1, LinkEstablished: 3 });
+
+    // And the projection really acted on the merge: both incident intervals are CLOSED — in either
+    // direction — while their rows survive as history, and the edge the merge does not touch stays
+    // current. So the topology is right; the question is only what the log says next.
+    const afterMerge = await rebuild();
+    expect(afterMerge.links.map((row) => [row.fromPageId, row.toPageId, row.validTo === null])).toEqual([
+      [wikiPageId(KEEPER), wikiPageId(CANONICAL), true],
+      [wikiPageId(KEEPER), wikiPageId(ALIAS), false],
+      [wikiPageId(ALIAS), wikiPageId(KEEPER), false],
+    ]);
+
+    // THE COMPARISON the task asks for, both directions, with both populations printed so an empty
+    // result cannot be an empty comparison: the CURRENT edge set of the projection derived from the
+    // log against the index's resolved set.
+    const index = indexEdges(POST_MERGE_INDEX);
+    const projected = currentOf(await project());
+    const differences = diffOf(projected, index);
+    console.log(
+      `[reconcile-vs-projection] after the merge: index=${index.length} edge(s), ` +
+        `page_links=${projected.length} current edge(s) | ` +
+        `log_not_in_index=${differences.filter((row) => row.direction === "log_not_in_index").length} | ` +
+        `index_not_in_log=${differences.filter((row) => row.direction === "index_not_in_log").length} | ` +
+        `rows=${JSON.stringify(differences)}`,
+    );
+    expect(projected, "both sides must hold the surviving edge, so the agreement is not vacuous").toEqual([
+      [wikiPageId(KEEPER), wikiPageId(CANONICAL)],
+    ]);
+    expect(differences, "the log's topology and the index must agree in both directions").toEqual([]);
+
+    // THE ADVISORY-B ASSERTION: the NEXT reconcile over the SAME index appends ZERO rows of ANY
+    // type, and in particular NO LinkWithdrawn for the two edges the merge already closed.
+    const before = await tally();
+    await inScope(async () => {
+      await createPageTopologyEmitter(db, stackId).reconcile({ pages: POST_MERGE_INDEX });
+    });
+    const after = await tally();
+    expect(after, "a reconcile over a log the merge already accounts for must append nothing").toEqual(before);
+    expect(after.LinkWithdrawn ?? 0, "no redundant withdrawal for an edge the merge closed").toBe(0);
+  },
+);
+
+it.skipIf(!reachable)(
+  "rebuilds the projection BYTE-IDENTICALLY twice over a log that holds a merge",
+  async () => {
+    await stageCorpus();
+    await mergeAlias();
+
+    await rebuild();
+    const first = await rowFingerprint();
+    // The rows, not the count: three rows — the two the merge closed and the one that survives —
+    // so a projection that wrote nothing cannot equal a second projection that wrote nothing.
+    expect(JSON.parse(first)).toHaveLength(3);
+
+    const second = await rebuild();
+    expect(await rowFingerprint(), "a second rebuild writes the same BYTES, instants included").toBe(first);
+    // And the fold is a pure function of the log, which is why the bytes can be identical at all.
+    expect(await project(), "two folds of ONE log are the same projection").toEqual(second);
+  },
+);
+
+it.skipIf(!reachable)(
+  "closes a merge's incident edges ONLY where the projector does, and the fold agrees in both directions",
+  async () => {
+    // An edge INTO an alias the log never DECLARED. `retireNode` has no interval to end, so the
+    // projector closes nothing and the edge stays current; a fold that closed on EVERY merge would
+    // claim the edge is gone while the projection still holds it — a disagreement in the direction
+    // this task must not introduce, and the reason the rule is conditional rather than absolute.
+    await inScope(async () => {
+      await createPageTopologyEmitter(db, stackId)({ slug: ALIAS, created: false, links: [KEEPER] });
+    });
+    await mergeAlias();
+
+    const projection = await rebuild();
+    expect(projection.links.map((row) => [row.fromPageId, row.toPageId, row.validTo === null])).toEqual([
+      [wikiPageId(ALIAS), wikiPageId(KEEPER), true],
+    ]);
+
+    // The same question asked of the fold the EMITTER works from: for this log the two must name the
+    // same current edge, or the next reconcile states a fact the projection does not need.
+    const fold = await loadWikiStreamVersions(createEventStore(db), stackId);
+    const held = [...fold.edges.values()]
+      .filter((edge) => edge.valid)
+      .map((edge) => [wikiPageId(edge.fromSlug), wikiPageId(edge.toSlug)] as const);
+    expect(currentOf(projection), "the emitter's fold and the projector must agree edge for edge").toEqual([...held]);
+  },
+);

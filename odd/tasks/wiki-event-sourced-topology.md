@@ -119,7 +119,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T11 | S6, S7 | worker | done | none | 2c9a8f0f | Close the source defect T10 is only a net for: make the RESOLVER's delta reconcile the whole page against the edges the LOG already states for it, instead of the before/after of its own rewrite, so a link the generation stage typed (or dropped) is stated at the source by the stage that owns the gate's verdict. Must close before any flip. CLOSED: each rewritten page's fact decision now compares the link set its FINAL, gate-approved body resolves to against the edges the LOG currently holds for it, and the page's previous body is an input only to the WRITE decision (`rewritePage`). A generation-typed link is therefore stated in the SAME run, unflagged, by the stage that owns the gate's verdict; the backstop keeps the pages nothing rewrites and is no longer why the source is complete. One comparison rule, one log state, two populations. L15 records the evidence and what moved. |
 | T6 | S1-S8 | verify | done | none | verdict (no blocker), feature head 6478362b | Run LAST, after T11. Independent verification of the whole feature document and every in-scope spec. Not the implementer: the verifier was independent of every implementer and returned `no blocker`, with its five advisories (A-E) and its S7 NODE-half limit recorded in the Log. |
 | T12 | S1, S3, S4, S7, D5 | worker | done | item 2 | pending close-out | Extend the PERSISTENT projection to NODES and diff the node set from the log against the resolver's index with the same anti-join shape T10 uses. The Manager does not accept an edge-only criterion: node omission must be exactly as visible as edge omission is now. If the node side is derivable trivially from page existence, say so and SHOW it — trivial is fine, absent is not. APPENDED AFTER T6, as were T13 and T14: table order in this document is not execution order, and these three were ordered late by the Manager. **BUILT:** `wiki.page_nodes` exists in BOTH build paths — new `migration_wiki_page_nodes.sql`, mirrored statement for statement at the END of `schema.sql`, and APPENDED at the END of `SCHEMA_FILES` and of `REQUIRED_TENANT_TABLES` in `scripts/apply-schemas.sh` with no existing entry reordered (D5) — with RLS enabled AND forced, one `ALL` `tenant_isolation` policy carrying BOTH `using` and `with check` on the same `nullif(current_setting('app.stack_id', true), '')::uuid` predicate, its own grant, and `page_nodes_vigencia_check` so the zero-length skip is ENFORCED rather than preferred. `topology-projection.ts` folds nodes on the SAME replay (`nodeRows` beside `nodes`; `ConceptMerged` AND `ConceptDeprecated` retire a node; `declared_at`/`retired_at` are the events' own `occurred_at`; a same-instant declaration/retirement leaves NO row, and forcing one into the table answers 23514) and `rebuildWikiPageLinks` writes BOTH tables on the caller's transaction, delete-then-insert, idempotent. **THE FINDING IS CONFIRMED, NOT REFUTED**, and it was measured before any producer existed: `[node-diff] after the removal, before the depletion reaches the projection: index=2 node(s), page_nodes=3 current node(s) | log_not_in_index=1 | index_not_in_log=0 | rows=[{"direction":"log_not_in_index","pageId":"concepts/gamma-topic"}]`. So `ConceptDeprecated` GAINED A PRODUCER: reconciliation sweeps `log \ index` over NODE streams (`vanishedNodesOf`, `topology-emission.ts`) and states a BACKFILLED (`genesis: true`) deprecation for each; candidates are the fold's node streams minus the keys the index justifies (no key decoding, no second fold), and each candidate's NEWEST fact is read with ONE `readStream`, so a merged-away alias — absent from the index by design (D3) — is never restated as a deprecation and a steady-state run states ZERO node facts. Cost: the fold is unchanged (one read per scope); the sweep adds one stream read per candidate, which is none in steady state and one per merged alias or vanished page afterwards. After the fix, both directions are empty with the population printed: `[node-diff] after the removal: index=2 node(s), page_nodes=2 current node(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]`. **THE S4 RECORD CHANGES WITH IT: FIVE of the six declared types are now produced** (ConceptDeclared, ConceptMerged, ConceptDeprecated, LinkEstablished, LinkWithdrawn) and `SourceAttached` is the ONLY declared-not-produced type; the "four of six" count in L10 is superseded by this row and by L17, and T8's row is NOT edited, as directed — a reader must never infer coverage from the type union. Tests: new `test/topology-node-diff.test.ts` (5 cases; RED observed twice — the table absent, then the producer absent — plus the verifier's A1 probe, which pins the PRE-EXISTING limitation that a RETIRED node never returns, so a returning page strands the node diff `index_not_in_log=1`; that limitation is follow-up **F9**, and the probe is its red line) plus a node-row assertion added to the real-compile case of `test/topology-projection-diff.test.ts`. **THE TWO CHANGED ASSERTIONS ARE A CORRECTION, NOT A LEGALISATION, and are recorded as such:** two existing assertions in `test/genesis-emission.test.ts` ("withdraws the edges AND retires the node of a page that VANISHED from the index, in TWO facts") and `test/resolver-emission.test.ts` ("emits no edge for a target the resolver's index does not hold") were CHANGED because a vanished page now produces TWO facts instead of one — the edge closes AND the node is retired — and each case now asserts each claim as its OWN claim (the edge fact filtered to `streamKind = 'edge'`; the `ConceptDeprecated` separately, with `genesis: true` and its identity), so a merged expectation cannot erase which claim is which. What makes it a CORRECTION rather than a legalisation is the COUNTER-CASE: case 4 of `test/topology-node-diff.test.ts` proves a MERGED-away alias must NOT produce a deprecation, and without that test the sweep would be indistinguishable from a bug that deprecates every alias. The resolver case also names the fixture choice that decides its deprecation: it hands reconciliation an index of ONE page, a narrowing that is the FIXTURE's and not production's. **THE INFERRED DEPRECATION'S INSTANT IS AN OBLIGATION, and it is met:** its `occurred_at` is the emission scope's own instant — the one every fact of that run carries — never a fabricated past, never copied from the vanished page's other facts, never a per-fact `now()`; case 3 asserts it is strictly AFTER the node's declaring `occurred_at` and EQUAL to the row's `retired_at`, because those are one fact stated twice. `genesis: true` stays on it, and the consequence is ONE follow-up, **F7**. **`APPEND_ONLY_RELATIONS` did NOT grow:** `wiki.page_nodes` is a mutable projection and is judged by the normal INSERT+UPDATE rule, proved by mutation in L17, not by reading. Risk stays `item 2` for the independent verifier. S4 now reads FIVE of six produced with `SourceAttached` alone, and F5 is narrowed to that one type. L17 records the evidence and the exact probes the verifier should run. |
-| T13 | S7, D1 | worker | pending | none | pending close-out | Ship test/topology-reconcile-vs-projection.test.ts for the verifier's advisory B: the log must not gain a fact that justifies nothing. Fold the log after a merge and assert the current edge set equals the index's resolved set, a second rebuild is byte-identical, and the next reconcile over the same index appends ZERO rows. Drop the redundant post-merge emission and assert ABSENCE if cheap; otherwise pin the current behaviour explicitly as a KNOWN redundant emission with the reason, so the next person inherits a red line instead of a paragraph. |
+| T13 | S7, D1 | worker | done | none | pending close-out | Ship test/topology-reconcile-vs-projection.test.ts for the verifier's advisory B: the log must not gain a fact that justifies nothing. Fold the log after a merge and assert the current edge set equals the index's resolved set, a second rebuild is byte-identical, and the next reconcile over the same index appends ZERO rows. Drop the redundant post-merge emission and assert ABSENCE if cheap; otherwise pin the current behaviour explicitly as a KNOWN redundant emission with the reason, so the next person inherits a red line instead of a paragraph. **FIXED, NOT PINNED — the fix is cheap and it was confirmed in the code.** `topology-events.ts`'s `loadWikiStreamVersions` now folds NODE state beside the edge state, in the same single pass and from the same single read: `ConceptDeclared` makes a node current, `ConceptMerged` and `ConceptDeprecated` end it, and a retirement closes every edge the fold currently holds that is incident to the page whose identity ended. That is the same rule the PROJECTOR applies (`retireNode` closes every incident interval), so the emitter's `held` and the projection's `valid_to is null` rows can no longer disagree — which is what stops the run after a merge from appending a `LinkWithdrawn` for an edge the merge already closed. **The close is CONDITIONAL, exactly as the projector's is**, and that is the one thing the task's sketch did not say: `retireNode` refuses to retire a node that has no interval to end, and my first unconditional cut disagreed in the OTHER direction (case 3 below catches it). `topology-emission.ts` was NOT changed — the fold's change needed nothing there, and the published `WikiLogFold` gained no field, so no caller, fixture or other test changed shape. New `test/topology-reconcile-vs-projection.test.ts`, 3 cases, on the real database with the real port and the real projector: the advisory-B case (populations asserted first, then the diff quoted in both directions, then ZERO rows of any type on the following reconcile and no `LinkWithdrawn` at all), the rebuild byte-identity case (row FINGERPRINT with instants at full precision, 3 rows, not a count), and the divergence case that fails if the close is ever made unconditional. RED observed three times: the defect itself (2 redundant `LinkWithdrawn`), then each mutation of the fold restored byte-exactly. L18 records the evidence. |
 | T14 | S7, D1 | worker | pending | none | pending close-out | Cost of the reconcile backstop, measured and recorded as a bound beside T9's claim: facts emitted on an in-sync run (must be 0), facts emitted on EACH of the two gap populations, and the added wall time of an emitting run versus the PRE-T10 emission on the same corpus (ba44e5b6). The per-Stack marker stays rejected. |
 
 ## Log
@@ -1544,3 +1544,99 @@ names the two assertions that are actually there.
 392 files across 417 rule/file entries; no regression"; `bash scripts/fallow-ci.sh` "0 dead-code, 0 complexity, 0
 duplication introduced since d5173379 … (verdict pass; 2 dead-code, 0 complexity, 0 duplication inherited, not counted)".
 NOT run: the whole suite and `pnpm run typecheck:tests` (pre-existing red, F2).
+
+### L18 — T13 executed: advisory B is FIXED at the fold, and the fix is conditional because the projector's is (S7, D1)
+
+**The defect, confirmed in the code and then observed.** `ConceptMerged` ends the alias page's identity, and the
+PROJECTOR acts on it: `retireNode` (`topology-projection.ts`) closes every interval incident to the alias, so
+`wiki.page_links` stops holding those edges as current the instant the fact is in the log. The fold the EMITTER works
+from (`loadWikiStreamVersions`, `topology-events.ts`) read the same log and tracked only the two link events, so its
+`edges` map still reported those edges as held. The next reconciliation then "repaired" a difference that did not
+exist and appended one `LinkWithdrawn` per incident edge the merge had already closed. The project's reading was
+correct, and it was MEASURED rather than reasoned: the case below failed, before any production change, with
+
+```
+AssertionError: a reconcile over a log the merge already accounts for must append nothing: expected { ConceptDeclared: 3, …(3) } to deeply equal { ConceptDeclared: 3, …(2) }
+  +   "LinkWithdrawn": 2,
+```
+
+while the very same case printed the topology diff as EMPTY in both directions with both populations non-zero —
+`[reconcile-vs-projection] after the merge: index=1 edge(s), page_links=1 current edge(s) | log_not_in_index=0 |
+index_not_in_log=0 | rows=[]`. That pair of lines is the whole failure class: the projection was right before the
+redundant fact and right after it, the diff was empty both times, and the only thing that moved was what the LOG
+claims to have observed.
+
+**The fix, and the one thing the task's sketch did not say.** The fold now carries NODE state beside the edge state, in
+the SAME single pass and from the SAME single read: `ConceptDeclared` makes a node current, `ConceptMerged` and
+`ConceptDeprecated` end it, and a retirement closes every edge the fold currently holds that is incident to that page.
+`topology-events.ts` is the only production file changed; `topology-emission.ts` needed NOTHING (its `held` index is
+derived from the fold's edge state, so it inherited the correction), the published `WikiLogFold` gained no field, and
+no caller, fixture or other test changed shape. The projector is untouched, as the constraint requires; its behaviour
+was the reference the fold was made to match.
+
+**Why the close is CONDITIONAL, which is the whole reason this is not a one-line hack.** `retireNode` retires a node
+only if the node currently has an interval to end — an undeclared page, or one already retired, closes nothing and
+leaves its edges current. A fold that closed on EVERY merge would disagree in the other direction: it would report an
+edge gone while the projection still holds it, and the next reconciliation would never withdraw it, because the fold
+it compares against had stopped holding it first. So the state is MIRRORED, not re-decided: a set of currently
+declared page ids, one membership test per node fact, one slug comparison per held edge when a retirement really ends
+an identity. The invariant it buys is stated in the module header and TESTED in both directions: the fold's valid edges
+are exactly the projector's `valid_to is null` rows.
+
+**The test file, 3 cases, real database, real port, real projector.** `test/topology-reconcile-vs-projection.test.ts`
+drives `createPageTopologyEmitter` inside the production batch scope (application role, tenant bound in the same
+transaction) and folds through `rebuildWikiPageLinks` and `projectWikiTopology`:
+
+1. **The advisory-B case.** The corpus is the alias, the page it links to and is linked from, and the page it merges
+   into, so one edge survives the merge and two are incident to it. The POPULATION is asserted FIRST, because an
+   absence over an empty log proves nothing: the log holds three `LinkEstablished`, one `ConceptMerged` and NOT one
+   withdrawal, and the projection holds the two incident intervals CLOSED in either direction with their rows intact
+   while the untouched edge stays current. Then the diff in both directions is printed with both populations, then the
+   NEXT reconcile over the same index is asserted to append ZERO rows of ANY type and no `LinkWithdrawn` at all.
+2. **Rebuild byte-identity.** Two rebuilds of one log, compared by a row FINGERPRINT — every column, instants as
+   `to_char(… 'US')` text — and asserted to be 3 rows, so a projection that wrote nothing could not equal a second
+   projection that wrote nothing. The in-memory fold is asserted equal to the second rebuild too.
+3. **The divergence guard.** An edge into an alias the log never DECLARED, then the merge: the projector closes
+   nothing, so the fold must close nothing, and case 3 asserts the fold's valid edges equal the projection's current
+   rows for that log. This is the case that fails if the close is ever made unconditional.
+
+**RED, observed, quoted, with every mutation restored byte-exactly (`sha256sum -c` OK).**
+
+1. **The defect itself**, before any production change: `Tests 1 failed | 2 passed (3)` with the two redundant
+   `LinkWithdrawn` rows quoted above. The two other cases passed, correctly — the byte-identity case is about the
+   rebuild (unaffected) and the divergence case is satisfied by a fold that closes nothing at all.
+2. **The fix's own mutation**: `foldNodeState(currentNodes, edges, event)` replaced by `void foldNodeState; void
+   currentNodes;` — the whole retirement rule removed and nothing else touched — reproduced EXACTLY the original
+   failure, `"LinkWithdrawn": 2`. So the fix is what makes the case pass, not the fixture and not the ordering.
+3. **The conditional guard's mutation**: `if (!currentNodes.delete(pageId)) return;` replaced by
+   `currentNodes.delete(pageId);`, i.e. the unconditional close the task's sketch described. Case 1 still passed and
+   case 3 failed with `AssertionError: the emitter's fold and the projector must agree edge for edge: expected
+   [ [ 'concepts/vector-db', …(1) ] ] to deeply equal []` — the fold claiming an edge the projection still holds.
+
+After the restore, `sha256sum -c` reports `OK` and the file is `3 passed (3)` again.
+
+**S7's reading is unchanged and nothing here narrows it.** This task removes a fact from the log; it does not touch the
+criterion, the diff, the reconcile rule, or the projection. No suppression list, no "skip these" clause and no
+narrowing of the establish or withdraw comparison was added anywhere: the fold now knows one more true thing about the
+log, and reconciliation consequently has one less false difference to repair.
+
+**Validation, all observed in this session.** `test/topology-reconcile-vs-projection.test.ts` + `test/genesis-emission.test.ts`
++ `test/topology-node-diff.test.ts` + `test/topology-projection-diff.test.ts` + `test/concept-merged-emission.test.ts`:
+`Test Files 5 passed (5) · Tests 35 passed (35)` in one run, with the diff output quoted above. TWO ADDITIONS beyond the
+authorized list, run because the fold is shared code and each of them reads it: `test/resolver-emission.test.ts`
+(11/11, including its two T11 compile cases) and the module's own `topology-events.test.ts` (10/10) — `Test Files 2
+passed (2) · Tests 21 passed (21)`. `corepack pnpm exec tsc --noEmit`: exit 0. `pnpm run lint`: "ESLint ratchet: 2464
+files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression". `bash
+scripts/fallow-ci.sh`: "Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since d5173379 (verdict pass; 2
+dead-code, 0 complexity, 0 duplication inherited, not counted)" — both on their FIRST run, with no suppression, no
+ignore comment and no `.fallowrc` edit. NOT run, as directed: the whole suite and `pnpm run typecheck:tests`.
+
+**STALE-ID CORRECTION, recorded here and NOT written into L17.** L17 ends with "F8 is left to the pre-existing
+`typecheck:tests` red the Manager names beside F2". That is wrong twice over and the id must not be read that way:
+the pre-existing typecheck red is **F2**, named in L3 and unchanged since, and **F8 is a stale GATE reference**, not a
+follow-up id for that debt. What F8 points at is the 4-worker cap and the counts it was derived from: AGENTS.md records
+1267 files / 8849 tests measured at `8a445adb`, the measured baseline at `a75a7ae0` is 1311 files / 9164 tests, and
+this branch measures 1319 files / 9234 tests — so the cap's arithmetic rests on a baseline two moves old and needs
+RE-MEASURING rather than assuming, which is the same class of defect this feature keeps finding: a number that was
+true when it was written being read as if it were true now. L17 is append-only history and is left verbatim; this entry
+is what a reader must take as current on both points.

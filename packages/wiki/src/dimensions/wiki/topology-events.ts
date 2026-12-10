@@ -319,8 +319,10 @@ export function wikiTopologyFact(input: WikiTopologyInput): WikiTopologyFact {
  *
  * The endpoints travel as SLUGS because the emitter builds a withdrawal fact from them through
  * {@link wikiTopologyFact}, which takes slugs and derives the ids. `valid` is the direction of the
- * LAST fact the stream holds: a stream whose newest event is `LinkEstablished` currently holds its
- * edge, and one whose newest event is `LinkWithdrawn` does not. That is exactly the question
+ * LAST fact that moved the edge: a stream whose newest such fact is `LinkEstablished` currently
+ * holds its edge, one whose newest is `LinkWithdrawn` does not, and one whose endpoint page's
+ * identity ENDED after its establishment holds it no more either — see {@link foldNodeState}, which
+ * is the reason this state is folded from NODE facts as well. That is exactly the question
  * reconciliation asks of the log, and it is why a version map alone cannot answer it.
  */
 export interface WikiEdgeStreamState {
@@ -347,11 +349,12 @@ export interface WikiLogFold extends ReadonlyMap<string, number> {
 }
 
 /**
- * The edge state one event states, when it states one.
+ * The direction one LINK fact states, when it states one.
  *
- * A node fact states no edge, and only the two S4 link names move an edge's direction. An event
- * whose payload names a page of another directory is not an edge of this wiki graph — the same
- * guard `topology-projection.ts` applies before it stores a row — so it is ignored here rather
+ * Only the two S4 link names move an edge's direction this way; a node fact states no edge here, and
+ * the retirement that closes the edges incident to a node is {@link foldNodeState}'s business. An
+ * event whose payload names a page of another directory is not an edge of this wiki graph — the
+ * same guard `topology-projection.ts` applies before it stores a row — so it is ignored here rather
  * than folded into a set reconciliation would then try to withdraw.
  *
  * @param event - One stored wiki event.
@@ -371,21 +374,105 @@ function edgeStateOf(event: StoredEvent<unknown>): WikiEdgeStreamState | undefin
   return { fromSlug, toSlug, valid: event.eventType === "LinkEstablished" };
 }
 
+/** The node fact that DECLARES a page, i.e. the only one that makes a node current. */
+const DECLARING_EVENT = "ConceptDeclared";
+
+/** The two node facts that END a page's identity, and therefore close the edges incident to it. */
+const RETIRING_EVENTS: ReadonlySet<string> = new Set(["ConceptMerged", "ConceptDeprecated"]);
+
+/**
+ * The page id a node fact is about, or `undefined` when the event is not a node fact at all.
+ *
+ * A `ConceptMerged` names the page whose identity was superseded, which is the subject of that fact
+ * (the module header has the reason a merge is stated on the ALIAS page's stream); the declaring
+ * and the deprecating facts name their own page. The directory guard is the same one the projector
+ * applies before it stores a row: an id qualified by another namespace names no page of this graph.
+ *
+ * @param event - One stored wiki event.
+ * @returns The qualified page id, or undefined.
+ */
+function nodeSubjectOf(event: StoredEvent<unknown>): string | undefined {
+  if (event.eventType !== DECLARING_EVENT && !RETIRING_EVENTS.has(event.eventType)) return undefined;
+  const payload = event.payload as { readonly pageId?: unknown; readonly aliasPageId?: unknown };
+  const pageId = event.eventType === "ConceptMerged" ? payload.aliasPageId : payload.pageId;
+  if (typeof pageId !== "string" || pageDirectoryFromPageId(pageId) !== WIKI_PAGE_DIRECTORY) {
+    return undefined;
+  }
+  return pageId;
+}
+
+/**
+ * Advance the fold's NODE state by one event, closing the edges a retirement ends.
+ *
+ * ## Why the fold reads node facts at all, and what it costs the emitter not to
+ *
+ * A retirement — a merge, or a page's deprecation — ends a page's identity, and the PROJECTOR acts
+ * on that: `retireNode` (`topology-projection.ts`) closes every interval incident to the alias, so
+ * `wiki.page_links` stops holding those edges as current the moment the fact is in the log. This
+ * fold reads the SAME log, so it has to answer the same question, or the two sides of this feature
+ * disagree about which edges exist: the emitter compares the resolver's index against the edges the
+ * fold says are held, and an edge the merge already closed would look CURRENT to it — so the run
+ * after a merge would append a `LinkWithdrawn` the projection never needed, putting a fact in the
+ * log that justifies nothing. No diff catches that: the topology was right before the redundant
+ * fact and right after it, and the only thing that moved is what the log claims to have observed.
+ *
+ * ## Why the rule is CONDITIONAL, exactly as the projection's is
+ *
+ * A retirement closes the incident edges of a node the log currently DECLARES, and of no other. The
+ * projector's `retireNode` returns early when the node it is told to retire has no interval to end
+ * — an undeclared page, or one already retired — and then leaves that page's edges current. A fold
+ * that closed them anyway would disagree in the OTHER direction: it would report an edge gone while
+ * the projection still holds it, and the next reconciliation would never withdraw it, because the
+ * fold it compares against would have stopped holding it first. So the state is MIRRORED here
+ * rather than re-decided: {@link DECLARING_EVENT} makes a node current, {@link RETIRING_EVENTS}
+ * end it, and only a retirement with an identity to end closes anything. The invariant that buys is
+ * testable and tested (`test/topology-reconcile-vs-projection.test.ts`): the fold's valid edges are
+ * exactly the projector's `valid_to is null` rows.
+ *
+ * It is also free: the same single pass over the same single read, one set membership and no stream
+ * read of its own.
+ *
+ * @param currentNodes - The pages whose node the fold currently holds, mutated in place.
+ * @param edges - The fold's edge state, mutated in place.
+ * @param event - One stored wiki event that is not a link fact.
+ */
+function foldNodeState(
+  currentNodes: Set<string>,
+  edges: Map<string, WikiEdgeStreamState>,
+  event: StoredEvent<unknown>,
+): void {
+  const pageId = nodeSubjectOf(event);
+  if (pageId === undefined) return;
+  if (event.eventType === DECLARING_EVENT) {
+    currentNodes.add(pageId);
+    return;
+  }
+  // An identity already ended (or never stated) has nothing left to close, which is the projector's
+  // own guard. The slug is the payload's page id read back through the repository's parser, never a
+  // second identity decision.
+  if (!currentNodes.delete(pageId)) return;
+  const slug = slugFromPageId(pageId);
+  for (const [key, edge] of edges) {
+    if (edge.fromSlug !== slug && edge.toSlug !== slug) continue;
+    edges.set(key, { ...edge, valid: false });
+  }
+}
+
 /**
  * Fold a Stack's whole wiki log once: the highest version each stream holds, and every edge's
- * last-stated direction.
+ * current direction.
  *
  * ONE PASS, and it answers both questions a reconciliation needs: `stream_version` is contiguous per
- * stream while `seq` gaps, so the version is a MAX per stream; and the newest fact of an edge stream
- * is the last one in `seq` order that carries a higher version, so the direction is the LAST-WINS
- * answer. The read is this Stack's `wiki` log from the start and there is no second one.
+ * stream while `seq` gaps, so the version is a MAX per stream; and the newest fact that moves an
+ * edge is the last one in `seq` order that carries a higher version, so the direction is the
+ * LAST-WINS answer. The read is this Stack's `wiki` log from the start and there is no second one.
  *
  * A stream with no rows is ABSENT from the map rather than present as zero, so "no history" and
  * "history at version zero" cannot be confused; the append treats absence as "start at 1".
  *
  * @param store - The event store.
  * @param stackId - The Stack whose log is folded.
- * @returns The highest version per stream key, carrying each edge stream's last-stated state.
+ * @returns The highest version per stream key, carrying each edge stream's current state.
  */
 export async function loadWikiStreamVersions(
   store: EventStore,
@@ -394,6 +481,10 @@ export async function loadWikiStreamVersions(
   const events = await store.readFrom(stackId, WIKI_TOPOLOGY_GRAPH_KIND, REPLAY_START);
   const versions = new Map<string, number>();
   const edges = new Map<string, WikiEdgeStreamState>();
+  // The pages whose node the log currently holds as CURRENT, which is what decides whether a
+  // retirement has an identity to end (see `foldNodeState`). Kept inside this fold on purpose: the
+  // published `WikiLogFold` gains no field, so no caller and no fixture changes shape.
+  const currentNodes = new Set<string>();
   for (const event of events) {
     // `leading` means this event is the NEWEST fact seen so far for its stream. A stream's versions
     // are written in order, but the fold states the rule instead of relying on it: only the newest
@@ -403,7 +494,11 @@ export async function loadWikiStreamVersions(
     if (event.streamVersion < seen) continue;
     if (event.streamVersion > seen) versions.set(event.streamKey, event.streamVersion);
     const edge = edgeStateOf(event);
-    if (edge !== undefined) edges.set(event.streamKey, edge);
+    if (edge !== undefined) {
+      edges.set(event.streamKey, edge);
+      continue;
+    }
+    foldNodeState(currentNodes, edges, event);
   }
   return Object.assign(versions, { edges }) as WikiLogFold;
 }
