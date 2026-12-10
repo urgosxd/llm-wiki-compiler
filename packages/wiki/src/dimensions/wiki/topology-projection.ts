@@ -72,7 +72,18 @@
  * the current topology, and every edge incident to it is closed at the merge's instant. That is what
  * keeps this projection comparable with a page set in which the alias page is ORPHANED and
  * therefore not listed (D3). Closing rather than deleting keeps the row's own history honest and
- * lets the zero-length rule decide whether anything is stored at all.
+ * lets the zero-length rule decide whether anything is stored at all. `ConceptDeprecated` retires a
+ * node the same way, and it is the ONLY fact that retires a page that vanished for a reason other
+ * than a merge: without it a deleted page's node stays current in the log forever.
+ *
+ * ## The NODE half, and why it is projected here rather than inferred from the edges
+ *
+ * S1 states the topology as which concepts exist AND which links join them, so a projection holding
+ * only edges cannot be compared with a criterion that also names nodes: a page that vanishes while
+ * its outgoing edges are empty leaves an edge diff of zero. `wiki.page_nodes` is therefore a second
+ * table fed by the SAME fold — one replay, two outputs — and its rows carry the declaring and
+ * retiring events' `occurred_at` values, so the node set is a pure function of the log exactly as
+ * the edge set is.
  *
  * ## Idempotency: one mechanism, stated once
  *
@@ -93,15 +104,16 @@
  *
  * ## What this module deliberately does not do
  *
- * It never reads `wiki.pages`, `wiki.curated_links` or `wiki.page_links` to build the projection —
- * the fold's input is the log. (The rebuild writes `wiki.page_links`; it does not read it.) It
- * never opens a transaction, never appends an event and never touches `wiki.pages`.
+ * It never reads `wiki.pages`, `wiki.curated_links`, `wiki.page_links` or `wiki.page_nodes` to
+ * build the projection — the fold's input is the log. (The rebuild writes both projection tables; it
+ * does not read them.) It never opens a transaction, never appends an event and never touches
+ * `wiki.pages`.
  *
- * It also does not project two of the six S4 event types, and the reason is the same for both:
- * `SourceAttached` is PROVENANCE, not topology (recorded as F5 in the feature document), and
- * `ConceptDeprecated` is DECLARED-not-PRODUCED — nothing in this feature's scope emits it, so a
- * state change invented for it here would be a topology this feature never claimed to be able to
- * describe. Both are therefore ignored, deliberately and visibly, rather than half-handled.
+ * It projects five of the six S4 event types. The one it ignores is `SourceAttached`, because it is
+ * PROVENANCE rather than topology (recorded as F5 in the feature document). `ConceptDeprecated` used
+ * to be ignored here for the reason it did not exist at all (declared-not-produced, F5); T12 gave
+ * it a producer — reconciliation, when a page it can no longer justify has to be retired — so this
+ * fold retires that node.
  */
 import { sql } from "drizzle-orm";
 
@@ -119,6 +131,7 @@ import { pageDirectoryFromPageId, slugFromPageId } from "../../utils/page-id.js"
 import { WIKI_PAGE_DIRECTORY } from "./page-topology-identity.js";
 import type {
   ConceptDeclaredPayload,
+  ConceptDeprecatedPayload,
   ConceptMergedPayload,
   LinkEstablishedPayload,
   LinkWithdrawnPayload,
@@ -127,6 +140,16 @@ import type {
 
 /** The graph this projection folds. The KG's rows are never returned by the store for this kind. */
 const WIKI_TOPOLOGY_GRAPH: GraphKind = "wiki";
+
+/** One row of `wiki.page_nodes`, as the fold states it. */
+export interface WikiPageNodeRow {
+  /** The page's qualified id, e.g. `concepts/networks`. */
+  readonly pageId: string;
+  /** The instant the node was declared: the declaring event's `occurred_at`. */
+  readonly declaredAt: Date;
+  /** The instant its identity was retired, or `null` while it is currently a node. */
+  readonly retiredAt: Date | null;
+}
 
 /** One row of `wiki.page_links`, as the fold states it. */
 export interface WikiPageLinkRow {
@@ -144,8 +167,17 @@ export interface WikiPageLinkRow {
 export interface WikiTopologyProjection {
   /** Every node the log currently declares, retired ones excluded, sorted. */
   readonly nodes: readonly string[];
+  /** One row per node the log ever declared, sorted by page id, retired ones included. */
+  readonly nodeRows: readonly WikiPageNodeRow[];
   /** One row per edge the log ever established, sorted by `(from, to)`. */
   readonly links: readonly WikiPageLinkRow[];
+}
+
+/** One node's validity interval, as the fold holds it. */
+interface NodeInterval {
+  readonly pageId: string;
+  readonly declaredAt: Date;
+  readonly retiredAt: Date | null;
 }
 
 /** One edge's current validity interval, as the fold holds it. */
@@ -159,12 +191,12 @@ interface EdgeInterval {
 /**
  * The fold's state: the declared nodes, and the current interval of every edge ever established.
  *
- * `declared` maps a node id to whether its identity has been superseded, so a retired node is
- * remembered as retired instead of silently vanishing: a page that comes back (a re-merge, T8's
- * case) is re-declared and becomes current again.
+ * `nodes` maps a node id to its validity interval, so a retired node is remembered as retired
+ * instead of silently vanishing: a page that comes back (a re-merge, T8's case) is re-declared and
+ * becomes current again, and a retired node still has a row to be read as history.
  */
 interface WikiTopologyState {
-  readonly declared: Map<string, boolean>;
+  readonly nodes: Map<string, NodeInterval>;
   readonly edges: Map<string, EdgeInterval>;
 }
 
@@ -216,28 +248,64 @@ function wikiEdgeKey(from: string, to: string): string | undefined {
 /**
  * Declare a node, and clear any retirement its identity carried.
  *
+ * A node that is already current keeps the `declared_at` it has: the interval began when the node
+ * first became current continuously, and re-stating a declaration that never stopped holding is not
+ * a new interval. A RETIRED node is re-declared here, which is the DDL's rule — the row's
+ * `declared_at` resets and `retired_at` clears — the same way a re-established edge resets
+ * `valid_from`.
+ *
  * @param state - The folded state, mutated in place.
  * @param pageId - The declared page id.
+ * @param at - When the declaration happened.
  */
-function declareNode(state: WikiTopologyState, pageId: string): void {
+function declareNode(state: WikiTopologyState, pageId: string, at: Date): void {
   if (!isWikiPageId(pageId)) return;
-  state.declared.set(pageId, false);
+  const held = state.nodes.get(pageId);
+  if (held?.retiredAt === null) return;
+  state.nodes.set(pageId, { pageId, declaredAt: at, retiredAt: null });
 }
 
 /**
- * Retire a node, closing every edge incident to it at the merge's instant.
+ * Retire a node, closing every edge incident to it at the instant its identity ended.
+ *
+ * A retirement the fold cannot hold states nothing: a node that was never declared has no interval
+ * to end, and one that is already retired has nothing left to close. The retired ROW stays — it is
+ * the node's own history — unless the interval it would form is not a duration, which is
+ * {@link closeNode}'s rule.
  *
  * @param state - The folded state, mutated in place.
- * @param pageId - The alias page whose identity was superseded.
- * @param at - When the merge happened.
+ * @param pageId - The page whose identity ended, or was superseded.
+ * @param at - When it ended.
  */
 function retireNode(state: WikiTopologyState, pageId: string, at: Date): void {
   if (!isWikiPageId(pageId)) return;
-  state.declared.set(pageId, true);
+  const held = state.nodes.get(pageId);
+  if (held === undefined || held.retiredAt !== null) return;
+  closeNode(state, held, at);
   for (const [key, interval] of state.edges) {
     if (interval.from !== pageId && interval.to !== pageId) continue;
     closeEdge(state, key, interval, at);
   }
+}
+
+/**
+ * Close one node's interval, dropping it when the interval is not a duration.
+ *
+ * THE ZERO-LENGTH RULE, on the node side and for the edge side's own reason: `at` not strictly after
+ * the declaration means the node was valid for NO time, which is the same statement as "never
+ * existed", and `page_nodes_vigencia_check` refuses to store the difference. Deleting the entry is
+ * therefore the projection of that fact.
+ *
+ * @param state - The folded state, mutated in place.
+ * @param node - The interval being closed.
+ * @param at - When it ended.
+ */
+function closeNode(state: WikiTopologyState, node: NodeInterval, at: Date): void {
+  if (at.getTime() <= node.declaredAt.getTime()) {
+    state.nodes.delete(node.pageId);
+    return;
+  }
+  state.nodes.set(node.pageId, { ...node, retiredAt: at });
 }
 
 /**
@@ -331,12 +399,17 @@ function foldEvent(
   switch (event.eventType) {
     case "ConceptDeclared": {
       const payload = event.payload as ConceptDeclaredPayload;
-      declareNode(state, payload.pageId);
+      declareNode(state, payload.pageId, event.occurredAt);
       return state;
     }
     case "ConceptMerged": {
       const payload = event.payload as ConceptMergedPayload;
       retireNode(state, payload.aliasPageId, event.occurredAt);
+      return state;
+    }
+    case "ConceptDeprecated": {
+      const payload = event.payload as ConceptDeprecatedPayload;
+      retireNode(state, payload.pageId, event.occurredAt);
       return state;
     }
     case "LinkEstablished": {
@@ -350,9 +423,8 @@ function foldEvent(
       return state;
     }
     default:
-      // `ConceptDeprecated` and `SourceAttached`: see the header — declared but never produced, and
-      // provenance rather than topology. An unrecognised name is likewise not a topology fact this
-      // projection may interpret.
+      // `SourceAttached`: see the header — provenance rather than topology. An unrecognised name is
+      // likewise not a topology fact this projection may interpret.
       return state;
   }
 }
@@ -360,7 +432,7 @@ function foldEvent(
 /** The pure projector the replay harness folds. */
 const wikiPageLinksProjector: Projector<WikiTopologyState, WikiTopologyPayload> = {
   name: "wiki-page-links",
-  initialState: () => ({ declared: new Map(), edges: new Map() }),
+  initialState: () => ({ nodes: new Map(), edges: new Map() }),
   apply: foldEvent,
 };
 
@@ -374,10 +446,10 @@ const wikiPageLinksProjector: Projector<WikiTopologyState, WikiTopologyPayload> 
  * @returns The declared nodes and the recorded intervals.
  */
 function projectionOf(state: WikiTopologyState): WikiTopologyProjection {
-  const nodes = [...state.declared]
-    .filter(([, retired]) => !retired)
-    .map(([pageId]) => pageId)
-    .sort();
+  const nodeRows = [...state.nodes.values()]
+    .map((node) => ({ pageId: node.pageId, declaredAt: node.declaredAt, retiredAt: node.retiredAt }))
+    .sort((left, right) => (left.pageId === right.pageId ? 0 : left.pageId < right.pageId ? -1 : 1));
+  const nodes = nodeRows.filter((row) => row.retiredAt === null).map((row) => row.pageId);
   const links = [...state.edges.values()]
     .map((interval) => ({
       fromPageId: interval.from,
@@ -390,7 +462,7 @@ function projectionOf(state: WikiTopologyState): WikiTopologyProjection {
       if (left.toPageId === right.toPageId) return 0;
       return left.toPageId < right.toPageId ? -1 : 1;
     });
-  return { nodes, links };
+  return { nodes, nodeRows, links };
 }
 
 /**
@@ -419,11 +491,17 @@ export async function projectWikiTopology(
 const INSERT_CHUNK = 200;
 
 /**
- * Rebuild `wiki.page_links` from the log, on the caller's transaction.
+ * Rebuild the wiki topology projection — BOTH its tables — from the log, on the caller's transaction.
  *
  * The delete and the insert are one unit on `tx`, so a failure leaves the previous projection
- * untouched and a commit moves the table to exactly what the log states. See the header for why
+ * untouched and a commit moves both tables to exactly what the log states. See the header for why
  * this is delete-then-insert rather than an upsert, and why the delete is safe.
+ *
+ * ONE ENTRY POINT, TWO TABLES, AND THE NAME IS KEPT: `wiki.page_nodes` and `wiki.page_links` are two
+ * halves of ONE projection folded from ONE log, so a second function would be two ways to rebuild the
+ * same thing and a caller could rebuild half of it without noticing. The name is the one every
+ * existing caller knows (and the one the feature document uses), so it is kept rather than renamed
+ * for symmetry.
  *
  * @param store - The event store to fold.
  * @param tx - The caller's transaction, already bound to a Stack.
@@ -437,8 +515,12 @@ export async function rebuildWikiPageLinks(
 ): Promise<WikiTopologyProjection> {
   const projection = await projectWikiTopology(store, stackId);
   await tx.execute(sql`delete from wiki.page_links where stack_id = ${stackId}::uuid`);
+  await tx.execute(sql`delete from wiki.page_nodes where stack_id = ${stackId}::uuid`);
   for (let start = 0; start < projection.links.length; start += INSERT_CHUNK) {
     await insertRows(tx, stackId, projection.links.slice(start, start + INSERT_CHUNK));
+  }
+  for (let start = 0; start < projection.nodeRows.length; start += INSERT_CHUNK) {
+    await insertNodeRows(tx, stackId, projection.nodeRows.slice(start, start + INSERT_CHUNK));
   }
   return projection;
 }
@@ -469,6 +551,35 @@ async function insertRows(
   );
   await tx.execute(sql`
     insert into wiki.page_links (stack_id, from_page_id, to_page_id, valid_from, valid_to)
+    values ${values}
+  `);
+}
+
+/**
+ * Insert one chunk of node rows.
+ *
+ * Same rule as {@link insertRows}: values travel as driver parameters. A node's instants are the
+ * events' own `occurred_at` values, so a rebuild never stamps a clock of its own.
+ *
+ * @param tx - The caller's transaction.
+ * @param stackId - The tenant every row belongs to.
+ * @param rows - The rows to insert.
+ */
+async function insertNodeRows(
+  tx: DatabaseHandle,
+  stackId: string,
+  rows: readonly WikiPageNodeRow[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const values = sql.join(
+    rows.map(
+      (row) => sql`(${stackId}::uuid, ${row.pageId}, ${row.declaredAt.toISOString()}::timestamptz,
+        ${row.retiredAt === null ? null : row.retiredAt.toISOString()}::timestamptz)`,
+    ),
+    sql`, `,
+  );
+  await tx.execute(sql`
+    insert into wiki.page_nodes (stack_id, page_id, declared_at, retired_at)
     values ${values}
   `);
 }

@@ -282,6 +282,15 @@ readonly SCHEMA_FILES=(
   # operator file the runner never applies is a deployment whose topology table does not exist at
   # all, which a projection would discover only when it tried to write.
   "packages/wiki/src/dimensions/wiki/migration_wiki_page_links.sql"
+  # The NODE half of the same projection: `wiki.page_nodes`, one row per concept page with the
+  # instants it became and stopped being a node. Same dependencies as the entry above (it
+  # references `public.stacks` and grants to `llmwiki_app`) and it touches no table any earlier
+  # entry creates, so every "last on purpose" claim above keeps its meaning -- APPENDED at the end,
+  # never reordered, so a concurrent change to this list merges cleanly. Mirrored into
+  # `wiki/schema.sql` for the fresh install and compared by
+  # `test/dimensions/db-parity-migration.test.ts`; registered here because an operator file the
+  # runner never applies is a deployment whose node projection does not exist at all.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_page_nodes.sql"
 )
 
 # Tenant-isolated relations a complete database must expose. Used by --check to
@@ -391,6 +400,12 @@ readonly REQUIRED_TENANT_TABLES=(
   # table unbound could withdraw another tenant's edges. Absent from this list, `--check` could
   # never fail on it, whatever its row-level security said.
   "wiki.page_links"
+  # The wiki node projection. Its rows are one Stack's own concept pages with the instants each was
+  # declared and (if it ever was) retired, so a missing policy is a cross-tenant read of another
+  # Stack's concept set -- and a cross-tenant REWRITE: a session that could write this table unbound
+  # could retire another tenant's nodes. Absent from this list, `--check` could never fail on it,
+  # whatever its row-level security said. APPENDED at the end, never reordered.
+  "wiki.page_nodes"
 )
 
 # Tenant tables DECLARED legacy or foreign: present in a database, absent from `SCHEMA_FILES` and

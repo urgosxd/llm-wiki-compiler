@@ -358,7 +358,7 @@ it.skipIf(!reachable)(
 );
 
 it.skipIf(!reachable)(
-  "withdraws the edges of a page that VANISHED from the index, in ONE fact",
+  "withdraws the edges AND retires the node of a page that VANISHED from the index, in TWO facts",
   async () => {
     const alpha = concept("alpha", "Alpha stands alone.");
     const beta = concept("beta", "Beta cites [[gamma|Gamma]] here.");
@@ -366,13 +366,22 @@ it.skipIf(!reachable)(
     await run([alpha, beta, gamma], [], createPageTopologyEmitter(db, stackId));
     const before = (await rows()).length;
 
-    // `beta` is no longer in the index: nothing will ever state an event for it — `ConceptDeprecated`
-    // has no producer (F5) — so reconciliation is the ONLY thing that can close its edge.
+    // `beta` is no longer in the index: no run will state an EDGE of its own — a deleted page states
+    // nothing — so reconciliation is the ONLY thing that can close its edge.
     await run([alpha, gamma], [], createPageTopologyEmitter(db, stackId));
 
     const added = (await rows()).slice(before);
-    expect(added.map((row) => row.eventType)).toEqual(["LinkWithdrawn"]);
-    expect(added[0]).toMatchObject({ streamKey: wikiEdgeStreamKey("beta", "gamma"), streamVersion: 2, metadata: { genesis: true } });
+    // THE EDGE CLAIM, on its own: exactly one edge fact, the vanished page's outgoing edge, backfilled.
+    const edges = added.filter((row) => row.streamKind === "edge");
+    expect(edges.map((row) => row.eventType)).toEqual(["LinkWithdrawn"]);
+    expect(edges[0]).toMatchObject({ streamKey: wikiEdgeStreamKey("beta", "gamma"), streamVersion: 2, metadata: { genesis: true } });
+    // THE NODE CLAIM, separately, because a vanished page now produces TWO facts instead of one and
+    // they are different claims: the edge closes AND the node is retired. The node fact is a
+    // `ConceptDeprecated` on the identity `wikiNodeStreamKey("beta")` derives, flagged as a BACKFILL
+    // — reconciliation inferred it from the index's ABSENCE, it did not observe the page end.
+    const nodes = added.filter((row) => row.streamKind === "node");
+    expect(nodes.map((row) => row.eventType)).toEqual(["ConceptDeprecated"]);
+    expect(nodes[0]).toMatchObject({ streamKey: wikiNodeStreamKey("beta"), metadata: { genesis: true } });
   },
 );
 

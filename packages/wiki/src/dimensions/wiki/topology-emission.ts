@@ -67,10 +67,14 @@
  *
  * ## What is deliberately NOT emitted here
  *
- * `ConceptDeprecated` and `SourceAttached`, the two DECLARED-not-PRODUCED S4 entries: the wiki
- * compile has no deprecation action to observe, and source attribution is provenance rather than
- * topology (see T8's record in the feature document). This port carries page links, a declaration,
- * a merge and a reconciliation backstop, and nothing else.
+ * `SourceAttached`, the one remaining DECLARED-not-PRODUCED S4 entry: source attribution is
+ * provenance rather than topology (see T8's record in the feature document). This port carries page
+ * links, a declaration, a merge, a retirement and a reconciliation backstop, and nothing else.
+ *
+ * `ConceptDeprecated` USED to be in that list, and it is not any more: reconciliation produces it
+ * when a page it can no longer justify has to be RETIRED (see `vanishedNodesOf`). It is the only
+ * event that retires a node whose identity ended without being merged, and without it a vanished
+ * page's node stays current in the log forever -- which an edge-only diff cannot see.
  *
  * ## THE SOURCE: a page's delta compares the LOG, not the page's previous body (T11)
  *
@@ -93,11 +97,11 @@
  * a Stack that has just started emitting holds a log describing only part of its topology (the
  * limitation T7 measured and the feature document records as L10). {@link emitReconcile} closes that
  * by comparing the log against the resolver's whole index — the pages this run rewrote included,
- * since reconciliation also covers their NODES — and stating the difference. Nodes are unchanged
- * from genesis: a `ConceptDeclared` only for a page whose node stream has no history. Edges are the
- * new part, and they include a page that VANISHED from the index — its outgoing edges are withdrawn
- * here, because a deleted page states no event of its own (`ConceptDeprecated` has no producer, F5)
- * and reconciliation is the only thing that can close them.
+ * since reconciliation also covers their NODES — and stating the difference. Nodes are declared for
+ * a page whose node stream has no history, and RETIRED for a node whose page the index no longer
+ * holds: a page that VANISHED from the index states no event of its own, and reconciliation is the
+ * only thing that can retire its node or close its edges. Edges are the rest, and they include that
+ * same vanished page's outgoing edges, withdrawn here because nothing else can.
  *
  * ONE COMPARISON RULE, ONE LOG STATE, TWO POPULATIONS. Reconciliation's rule is `resolved links \\
  * log` and `log \\ resolved links`; the per-page delta's rule is the same, over the same fold. The
@@ -199,8 +203,9 @@ import type {
   PageTopologyPageFacts,
   PageTopologyReconcile,
 } from "../../trust/page-apply.js";
+import { pageDirectoryFromPageId, slugFromPageId } from "../../utils/page-id.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
-import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
+import { WIKI_PAGE_DIRECTORY, wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
   appendWikiTopology,
   loadWikiStreamVersions,
@@ -346,7 +351,8 @@ function alreadyStated(folded: FoldedLog, slug: string): boolean {
  * per-fact clock.
  *
  * @param db - The run's database handle, used for the store's reads and for nothing else.
- * @param stackId - The tenant this run's log belongs to.
+ * @param stackId - The tenant this run's log belongs to; carried in the scope because the node
+ *   sweep's per-stream reads are tenant-bound like every other read.
  * @param options - The injectable fold loader; omitted, the log is folded by the real one.
  * @returns The port the resolver's write sink calls before storing each page.
  */
@@ -360,7 +366,7 @@ export function createPageTopologyEmitter(
   // The emission scope's fold. Loaded at most once, whatever it cost: `cursor` is `Map` and not
   // `ReadonlyMap` because T3's append ADVANCES it, and every append of this scope shares it.
   let fold: Promise<FoldedLog> | undefined;
-  const scope: EmissionScope = { store, versions: () => (fold ??= foldOf(load, store, stackId)) };
+  const scope: EmissionScope = { store, stackId, versions: () => (fold ??= foldOf(load, store, stackId)) };
   return Object.assign(
     async (request: PageTopologyPageFacts) => await emitPageFacts(scope, request),
     {
@@ -379,6 +385,8 @@ export function createPageTopologyEmitter(
 interface EmissionScope {
   /** The store, built once from the run's handle. */
   readonly store: EventStore;
+  /** The Stack this scope states facts about, as every tenant-bound read must be told. */
+  readonly stackId: string;
   /** The fold, loaded at most once for the scope and shared by every append. */
   readonly versions: () => Promise<FoldedLog>;
   /** The scope's one instant, fixed the first time it emits. */
@@ -436,13 +444,15 @@ async function appendFacts(
  * APPROVED set for a page this run rewrote, and the body the rows hold for every other page.
  * Reconciliation is then:
  *
- * - NODES: a `ConceptDeclared` only for a page whose node stream has no history.
+ * - NODES DECLARED: a `ConceptDeclared` only for a page whose node stream has no history.
+ * - NODES RETIRED: the NODE half of `log` minus `index`, i.e. every node the log still holds that the
+ *   index no longer holds. It is stated as a `ConceptDeprecated` and this pass is the ONLY producer
+ *   of that fact, which is why a vanished page's node stops being current (`vanishedNodesOf` below).
  * - EDGES ESTABLISHED: `index \\ log`, i.e. every edge the index resolves that the log does not
  *   currently hold. Walking the index in order keeps a page's declaration ahead of its edges.
  * - EDGES WITHDRAWN: `log \\ index`, i.e. every edge the log currently holds that the index no
- *   longer resolves. That set includes a page that VANISHED from the index: nothing states an event
- *   for a deleted page (`ConceptDeprecated` has no producer, F5), so this is the only thing that can
- *   close its outgoing edges.
+ *   longer resolves. That set includes a page that VANISHED from the index, whose outgoing edges
+ *   nothing else can close.
  *
  * THE REWRITTEN PAGES' EDGES ARE NOT ITS BUSINESS, and that exclusion is the boundary rather than
  * an optimisation: the SOURCE states them, from the very same comparison against the very same log
@@ -470,11 +480,85 @@ async function emitReconcile(
   if (request.pages.length === 0) return;
   const folded = await scope.versions();
   const wanted = edgesResolvedBy(request.pages);
-  const { backfilled, observed } = reconcileFacts(request.pages, folded, wanted);
+  const vanished = await vanishedNodesOf(scope, request.pages, folded);
+  const { backfilled, observed } = reconcileFacts(request.pages, folded, wanted, vanished);
   // Two appends, ONE scope: the same fold, the same instant and the same ambient transaction, so the
   // versions continue across them and a run over a mixed Stack stays one atomic statement of it.
   await appendFacts(scope, folded, backfilled, "reconciliation (backfilled)", true);
   await appendFacts(scope, folded, observed, "reconciliation (observed)", false);
+}
+
+/** The node facts that leave a node CURRENT, and are therefore the only ones a retirement may end. */
+const CURRENT_NODE_FACTS: ReadonlySet<string> = new Set(["ConceptDeclared", "SourceAttached"]);
+
+/**
+ * The nodes this log still holds that the index can no longer justify.
+ *
+ * `log \ index` on the NODE side, and the counterpart of the withdrawn-edge sweep: a page that
+ * VANISHED from the index states no event of its own (`ConceptDeprecated` had no producer at all
+ * before this sweep, F5), so nothing else in the feature can retire its node, and an unretired node
+ * is a current concept the resolution says does not exist. That is a NODE omission, and it is
+ * invisible to an edge-only diff.
+ *
+ * THE CANDIDATES COME OUT OF THE FOLD, with no key decoding: `folded.cursor` holds every stream the
+ * log has, `folded.edges` holds every EDGE stream, and the keys the index justifies are derived
+ * through the identity module. So "a node stream the index does not justify" is a set difference,
+ * and no page-id spelling is re-derived here.
+ *
+ * EACH CANDIDATE IS THEN ASKED ONE QUESTION THE FOLD CANNOT ANSWER: what its NEWEST fact is. The
+ * published fold carries versions and edge directions, not node directions, and that is enough to
+ * tell a node that is STILL current (only such a node may be retired) from one whose identity
+ * already ended. A `ConceptMerged`-ended alias is the case that matters: it is absent from the
+ * index by design (D3 orphans it), and stating a `ConceptDeprecated` for it would be a second, WRONG
+ * fact, because a merged identity did not stop being current -- it was absorbed.
+ *
+ * THE COST IS ONE STREAM READ PER CANDIDATE, never a second fold: zero in a Stack that never lost a
+ * node, and one per merged-away alias or vanished page afterwards. It is the backstop's rare path,
+ * and it is reported here rather than hidden because it is the only read in this module that is
+ * per-subject instead of per-scope.
+ *
+ * @param scope - The emission scope, for the store's stream reads.
+ * @param pages - The index, whose pages are the nodes the log must justify.
+ * @param folded - The scope's fold, for the log's stream keys and its edge streams.
+ * @returns One `ConceptDeprecated` per node the index no longer justifies, in the fold's key order.
+ */
+async function vanishedNodesOf(
+  scope: EmissionScope,
+  pages: PageTopologyReconcileRequest["pages"],
+  folded: FoldedLog,
+): Promise<WikiTopologyInput[]> {
+  const justified = new Set(pages.map((page) => wikiNodeStreamKey(page.slug)));
+  const vanished: WikiTopologyInput[] = [];
+  for (const key of folded.cursor.keys()) {
+    if (justified.has(key) || folded.edges.has(key)) continue;
+    const slug = await stillCurrentSlugOf(scope, key);
+    if (slug !== undefined) vanished.push({ type: "ConceptDeprecated", slug });
+  }
+  return vanished;
+}
+
+/**
+ * The slug of the page a node stream still holds as CURRENT, or `undefined` when it holds none.
+ *
+ * A stream that states no node fact at all is not a node stream (it is an edge stream the fold's
+ * edge map did not name, i.e. an edge whose payload named another directory): it answers nothing and
+ * is skipped. A stream whose newest fact is a retirement answers nothing either, which is what keeps
+ * a merged-away alias from being deprecated and a second reconcile from restating a retirement.
+ *
+ * @param scope - The emission scope, for the store and the tenant.
+ * @param key - The node stream key, taken from the fold and never re-derived here.
+ * @returns The current page's slug, or `undefined`.
+ */
+async function stillCurrentSlugOf(scope: EmissionScope, key: string): Promise<string | undefined> {
+  const events = await scope.store.readStream(scope.stackId, "node", key);
+  const newest = events.at(-1);
+  if (newest === undefined || !CURRENT_NODE_FACTS.has(newest.eventType)) return undefined;
+  // The id comes from the PAYLOAD, which the emitter wrote through `wikiPageId`. Reading it back
+  // through the repository's parser is the inverse of that call, not a second identity decision.
+  const { pageId } = newest.payload as { readonly pageId?: unknown };
+  if (typeof pageId !== "string" || pageDirectoryFromPageId(pageId) !== WIKI_PAGE_DIRECTORY) return undefined;
+  const slug = slugFromPageId(pageId);
+  return slug === "" ? undefined : slug;
 }
 
 /**
@@ -514,6 +598,7 @@ function reconcileFacts(
   pages: PageTopologyReconcileRequest["pages"],
   folded: FoldedLog,
   wanted: ReadonlySet<string>,
+  vanished: readonly WikiTopologyInput[],
 ): { readonly backfilled: WikiTopologyInput[]; readonly observed: WikiTopologyInput[] } {
   const backfilled: WikiTopologyInput[] = [];
   const observed: WikiTopologyInput[] = [];
@@ -521,6 +606,9 @@ function reconcileFacts(
   // skipping by it is what keeps the log from hearing one page's edges twice.
   const sourced = new Set(pages.filter((page) => page.rewritten === true).map((page) => page.slug));
   for (const page of pages) pageFacts(page, folded, page.created ? observed : backfilled);
+  // The nodes the index no longer justifies. They are BACKFILLED like every other fact this pass
+  // states: the retirement was read out of the index's absence, never observed as a transition.
+  backfilled.push(...vanished);
   for (const [key, edge] of folded.edges) {
     // A VANISHED page has no other way to close its edges: nothing states an event for a deleted page.
     if (!edge.valid || wanted.has(key) || sourced.has(edge.fromSlug)) continue;

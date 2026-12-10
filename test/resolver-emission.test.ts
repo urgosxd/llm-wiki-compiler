@@ -395,11 +395,25 @@ it.skipIf(!reachable)("emits no edge for a target the resolver's index does not 
 
   expect(stored.map((write) => write.slug)).toEqual(["alpha"]);
   expect(stored[0]?.body).toContain("ghost-page");
+  const rows = await rowsSince(before);
   // And the edge the log still held is withdrawn BY THE SOURCE: the approved body resolves no link to
   // `beta`, the log says the edge holds, so the difference is a withdrawal this run OBSERVED.
-  const rows = await rowsSince(before);
-  expect(rows.map((row) => [row.eventType, row.streamKey, row.metadata.genesis ?? false]), "a target the index does not hold is not an edge")
+  const edges = rows.filter((row) => row.streamKind === "edge");
+  expect(edges.map((row) => [row.eventType, row.streamKey, row.metadata.genesis ?? false]), "a target the index does not hold is not an edge")
     .toEqual([["LinkWithdrawn", wikiEdgeStreamKey("alpha", "beta"), false]]);
+  // THE NODE CLAIM, separately, and the fixture choice that decides it: this case hands reconciliation
+  // an index of ONE page, so every other node the log still holds is one the index no longer justifies
+  // and the retirement sweep correctly retires them (T12). That narrowing is a FIXTURE choice, not the
+  // production shape — a compile passes the whole corpus — and it is the shape that makes the node diff
+  // honest rather than an artefact: if this case ever handed the sweep the pages it retired, both
+  // assertions below would pass for the wrong reason — an empty list of deprecations satisfies them
+  // both — which is why the first asserts the FACT by stream key and the second its PAYLOAD page id,
+  // rather than merely that a deprecation exists.
+  const retired = rows.filter((row) => row.streamKind === "node" && row.eventType === "ConceptDeprecated");
+  expect(retired.map((row) => [row.streamKey, row.metadata.genesis ?? false]))
+    .toEqual([[wikiNodeStreamKey("beta"), true]]);
+  expect(retired[0]?.payload, "the retired identity is the page the narrowed index dropped")
+    .toMatchObject({ pageId: wikiPageId("beta") });
 });
 
 it.skipIf(!reachable)("declares a page this run created, before the links it establishes", async () => {

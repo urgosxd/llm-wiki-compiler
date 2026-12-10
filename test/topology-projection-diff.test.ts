@@ -168,7 +168,7 @@ afterAll(async () => {
  */
 async function clearStack(): Promise<void> {
   const tables = [
-    "public.graph_events", "wiki.page_links", "wiki.category_members", "wiki.categories",
+    "public.graph_events", "wiki.page_nodes", "wiki.page_links", "wiki.category_members", "wiki.categories",
     "wiki.curated_links", "wiki.pages", "wiki.fenced_block_chunks", "wiki.fenced_blocks",
     "wiki.removed_fenced_blocks", "wiki.source_compile_state", "wiki.source_documents",
     "wiki.compile_config",
@@ -444,6 +444,13 @@ it.skipIf(!reachable)(
     // from `wiki.pages`: it is the other side of the diff and never an input to the projection.
     const projection = await rebuild();
     expect(projection.nodes).toEqual([wikiPageId("alpha-topic"), wikiPageId("beta-topic"), wikiPageId("gamma-topic")]);
+    // The NODE half of the same projection (T12): one persisted row per concept, none retired, so the
+    // node set the compile produced is a row in `wiki.page_nodes` and not only an in-memory list.
+    expect(projection.nodeRows.map((row) => [row.pageId, row.retiredAt])).toEqual([
+      [wikiPageId("alpha-topic"), null],
+      [wikiPageId("beta-topic"), null],
+      [wikiPageId("gamma-topic"), null],
+    ]);
     expect(projection.links.map((row) => [row.fromPageId, row.toPageId]))
       .toEqual([[wikiPageId("alpha-topic"), wikiPageId("beta-topic")]]);
 
