@@ -397,8 +397,10 @@ async function warmThenMeasure(work: (handle: DatabaseHandle) => Promise<number>
  */
 async function timeSelection(work: (handle: DatabaseHandle) => Promise<number>): Promise<Measured> {
   let statements = 0;
-  const execute = (statement: Parameters<DatabaseHandle["execute"]>[0]) => { statements += 1; return db.execute(statement as never); };
-  const handle: DatabaseHandle = { execute, transaction: (run_) => db.transaction(run_) };
+  const handle: DatabaseHandle = {
+    execute: (statement) => { statements += 1; return db.execute(statement as never); },
+    transaction: (work) => db.transaction(work),
+  };
   const started = performance.now();
   const fetched = await work(handle);
   return { statements, rows: fetched, ms: performance.now() - started };

@@ -2631,14 +2631,40 @@ is not assignable to type '<TRow extends Record<string, unknown> = Record<string
 (statement: string | SQLWrapper) => Promise<RowList<Assume<TRow, Row>[]>>'
 ```
 
-`db` comes from `createKgPostgresHarness` and its `execute` returns `PgRaw`, which is a THENABLE but
-not a `Promise`. The apparently mirrored line at `test/topology-reconcile-vs-projection.test.ts:554`
-compiles **only because it carries a baseline allowance for the same TS2322** — so one defect lives in
-two files and the recorded allowance is what keeps the sibling compiling. That allowance is the
-defect's camouflage, and the ruling on this entry's boundary is to fix the type at the source rather
-than record a second allowance: an allowance nobody can retire after the defect is fixed is an
-allowance that will keep a future defect compiling. **The fix is not part of this measurement**, and
-this entry records the defect rather than a repair.
+`db` comes from `createKgPostgresHarness` (`test/fixtures/kg-postgres.ts:235`). **A first reading of
+this defect was WRONG and is recorded because it was wrong**: it claimed
+`test/topology-reconcile-vs-projection.test.ts:554` compiles only because it carries a baseline
+allowance for the same TS2322, which would have made the allowance the defect's camouflage. Reading
+`test-typecheck-baseline.json` shows **no entry for that file at all**, and `tsc -p tsconfig.test.json`
+reports nothing against it, so the sibling compiles CLEAN. The two files differ in one visible way:
+
+```ts
+// topology-reconcile-vs-projection.test.ts:554 — the arrow is INLINE in the typed literal
+const handle: DatabaseHandle = {
+  execute: (statement) => { statements += 1; return db.execute(statement as never); },
+  transaction: (work) => db.transaction(work),
+};
+
+// topology-cost-bound.test.ts:401 as written — the arrow was HOISTED out of it
+const execute = (statement: Parameters<DatabaseHandle["execute"]>[0]) => { … };
+const handle: DatabaseHandle = { execute, transaction: (run_) => db.transaction(run_) };
+```
+
+`PgRaw<T>` extends `Promise<T>` in postgres.js's typings, so the harness does present what the
+contract says it presents and nothing about it is a lie. What the hoisted form loses is the
+CONTEXTUAL TYPE: the standalone `const` has an explicitly typed parameter but no annotated return, so
+its return is inferred as `PgRaw<RowList<Record<string, unknown>[]>>`, and that no longer satisfies
+the generic `<TRow>(statement) => Promise<RowList<Assume<TRow, Row>[]>>` the port declares. **The
+defect was a lost context, not a lying source** — which is why the fix is to restore the context (the
+inline arrow the proven sibling already uses) and not to widen the contract, add a cast or record an
+allowance. Fixed and verified: `pnpm run typecheck:tests` now reports only the pre-existing
+`web-error-redaction` (F2), and `topology-cost-bound.test.ts` is gone from the list.
+
+**What this does not explain.** `test/genesis-emission.test.ts` was reported to carry the same TS2322
+on main; on this head it does not, and it holds no hoisted `const execute` of this shape. So if that
+diagnostic persists on main it is a DISTINCT site with its own lost type, and it must be diagnosed
+where it appears rather than assumed to be this one. The measurement above is the only place the two
+were ever treated as one defect, and that was the error.
 
 **S# covered: none, and claimed for none.** This entry is a measurement of the gate of record and of
 one adjacent type defect; it changes no behaviour, no event type and no criterion. S7 stays **(ii)**
