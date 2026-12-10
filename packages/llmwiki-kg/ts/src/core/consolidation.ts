@@ -1,6 +1,16 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../db.js";
+import { createKgEmitter } from "./kg-events/emitter.js";
+import type { KgEmitter } from "./kg-events/emitter.js";
+import {
+  edgeSlotOccupied,
+  nodeApproval,
+  reviewProvenance,
+  reviewedNodeDeclaration,
+  stateReviewedEdge,
+} from "./kg-events/writer-emissions.js";
+import type { ReviewMarkers } from "./kg-events/writer-emissions.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import type {
   BackfeedEntityProposalDto,
@@ -74,6 +84,7 @@ export interface BackfeedConsolidationResult {
  */
 type EntityLookupRow = {
   id: string;
+  identity_key: string;
   confidence: number;
   description: string | null;
 };
@@ -127,7 +138,7 @@ async function findExistingEntity(
   name: string,
 ): Promise<EntityLookupRow | undefined> {
   const rows = await tx.execute<EntityLookupRow>(sql`
-    select id, confidence, description
+    select id, identity_key, confidence, description
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${name})
   `);
@@ -148,6 +159,8 @@ async function updateEntity(
   tx: Database,
   entity: BackfeedEntityProposalDto,
   existing: EntityLookupRow,
+  emitter: KgEmitter,
+  markers: ReviewMarkers,
 ): Promise<string> {
   const nextConfidence = Math.min(
     1.0,
@@ -176,6 +189,9 @@ async function updateEntity(
     where id = ${existing.id}
   `);
 
+  // The fact the statement just applied, stated on the same transaction: the proposal CONFIRMED a
+  // row that already occupied this identity (S20a, `NodeApproved`).
+  await emitter.emit(nodeApproval(existing.identity_key, entity, reviewProvenance(markers)));
   return existing.id;
 }
 
@@ -190,8 +206,10 @@ async function insertEntity(
   tx: Database,
   stackId: string,
   entity: BackfeedEntityProposalDto,
+  emitter: KgEmitter,
+  markers: ReviewMarkers,
 ): Promise<string> {
-  const inserted = await tx.execute<{ readonly id: string }>(sql`
+  const inserted = await tx.execute<{ readonly id: string; readonly identity_key: string }>(sql`
     insert into ontology_entities (
       stack_id, name, type, description, confidence,
       verified, source_kind, pipeline
@@ -199,13 +217,19 @@ async function insertEntity(
     values (${stackId}, ${entity.name}, ${entity.type},
             ${entity.description}, ${entity.confidence},
             true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE})
-    returning id
+    returning id, identity_key
   `);
 
   const created = inserted[0];
   if (created === undefined) {
     throw new Error("insert into ontology_entities returned no row");
   }
+  // The identity the row is fixed at, read back from the statement that fixed it: the INSERT leaves
+  // the derivation to the trigger (S4), so the declaration must state the key the row actually got
+  // rather than a second derivation of the same name.
+  await emitter.emit(
+    reviewedNodeDeclaration(entity, created.identity_key, reviewProvenance(markers)),
+  );
   return created.id;
 }
 
@@ -226,31 +250,29 @@ async function resolveEndpoint(
 }
 
 /**
- * Upserts one relationship.
+ * The upsert one approved relationship runs: INSERT on a free slot, `greatest` on an occupied one.
  *
- * @returns `false` when either endpoint cannot be resolved, in which case the
- *   relationship is skipped rather than inventing an entity for the name.
+ * Split out of {@link absorbRelationship} so the statement (R1, R2 and the `retired_at` revival, all
+ * of them in its `on conflict` clause) reads as one thing and the caller stays a sequence of steps.
+ *
+ * @param tx - Transaction carrying the write.
+ * @param stackId - Stack the edge belongs to.
+ * @param endpoints - The two resolved endpoint row ids.
+ * @param relationship - The edge the proposal asserted.
  */
-async function absorbRelationship(
+async function upsertApprovedEdge(
   tx: Database,
   stackId: string,
+  endpoints: { readonly fromId: string; readonly toId: string },
   relationship: BackfeedRelationshipProposalDto,
-  nameToId: ReadonlyMap<string, string>,
-): Promise<boolean> {
-  const fromId = await resolveEndpoint(tx, stackId, relationship.from_entity, nameToId);
-  const toId = await resolveEndpoint(tx, stackId, relationship.to_entity, nameToId);
-
-  if (fromId === undefined || toId === undefined) {
-    return false;
-  }
-
+): Promise<void> {
   await tx.execute(sql`
     insert into ontology_relationships (
       stack_id, from_entity_id, to_entity_id, type,
       description, confidence, verified,
       source_kind, pipeline
     )
-    values (${stackId}, ${fromId}, ${toId}, ${relationship.type},
+    values (${stackId}, ${endpoints.fromId}, ${endpoints.toId}, ${relationship.type},
             ${relationship.description}, ${relationship.confidence},
             true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE})
     on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
@@ -267,6 +289,41 @@ async function absorbRelationship(
         else ontology_relationships.description
       end
   `);
+}
+
+/**
+ * Upserts one relationship.
+ *
+ * @returns `false` when either endpoint cannot be resolved, in which case the
+ *   relationship is skipped rather than inventing an entity for the name.
+ */
+async function absorbRelationship(
+  tx: Database,
+  stackId: string,
+  relationship: BackfeedRelationshipProposalDto,
+  nameToId: ReadonlyMap<string, string>,
+  emitter: KgEmitter,
+  markers: ReviewMarkers,
+): Promise<boolean> {
+  const fromId = await resolveEndpoint(tx, stackId, relationship.from_entity, nameToId);
+  const toId = await resolveEndpoint(tx, stackId, relationship.to_entity, nameToId);
+
+  if (fromId === undefined || toId === undefined) {
+    return false;
+  }
+
+  // Asked BEFORE the upsert: a free slot is a DECLARATION, an occupied one a CORROBORATION (R1, R2).
+  const occupied = await edgeSlotOccupied(tx, stackId, { fromId, toId }, relationship.type);
+  await upsertApprovedEdge(tx, stackId, { fromId, toId }, relationship);
+  await stateReviewedEdge(
+    tx,
+    emitter,
+    stackId,
+    { fromId, toId },
+    relationship,
+    reviewProvenance(markers),
+    !occupied,
+  );
 
   return true;
 }
@@ -323,19 +380,27 @@ export async function consolidateBackfeedProposal(
 
   /** Lowercased name → entity id, for this proposal only. */
   const nameToId = new Map<string, string>();
+  // One emitter for the proposal: the rows and the facts that state them commit or roll back
+  // together, and its version map is what makes two events of one stream agree inside this
+  // transaction (S8, `kg-events/emitter.ts`).
+  const emitter = createKgEmitter(tx, stackId);
+  const markers: ReviewMarkers = {
+    sourceKind: BACKFEED_SOURCE_KIND,
+    pipeline: HUMAN_REVIEW_PIPELINE,
+  };
 
   for (const entity of entities) {
     const existing = await findExistingEntity(tx, stackId, entity.name);
     const id =
       existing === undefined
-        ? await insertEntity(tx, stackId, entity)
-        : await updateEntity(tx, entity, existing);
+        ? await insertEntity(tx, stackId, entity, emitter, markers)
+        : await updateEntity(tx, entity, existing, emitter, markers);
     nameToId.set(entity.name.toLowerCase(), id);
   }
 
   let relationshipsAbsorbed = 0;
   for (const relationship of relationships) {
-    if (await absorbRelationship(tx, stackId, relationship, nameToId)) {
+    if (await absorbRelationship(tx, stackId, relationship, nameToId, emitter, markers)) {
       relationshipsAbsorbed += 1;
     }
   }

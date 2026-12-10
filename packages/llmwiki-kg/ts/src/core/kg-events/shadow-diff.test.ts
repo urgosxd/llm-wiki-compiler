@@ -1,40 +1,32 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/kg-events/shadow-diff.test.ts
- * @description S7's acceptance criteria, measured: the projection rebuilt from the log is IDENTICAL
- * to the live tables — `EXCEPT` empty in both directions — and replaying the same log twice produces
- * the same bytes.
+ * @description S7's acceptance criteria, measured over EVERY writer: the projection rebuilt from the
+ * log is IDENTICAL to the live tables — `EXCEPT` empty in both directions on all four surfaces — and
+ * replaying the same log twice produces the same bytes.
  *
- * ## What the corpus is, and why every document in it is there
+ * ## Why the corpus is no longer the extraction path alone
  *
- * One deterministic sequence written ONLY through the public document path
- * (`registerDocumentRow` → `consolidateEntityRows` → `consolidateRelationshipRowsDetailed`), which
- * is B1's population. No random names, no clock, no order the write path did not choose: two runs
- * produce the same log, and the expected event count is a constant below. Each document exists to
- * reach a rule the fold implements:
+ * S20b says the criterion holds across all five writers, so a corpus written by one of them would be
+ * a green that means nothing about the other four. The corpus therefore comes from
+ * `writer-corpus-harness.ts`: a document ingest, an approval that inserts and one that corroborates, a
+ * compiled description, a catalog decision about a node and about an edge, and a forget that closes
+ * what its source alone supported. Each document in it exists to reach a rule the fold implements —
+ * see that module's header for the case-by-case list.
  *
- * - `origin` declares two nodes plus a description, a node the ontology REFUSES, and a node it will
- *   keep refusing; and two edges between one pair — one of them so that a second predicate can fold
- *   onto the SAME type slot (R6).
- * - `corroborator` is a second source: a NEW contribution (the `+0.05` bump), a description that
- *   wins by LENGTH, a refusal that is UPGRADED to an acceptance, a second refusal that keeps the
- *   FIRST reason, and an edge asserted again with a higher confidence (R1, R2) under a different
- *   predicate (R6).
- * - `replayed` is `origin` re-stated: the same label is the same document, so
- *   `registerDocumentRow` resolves one row, the entity pass records no contribution and states
- *   nothing at all, and the edge pass still runs its upsert.
- * - `retyped` asserts the same pair with a DIFFERENT `type`, which is a NEW stream by stream
- *   identity — two topics, never an update (S14).
+ * ## Why a case asserts the LOG carries every writer's fact
  *
- * The forget path is deliberately absent: `forgetDocumentRows` DELETES rows while
- * `NodeRetired`/`EdgeRetired` mean "closes validity", so the vocabulary cannot carry a hard delete
- * and T5's Log records the exclusion instead of hiding it (L9, item 3).
+ * `EXCEPT` returning zero is necessary and not sufficient: a writer that emits NOTHING leaves the
+ * tables unchanged and is invisible to a diff that only compares B2's columns. The classification
+ * columns are the sharpest example — they are outside B2 entirely, so a decision that stated no event
+ * would still `EXCEPT` empty. The event-type set is therefore asserted separately, per writer, so
+ * "all five writers emit" is a measurement rather than an inference from an empty diff.
  *
  * ## Why the evidence is printed
  *
  * `expect(...).toEqual(...)` says a comparison happened. The criterion is the NUMBER the `EXCEPT`
  * returned, so {@link describeMeasurement} prints every surface in both directions and the run's
- * output carries `0` and `0` — the same discipline as quoting a coverage table instead of "tests
- * pass". A non-empty diff prints the differing rows, so a red run names what diverged.
+ * output carries `0` and `0` four times — the same discipline as quoting a coverage table instead of
+ * "tests pass". A non-empty diff prints the differing rows, so a red run names what diverged.
  *
  * ## Why one case tampers with the fold
  *
@@ -44,9 +36,9 @@
  * elsewhere. That is the permanent form of "inject a deliberate difference and quote the red": the
  * injection is committed, so the comparator's ability to fail cannot be lost without a failing test.
  *
- * Nothing here reads internal storage: the log is read through the store, the projection through
- * the public projector, the live rows through SQL over B2's columns. The one `console.log` is the
- * evidence this file exists to produce.
+ * Nothing here reads internal storage: the log is read through the store, the projection through the
+ * public projector, the live rows through SQL over B2's columns. The `console.log`s are the evidence
+ * this file exists to produce.
  */
 import type { StoredEvent } from "@repo/foundation/graph-events";
 import { edgeStreamKey } from "@repo/foundation/graph-events";
@@ -55,8 +47,13 @@ import { afterAll, expect, it } from "vitest";
 import { suiteDatabase } from "../../testing/suite-database.js";
 import { canonicalJson, initialKgState, kgGraphProjector } from "./index.js";
 import type { KgEventPayload, KgGraphState } from "./index.js";
-import { edge, node, shadowDriver } from "./shadow-emission-harness.js";
-import type { DocumentWrite, WriteOutcome } from "./shadow-emission-harness.js";
+import { shadowDriver } from "./shadow-emission-harness.js";
+import {
+  CORROBORATOR,
+  ORIGIN,
+  REPLAYED,
+  writeAllWritersCorpus,
+} from "./writer-corpus-harness.js";
 import { describeMeasurement, measureShadowDiff, oneTamperedSubject, readKgLog } from "./shadow-diff.js";
 import type { SurfaceDiff } from "./shadow-diff.js";
 
@@ -73,80 +70,17 @@ afterAll(async () => {
   if (!skipped) await driver.dropFixtureStacks();
 });
 
-/** The declaration both refused nodes share, so the corpus's two refusals differ in what matters. */
-const REFUSED = {
-  confidence: 0.5,
-  ontologyVerdict: "rejected",
-  ontologyRejectionReason: "UNKNOWN_ENTITY_TYPE",
-} as const;
-
-/** The first document: every arm of a first write, and the R6 slot opened by its own predicate. */
-const ORIGIN: DocumentWrite = {
-  label: "origin",
-  nodes: [
-    node("Alpha"),
-    node("Beta"),
-    node("Gamma", { description: "gamma is stated first", confidence: 0.6 }),
-    node("Acme", { ...REFUSED, type: "ALIEN", ontologyOffendingType: "ALIEN" }),
-    node("Zed", { ...REFUSED, type: "BLOB", ontologyOffendingType: "BLOB" }),
-  ],
-  edges: [
-    edge("Alpha", "Beta", "RELATES_TO", { predicate: "relates to" }),
-    edge("Alpha", "Beta", "DEJA_SIN_EFECTO", { predicate: "deja sin efecto" }),
-  ],
-};
-
-/** The second source: a bump, a longer description, an upgrade, a second refusal and R1/R2/R6. */
-const CORROBORATOR: DocumentWrite = {
-  label: "corroborator",
-  nodes: [
-    node("Alpha", { confidence: 0.6, description: "Alpha pays the invoices for every tenant" }),
-    node("Beta"),
-    node("Gamma", { confidence: 0.9 }),
-    node("Acme", { type: "COMPANY" }),
-    node("Zed", {
-      type: "THING",
-      ontologyVerdict: "rejected",
-      ontologyRejectionReason: "SUBJECT_TYPE_NOT_IN_DOMAIN",
-      ontologyOffendingType: "THING",
-    }),
-  ],
-  edges: [
-    edge("Alpha", "Beta", "RELATES_TO", {
-      predicate: "corroborates",
-      description: "the second source says more about the relation",
-      confidence: 0.9,
-    }),
-    edge("Alpha", "Beta", "DEJA_SIN_EFECTO", {
-      predicate: "deja_sin_efecto",
-      description: "the absorbed assertion own words",
-      confidence: 0.9,
-    }),
-  ],
-};
-
-/** The same label, so the same document re-stating itself: no contribution, nothing new. */
-const REPLAYED: DocumentWrite = ORIGIN;
-
-/** The same pair, a DIFFERENT type: a new stream, which is what re-typing is (S3, S14). */
-const RETYPED: DocumentWrite = {
-  label: "retyped",
-  nodes: [node("Alpha"), node("Beta")],
-  edges: [
-    edge("Alpha", "Beta", "OPPOSES", { predicate: "opposes", description: "the retyped claim", confidence: 0.8 }),
-  ],
-};
-
-/** The corpus, in write order. */
-const CORPUS: readonly DocumentWrite[] = [ORIGIN, CORROBORATOR, REPLAYED, RETYPED];
-
 /**
- * The event count the corpus produces, measured and then pinned: 5 nodes × 3 events plus 2 edges ×
- * 2 (origin) = 19; 5 nodes × 3 plus 2 edges × 2 (corroborator) = 19; 2 edges × 1 (the replay runs
- * only the edge upsert, because the node pass recorded no contribution) = 2; 2 nodes × 3 plus 1 edge
- * × 2 (retyped) = 8.
+ * The event count the corpus produces, measured and then pinned.
+ *
+ * The extraction path alone is 48 (T6's number, unchanged by this slice): 5 nodes x 3 + 2 edges x 2
+ * for `origin`, the same for `corroborator`, 2 edges x 1 for the replay, and 2 nodes x 3 + 1 edge x 2
+ * for `retyped`. `doomed` adds 2 nodes x 3 + 1 edge x 2 = 8, and the forget adds two `NodeRetired`,
+ * one `EdgeRetired` and three `DocumentDetached` = 6. The two approvals add two declarations, one
+ * approval, one edge declaration and one edge corroboration = 5. The synthesis adds 1 and the two
+ * catalog decisions add 2.
  */
-const CORPUS_EVENTS = 48;
+const CORPUS_EVENTS = 70;
 
 /** Both directions empty, spelled once so a mismatch prints the actual difference. */
 const NO_DIFFERENCE: SurfaceDiff = {
@@ -154,7 +88,7 @@ const NO_DIFFERENCE: SurfaceDiff = {
   tableNotInLog: { count: 0, sample: [] },
 };
 
-/** The three edge slots the corpus opens between the same two nodes, by their identity tuple. */
+/** The three edge slots the corpus opens between Alpha and Beta, by their identity tuple. */
 const EDGE_SLOTS = ["RELATES_TO", "DEJA_SIN_EFECTO", "OPPOSES"].map((type) =>
   edgeStreamKey({ from: "alpha", to: "beta", type, polarity: null, modality: null }),
 );
@@ -164,23 +98,15 @@ function fold(events: readonly StoredEvent<KgEventPayload>[]): KgGraphState {
   return events.reduce((state, event) => kgGraphProjector.apply(state, event), initialKgState());
 }
 
-/** A fresh Stack holding the whole corpus, and what each of its four documents reported. */
-async function corpusStack(): Promise<{ stackId: string; outcomes: readonly WriteOutcome[] }> {
-  const stackId = await driver.newStack();
-  const outcomes: WriteOutcome[] = [];
-  for (const write of CORPUS) outcomes.push(await driver.writeDocument(stackId, write));
-  return { stackId, outcomes };
-}
-
 it.skipIf(skipped)(
   "the log rebuilds the live tables: EXCEPT is empty in both directions (S7, first criterion)",
   async () => {
-    const { stackId } = await corpusStack();
+    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
     const measured = await measureShadowDiff(probe.url, stackId);
     console.log(describeMeasurement(measured));
 
     expect(measured.events).toBe(CORPUS_EVENTS);
-    expect([measured.projectedNodes, measured.projectedEdges]).toEqual([5, 3]);
+    expect([measured.projectedNodes, measured.projectedEdges]).toEqual([9, 5]);
     expect(measured.diff).toEqual({
       nodes: NO_DIFFERENCE,
       edges: NO_DIFFERENCE,
@@ -192,9 +118,37 @@ it.skipIf(skipped)(
 );
 
 it.skipIf(skipped)(
+  "every writer of the two tables stated its fact, so the empty diff is not four silent writers",
+  async () => {
+    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
+    const events = await readKgLog(probe.url, stackId);
+    const kinds = new Set(events.map((event) => event.eventType));
+
+    // One group per writer, each naming the kind only that writer states.
+    for (const kind of [
+      "NodeDeclared", // the extraction path (and the approval's insert arm)
+      "NodeTypeClassified",
+      "NodeTypeRejected",
+      "DocumentAttached",
+      "NodeApproved", // core/consolidation.ts, the corroborating approval
+      "EdgeDeclared",
+      "EdgeCorroborated",
+      "NodeDescriptionSynthesized", // routes/synthesize/description.ts
+      "NodeClassificationRecorded", // routes/ingest/persist-classification.ts
+      "EdgeClassificationRecorded",
+      "NodeRetired", // core/source-forget.ts
+      "EdgeRetired",
+      "DocumentDetached",
+    ]) {
+      expect([kind, kinds.has(kind)]).toEqual([kind, true]);
+    }
+  },
+);
+
+it.skipIf(skipped)(
   "replaying the same log twice is byte-identical, and a fold resumed from partway agrees (S7)",
   async () => {
-    const { stackId } = await corpusStack();
+    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
     const events = await readKgLog(probe.url, stackId);
     const first = fold(events);
     const second = fold(events);
@@ -221,11 +175,12 @@ it.skipIf(skipped)(
 it.skipIf(skipped)(
   "the corpus reaches the rules it claims, and the collision R6 reports is the one it made",
   async () => {
-    const { stackId, outcomes } = await corpusStack();
+    const { stackId, documents, approvals } = await writeAllWritersCorpus(probe.url, driver);
     const projection = fold(await readKgLog(probe.url, stackId));
     const alpha = projection.nodes.get("alpha");
     const acme = projection.nodes.get("acme");
     const zed = projection.nodes.get("zed");
+    const reviewed = projection.nodes.get("review alpha");
 
     expect([alpha?.confidence, alpha?.description]).toEqual([
       0.8,
@@ -238,7 +193,17 @@ it.skipIf(skipped)(
       reason: "UNKNOWN_ENTITY_TYPE",
       offending: "BLOB",
     });
-    expect(outcomes[1]?.collisions.map((one) => [one.predicate, one.storedPredicate])).toEqual([
+    // The approval's two rules: the +0.1 bump and the longer description winning (R4's comparison,
+    // applied to the candidate an approval carries).
+    expect([reviewed?.confidence, reviewed?.description]).toEqual([
+      expect.closeTo(0.8, 6),
+      "the reviewer described this service at length",
+    ]);
+    expect(approvals.map((one) => [one.entitiesAbsorbed, one.relationshipsAbsorbed])).toEqual([
+      [2, 1],
+      [1, 1],
+    ]);
+    expect(documents[1]?.collisions.map((one) => [one.predicate, one.storedPredicate])).toEqual([
       ["corroborates", "relates to"],
       ["deja_sin_efecto", "deja sin efecto"],
     ]);
@@ -246,7 +211,7 @@ it.skipIf(skipped)(
 );
 
 it.skipIf(skipped)("a re-typed edge is a NEW stream, never an update of the old one (S14)", async () => {
-  const { stackId } = await corpusStack();
+  const { stackId } = await writeAllWritersCorpus(probe.url, driver);
   const events = await readKgLog(probe.url, stackId);
   const byStream = new Map<string, string[]>();
   for (const event of events) {
@@ -254,18 +219,19 @@ it.skipIf(skipped)("a re-typed edge is a NEW stream, never an update of the old 
     byStream.set(event.streamKey, [...(byStream.get(event.streamKey) ?? []), event.eventType]);
   }
 
-  expect([...byStream.keys()].sort()).toEqual([...EDGE_SLOTS].sort());
+  for (const slot of EDGE_SLOTS) expect(byStream.has(slot)).toBe(true);
   for (const types of byStream.values()) {
     expect(types.filter((type) => type === "EdgeDeclared")).toHaveLength(1);
   }
-  expect(events.filter((event) => event.eventType === "EdgeRetired")).toEqual([]);
-  expect(await driver.countsOf(stackId)).toMatchObject({ entities: 5, edges: 3 });
+  // The forget is the only retirer in the corpus, and it closes the source nothing else supported.
+  expect(events.filter((event) => event.eventType === "EdgeRetired")).toHaveLength(1);
+  expect(await driver.countsOf(stackId)).toMatchObject({ entities: 9, edges: 5 });
 });
 
 it.skipIf(skipped)(
   "the comparison is not vacuous: one injected difference per surface is reported as a difference",
   async () => {
-    const { stackId } = await corpusStack();
+    const { stackId } = await writeAllWritersCorpus(probe.url, driver);
     const measured = await measureShadowDiff(probe.url, stackId, oneTamperedSubject);
     console.log(describeMeasurement(measured));
 

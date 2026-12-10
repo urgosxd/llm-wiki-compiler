@@ -119,9 +119,9 @@ S21f. **`kg_evidence` gains no event and stays out of the projection (S2) — an
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 | T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | 4bbfce02 (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17; the spec half of this task is 8ece6443) |
-| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | partial — FIRST HALF only: the graph closures mark instead of deleting and state `NodeRetired`/`EdgeRetired`, with the four-claim evidence (L19). The attribution half is BLOCKED on the `stack_documents` delete decision, measured: `entity_source_documents` 2→0 and `relationship_source_documents` 1→0 across the forget, because its four children cascade and the table carries no validity mark. Correction round closed the verifier's two blockers — revival in the write path and fold, and no read naming a closed subject (L20); round two closed the re-verifier's pair — the occupied slot states a corroboration and replays its confidence, and the backfeed writer revives instead of 500ing (L21). Round three closed L21's three write-decision sweep findings — the retired endpoint, the retired identity the resolver must keep seeing, and the closed edge slot — with the fork probe and five mutants, and repaired the interrupted probe's three type diagnostics to a clean `typecheck:kg` (L22). Round four adopted the verifier's two probe files as permanent cases and repaired the record's three falsified claims plus the fork finding (L23); the ATTRIBUTION half is still blocked. Commit: pending close-out |
+| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
-| T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | partial at L24 → now DONE (option (a), S21e, L25): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Commit: pending close-out |
+| T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
 
 ## Boundaries
 
@@ -2492,3 +2492,140 @@ verifier rated `ok` for `compile.ts`. If that prompt is ever published back to a
 leak under S21f and must take the same join. `routes/ingest-harness.ts`'s row digest still counts raw
 rows; `packages/api/src/host/` is still outside the gate list; S7/S20b over the five writers is
 T12's. The `test/` tier was not run. Nothing was pushed, merged or committed.
+
+L28. **T12 slice 1: the four silent writers emit, and S7 is measured over all five — the flip did NOT
+start** (S20a, S20b, S20d, S7, S9). Nothing was committed; the head stays `45eeef99`. Two writers on the
+tables is the temporary state this slice exists to measure, so every SQL write path is untouched:
+nothing deleted, no DDL, `packages/foundation/` untouched, no baseline edited, no cast and no
+`@ts-expect-error`.
+
+**Why this slice is ordered before the flip, restated because it is the whole point.** T6's shadow diff
+measured the log against the live tables over the document-extraction path ONLY, because it was the
+only writer that emitted. S7 unmodified says the diff must be empty across ALL five (S20b), and a flip
+measured after the old write path is deleted measures nothing — the exact green S20b refuses. So:
+every writer states its fact → the criterion is measured over a corpus each of them wrote → only then
+does the deletion have a baseline to be judged against.
+
+**What each of the four now states, and where.** The inventory (`kg-events/writer-inventory.ts`, T10)
+was the specification, not a suggestion, and no kind was minted (S20d): every fact below reuses a kind
+the vocabulary already declares.
+
+| Writer | The statement | The kind it now states |
+| --- | --- | --- |
+| `core/consolidation.ts` | `insertEntity` | `NodeDeclared` with `documentId: null` and the review `provenance` — the identity is read back from the INSERT's own `returning`, so the declaration states the key the row got and no second derivation of the name |
+| `core/consolidation.ts` | `updateEntity` | `NodeApproved`, carrying the incoming confidence and the description candidate |
+| `core/consolidation.ts` | `absorbRelationship`, free slot | `EdgeDeclared` with `documentId: null`, `polarity`/`modality` null (the two columns the INSERT binds) |
+| `core/consolidation.ts` | `absorbRelationship`, occupied slot | `EdgeCorroborated` — the arm is decided by ONE read before the upsert (`edgeSlotOccupied`), because after it every slot is occupied |
+| `routes/synthesize/description.ts` | `writeDescription` → `writeSynthesizedDescription` | `NodeDescriptionSynthesized`, from the `returning` of the statement that replaced the text |
+| `routes/ingest/persist-classification.ts` | `applyEntityDecision` | `NodeClassificationRecorded` |
+| `routes/ingest/persist-classification.ts` | `applyRelationDecision` | `EdgeClassificationRecorded`, with `compatibility`, and the claim read from the ROW (an edge stream is the full identity tuple, and the decision knows endpoints by name) |
+| `core/source-forget.ts` + `document-consolidation.ts` | the two closures and the attribution closure | **verified, not rewired**: `NodeRetired`, `EdgeRetired`, `DocumentDetached` were already stated and the corpus asserts all three |
+
+The new payloads live in `kg-events/writer-emissions.ts` (the `folds-writers.ts` split, one family per
+file, so `core/consolidation.ts` gained one call per arm instead of a literal per arm) and are
+published through `kg-events/index.ts`. Every emission goes on the caller's transaction through the
+existing `createKgEmitter`; the two `apply*Decision` statements and the description writer bind the
+tenant themselves, because an append reads the Stack from the transaction's own binding and a caller
+that reached them without one wrote the row and failed the event. That binding is the one behaviour
+this slice added to a shared function, and the gates below are what say it broke nothing.
+
+**The measurement, extended: the corpus now writes all five.** `kg-events/writer-corpus-harness.ts` is
+the population as data — `origin`/`corroborator`/`replayed`/`retyped` (the extraction path, T6's 48
+events unchanged) plus `doomed` (a source nothing else supports, so the forget has something to
+close), then two approvals (the INSERT arm and the CORROBORATION arm), one compiled description that is
+SHORTER than the stored text (so the replacement is unconditional), one catalog decision about a node
+and one about an edge, and the forget. 70 events, 9 nodes, 5 edges. Each step calls the shipped entry
+point, never `emitter.emit`: a corpus that appended by hand would prove the emitter works and say
+nothing about whether a writer states what it writes.
+
+**RED, per writer, by restoring the pre-change statement** (the behaviour did not exist to fail first,
+so each measurement is the writer's emission removed and restored byte-for-byte, `sha256` quoted
+before → after):
+
+- **Backfeed** (`core/consolidation.ts`, `sha256 before=88c4a6b3de86301fb4e69670da897cdfbefa5f46e635f462af2fd54c70e8e386
+  mutant=eaca67afa8e32e7b6fbd3f162bd6dd17af887b02c5b509b1919ced2adcc503ee restored=88c4a6b3…`):
+  `shadow-diff: events=65 nodes=7 edges=4` / `nodes: log-not-in-table=0 table-not-in-log=2` /
+  `edges: log-not-in-table=0 table-not-in-log=1` / `empty=false`, plus
+  `× an approval that INSERTS states a declaration naming no document → expected [] to deeply equal
+  [ 'review alpha', 'review beta' ]`. The two approved nodes and the approved edge were in the TABLES
+  and in no log — the "four silent writers" state S20b forbids, as a number.
+- **Synthesis** (`routes/synthesize/description.ts`, `sha256 before=f5c6d93db130a49bee2307b8219bc02b86f5541e2bf2ca9dd4c7cbd58fc7df49
+  mutant=6fbc5d66540d64c8557270e7eb4a1e2a4c675020613a842659b1105580549acd restored=f5c6d93d…`):
+  `events=69` and `nodes: log-not-in-table=1 table-not-in-log=1` / `empty=false` — the log held the
+  pre-synthesis description and the row the compiled one; `× a compiled description states the
+  replacement → expected [] to deeply equal [ { …(3) } ]`.
+- **Classification** (`routes/ingest/persist-classification.ts`, `sha256 before=b5575e4eec0641242bef4b32742dc8e803440bad089948ce524b85202fa0edda
+  mutant=7f6a5c7c3122fb0bc7f468f3cae58fe9b6d669acc6fdac205f6865941c0bcefc restored=b5575e4e…`):
+  `events=68`, **`empty=true`** — and that is the finding, not a gap in the experiment. B2's compared
+  surface excludes `classification_state`, `canonical_type`, `support_state`, `compatibility` and the
+  `jev_*` family, so an `EXCEPT` over B2 is blind to this writer BY CONSTRUCTION:
+  `× a node's catalog decision states its own axis → expected [] to deeply equal [ { …(3) } ]`. The
+  acceptance suite therefore asserts the event-type SET separately ("every writer of the two tables
+  stated its fact, so the empty diff is not four silent writers"), which went red on
+  `expected [ 'NodeClassificationRecorded', false ] to deeply equal [ 'NodeClassificationRecorded',
+  true ]`. An empty diff is necessary and not sufficient; both are now measured.
+
+**GREEN, and the number S7 asks for** (`kg-events/shadow-diff.test.ts`, 7/7):
+
+```
+shadow-diff: events=70 nodes=9 edges=5 entity-attribution=12 edge-attribution=5
+nodes: log-not-in-table=0 table-not-in-log=0
+edges: log-not-in-table=0 table-not-in-log=0
+entity-attribution: log-not-in-table=0 table-not-in-log=0
+edge-attribution: log-not-in-table=0 table-not-in-log=0
+shadow-diff: empty=true
+```
+
+— `empty=true` with four surfaces `0/0`, on a corpus that touched every writer, and the non-vacuity
+tamper still non-zero (`nodes 1/1`, `edges 1/1`, `entity-attribution 0/1`, `edge-attribution 0/1`,
+`empty=false`). Replay-twice is byte-identical on all 70 events and a fold resumed from the midpoint
+still lands on the same bytes. `kg-events/writer-emissions.test.ts` (5 cases) is the payload half the
+diff cannot see: `documentId: null` plus the review markers on both approval arms, no
+`NodeCorroborated` from an approval at all, the compiled text replacing a LONGER stored one, and both
+catalog axes with the edge's `compatibility`.
+
+**Gates, every one on the final tree.** Gate 1 `vitest run …/core/` → **194 files, 1503 tests, 0
+failed**. Gate 2 `vitest run …/routes/` → **104 passed | 3 skipped (107)**, `619 passed | 4 skipped
+(623)`. Gate 3 `vitest run packages/api/src/host/` → **48 files, 217 tests, 0 failed**. Gate 4
+`vitest run packages/wiki/src/dimensions/` → **17 files, 134 tests, 0 failed**; it failed ONCE before
+that (`wiki/corpus-lint.test.ts`: `expected { reason: 'lint-timeout', …(1) } to be undefined`, 6022 ms
+against the module's hard-coded 5000 ms budget) at load average 10.6-13.9, and passed on the retry at
+8.3 — the case runs a real corpus walk whose import graph contains none of this slice's files
+(`grep` for `kg-events|persist-classification|synthesize/description|core/consolidation|core-index`
+under `packages/wiki/src` finds comments only), so it is a wall-clock budget on a loaded machine and
+NOT a regression; both observations are recorded rather than the green alone. Gate 5 `tsc --noEmit`
+exit 0. Gate 6 `typecheck:kg` → **742 files checked; 0 diagnostics baselined across 0 entries … no
+regression**. Gate 7 `typecheck:foundation` exit 0. Gate 8 `typecheck:tests` → the two diagnostics
+named in the contract and no others: the pre-existing `web-error-redaction.test.ts` (S17) and
+`test/genesis-emission.test.ts` (main's, arriving through `8e9f06d1`). Gate 9 `lint` → **2513 files
+scanned; 550 baseline violations in 392 files … no regression**, after two measured compactions of my
+own (`absorbRelationship` hit 48 code lines against the 39 cap and its upsert moved to
+`upsertApprovedEdge`; one 43-line case split into two — no suppression, no baseline). Gate 10
+`FALLOW_BASE=33f10f28 pnpm run fallow:ci` → **0 dead-code, 0 complexity, 0 duplication introduced …
+(verdict pass)**; the `origin does not appear to be a git repository` warning is the missing remote the
+explicit base was set for. Gate 11 is the acceptance run quoted above.
+
+**Still open, and it is slice 2's.** The flip: commands emit and the projector becomes the only
+writer, the old SQL write path is deleted, and `document-consolidation.ts` is rewritten against the
+rule table T2 pinned. **Nothing was deleted here, deliberately** (S9). Four things slice 2 must decide
+rather than inherit, named now so they are not discovered as a failure:
+
+1. **`NodeApproved` does not re-open a retired row, while `updateEntity` sets `retired_at = null`.** A
+   backfeed approval of a retired node revives the row and the projection keeps `retired: true`.
+   Invisible to this slice — `retired_at` is not on B2's compared surface — and fatal after the flip,
+   where the projection is the row's only writer. `folds-writers.ts`'s `approveNode` is where the rule
+   goes, and T2's table does not carry it because the pin was taken against the document path.
+2. **The backfeed INSERT still lets the trigger derive `identity_key`** (S4's derivation left the
+   trigger for the document path in T3). The declaration states the key the row got, which is why the
+   log is faithful today; the command layer owning it for this writer too is slice 2's.
+3. **`docs/kg-event-sourced-graph.md` now states something false**: its "Why the flip is not in this
+   branch" table calls three writers still-silent and names them as what blocks the flip. They emit as
+   of this slice. The page is outside this task's edit surface, so it is reported instead of edited —
+   and it is the first thing slice 2 (or a doc task) must repair, because a record that keeps a
+   measured claim after the measurement changed is the class this document exists to prevent.
+4. **B2's blindness to the classification family is now load-bearing.** The diff cannot see
+   `classification_state` or `compatibility`, so after the flip those columns rest on the payload
+   assertions in `writer-emissions.test.ts` alone. Widening B2 is a contract decision, not a test edit.
+
+The T11 and T13 rows are closed with their SHAs (`52dbce93`, `45eeef99`); T12 stays `pending` because
+the flip it names is slice 2. Nothing was pushed, merged or committed.

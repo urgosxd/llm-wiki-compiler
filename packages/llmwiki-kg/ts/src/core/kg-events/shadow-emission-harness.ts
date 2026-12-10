@@ -150,8 +150,23 @@ export function traceOf(
 }
 
 /** Runs `work` inside one transaction on the suite's database. */
-function inTransaction<T>(url: string, work: (tx: Database) => Promise<T>): Promise<T> {
+export function inTransaction<T>(url: string, work: (tx: Database) => Promise<T>): Promise<T> {
   return withClient(url, (client) => createDatabase(client).transaction(work));
+}
+
+/**
+ * The `storage_path` one document of a Stack is registered under.
+ *
+ * Derived from the LABEL, so a suite that has to name a document again — the forget path matches a
+ * source by this exact string — states the same path the write used instead of rebuilding the
+ * formula beside it.
+ *
+ * @param stackId - The Stack the document belongs to.
+ * @param label - The document's label inside that Stack.
+ * @returns The source path.
+ */
+export function documentSourceOf(stackId: string, label: string): string {
+  return `kg-shadow/${stackId}/${label}.md`;
 }
 
 /** One Stack, created directly: it has no document and no graph, so only this case writes into it. */
@@ -181,7 +196,7 @@ async function writeDocument(
   return inTransaction(url, async (tx) => {
     const documentId = await registerDocumentRow(tx, {
       stackId,
-      source: `kg-shadow/${stackId}/${write.label}.md`,
+      source: documentSourceOf(stackId, write.label),
       body: `the body ${write.label} carries`,
       title: `${write.label}.md`,
     });

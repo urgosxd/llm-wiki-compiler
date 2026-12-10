@@ -45,6 +45,13 @@
 import { sql } from "drizzle-orm";
 
 import { bindCallerStack } from "../../core/stack_resolver.js";
+import { createKgEmitter } from "../../core/kg-events/emitter.js";
+import {
+  decisionClassification,
+  edgeClassification,
+  edgeClaimOfRow,
+  nodeClassification,
+} from "../../core/kg-events/writer-emissions.js";
 import type {
   EntityClassificationDecision,
   RelationClassificationDecision,
@@ -195,8 +202,12 @@ export async function applyEntityDecision(
   entityId: string,
   decision: EntityClassificationDecision,
 ): Promise<void> {
+  // The tenant is bound here as well as by the run's composer: this function STATES a fact now, and
+  // an append reads the Stack from the transaction's own binding, so a caller that reached it
+  // without binding would write the row and fail the event (which is the whole transaction).
+  await bindCallerStack(tx, context.stackId, null);
   const readout = decision.readout;
-  await tx.execute(sql`
+  const updated = await tx.execute<{ readonly identity_key: string }>(sql`
     update ontology_entities
     set classification_state = ${decision.classificationState},
         canonical_type = ${decision.canonicalType},
@@ -210,7 +221,20 @@ export async function applyEntityDecision(
         jev_classified_at = now(),
         classification_updated_at = now()
     where id = ${entityId} and stack_id = ${context.stackId}
+    returning identity_key
   `);
+  const stored = updated[0];
+  // Nothing landed, so nothing is stated: the statement is what decides the fact (S20a), and a
+  // decision about a row this Stack does not hold is not a decision that happened.
+  if (stored === undefined) return;
+  const classification = decisionClassification(
+    decision,
+    context.classifierVersion,
+    context.jevModel,
+  );
+  await createKgEmitter(tx, context.stackId).emit(
+    nodeClassification(stored.identity_key, classification),
+  );
 }
 
 /**
@@ -236,6 +260,7 @@ export async function applyRelationDecision(
   edge: { readonly fromId: string; readonly toId: string; readonly identityKey: string },
   decision: RelationClassificationDecision,
 ): Promise<boolean> {
+  await bindCallerStack(tx, context.stackId, null);
   const readout = decision.readout;
   const updated = await tx.execute<{ id: string }>(sql`
     update ontology_relationships
@@ -257,7 +282,42 @@ export async function applyRelationDecision(
       and identity_key = ${edge.identityKey}
     returning id
   `);
-  return updated.length > 0;
+  const matched = updated[0];
+  // One emitter per decision: each states facts about ONE stream, so no version map has to survive
+  // across two decisions — and a caller that already owns one (`persistClassification`) passes no
+  // state that could disagree with the row this statement just wrote.
+  if (matched !== undefined) await stateEdgeClassification(tx, context, matched.id, decision);
+  return matched !== undefined;
+}
+
+/**
+ * States the decision about one edge slot, on the caller's transaction.
+ *
+ * The claim is read from the ROW and never from the decision: an edge stream is the full identity
+ * tuple (S3, S14) and the decision knows the endpoints by name, so a payload built from the decision
+ * would have to re-derive two identity keys and could name a stream the row does not live in.
+ *
+ * @param tx - The write transaction.
+ * @param context - Stack, versions and model for this run.
+ * @param edgeId - The row the statement just wrote.
+ * @param decision - The validated relation decision.
+ */
+async function stateEdgeClassification(
+  tx: Database,
+  context: ClassificationWriteContext,
+  edgeId: string,
+  decision: RelationClassificationDecision,
+): Promise<void> {
+  const claim = await edgeClaimOfRow(tx, context.stackId, edgeId);
+  if (claim === undefined) return;
+  const classification = decisionClassification(
+    decision,
+    context.classifierVersion,
+    context.jevModel,
+  );
+  await createKgEmitter(tx, context.stackId).emit(
+    edgeClassification(claim, classification, decision.compatibility),
+  );
 }
 
 /**

@@ -21,8 +21,11 @@
 import { sql } from "drizzle-orm";
 
 import { complete } from "../../core/llm_clients.js";
+import { createKgEmitter } from "../../core/kg-events/emitter.js";
+import { synthesizedDescription } from "../../core/kg-events/writer-emissions.js";
 import { compareCodePoints } from "../../core/page_generator.js";
 import { retirementClause } from "../../core/retirement-filter.js";
+import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
 
 // ---------------------------------------------------------------------------
@@ -191,18 +194,43 @@ async function readGroundingChunks(
   return rows.map((row) => row.content);
 }
 
-/** Stores the synthesized description. `updated_at` is written here, not by a trigger. */
-async function writeDescription(
+/**
+ * Stores the synthesized description. `updated_at` is written here, not by a trigger.
+ *
+ * The statement states its fact on the caller's transaction (S20a): a compiled description REPLACED
+ * the stored one, which is `NodeDescriptionSynthesized` — not a corroboration, because this write
+ * carries no source document, no confidence and no length comparison, and it wins whatever it
+ * replaced.
+ *
+ * Exported because it IS the writer the inventory names (`writeDescription`), and a measurement of
+ * what the log says about a synthesis has to drive the same statement production drives. Reaching
+ * it through {@link synthesizeOne} is not an option a suite has: that path needs grounding chunks
+ * and a live completion.
+ *
+ * @param tx - The write transaction.
+ * @param stackId - Stack the node belongs to, for the tenant the append runs under.
+ * @param entityId - The row whose description is replaced.
+ * @param description - The compiled text, verbatim; an empty result replaces too.
+ */
+export async function writeSynthesizedDescription(
   tx: Database,
+  stackId: string,
   entityId: string,
   description: string,
 ): Promise<void> {
-  await tx.execute(sql`
+  const rows = await tx.execute<{ readonly identity_key: string }>(sql`
     update ontology_entities
     set description = ${description},
         updated_at = now()
     where id = ${entityId}
+    returning identity_key
   `);
+  const stored = rows[0];
+  // A row that did not move states nothing: emitting here would record a replacement that never
+  // happened, which is the class of fabrication every fold in `kg-events/` refuses.
+  if (stored === undefined) return;
+  await bindCallerStack(tx, stackId, null);
+  await createKgEmitter(tx, stackId).emit(synthesizedDescription(stored.identity_key, description));
 }
 
 /**
@@ -244,7 +272,7 @@ export async function synthesizeOne(
     ),
     SYNTHESIS_MAX_TOKENS,
   );
-  await writeDescription(tx, entityId, newDescription);
+  await writeSynthesizedDescription(tx, stackId, entityId, newDescription);
   return true;
 }
 /**

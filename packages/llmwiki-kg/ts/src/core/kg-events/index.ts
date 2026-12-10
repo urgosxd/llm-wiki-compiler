@@ -91,6 +91,31 @@ export type { StoredIdentity } from "./consolidation-emissions.js";
 export { detachDocumentAttributions } from "./attribution-detach.js";
 export type { DetachOutcome, DetachTarget } from "./attribution-detach.js";
 
+export {
+  decisionClassification,
+  edgeClaimOfRow,
+  edgeClassification,
+  edgeSlotOccupied,
+  identityKeysOf,
+  nodeApproval,
+  nodeClassification,
+  predicateIdentityKey,
+  reviewProvenance,
+  reviewedEdgeCorroboration,
+  reviewedEdgeDeclaration,
+  reviewedNodeDeclaration,
+  stateReviewedEdge,
+  synthesizedDescription,
+} from "./writer-emissions.js";
+export type {
+  DecisionFacts,
+  DecisionReadout,
+  ReviewedEdge,
+  ReviewedNode,
+  ReviewMarkers,
+  StoredIdentityRow,
+} from "./writer-emissions.js";
+
 export { initialKgState, openDocuments } from "./state.js";
 export type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 
