@@ -593,6 +593,10 @@ export function toPostgresArrayLiteral(values: readonly string[]): string {
  * The query is scoped by entity id only — exactly like Python — and not by
  * `stack_id`. That is safe because entity ids are UUID primary keys, so the
  * join table cannot contain a row for an entity outside the caller's Stack.
+ *
+ * A CLOSED attribution is not a contributing document (S21, S21a). `detached_at` marks the rows whose
+ * document left the Stack: the row stays, so the closure is replayable, and the read hides it, so a
+ * client is never served a document that is no longer a source.
  */
 export async function fetchContributingDocuments(
   tx: Database,
@@ -607,6 +611,7 @@ export async function fetchContributingDocuments(
     select entity_id, document_id
     from entity_source_documents
     where entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
+      and detached_at is null
     order by contributed_at
   `);
 

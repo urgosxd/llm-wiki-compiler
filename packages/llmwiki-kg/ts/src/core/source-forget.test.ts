@@ -67,7 +67,7 @@ import {
   forgetDocumentRows,
   registerDocumentRow,
 } from "./document-consolidation.js";
-import { countEntitiesRetiredBy, countRelationshipsRetiredBy } from "./source-forget.js";
+import { countEntitiesRetiredBy, countRelationshipsRetiredBy, openSupportClause } from "./source-forget.js";
 import type { ExtractedEntity, ExtractedRelationship } from "./extraction.js";
 
 /** This process's database, and the gate for every block below. */
@@ -148,14 +148,22 @@ async function edgeSupporters(stackId: string): Promise<string[]> {
       join ontology_entities target on target.id = edge.to_entity_id
       join relationship_source_documents support on support.relationship_id = edge.id
       join stack_documents document on document.id = support.document_id
-      where edge.stack_id = ${stackId} and edge.retired_at is null
+      where edge.stack_id = ${stackId} and edge.retired_at is null and ${openSupportClause("support")}
       order by label
     `),
   );
   return rows.map((row) => row.label);
 }
 
-/** The `storage_path` of every document still recorded as supporting `name`. */
+/**
+ * The `storage_path` of every document still recorded as supporting `name`.
+ *
+ * A CLOSED contribution is not a supporter (S21, S21a): the row is preserved so the closure is
+ * replayable, and the read serves the difference. The clause is SPLICED from `source-forget.ts`
+ * rather than re-spelled here, so this helper and the retirement predicate cannot disagree about
+ * who supports what — a test-only filter that production did not apply is exactly the defect this
+ * round closed.
+ */
 async function supportersOf(stackId: string, name: string): Promise<string[]> {
   const rows = await withClient(probe.url, (client) =>
     createDatabase(client).execute<{ storage_path: string }>(sql`
@@ -163,7 +171,7 @@ async function supportersOf(stackId: string, name: string): Promise<string[]> {
       from entity_source_documents contribution
       join stack_documents document on document.id = contribution.document_id
       join ontology_entities entity on entity.id = contribution.entity_id
-      where entity.stack_id = ${stackId} and entity.name = ${name}
+      where entity.stack_id = ${stackId} and entity.name = ${name} and ${openSupportClause("contribution")}
       order by document.storage_path
     `),
   );
@@ -228,10 +236,13 @@ describe.skipIf(probe.skipReason !== false)("retiring an entity", () => {
     await forget(stackId, source);
 
     // Out of the READS, still a ROW: the row count's `retiredEntities` is what a delete would have
-    // answered zero for.
+    // answered zero for. `documents` and `contributions` are RAW stored-row counts and they stay at
+    // ONE for the same reason (S21e): the document row is closed rather than erased, and the
+    // contribution it carried is preserved with `detached_at` set — a value of 0 here would be the
+    // cascade this feature removed coming back as an expectation.
     expect(await entityNames(stackId)).toEqual([]);
-    expect(await rowCounts(stackId)).toEqual({ documents: 0, entities: 0, edges: 0,
-      retiredEntities: 1, retiredEdges: 0, contributions: 0 });
+    expect(await rowCounts(stackId)).toEqual({ documents: 1, entities: 0, edges: 0,
+      retiredEntities: 1, retiredEdges: 0, contributions: 1 });
   });
 
   it("keeps one a second document also supports, with its edge and its support row", async () => {
@@ -249,8 +260,9 @@ describe.skipIf(probe.skipReason !== false)("retiring an entity", () => {
     // Neither row was this source's alone, so neither carries the mark.
     expect((await rowCounts(stackId))?.retiredEntities).toBe(0);
     expect((await rowCounts(stackId))?.retiredEdges).toBe(0);
-    // The contribution naming the SURVIVING document survives; the forgotten source's own
-    // contribution cascaded away with its `stack_documents` row.
+    // The contribution naming the SURVIVING document is what a reader is served. The forgotten
+    // source's own contribution row is still STORED — S21a preserves it — and it is CLOSED, which is
+    // why this read filters `detached_at`: a supporter that left the Stack is not a supporter.
     expect(await supportersOf(stackId, "Alpha")).toEqual([kept]);
   });
 });
@@ -319,8 +331,8 @@ describe.skipIf(probe.skipReason !== false)("retiring an edge by its own attribu
     await forget(stackId, forgotten);
 
     expect(await edgeLabels(stackId)).toEqual(["Alpha->Beta"]);
-    // The surviving document's own support row is the evidence the edge was not this
-    // source's alone; the forgotten source's row cascaded with its `stack_documents` row.
+    // The surviving document's own support row is the evidence the edge was not this source's
+    // alone; the forgotten source's row is preserved and CLOSED, so the read filters it (S21a).
     expect(await edgeSupporters(stackId)).toEqual([`Alpha->Beta by ${kept}`]);
   });
 });

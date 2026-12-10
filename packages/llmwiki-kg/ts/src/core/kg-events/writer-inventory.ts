@@ -119,8 +119,19 @@ export const WRITER_INVENTORY: readonly WriterInventoryRow[] = [
     writer: "core/document-consolidation.ts",
     fact:
       "One document asserts a node, an edge and their ontology class, and is recorded as a source " +
-      "of both.",
-    kinds: [...DOCUMENT_FACT],
+      "of both — and, when a document leaves the Stack, that its attribution to both is closed.",
+    kinds: [
+      ...DOCUMENT_FACT,
+      {
+        kind: "DocumentDetached",
+        source: "minted",
+        why:
+          "S21's ruling: a document leaving a Stack is a FACT, so an attribution must be closable " +
+          "without being erased. DocumentAttached states the opposite fact and NodeRetired / " +
+          "EdgeRetired close the SUBJECT's validity, not one document's attribution, so no existing " +
+          "kind states it (S20d applied in both directions).",
+      },
+    ],
   },
   {
     writer: "core/source-forget.ts",

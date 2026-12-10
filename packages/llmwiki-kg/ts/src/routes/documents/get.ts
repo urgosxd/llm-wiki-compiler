@@ -67,7 +67,7 @@ export async function getDocument(
   const rows = await tx.execute<DocumentRow>(sql`
     select ${sql.raw(DOCUMENT_COLUMNS)}
     from stack_documents
-    where id = ${docId.value} and stack_id = ${stackId.value}
+    where id = ${docId.value} and stack_id = ${stackId.value} and forgotten_at is null
   `);
 
   const row = rows[0];

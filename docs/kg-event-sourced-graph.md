@@ -115,15 +115,17 @@ them wrongly would still `EXCEPT` empty, so the criterion says nothing about the
 KV-writing route had also touched would be red for a reason the log never claimed to answer, and
 that boundary is MEASURED rather than described, so it cannot pass silently:
 `shadow-diff-boundary.test.ts` ingests two nodes, forgets the source through `forgetDocumentRows`,
-and asserts both halves of what a forget now is. **The graph half is green:** both rows survive with
-`retired_at` set, the log gains `EdgeRetired` and two `NodeRetired` and no further event, and both
-graph surfaces report `logNotInTable = 0` and `tableNotInLog = 0` in both directions — the forget
-writer's effect on the compared surface is carried by the log. **The attribution half is red, and
-that is the alarm this case still is:** the `stack_documents` delete cascades before any mark
-exists, so the log states two node attributions and one edge attribution no row holds any more —
-`entityAttribution.logNotInTable.count === 2`, `edgeAttribution.logNotInTable.count === 1`, and
-`empty === false`. The case turns green the day the document side gains a validity mark to close
-instead of a row to delete, and it names that change instead of letting the claim rot in prose.
+and asserts what a forget now is. **All four surfaces are green.** The graph rows survive with
+`retired_at` set, the document row survives with `forgotten_at` set, the attribution rows survive
+with `detached_at` set, the log gains `EdgeRetired`, two `NodeRetired` and one `DocumentDetached` per
+closed attribution, and the measurement prints
+`entity-attribution=0 edge-attribution=0` with `empty=true`. **`empty=true` is not a surface that
+stopped being measured**: the comparator still runs both directions on both attribution surfaces and
+still materializes the fold into `pg_temp` beside the live tables — the two sides AGREE because a
+closed attribution is on neither side (`documents − detached` on the projection, `detached_at is
+null` on the live read), which is what this feature wanted the number to be. The per-surface
+tamper case in `shadow-diff.test.ts` is what keeps "empty" from being a claim about a comparator
+that stopped looking.
 
 ## The confidence caveat: `real` against float64
 
@@ -209,17 +211,18 @@ also write these tables) and fails if this table's population drifts.
 | `core/consolidation.ts` | backfeed approval: `insert`/`update` of `confidence`, `description`, `verified`, `last_seen_at` (`:150`, `:175`, `:228`) | a corroboration with **no source document** — no `DocumentAttached`, and no event at all |
 | `routes/synthesize/description.ts` | `update ontology_entities set description, updated_at` (`:193`) | a description written with no source document |
 | `routes/ingest/persist-classification.ts` | the CLASSIFICATION columns — `classification_state`, `canonical_type`, `support_state`, `compatibility`, `jev_*`, `catalog_version`, `classifier_version`, `classification_updated_at` (`:200-215`, `:241-252`) — and **not** the verdict columns | **a coverage gap, not a vocabulary gap**: no event carries any of those columns, and none of them is on B2's compared surface |
-| `core/source-forget.ts`, composed by `forgetDocumentRows` | the two closures, `retireGraphRowsOnlySupportedBy` / `retireRelationshipsOnlySupportedBy`: `update … set retired_at = now()` for the subjects this source alone supported, **and** the command's unchanged `stack_documents` delete | the closures: nothing — `NodeRetired` / `EdgeRetired` state exactly that fact and the path emits them. The delete: **the attribution rows it cascades**, measured `entityAttribution 2 → 0` and `edgeAttribution 1 → 0` across one forget, which no event states — which is why T11 is `partial` and S7 is not claimed over this writer |
+| `core/source-forget.ts`, composed by `forgetDocumentRows` | the two closures, `retireGraphRowsOnlySupportedBy` / `retireRelationshipsOnlySupportedBy`: `update … set retired_at = now()` for the subjects this source alone supported, **and** the attributions it closes (`detached_at`, stated as `DocumentDetached`) **and** the document rows it marks (`forgotten_at`) | nothing — every one of the three is stated: `NodeRetired` / `EdgeRetired` close the subjects and `DocumentDetached` closes each attribution, while the document's own mark needs no event because it is the same fact one level out. The rows are PRESERVED, measured across one forget as `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, with the graph rows `2 → 2 retired` and `1 → 1 retired` beside them — the inverted numbers the `2 → 0` / `1 → 0` cascade used to produce |
 
 Two of these are present-tense **vocabulary** gaps that block the flip: a source-less description
 (`routes/synthesize/description.ts:193` — and `description` IS on B2's compared surface, so this one
 sits inside the criterion's own column set) and a source-less corroboration from backfeed
 (`core/consolidation.ts:150`, `:175`, `:228`). The third is a different KIND of gap — a **coverage**
 gap: the classification columns `persist-classification.ts` really rewrites are carried by no event
-and are, separately, outside B2's surface. The fourth is the **attribution half of the forget**: its
-graph rows are closed and stated now, while the `stack_documents` cascade still destroys attribution
-rows no event states (follow-up 1). None of them is missing effort; each is a vocabulary, coverage or
-document-validity decision to make first.
+and are, separately, outside B2's surface. The fourth was the **attribution half of the forget**, and
+it is CLOSED: the attribution rows are closed and stated, the document row is marked instead of
+deleted, and the two `restrict` keys make an erasing delete impossible rather than merely unused
+(follow-up 1 records what that costs the two remaining delete statements). None of them is missing
+effort; each is a vocabulary, coverage or document-validity decision to make first.
 
 **The edge-verdict gap is not on this list, and an earlier revision of this record put it here by
 mistake.** No production writer outside `core/document-consolidation.ts` names a verdict column at
@@ -258,19 +261,27 @@ those two branch-local diagnostics, and zero from this feature's files" — neve
 
 ## Named follow-ups
 
-1. **The forget path's ATTRIBUTION half, and the one half of S14 nothing emits at re-typing time.**
-   `forgetDocumentRows` / `core/source-forget.ts` no longer DELETEs its graph rows: the two closures
-   set `retired_at` and the path emits `NodeRetired` / `EdgeRetired`, so **both kinds have a
-   producer** and the graph half of S20c is met. What is still missing is the ATTRIBUTION.
-   `stack_documents` carries no validity mark to close and its `on delete cascade` still takes
-   `entity_source_documents` 2 → 0 and `relationship_source_documents` 1 → 0 across the forget,
-   measured; S20c forbids destroying an attribution row in the same sentence it forbids destroying a
-   node or an edge, so that half is BLOCKED on a decision this branch may not make — which is why
-   T11 is `partial`, not done, and why S7 is not claimed over this writer. The split is a number in
-   `shadow-diff-boundary.test.ts`, not a sentence here: `nodes` and `edges` at
-   `logNotInTable = 0` and `tableNotInLog = 0` in both directions, against
-   `entityAttribution.logNotInTable.count === 2` and `edgeAttribution.logNotInTable.count === 1` with
-   `empty === false`.
+1. **A forget is a fact on every layer it touches, and the two delete statements it replaced.**
+   `forgetDocumentRows` and `core/source-forget.ts` no longer DELETE anything. The two closures set
+   `retired_at` and the path emits `NodeRetired` / `EdgeRetired`; the attribution rows keep their
+   `contributed_at` and gain `detached_at`, stated one `DocumentDetached` per closed attribution; and
+   the document rows keep theirs and gain `forgotten_at`. The two `document_id` foreign keys are
+   `on delete restrict`, so the erasure the cascade performed is not merely unused — it is refused
+   (`23503`), which is why `DELETE /stacks/:stackId/documents/:doc_id` and the retraction's
+   row-scoped form now route through the same fact-stating path (`forgetDocumentRow`) and answer the
+   baseline's `204`. All four compared surfaces are empty in both directions
+   (`shadow-diff-boundary.test.ts`, `empty=true`), and every read that lists, serves or counts a
+   document, a chunk or an attribution filters the mark it belongs to.
+
+   **What that costs, stated rather than discovered.** A `documentsRemoved` number is now a
+   difference of the SERVED population (`forgotten_at is null`), not of raw rows: counted raw it
+   would be `0` forever and would tell a client that nothing left the Stack while a source stopped
+   being served. The member KEEPS that definition — one number, no second `documentsForgotten` member,
+   because two numbers for one question is a contract a caller has to guess at. And the reads that
+   decide what a WRITE states — the ingest's own document lookup (which treats a closed document as
+   ABSENT, so a re-ingest answers the baseline's `404`), the chunk compile and the reclassify
+   selection — still read the rows without the mark, for the reason `loadKnownIdentities` records:
+   a write decision made blind to a row the Stack still holds is how an identity forks.
 
    Re-typing an edge is still ONE event at re-typing time, and the reason is narrower than "nothing
    produces `EdgeRetired`": the producer that exists is the forget's. A re-typing opens a NEW stream

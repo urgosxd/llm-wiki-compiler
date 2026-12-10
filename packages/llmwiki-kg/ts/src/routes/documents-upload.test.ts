@@ -5,7 +5,9 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import request from "supertest";
-import { BOUNDARY, UPLOAD_RESPONSE_KEYS, buildApp, countFixtureDocuments, deleteFixtureRows, expectOracleTimestamp, expectStoredUpload, field, fixtureStoragePaths, insertStack, rawMultipart, refusedBoundsUploads, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
+import { BOUNDARY, UPLOAD_RESPONSE_KEYS, buildApp, countFixtureDocuments, database, deleteFixtureRows, expectOracleTimestamp, expectStoredUpload, field, fixtureStoragePaths, insertStack, rawMultipart, refusedBoundsUploads, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
+
+import { sql } from "drizzle-orm";
 
 import { getStoragePath } from "../core/files.js";
 import { readFile } from "node:fs/promises";
@@ -51,6 +53,41 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
         expect(String(field(body, "id"))).toMatch(
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
         );
+      });
+
+      it("re-uploading a forgotten document's bytes REVIVES the row and serves it again", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("upload-revive"));
+        const content = Buffer.from("bytes a source left behind\n");
+
+        const first = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", content, { filename: "revive.txt", contentType: "text/plain" });
+        expect(first.status).toBe(201);
+        const documentId = String(field(first.body, "id"));
+
+        // The row is CLOSED by a forget, which keeps it (S21e) — so the bytes still occupy their
+        // identity, and `GET` on that id answers 404.
+        await database().execute(sql`
+          update stack_documents set forgotten_at = now()
+          where stack_id = ${stackId} and id = ${documentId}::uuid
+        `);
+        expect((await request(app).get(`/stacks/${stackId}/documents/${documentId}`)).status).toBe(404);
+
+        const again = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", content, { filename: "revive-again.txt", contentType: "text/plain" });
+
+        // The same bytes are back, so the row is back: 201 with the SAME id, and the document read
+        // serves it again. Answering 201 with a forgotten id — which `GET` then 404s — is the defect
+        // this case closes.
+        expect(again.status).toBe(201);
+        expect(field(again.body, "id")).toBe(documentId);
+        expect(await countFixtureDocuments()).toBe(1);
+
+        const served = await request(app).get(`/stacks/${stackId}/documents/${documentId}`);
+        expect(served.status).toBe(200);
+        expect(field(served.body, "id")).toBe(documentId);
       });
 
       it("POST is idempotent by content hash and does not create a second row", async () => {

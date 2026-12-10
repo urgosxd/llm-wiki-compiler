@@ -28,6 +28,7 @@ import {
   cleanupRetractionHosts,
   deleteSource,
   documentCount,
+  documentsFor,
   expectRefusal,
   seedDocumentRow,
   seedRunningJob,
@@ -95,7 +96,12 @@ describe("deleting one source (S1, S2)", () => {
 
     expect(answer.status).toBe(202);
     expect(answer.body).toEqual({ deleted: IDENTITY, jobId: expect.any(String) });
-    expect(await documentCount()).toBe(0);
+    // The row SURVIVES, closed (S21e): `documentCount` is the RAW stored count — a deceptively
+    // small number is the point — and the SERVED answer is the sources read, which no longer lists
+    // this identity (`api-source-identity-read.test.ts` pins that). A `0` here would be the cascade
+    // this feature removed coming back as an expectation.
+    expect(await documentCount()).toBe(1);
+    expect(await documentsFor(IDENTITY)).toBe(0);
     // The job the 202 named is READ BACK, and it is the one that settles: a 202 naming a job the
     // store never held would be a promise nothing can keep.
     const job = await settleJob(world, String(answer.body["jobId"]));

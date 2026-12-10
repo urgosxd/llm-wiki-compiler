@@ -35,12 +35,20 @@
 --
 --   relationship_source_documents.relationship_id  the stored `ontology_relationships.id` the
 --                                                  document stated; cascades with the edge
---   relationship_source_documents.document_id      the `stack_documents` row that stated it
+--   relationship_source_documents.document_id      the `stack_documents` row that stated it. It does
+--                                                  NOT cascade: a document that still has attribution
+--                                                  cannot be deleted at all (S21b), because a cascade
+--                                                  would erase the attribution with no fact in the log
+--                                                  to replay
 --   relationship_source_documents.stack_id         the Stack both belong to, which is what the
 --                                                  tenancy policy below filters on
 --   relationship_source_documents.contributed_at   when this document was last recorded as its
 --                                                  witness; a re-ingest keeps the first instant,
 --                                                  because the write is `on conflict do nothing`
+--   relationship_source_documents.detached_at      when this document STOPPED being a source of the
+--                                                  edge, or NULL while it still is (S21, S21a). The
+--                                                  row is closed by a mark and never erased, and the
+--                                                  reads that serve attribution filter it
 --
 -- ## Tenancy
 --
@@ -56,9 +64,10 @@
 -- migration, whose `grant ... on all tables in schema public` therefore covers it.
 create table if not exists relationship_source_documents (
     relationship_id uuid not null references ontology_relationships(id) on delete cascade,
-    document_id uuid not null references stack_documents(id) on delete cascade,
+    document_id uuid not null references stack_documents(id) on delete restrict,
     stack_id uuid not null references stacks(id) on delete cascade,
     contributed_at timestamptz not null default now(),
+    detached_at timestamptz,
     primary key (relationship_id, document_id)
 );
 

@@ -122,8 +122,10 @@ export async function retrieveRelevantChunks(
           -extract(epoch from (now() - dc.created_at)) / (365 * 86400)
         ) as recency_mult
       from document_chunks dc
+      join stack_documents sd on sd.id = dc.document_id
       where dc.stack_id = ${stackId}
         and dc.embedding is not null
+        and sd.forgotten_at is null
     )
     select
       id, content, document_id, chunk_index,

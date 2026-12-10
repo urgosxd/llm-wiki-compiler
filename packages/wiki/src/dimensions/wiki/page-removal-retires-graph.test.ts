@@ -54,6 +54,7 @@ import { withStack } from "../../../../../test/fixtures/stack-harness.js";
 import type { KgPostgresHarness } from "../../../../../test/fixtures/kg-postgres.js";
 import { testDatabaseUrl } from "../../../../../test/fixtures/test-database.js";
 import { removeRetractedSourcePages } from "../../compiler/orphan.js";
+import { openSupportClause } from "../../../../llmwiki-kg/ts/src/core/source-forget.js";
 import { CompileStateDraft } from "../../compiler/compile-state-draft.js";
 import type { SourceRetractionCleanup } from "../../trust/page-apply.js";
 import { writeState } from "../../utils/state.js";
@@ -266,13 +267,23 @@ function retiredState(): Observed {
   return { pages: [], entities: [SHARED], links: [`${SHARED}->${SHARED_PAGE}`] };
 }
 
-/** The `storage_path` of every document still supporting `entityId`. */
+/**
+ * The `storage_path` of every document still supporting `entityId`.
+ *
+ * `detached_at` is spliced from `openSupportClause` in `core/source-forget.ts` rather than spelled
+ * here: it is the SAME clause the retirement predicate reads, so a change to "who supports what"
+ * reaches this assertion or reds it, instead of leaving a test that agrees with production only by
+ * coincidence. The import is the deep cross-package path the API host already uses for this module
+ * (`api/src/host/api-source-retraction.ts` imports `…/core/source-forget.js`); `source-forget.ts` is
+ * not on a public barrel, and adding it to one is not this task's surface.
+ */
 async function supportersOf(harness: KgPostgresHarness, entityId: string): Promise<string[]> {
   const rows = await harness.db.execute<{ storage_path: string }>(sql`
     select document.storage_path
     from entity_source_documents support
     join stack_documents document on document.id = support.document_id
     where support.entity_id = ${entityId} and support.stack_id = ${harness.stackId}
+      and ${openSupportClause("support")}
     order by document.storage_path
   `);
   return rows.map((row) => row.storage_path);

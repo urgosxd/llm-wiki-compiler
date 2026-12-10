@@ -283,7 +283,9 @@ function notIngestedMessage(target: RetractionTarget): string {
  * left to forget, which is the idempotent second call.
  *
  * WHERE EACH NUMBER COMES FROM. `documentsRemoved` is a difference the route measures, because the
- * document table is the one thing it can count directly on both sides. The two GRAPH numbers are
+ * document table is the one thing it can count directly on both sides — over the SERVED population
+ * (`forgotten_at is null`), because a closed document row is kept and a raw count would report a
+ * removal as zero (S21e). The two GRAPH numbers are
  * counts read from the retirement's OWN predicates before the compile — the number of rows that
  * deletion is about to remove — and not a Stack-wide difference across it. A difference would be
  * moved by any row a compile happened to write, so a graph update running beside a removal would
@@ -330,9 +332,14 @@ function removedBody(
 async function countRows(db: DatabaseHandle, target: RetractionTarget): Promise<RowCounts> {
   return db.transaction(async (tx) => {
     await bindStack(tx, target.stackId);
+    // A FORGOTTEN document is CLOSED, not erased (S21e), so the count that feeds
+    // `documentsRemoved` measures the SERVED population — the same predicate the document listing
+    // serves. Counted raw, the difference across a removal would be 0 forever and the number a
+    // client is told would claim nothing left the Stack while a source stopped being served.
     const [documents] = await tx.execute<{ n: number }>(
       sql`select count(*)::int as n from stack_documents
-          where stack_id = ${target.stackId} and storage_path = ${target.source}`,
+          where stack_id = ${target.stackId} and storage_path = ${target.source}
+            and forgotten_at is null`,
     );
     // Both retirement counts read the SAME predicates the deletion reads, spliced from
     // `core/source-forget.ts`, and they are measured on the same bound transaction as the count

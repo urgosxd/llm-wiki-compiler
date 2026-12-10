@@ -35,12 +35,13 @@ import {
   mergedNodeType,
   nodeDescription,
 } from "./merges.js";
-import { withEdge, withMember, withNode } from "./state.js";
+import { withEdge, withMember, withNode, withoutMember } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 import { edgeKeyOf } from "./streams.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type {
   DocumentAttachedPayload,
+  DocumentDetachedPayload,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
@@ -124,6 +125,7 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     ...classFields(payload.class),
     documents: declaredAttribution(payload.documentId),
     contributors: declaredAttribution(payload.documentId),
+    detached: new Set<string>(),
     provenance: payload.provenance ?? null,
     classification: null,
     retired: false,
@@ -302,6 +304,7 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     confidence: payload.confidence,
     ...classFields(payload.class),
     documents: declaredAttribution(payload.documentId),
+    detached: new Set<string>(),
     provenance: payload.provenance ?? null,
     classification: null,
     retired: false,
@@ -379,6 +382,9 @@ export function attachDocument(
       nodes: withNode(state.nodes, {
         ...node,
         documents: withMember(node.documents, payload.documentId),
+        // A document that was detached and is a source again RE-OPENS its attribution, exactly as a
+        // re-stated subject re-opens a retired row (L20's revival rule, one level down).
+        detached: withoutMember(node.detached, payload.documentId),
       }),
     };
   }
@@ -390,6 +396,58 @@ export function attachDocument(
     edges: withEdge(state.edges, {
       ...edge,
       documents: withMember(edge.documents, payload.documentId),
+      detached: withoutMember(edge.detached, payload.documentId),
+    }),
+  };
+}
+
+/**
+ * `DocumentDetached` — this document stopped being a source of the subject (S21, S21a).
+ *
+ * The attribution is CLOSED and the row PRESERVED, which is the whole difference between this and
+ * the cascade it replaces: the member stays in `documents` and joins `detached`, so the projection
+ * can say both "this document stated it" and "it is no longer a source". A read presents the
+ * difference ({@link openDocuments}); a replay reproduces it, because both sets are in the canonical
+ * form.
+ *
+ * Nothing else moves. A detachment is not a retirement (the subject may be supported by other
+ * sources and stays served), not a contribution (no confidence), and not a deletion (no member
+ * leaves the state).
+ *
+ * A subject the log never declared is IGNORED, for the reason every other fold states: the payload
+ * names a subject it cannot describe, and inventing a record would put a node in the projection that
+ * no document declared.
+ *
+ * @param state - The projection so far.
+ * @param payload - The detachment.
+ * @returns The projection with the attribution closed, or the state unchanged.
+ */
+export function detachDocument(
+  state: KgGraphState,
+  payload: DocumentDetachedPayload,
+): KgGraphState {
+  const subject = payload.subject;
+  if (subject.kind === "node") {
+    const node = state.nodes.get(subject.identityKey);
+    // An attribution the log never stated cannot be closed: the document was not a source, so a
+    // reader would otherwise see a closed attribution to a document `documents` does not hold.
+    if (node === undefined || !node.documents.has(payload.documentId)) return state;
+    return {
+      ...state,
+      nodes: withNode(state.nodes, {
+        ...node,
+        detached: withMember(node.detached, payload.documentId),
+      }),
+    };
+  }
+  const streamKey = edgeKeyOf(subject.identity);
+  const edge = state.edges.get(streamKey);
+  if (edge === undefined || !edge.documents.has(payload.documentId)) return state;
+  return {
+    ...state,
+    edges: withEdge(state.edges, {
+      ...edge,
+      detached: withMember(edge.detached, payload.documentId),
     }),
   };
 }

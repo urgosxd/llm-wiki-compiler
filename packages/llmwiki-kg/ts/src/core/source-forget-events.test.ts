@@ -193,29 +193,30 @@ function retiredSubjects(events: readonly StoredKgEvent[]): { nodes: string[]; e
   };
 }
 
-/** How many rows each of the four tables holds, and how many graph rows carry the mark. */
+/** How many rows each of the five tables holds, and how many of them carry a validity mark. */
 type CascadeCounts = {
-  readonly entities: number;
-  readonly retiredEntities: number;
-  readonly edges: number;
-  readonly retiredEdges: number;
-  readonly entityAttribution: number;
-  readonly edgeAttribution: number;
+  readonly entities: number; readonly retiredEntities: number;
+  readonly edges: number; readonly retiredEdges: number;
+  readonly documents: number; readonly forgottenDocuments: number;
+  readonly entityAttribution: number; readonly closedEntityAttribution: number;
+  readonly edgeAttribution: number; readonly closedEdgeAttribution: number;
 };
 
-/** The four counts S20c is about, measured on the tables themselves. */
+/** Every count S20c/S21 is about, measured on the tables themselves. */
 async function cascadeCounts(stackId: string): Promise<CascadeCounts> {
   const [row] = await onStack(stackId, (tx) => tx.execute<CascadeCounts>(sql`
       select
         (select count(*)::int from ontology_entities where stack_id = ${stackId}) as entities,
-        (select count(*)::int from ontology_entities e where e.stack_id = ${stackId}
-          and e.retired_at is not null) as "retiredEntities",
+        (select count(*)::int from ontology_entities e where e.stack_id = ${stackId} and e.retired_at is not null) as "retiredEntities",
         (select count(*)::int from ontology_relationships where stack_id = ${stackId}) as edges,
-        (select count(*)::int from ontology_relationships r where r.stack_id = ${stackId}
-          and r.retired_at is not null) as "retiredEdges",
+        (select count(*)::int from ontology_relationships r where r.stack_id = ${stackId} and r.retired_at is not null) as "retiredEdges",
+        (select count(*)::int from stack_documents where stack_id = ${stackId}) as documents,
+        (select count(*)::int from stack_documents d where d.stack_id = ${stackId} and d.forgotten_at is not null) as "forgottenDocuments",
         (select count(*)::int from entity_source_documents where stack_id = ${stackId}) as "entityAttribution",
-        (select count(*)::int from relationship_source_documents where stack_id = ${stackId}) as "edgeAttribution"`));
-  if (row === undefined) throw new Error("the four counts returned no row");
+        (select count(*)::int from entity_source_documents esd where esd.stack_id = ${stackId} and esd.detached_at is not null) as "closedEntityAttribution",
+        (select count(*)::int from relationship_source_documents where stack_id = ${stackId}) as "edgeAttribution",
+        (select count(*)::int from relationship_source_documents rsd where rsd.stack_id = ${stackId} and rsd.detached_at is not null) as "closedEdgeAttribution"`));
+  if (row === undefined) throw new Error("the counts returned no row");
   return row;
 }
 
@@ -388,8 +389,8 @@ describe.skipIf(skipped)("a repeated forget states nothing a second time", () =>
   });
 });
 
-describe.skipIf(skipped)("the attribution half S20c forbids, measured rather than fixed", () => {
-  it("keeps the graph rows while the document cascade still takes every attribution row", async () => {
+describe.skipIf(skipped)("no half of a forget is an erasure (S20c, S21a, S21e)", () => {
+  it("keeps the graph rows, the document row and the attribution rows, every one of them CLOSED", async () => {
     const stackId = await driver.newStack();
     await driver.writeDocument(stackId, ONLY_SOURCE);
     const before = await cascadeCounts(stackId);
@@ -398,16 +399,20 @@ describe.skipIf(skipped)("the attribution half S20c forbids, measured rather tha
 
     const after = await cascadeCounts(stackId);
     console.log(`source-forget cascade: before=${JSON.stringify(before)} after=${JSON.stringify(after)}`);
-    // The BEFORE state is a number too, so the fall the two directions describe is checkable instead
-    // of asserted by the console line above: two nodes, one edge, and their three attribution rows.
-    expect(before).toEqual({ entities: 2, retiredEntities: 0, edges: 1, retiredEdges: 0, entityAttribution: 2, edgeAttribution: 1 });
-    // The graph rows survive and carry the mark …
-    expect({ entities: after.entities, edges: after.edges }).toEqual({ entities: 2, edges: 1 });
-    expect({ retiredEntities: after.retiredEntities, retiredEdges: after.retiredEdges }).toEqual({ retiredEntities: 2, retiredEdges: 1 });
-    // … and the attribution does NOT: `stack_documents` has no mark to close instead, and its four
-    // `on delete cascade` children go with it. A "row survives WITH its attribution" pin cannot be
-    // written today, and the number above is why.
-    expect({ entityAttribution: after.entityAttribution, edgeAttribution: after.edgeAttribution }).toEqual({ entityAttribution: 0, edgeAttribution: 0 });
+    // The BEFORE state is a number too, so "everything that was there is still there" is checkable
+    // instead of asserted by the console line above: two nodes, one edge, one document, and their
+    // three attribution rows, none of them marked yet.
+    expect(before).toEqual({ entities: 2, retiredEntities: 0, edges: 1, retiredEdges: 0, documents: 1,
+      forgottenDocuments: 0, entityAttribution: 2, closedEntityAttribution: 0,
+      edgeAttribution: 1, closedEdgeAttribution: 0 });
+    // Every row survives and carries its own mark: the graph rows `retired_at`, the document
+    // `forgotten_at`, the attribution `detached_at`. This case used to assert the opposite for the
+    // last two — `entityAttribution 2 → 0`, `edgeAttribution 1 → 0` — and that fall WAS the defect
+    // the ruling named, so the assertion moved with the fact rather than the fact with the
+    // assertion.
+    expect(after).toEqual({ entities: 2, retiredEntities: 2, edges: 1, retiredEdges: 1, documents: 1,
+      forgottenDocuments: 1, entityAttribution: 2, closedEntityAttribution: 2,
+      edgeAttribution: 1, closedEdgeAttribution: 1 });
   });
 });
 
@@ -595,7 +600,9 @@ describe.skipIf(skipped)("a rolled-back forget leaves nothing behind", () => {
     );
 
     if (!(failure instanceof RolledBack)) throw new Error(`the probe threw something else: ${String(failure)}`);
-    expect(failure.observed).toEqual({ marked: 2, events: eventsBefore + 3 });
+    // Two node marks, one edge mark, and now (S21a, S21e) three detachments: every fact the forget
+    // states is an append, and the rollback must undo all of them.
+    expect(failure.observed).toEqual({ marked: 2, events: eventsBefore + 6 });
     // ONE transaction: the closures are a statement and an append, so nothing of either survives.
     expect(await nodeValidity(stackId)).toEqual([
       { subject: "alpha", retired: false },

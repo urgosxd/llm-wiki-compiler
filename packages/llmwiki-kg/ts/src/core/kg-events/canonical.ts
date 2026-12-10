@@ -31,7 +31,10 @@
  * discovered: a bug in a field nobody compares is invisible to a diff, and that is a limit of the
  * criterion, not of this module. `provenance` and `classification` are the third and fourth: S20a's
  * writers state them and B2 excludes their columns, so they are in the canonical form (replay
- * determinism covers them) and not on the keyed surface.
+ * determinism covers them) and not on the keyed surface. `detached` is the fifth: S21's closure is a
+ * fact about ATTRIBUTION, which B2's keyed surface does not carry at all, so it too is in the
+ * canonical form and not in {@link KeyedNode} — and in the former it MUST be, because S21c's replay
+ * claim is that the CLOSED attribution state is reproduced exactly.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import { deriveIdentityKey } from "../identity/key.js";

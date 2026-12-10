@@ -267,9 +267,14 @@ async function readSources(stackId: string): Promise<SourceEntry[]> {
  * not decoration: `wiki.source_documents` is keyed `(stack_id, source_identity)`, and a ledger row of
  * ANOTHER Stack carrying the same identity string must not colour this Stack's entry.
  *
+ * A FORGOTTEN DOCUMENT IS NOT A SOURCE (S21e). This is the payload of `GET /stacks/:id/sources`, a
+ * SERVED list — not a lookup that decides what a write states — so it filters the document's own
+ * validity mark, exactly as the document listing does. Without the filter a retracted source stayed
+ * in the payload, identical, and the endpoint published a document no other read would serve.
+ *
  * @param tx - Transaction the read runs on, before the tenant is bound.
  * @param stackId - Stack whose rows to read.
- * @returns One entry per document row.
+ * @returns One entry per document row that is still a source.
  */
 async function sourcesOf(tx: DatabaseHandle, stackId: string): Promise<SourceEntry[]> {
   await bindStack(tx, stackId);
@@ -286,7 +291,7 @@ async function sourcesOf(tx: DatabaseHandle, stackId: string): Promise<SourceEnt
     left join wiki.source_documents sdw
       on sdw.stack_id = sd.stack_id
      and sdw.source_identity = sd.storage_path
-    where sd.stack_id = ${stackId}
+    where sd.stack_id = ${stackId} and sd.forgotten_at is null
     order by sd.storage_path collate "C", sd.id
   `);
 }

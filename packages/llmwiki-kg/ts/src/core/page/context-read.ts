@@ -93,7 +93,15 @@ async function readIncomingRelationships(
   `);
 }
 
-/** Documents that contributed to `entityId`. Ordered by ingestion time. */
+/**
+ * Documents that contributed to `entityId`. Ordered by ingestion time.
+ *
+ * An attribution whose `detached_at` is set is CLOSED and not served (S21, S21a): the document left
+ * the Stack, the row stays so the closure is replayable, and the prompt is built from the sources
+ * that are still sources. A document whose own row is `forgotten_at` is not served either (S21e), for
+ * the same reason one level up: the attribution closing is the fact, and the document's mark is what
+ * a read that reaches a document directly filters.
+ */
 async function readContributingDocuments(
   tx: Database,
   entityId: string,
@@ -103,6 +111,8 @@ async function readContributingDocuments(
     from entity_source_documents esd
     join stack_documents sd on sd.id = esd.document_id
     where esd.entity_id = ${entityId}
+      and esd.detached_at is null
+      and sd.forgotten_at is null
     order by sd.ingested_at
   `);
 }

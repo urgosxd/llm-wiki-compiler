@@ -23,7 +23,8 @@
  *
  * ## Why the dispatch has no "unknown event" arm
  *
- * The payload is a closed union: S3's ten event types plus the four S20d's writer inventory minted.
+ * The payload is a closed union: S3's ten event types plus the five the writer inventory and S21
+ * minted.
  * An event written by a schema version ahead of this build is upcast into this vocabulary before a
  * replay reaches it — the shared package's upcast chain owns that refusal — so that a payload this
  * module cannot name never arrives here with a stream key already derived from it.
@@ -38,6 +39,7 @@ import {
   corroborateNode,
   declareEdge,
   declareNode,
+  detachDocument,
   rejectNode,
   renameNode,
   retireEdge,
@@ -129,6 +131,8 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return recordEdgeClassification(state, payload);
     case "DocumentAttached":
       return attachDocument(state, payload);
+    case "DocumentDetached":
+      return detachDocument(state, payload);
     default:
       return assertNever(payload);
   }

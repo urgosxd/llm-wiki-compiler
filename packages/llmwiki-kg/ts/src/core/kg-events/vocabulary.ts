@@ -46,7 +46,7 @@
  *    (`EdgeTypeClassified` / `EdgeTypeRejected`) and is NOT this task's to make; T4's report names
  *    it.
  *
- * ## The four kinds S20d minted, and the three facts it did NOT mint
+ * ## The four kinds S20d minted, S21's fifth, and the three facts S20d did NOT mint
  *
  * S20a makes every writer of `ontology_entities` / `ontology_relationships` state its fact; S20d
  * forbids minting a kind for a fact an existing one already states. Applied literally, that mints
@@ -76,6 +76,13 @@
  *   verdict outside `core/document-consolidation.ts`, and that one carries the edge's class on
  *   `EdgeDeclared` / `EdgeCorroborated` (the header's point 2 below). Minting a verdict kind with no
  *   producer would be the synonym S20d forbids.
+ *
+ * `DocumentDetached` is a fifth minted kind, and S21 is its reason rather than S20d's inventory: a
+ * document leaving a Stack is a FACT ("deleting a document is a FACT, never an erasure"), so the
+ * log has to state it. S20d's reuse test was applied to it and fails the other way round —
+ * `DocumentAttached` states that a document IS a source, which is the opposite fact, and
+ * `NodeRetired` / `EdgeRetired` close the SUBJECT's validity, not one attribution's. No existing
+ * kind can state "this document, and not this node, stopped being a source".
  *
  * ## Why a declaration can name NO document
  *
@@ -330,6 +337,25 @@ export interface DocumentAttachedPayload {
 }
 
 /**
+ * `DocumentDetached` — this document stopped being a source of this subject (S21, S21a).
+ *
+ * The opposite fact to {@link DocumentAttachedPayload}, and about the same subject, which is why it
+ * names one rather than being an eviction of everything a document said: a document can leave a
+ * Stack, and a Stack can still hold the node it helped declare, from other sources.
+ *
+ * The projection CLOSES the attribution — the row in `entity_source_documents` /
+ * `relationship_source_documents` keeps its `contributed_at` and gains `detached_at` — so a read
+ * that serves attribution stops presenting it while the row stays replayable. Nothing here erases
+ * anything, and a document that becomes a source again states `DocumentAttached` again (which is
+ * what re-opens a closed attribution, exactly as a re-stated subject re-opens a retired node).
+ */
+export interface DocumentDetachedPayload {
+  readonly eventType: "DocumentDetached";
+  readonly subject: AttachmentSubject;
+  readonly documentId: string;
+}
+
+/**
  * `NodeDescriptionSynthesized` — a compiled description REPLACED the stored one.
  *
  * Not a contribution and not a candidate: `routes/synthesize/description.ts` writes
@@ -400,7 +426,8 @@ export type KgEventPayload =
   | EdgeCorroboratedPayload
   | EdgeRetiredPayload
   | EdgeClassificationRecordedPayload
-  | DocumentAttachedPayload;
+  | DocumentAttachedPayload
+  | DocumentDetachedPayload;
 
 /**
  * One event type's name, as the payload union spells it.

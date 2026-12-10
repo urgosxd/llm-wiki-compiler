@@ -81,7 +81,10 @@ export function nodeKeyOf(identityKey: string): string {
  * The stream an attached subject lives in.
  *
  * `DocumentAttached` is one event type for both tables, so its stream is decided by the subject it
- * names: a node subject is a node stream, an edge subject a composite one.
+ * names: a node subject is a node stream, an edge subject a composite one. `DocumentDetached` shares
+ * the shape AND the rule, because an attribution's history is the subject's history — the document
+ * that stopped being a source said so in the stream of the node or edge it supported, and nowhere
+ * else.
  *
  * @param subject - The node or edge the document was attached to.
  * @returns That subject's stream.
@@ -120,6 +123,7 @@ export function streamOf(payload: KgEventPayload): KgStream {
     case "EdgeClassificationRecorded":
       return { streamKind: "edge", streamKey: edgeKeyOf(payload) };
     case "DocumentAttached":
+    case "DocumentDetached":
       return streamOfSubject(payload.subject);
     default:
       return assertNever(payload);

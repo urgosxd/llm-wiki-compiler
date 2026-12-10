@@ -55,14 +55,15 @@ import type { OntologyVerdict } from "../schema.js";
  * Two writes are deliberately NOT emitted, and both are stated here rather than
  * left silent:
  *
- * - **`forgetDocumentRows`.** It DELETES rows, while `NodeRetired`/`EdgeRetired`
- *   mean "closes validity" — the subject stays, marked. A hard delete has no event
- *   in this vocabulary, so this path states nothing and T6's compared population
- *   excludes it.
  * - **A relationship pass with no document in scope.** Every edge event names the
  *   document that stated the assertion and the vocabulary has no form for an
  *   unknown one, so a caller holding no document (a backfeed, a repair) writes its
  *   rows and states nothing.
+ *
+ * `forgetDocumentRows` DOES state, since T11's second half (S21): a leaving document closes the
+ * attributions it supported and states one `DocumentDetached` for each, through
+ * `kg-events/attribution-detach.ts`. It used to state nothing because it DELETED rows and a hard
+ * delete had no event in this vocabulary — the deletion was the defect.
  */
 
 type EntityLookupRow = {
@@ -909,6 +910,12 @@ export interface DocumentRegistration {
  * text rather than accumulating stale chunks under one id. A soft delete keys off
  * `source` instead, so `forget` can find every generation of a removed source.
  *
+ * RE-REGISTERING REVIVES A FORGOTTEN ROW (S21e): the `do update` clears `forgotten_at`, because the
+ * same bytes are back and the row that carries them is the row this source IS — inserting a second
+ * one would collide on `unique_hash_per_stack` anyway. Revival is the pattern the graph half already
+ * uses (`entityUpdateSql` clears `retired_at`), and without it a forgotten source could never be
+ * re-ingested: the document surface would 404 its id and the graph would attribute nothing to it.
+ *
  * ## Why this binds the tenant like its two siblings
  *
  * Every statement here is tenant-scoped, and `stack_documents` carries a
@@ -949,7 +956,7 @@ export async function registerDocumentRow(
       ${Buffer.byteLength(registration.body, "utf8")}, 'text/markdown', ${sourceHash}
     )
     on conflict on constraint unique_hash_per_stack
-    do update set filename = excluded.filename
+    do update set filename = excluded.filename, forgotten_at = null
     returning id
   `);
   const row = rows[0];
@@ -960,34 +967,48 @@ export async function registerDocumentRow(
 }
 
 /**
- * Delete every document row a source owns, letting the foreign keys cascade.
+ * Mark every document row a source owns as forgotten, stating the facts that removal is first.
  *
  * WHY `storage_path` IS THE MATCH COLUMN. The compiler has no filename to give the
  * graph, so it registers a document with the SOURCE IDENTITY (a URL or path) in
  * `storage_path`. That column is therefore the only link between a source string
  * and its rows.
  *
- * DELETES ALL GENERATIONS, BY DESIGN. A source whose content changed produces a
+ * MARKS ALL GENERATIONS, BY DESIGN. A source whose content changed produces a
  * different `source_hash` and therefore a different row. Forgetting the source
- * must retire every one of them, not only the newest, or the graph keeps serving
+ * must close every one of them, not only the newest, or the graph keeps serving
  * text the source no longer has.
  *
- * Chunk and `entity_source_documents` rows cascade from `stack_documents`, so the delete
- * retires the source's text and its contribution records. Deleting nothing is not an error:
- * the desired end state for an unknown or already-forgotten source already holds.
+ * THE ROWS ARE CLOSED AND KEPT (S21e). `forgotten_at` is the document's own validity mark, exactly as
+ * `retired_at` is the graph's and `detached_at` is the attribution's: a row that may not be erased is
+ * marked, and every read that lists, serves or counts a document or a chunk filters the mark. What the
+ * `delete` used to take — the chunks, the attribution, the evidence — stays as rows, and the two
+ * `on delete restrict` keys on the attribution (S21b) mean it could not be taken silently even if this
+ * statement tried. `forgotten_at is null` keeps a repeated forget from moving the instant, so a
+ * reconciler's retry is a no-op in the tables as well as in the log.
+ *
+ * THE ATTRIBUTIONS ARE CLOSED, NOT ERASED (S21, S21a; `kg-events/attribution-detach.ts`).
+ * Every `entity_source_documents` / `relationship_source_documents` row this source's documents
+ * supported gains `detached_at` and KEEPS its `contributed_at`, so the projection can still say
+ * which document stated the subject and when it stopped. Each closed row is stated as a
+ * `DocumentDetached` on this same transaction, which is what makes the closure replayable.
  *
  * RETIRES THE COMPILED ROWS THE SOURCE ALONE SUPPORTED, FIRST. The compiled graph carries no
- * document column, so the cascade cannot reach it: `ontology_entities` and
+ * document column, so the closure cannot reach it: `ontology_entities` and
  * `ontology_relationships` would keep being served after their only source was retracted.
- * {@link retireRelationshipsOnlySupportedBy} removes the edges nothing else stated and
- * {@link retireGraphRowsOnlySupportedBy} removes the entities nothing else supported — and both
- * have to run BEFORE the delete below, because the support they read cascades away with the
- * document rows. The RELATIONSHIPS go first: an entity delete cascades its edges and their support
- * rows away, so after it an unattributed edge and one whose attribution had just vanished would be
- * indistinguishable, and the edge's own predicate could no longer be evaluated.
+ * {@link retireRelationshipsOnlySupportedBy} closes the edges nothing else stated and
+ * {@link retireGraphRowsOnlySupportedBy} the entities nothing else supported — and both have to run
+ * BEFORE the mark below, because the support they read is what the source's documents still carry.
  *
- * @param tx - Transaction carrying the deletion.
- * @param stackId - Stack the source belongs to; scoping prevents a cross-stack delete.
+ * THE ORDER IS EXPLICIT AND NO LONGER DECIDES WHAT SURVIVES. While this statement deleted, the
+ * relationships had to be closed first: an entity `DELETE` cascaded its edges and their support rows
+ * away, so after it an unattributed edge and one whose attribution had just vanished were
+ * indistinguishable. Every statement here is an `UPDATE`, so each fact is stated on the caller's
+ * transaction before the document rows are marked, and nothing gains from reordering them. The
+ * historical order is kept.
+ *
+ * @param tx - Transaction carrying the closure, the detachments and the mark.
+ * @param stackId - Stack the source belongs to; scoping prevents a cross-stack mark.
  * @param source - Source identity recorded at ingest time.
  */
 export async function forgetDocumentRows(
@@ -997,8 +1018,39 @@ export async function forgetDocumentRows(
 ): Promise<void> {
   await retireRelationshipsOnlySupportedBy(tx, stackId, source);
   await retireGraphRowsOnlySupportedBy(tx, stackId, source);
-  await tx.execute(sql`
-    delete from stack_documents
-    where stack_id = ${stackId} and storage_path = ${source}
-  `);
+  // The attribution half of the same ruling, and it has to run while the document rows are still
+  // live: the closure matches a source through `storage_path`, and the facts it states are what the
+  // document rows keep (S21b).
+  await kgEvents.detachDocumentAttributions(tx, stackId, { source });
+  await tx.execute(sql`update stack_documents set forgotten_at = now()
+    where stack_id = ${stackId} and storage_path = ${source} and forgotten_at is null`);
+}
+
+/**
+ * Forget exactly ONE document row: the same three facts a source-wide forget states, for one row.
+ *
+ * The per-document delete routes (`DELETE /stacks/:stackId/documents/:doc_id`, and the retraction's
+ * row-scoped form) reach this instead of a `delete`, which is what S21b's `restrict` keys are for: a
+ * `delete from stack_documents` on an attributed document is REFUSED by the schema (`23503`), so a
+ * route that still issued one answered `500` where the baseline answered `204`. Nothing here is a
+ * deletion — the attribution is CLOSED (`detached_at`, stated as `DocumentDetached`) and the row is
+ * MARKED (`forgotten_at`) — so every read that serves documents or attribution stops presenting it
+ * while the rows and their history stay replayable.
+ *
+ * WHAT IT DELIBERATELY DOES NOT DO: retire the graph rows the document supported. The baseline
+ * delete cascaded the chunks, the attribution and the evidence, and left `ontology_entities` /
+ * `ontology_relationships` exactly as they were — so an entity shared with another source stayed
+ * served, and one this document alone supported stayed served too. Retiring here would be a fact
+ * nobody stated before, so this function only restates the baseline's observable outcome with rows
+ * that survive. The source-wide form ({@link forgetDocumentRows}) is where retirement belongs,
+ * because that is the command that knows a whole source left.
+ *
+ * @param tx - Transaction carrying the closure and the mark.
+ * @param stackId - Stack the document must belong to; scoping prevents a cross-stack mark.
+ * @param documentId - The `stack_documents` row to close.
+ */
+export async function forgetDocumentRow(tx: DatabaseHandle, stackId: string, documentId: string): Promise<void> {
+  await kgEvents.detachDocumentAttributions(tx, stackId, { documentId });
+  await tx.execute(sql`update stack_documents set forgotten_at = now()
+    where stack_id = ${stackId} and id = ${documentId}::uuid and forgotten_at is null`);
 }

@@ -267,6 +267,10 @@ async function evidencedKeys(
  * come along because A1c folds them into candidate keys in TypeScript, which the database
  * cannot do for it.
  *
+ * A CLOSED attribution does not cover an endpoint (S21, S21a): `detached_at` marks the rows whose
+ * document left the Stack, and a health axis that counted one would report provenance the Stack can
+ * no longer serve.
+ *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose relationships are measured.
  * @returns One row per relationship, in id order.
@@ -284,10 +288,12 @@ async function relationshipRows(
            exists (
              select 1 from entity_source_documents from_source
              where from_source.entity_id = relationship.from_entity_id
+               and from_source.detached_at is null
            ) as from_sourced,
            exists (
              select 1 from entity_source_documents to_source
              where to_source.entity_id = relationship.to_entity_id
+               and to_source.detached_at is null
            ) as to_sourced
     from ontology_relationships relationship
     join ontology_entities from_entity on from_entity.id = relationship.from_entity_id

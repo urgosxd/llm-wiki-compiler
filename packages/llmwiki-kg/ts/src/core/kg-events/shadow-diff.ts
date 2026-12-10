@@ -46,6 +46,15 @@
  * The projection carries document IDS — that is what the events state — so materialization joins
  * `stack_documents` to reach the hash, and an id that names no row becomes a visible
  * `unknown-document:<id>` key rather than a silently dropped attribution.
+ *
+ * ## Why a CLOSED attribution is on neither side
+ *
+ * S21a closes an attribution instead of erasing it: the row keeps `contributed_at` and gains
+ * `detached_at`, and the projection keeps the member in `documents` and adds it to `detached`. What
+ * a READ is served is the difference, so the compared surface is `documents − detached` on the
+ * projection side and `detached_at is null` on the live side. Comparing `documents` alone would
+ * report a closed attribution as missing from the tables — a red for a projection that is correct,
+ * which is the same defect class L11 measured for `real` confidence.
  */
 import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -58,7 +67,7 @@ import { createDatabase } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { bindCallerStack } from "../stack_resolver.js";
 import { kgGraphProjector } from "./projector.js";
-import { initialKgState } from "./state.js";
+import { initialKgState, openDocuments } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
@@ -249,7 +258,7 @@ function entityAttributionSides(stackId: string): { readonly projected: SQL; rea
       from entity_source_documents esd
       join ontology_entities e on e.id = esd.entity_id
       join stack_documents d on d.id = esd.document_id
-      where e.stack_id = ${stackId}`,
+      where e.stack_id = ${stackId} and esd.detached_at is null`,
   };
 }
 
@@ -270,7 +279,7 @@ function edgeAttributionSides(stackId: string): { readonly projected: SQL; reado
       join ontology_entities f on f.id = r.from_entity_id
       join ontology_entities t on t.id = r.to_entity_id
       join stack_documents d on d.id = rsd.document_id
-      where r.stack_id = ${stackId}`,
+      where r.stack_id = ${stackId} and rsd.detached_at is null`,
   };
 }
 
@@ -362,7 +371,7 @@ async function insertEntityAttribution(
   nodes: readonly KgNodeState[],
 ): Promise<void> {
   const rows = nodes.flatMap((node) =>
-    [...node.documents].map((document): readonly Cell[] => [node.identityKey, document]),
+    openDocuments(node).map((document): readonly Cell[] => [node.identityKey, document]),
   );
   if (rows.length === 0) return;
   await tx.execute(sql`
@@ -379,7 +388,7 @@ async function insertEdgeAttribution(
   edges: readonly KgEdgeState[],
 ): Promise<void> {
   const rows = edges.flatMap((edge) =>
-    [...edge.documents].map((document): readonly Cell[] => [
+    openDocuments(edge).map((document): readonly Cell[] => [
       edge.from,
       edge.to,
       edge.type,
@@ -399,9 +408,9 @@ async function insertEdgeAttribution(
     left join stack_documents d on d.id = claim.document_id::uuid`);
 }
 
-/** How many attributions the projection holds, across every subject. */
-function attributionCount(sets: readonly ReadonlySet<string>[]): number {
-  return sets.reduce((total, members) => total + members.size, 0);
+/** How many attributions the projection PRESENTS, across every subject. */
+function attributionCount(sets: readonly (readonly string[])[]): number {
+  return sets.reduce((total, members) => total + members.length, 0);
 }
 
 /** `true` when every surface agrees in both directions. */
@@ -508,8 +517,12 @@ async function measureInTransaction(
     events: events.length,
     projectedNodes: state.nodes.size,
     projectedEdges: state.edges.size,
-    projectedEntityAttribution: attributionCount([...state.nodes.values()].map((node) => node.documents)),
-    projectedEdgeAttribution: attributionCount([...state.edges.values()].map((edge) => edge.documents)),
+    projectedEntityAttribution: attributionCount(
+      [...state.nodes.values()].map((node) => openDocuments(node)),
+    ),
+    projectedEdgeAttribution: attributionCount(
+      [...state.edges.values()].map((edge) => openDocuments(edge)),
+    ),
     diff,
     empty: isEmptyDiff(diff),
   };

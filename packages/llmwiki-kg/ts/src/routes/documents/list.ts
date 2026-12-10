@@ -37,10 +37,13 @@ export async function listDocuments(
   // `order by ingested_at desc` is contractual: the list is newest-first, and an
   // unordered select would only look sorted until a row is inserted out of
   // sequence.
+  //
+  // A FORGOTTEN document is not listed (S21e): the row stays, closed, so the forget is replayable,
+  // and the list a client is served holds the documents that are still sources.
   const rows = await tx.execute<DocumentRow>(sql`
     select ${sql.raw(DOCUMENT_COLUMNS)}
     from stack_documents
-    where stack_id = ${stackId.value}
+    where stack_id = ${stackId.value} and forgotten_at is null
     order by ingested_at desc
   `);
 

@@ -66,12 +66,25 @@ export type EntityWriteMap = Map<string, string> & {
  * duplicate the contribution, which is why `entity_source_documents` keeps
  * exactly one row per entity/document pair.
  *
- * ## Why the return value exists
+ * ## Why the return value exists, and the THREE outcomes of the conflict clause
  *
- * `RETURNING` on a conflict-skipped insert yields ZERO rows, while a real insert
- * yields one (measured). That difference is the only available proof of whether
- * this document is new corroboration for the entity, and the caller needs it to
- * decide whether confidence may rise — see `consolidateEntityRows`.
+ * `RETURNING` yields ZERO rows for a conflict the statement does not act on, and one
+ * row otherwise (measured). The `do update … where detached_at is not null` makes the
+ * single statement answer all three cases the caller must distinguish:
+ *
+ * - **no row** → the insert runs → one row → a NEW contribution;
+ * - **a LIVE row** → the conflict fires and the `where` is false → zero rows → a REPLAY,
+ *   which is what stops a retried compile from inflating a confidence;
+ * - **a CLOSED row** (S21a: the attribution survived a forget) → the conflict fires, the
+ *   `where` is true, and the row is RE-OPENED → one row → a NEW contribution.
+ *
+ * The third is the revival, and it is the same rule `entityUpdateSql` applies with
+ * `retired_at = null` one layer down: a document that left and came back is a source
+ * again, so its contribution must count again — and, without this, a re-ingest after a
+ * forget was recorded as a replay, so the retired subject it names stayed retired and
+ * the graph answered empty while the text was back. Measured: three re-ingest cases
+ * (`api-source-retraction.test.ts`, `api-source-retraction-coherence.test.ts`,
+ * `api-ingest-ledger-coherence.test.ts`) went from a served graph to `node_count 0`.
  *
  * @returns `true` when a contribution row was actually inserted.
  */
@@ -84,7 +97,8 @@ export async function recordContribution(
   const inserted = await tx.execute<{ entity_id: string }>(sql`
     insert into entity_source_documents (entity_id, document_id, stack_id)
     values (${entityId}, ${documentId}, ${stackId})
-    on conflict (entity_id, document_id) do nothing
+    on conflict (entity_id, document_id) do update set detached_at = null
+      where entity_source_documents.detached_at is not null
     returning entity_id
   `);
   return inserted.length > 0;
@@ -130,7 +144,8 @@ export async function recordRelationshipSupport(
   const inserted = await tx.execute<{ relationship_id: string }>(sql`
     insert into relationship_source_documents (relationship_id, document_id, stack_id)
     values (${relationshipId}, ${documentId}, ${stackId})
-    on conflict (relationship_id, document_id) do nothing
+    on conflict (relationship_id, document_id) do update set detached_at = null
+      where relationship_source_documents.detached_at is not null
     returning relationship_id
   `);
   return inserted.length > 0;

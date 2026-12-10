@@ -78,7 +78,10 @@ import type { IngestJob } from "@repo/wiki/job-types";
 import type { CompileResult } from "@repo/wiki/utils-types";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
 import { forgetExtractedChunkLedger } from "../../../llmwiki-kg/ts/src/core/chunk-ledger-invalidation.js";
-import { forgetDocumentRows } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
+import {
+  forgetDocumentRow as closeDocumentForget,
+  forgetDocumentRows,
+} from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
 import {
   markSourceRetracted,
   sourceRetractionState,
@@ -474,7 +477,7 @@ async function attemptRemoval(
     // must not be reported as retracted. Only the row the id named goes; its chunks and support
     // rows cascade. The chunk-reuse cache is a separate matter: it was left alone above, and the
     // `202` body's `notCleaned` member says so.
-    await deleteDocumentRow(tx, target.stackId, rowScopedId);
+    await forgetDocumentRow(tx, target.stackId, rowScopedId);
   } else {
     await forgetDocumentRows(forgetHandle(tx), target.stackId, source.storagePath);
     // The wiki dimension keeps its OWN row for this source, and `listSourceDocuments` is what the
@@ -548,9 +551,14 @@ async function resolveSource(
  * data instead of returning extra rows. The `::uuid` cast is safe because this runs only for a
  * segment that already matched {@link DOCUMENT_ID_TEXT}.
  *
+ * A CLOSED row is NOT a row this Stack still holds (S21e): the mark says the document left, so the
+ * id form must answer the baseline's `404` for it instead of closing it a second time and reporting a
+ * second removal. The row survives the mark and stays addressable as a row; what it stops being is a
+ * retraction target.
+ *
  * @param tx - The bound transaction.
  * @param target - The Stack and the uuid-shaped segment.
- * @returns The row's id and stored path, or undefined when this Stack holds no such row.
+ * @returns The row's id and stored path, or undefined when this Stack holds no LIVE such row.
  */
 async function documentRowById(
   tx: DatabaseHandle,
@@ -559,33 +567,44 @@ async function documentRowById(
   const rows = await tx.execute<{ id: string; storage_path: string }>(sql`
     select id, storage_path from stack_documents
     where stack_id = ${target.stackId} and id = ${target.identity}::uuid
+      and forgotten_at is null
   `);
   return rows[0];
 }
 
 /**
- * Delete exactly one document row, leaving its siblings under the same `storage_path` in place.
+ * Close exactly one document row, leaving its siblings under the same `storage_path` in place.
  *
- * Chunk and support rows cascade from that row's foreign keys, which is why a delete by id needs no
- * second statement; the chunk-hash ledger is NOT one of those keys, so the caller removes it. The
- * Stack stays in the WHERE for the reason {@link documentRowById} states.
+ * A `delete` here is what the schema REFUSES (`23503`, `entity_source_documents_document_id_fkey`)
+ * for any document the graph attributes something to — S21b made the attribution rows survive, so
+ * the `restrict` keys fire. So this is the same three facts the source-wide forget states, for one
+ * row: the detachments, the closed attribution and the document's own mark. The chunks and the
+ * evidence stay as rows beside it, which is the difference from the cascade this replaced; the
+ * chunk-hash ledger is not a foreign key of the document, so the caller still handles it. The Stack
+ * stays in the predicate for the reason {@link documentRowById} states.
  *
  * @param tx - The bound transaction.
  * @param stackId - Stack the row must belong to.
- * @param documentId - The row to delete.
+ * @param documentId - The row to close.
  */
-async function deleteDocumentRow(
+async function forgetDocumentRow(
   tx: DatabaseHandle,
   stackId: string,
   documentId: string,
 ): Promise<void> {
-  await tx.execute(sql`
-    delete from stack_documents
-    where stack_id = ${stackId} and id = ${documentId}::uuid
-  `);
+  await closeDocumentForget(tx, stackId, documentId);
 }
 
-/** How many document rows this Stack holds under one `storage_path`. */
+/**
+ * How many LIVE document rows this Stack holds under one `storage_path`.
+ *
+ * LIVE rows, because this number answers two questions about what is still a source: whether the
+ * locator form is ambiguous (`> 1` → 409) and whether an id-form removal is a row among siblings
+ * (`rowsForPath > 1` → row-scoped). A CLOSED row answers neither (S21e) — counting it made a path
+ * whose only live row was the last one still look shared, so the second delete took the row-scoped
+ * branch, skipped the ledger and the wiki mark, and disclosed a `notCleaned` entry for a removal that
+ * was in fact the whole source leaving.
+ */
 async function countDocuments(
   tx: DatabaseHandle,
   stackId: string,
@@ -594,6 +613,7 @@ async function countDocuments(
   const rows = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from stack_documents
     where stack_id = ${stackId} and storage_path = ${storagePath}
+      and forgotten_at is null
   `);
   return rows[0]?.n ?? 0;
 }

@@ -162,6 +162,20 @@ export function resolvesToEntity(ref: string, documentId: string, identityKey: s
  * repeated mention produces, and `chunk_index is not null` is required because a mention without a
  * chunk coordinate could be linked from nowhere.
  *
+ * ## Why a FORGOTTEN document's mentions are not read (S21f)
+ *
+ * `anchorText` in the answer is `kg_evidence.evidence_text` VERBATIM, so this read serves a source's
+ * text to a client. A forgotten document keeps its rows (S21e) — and the cascade that used to erase
+ * its evidence rows is gone — so without this join the endpoint hands back the exact sentence a
+ * source no longer holds, which is the erasure's text coming back through the side door that S21
+ * forbids. S2 keeps `kg_evidence` out of the PROJECTION (it is derived provenance and gains no
+ * event); that is a statement about what the log carries, not permission for a SERVED read to publish
+ * a forgotten source's words. The join is on the document's own validity mark, the same predicate
+ * every served document read applies.
+ *
+ * `kg_evidence.document_id` is a foreign key onto `stack_documents.id`, so the join adds no
+ * multiplicity: one evidence row still yields one row.
+ *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose mentions are read.
  * @returns One row per distinct (document, chunk, entity, quote), or none when nothing was observed.
@@ -184,6 +198,10 @@ export async function readMentionRows(
       on entity.stack_id = e.stack_id
      and e.candidate_ref = 'entity:' || e.document_id::text || ':' || entity.identity_key
       ${retirementClause("entity")}
+    join stack_documents document
+      on document.id = e.document_id
+     and document.stack_id = e.stack_id
+     and document.forgotten_at is null
     left join entity_pages page
       on page.entity_id = entity.id
      and page.stack_id = e.stack_id

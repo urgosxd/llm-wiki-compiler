@@ -29,6 +29,7 @@ import type { Request, Response } from "express";
 
 import type { Database } from "../../db.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
+import { forgetDocumentRow } from "../../core/document-consolidation.js";
 import { forgetExtractedChunkLedger } from "../../core/chunk-ledger-invalidation.js";
 import { apiError } from "../../errors.js";
 import { parseDocId, parseStackId, sendApiError, sendValidationError } from "./params.js";
@@ -61,13 +62,19 @@ export async function deleteDocument(
     return;
   }
 
-  // `stackId` is part of the DELETE, not merely of the tenant binding: a
-  // statement that loses this clause destroys another Stack's document, and no
-  // policy can undo that.
-  const rows = await tx.execute<{ storage_path: string }>(sql`
-    delete from stack_documents
-    where id = ${docId.value} and stack_id = ${stackId.value}
-    returning storage_path
+  // The tenant is bound BEFORE the writes below: `stack_documents` carries a policy with a `WITH
+  // CHECK`, and the closure's own appends read the binding. Binding late worked while this route
+  // only deleted; it does not now that it states facts.
+  await bindCallerStack(tx, stackId.value, null);
+
+  // `stackId` is part of the statement, not merely of the tenant binding: a statement that loses
+  // this clause reaches another Stack's document, and no policy can undo that. A document whose
+  // own validity is already closed is NOT found — the route answers `404` for it, exactly as
+  // `GET /documents/:id` does, and a repeat delete is idempotent rather than a second fact.
+  const rows = await tx.execute<{ id: string; storage_path: string }>(sql`
+    select id, storage_path
+    from stack_documents
+    where id = ${docId.value} and stack_id = ${stackId.value} and forgotten_at is null
   `);
 
   const row = rows[0];
@@ -76,14 +83,19 @@ export async function deleteDocument(
     return;
   }
 
-  // AFTER the row and BEFORE the file: the chunk-reuse ledger must not outlive the document
+  // THE DOCUMENT IS CLOSED, NOT ERASED (S21b, S21e). A `delete` here is what the schema now
+  // refuses (`23503`, `entity_source_documents_document_id_fkey`) for any document the graph
+  // attributes something to, so this route states the facts the forget path states instead — the
+  // detachments, the closed attribution and the document's own mark — and the answer stays `204`,
+  // which is the baseline's contract for this endpoint.
+  await forgetDocumentRow(tx, stackId.value, row.id);
+
+  // AFTER the closure and BEFORE the file: the chunk-reuse ledger must not outlive the document
   // rows whose extractions it records. `storage_path` IS the source identity the ledger is
-  // keyed by (it is what `forgetDocumentRows` matches on and what the reader scopes on), and
-  // the delete above just returned it, so no second lookup is needed. Left behind, every
-  // chunk hash of this source reads as already extracted and a re-ingest writes an EMPTY
-  // graph while answering success. The binding is the caller's half of the shared statement's
-  // contract: the policy on that table compares `stack_id` against `app.stack_id`.
-  await bindCallerStack(tx, stackId.value, null);
+  // keyed by (it is what `forgetDocumentRows` matches on and what the reader scopes on), and the
+  // select above already returned it, so no second lookup is needed. Left behind, every chunk hash
+  // of this source reads as already extracted and a re-ingest writes an EMPTY graph while answering
+  // success.
   await forgetExtractedChunkLedger(tx, stackId.value, row.storage_path);
 
   try {

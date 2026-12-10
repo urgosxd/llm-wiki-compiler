@@ -8,23 +8,20 @@
  * ## What this file is for
  *
  * `shadow-diff.test.ts` measures a faithful log over the document-extraction corpus and says nothing
- * about a source that is then forgotten. This case is that boundary written down as numbers, and it
- * had TWO halves after T11:
+ * about a source that is then forgotten. This case is that boundary written down as numbers, and
+ * after S21's second half it is ONE half instead of two:
  *
- * 1. **The graph rows are still there, closed, and the log states it.** The node and the edge keep
- *    their rows with `retired_at` set, the log gains `NodeRetired` / `EdgeRetired`, and both graph
- *    surfaces of the diff stay EMPTY in both directions. Before T11 this case asserted the opposite
- *    — the rows were gone while the log still declared them, `nodes.logNotInTable.count === 2` — and
- *    that assertion was the alarm S20c answered.
- * 2. **The attribution rows are NOT still there.** `stack_documents` carries no validity mark, its
- *    delete is out of this task's scope, and the four `on delete cascade` children go with it — so
- *    the log still states two node attributions and one edge attribution that no row holds any more.
- *    `entityAttribution.logNotInTable` and `edgeAttribution.logNotInTable` are that number, and they
- *    are the reason the attribution half of S20c is BLOCKED rather than met: a "row survives with its
- *    attribution" pin cannot be written while the document delete destroys the attribution instead.
+ * **A forget closes validity, keeps every row, and says so — on all four surfaces.** The node, the
+ * edge and the document keep their rows with `retired_at` / `forgotten_at` set, the attribution rows
+ * keep theirs with `detached_at` set, and the log gains `NodeRetired` / `EdgeRetired` /
+ * `DocumentDetached`. The diff is then EMPTY in both directions on the graph surfaces AND on the
+ * attribution surfaces, because a closed attribution is what a read is served on neither side.
  *
- * The file is deliberately still an ALARM: when the document side gains a mark, half 2 goes green
- * and this case names the change instead of the record's claim rotting in prose.
+ * What this file pinned before, and no longer does: `nodes.logNotInTable.count === 2` (the graph
+ * half, before T11 closed it) and then `entityAttribution.logNotInTable.count === 2` /
+ * `edgeAttribution.logNotInTable.count === 1` (the attribution half, while `stack_documents` carried
+ * no mark and its delete cascaded). Both numbers were the DEFECT, and each went green when the fact
+ * changed — the assertions moved with the fact, not the other way round.
  *
  * ## Why `origin` holds two nodes and one edge
  *
@@ -82,7 +79,7 @@ function forget(url: string, stackId: string, source: string): Promise<void> {
 }
 
 it.skipIf(skipped)(
-  "the forget path closes validity and states it, while the attribution surface stays red (S7, S20b, S20c)",
+  "a forget closes validity, keeps every row and states it, so the diff is empty on all four surfaces (S7, S20b, S20c, S21)",
   async () => {
     const stackId = await driver.newStack();
     await driver.writeDocument(stackId, FORGOTTEN);
@@ -95,29 +92,32 @@ it.skipIf(skipped)(
 
     await forget(probe.url, stackId, `kg-shadow/${stackId}/${FORGOTTEN.label}.md`);
 
-    // The rows are STILL THERE — a delete would answer zero here — and the log states each closure.
+    // The rows are STILL THERE — a delete would answer zero here — and the log states each closure:
+    // three retirements and one detachment per attribution. Sorted, because the detachment statement
+    // is an `update … returning` and the order it closes rows in is the planner's business.
     const after = await driver.countsOf(stackId);
     expect(after.entities).toBe(2);
     expect(after.edges).toBe(1);
-    const logAfter = await readKgLog(probe.url, stackId);
-    expect(logAfter.map((event) => event.eventType).slice(logBefore.length)).toEqual([
+    const appended = (await readKgLog(probe.url, stackId)).slice(logBefore.length);
+    expect(appended.map((event) => event.eventType).sort()).toEqual([
+      "DocumentDetached",
+      "DocumentDetached",
+      "DocumentDetached",
       "EdgeRetired",
       "NodeRetired",
       "NodeRetired",
     ]);
 
-    // The two GRAPH surfaces agree in both directions, and the ATTRIBUTION surfaces are the ones
-    // the document cascade empties: two node attributions and one edge attribution left the tables
-    // while the log still states them.
+    // Every surface agrees in both directions, attribution included: a closed attribution is on
+    // neither side, because the projection presents `documents − detached` and the live read serves
+    // `detached_at is null`.
     const measured = await measureShadowDiff(probe.url, stackId);
     console.log(describeMeasurement(measured));
-    expect(measured.empty).toBe(false);
+    expect(measured.empty).toBe(true);
     expect(measured.diff.nodes).toEqual({ logNotInTable: noRows(), tableNotInLog: noRows() });
     expect(measured.diff.edges).toEqual({ logNotInTable: noRows(), tableNotInLog: noRows() });
-    expect(measured.diff.entityAttribution.logNotInTable.count).toBe(2);
-    expect(measured.diff.edgeAttribution.logNotInTable.count).toBe(1);
-    expect(measured.diff.entityAttribution.tableNotInLog.count).toBe(0);
-    expect(measured.diff.edgeAttribution.tableNotInLog.count).toBe(0);
+    expect(measured.diff.entityAttribution).toEqual({ logNotInTable: noRows(), tableNotInLog: noRows() });
+    expect(measured.diff.edgeAttribution).toEqual({ logNotInTable: noRows(), tableNotInLog: noRows() });
   },
 );
 

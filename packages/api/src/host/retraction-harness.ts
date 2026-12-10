@@ -149,9 +149,12 @@ async function jobCount(): Promise<number> {
  * @param identity - The source identity, which is what `storage_path` records.
  */
 export async function documentsFor(identity: string): Promise<number> {
+  // A FORGOTTEN document is closed, not erased (S21e), so the served population is what a retraction
+  // moves out of the reads — the same predicate `documentCount` and the document listing apply.
   return countRows(sql`
     select count(*)::int as n from stack_documents
     where stack_id = ${retractionStackId()} and storage_path = ${identity}
+      and forgotten_at is null
   `);
 }
 

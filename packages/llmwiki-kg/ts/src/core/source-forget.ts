@@ -31,6 +31,15 @@
  * An ENTITY is retired when it has at least one supporting document whose `storage_path` is this
  * source, AND no supporting document whose `storage_path` is anything else.
  *
+ * A CLOSED ATTRIBUTION IS NOT SUPPORT (S21a). Both halves of that rule read `detached_at is null`,
+ * because an attribution a document no longer holds is not evidence that anyone still holds the
+ * subject: without the filter, the closed row left behind by an earlier forget counts as ongoing
+ * support forever, so forgetting the LAST source of a subject retires nothing and the subject stays
+ * served after every source that stated it has left. Measured: two sources both state `Alpha`,
+ * forget one and then the other, and the second forget answered `nodesRetired 0` where the baseline
+ * retired the node. The served reads filter the same column, so the closure and the reads agree
+ * about who supports what.
+ *
  * A RELATIONSHIP is retired by the SAME two clauses over `relationship_source_documents`, which is
  * what lets a retraction reach an edge whose endpoints both survive.
  *
@@ -72,10 +81,10 @@
  * produce the same rows, the same marks and the same events. The composition keeps the historical
  * order, and nothing below depends on it.
  *
- * These functions must still run BEFORE the `stack_documents` delete: the support rows they read
- * cascade away with it. They are therefore helpers composed by `forgetDocumentRows` and are
- * deliberately not a way to forget a source on their own — the document delete remains the one place
- * a source stops being a source.
+ * These functions must still run BEFORE the document rows are MARKED: they read the source's own
+ * support rows, and the mark is what says the source stopped being one. They are therefore helpers
+ * composed by `forgetDocumentRows` and are deliberately not a way to forget a source on their own —
+ * that function remains the one place a source stops being a source.
  */
 import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -86,6 +95,23 @@ import { createKgEmitter } from "./kg-events/emitter.js";
 import type { EdgeRetiredPayload, NodeRetiredPayload } from "./kg-events/vocabulary.js";
 import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
+
+/**
+ * The one clause that decides whether an attribution row still counts as support: it must not be
+ * CLOSED (S21a).
+ *
+ * Spliced into all four arms of the two rules below, and EXPORTED because it is the same rule a read
+ * that answers "who supports this subject" needs: the test helpers that measure supporters splice
+ * this fragment instead of re-spelling `detached_at is null`, so the divergence that let a closed
+ * attribution count as support in production while a test filtered it out cannot recur — one
+ * definition, both sides.
+ *
+ * @param alias - The attribution table's alias in the statement that splices it.
+ * @returns The predicate, ready to be spliced.
+ */
+export function openSupportClause(alias: "support" | "contribution"): SQL {
+  return sql`${sql.raw(alias)}.detached_at is null`;
+}
 
 /**
  * The entity half of the rule, as one fragment: `entity` is supported by `source`, and by nothing
@@ -106,6 +132,7 @@ function entitySupportedOnlyBy(stackId: string, source: string): SQL {
         join stack_documents document on document.id = support.document_id
         where support.entity_id = entity.id
           and support.stack_id = ${stackId}
+          and ${openSupportClause("support")}
           and document.stack_id = ${stackId}
           and document.storage_path = ${source}
       )
@@ -115,6 +142,7 @@ function entitySupportedOnlyBy(stackId: string, source: string): SQL {
         join stack_documents document on document.id = support.document_id
         where support.entity_id = entity.id
           and support.stack_id = ${stackId}
+          and ${openSupportClause("support")}
           and document.stack_id = ${stackId}
           and document.storage_path <> ${source}
       )`;
@@ -139,6 +167,7 @@ function relationshipSupportedOnlyBy(stackId: string, source: string): SQL {
         join stack_documents document on document.id = support.document_id
         where support.relationship_id = edge.id
           and support.stack_id = ${stackId}
+          and ${openSupportClause("support")}
           and document.stack_id = ${stackId}
           and document.storage_path = ${source}
       )
@@ -148,6 +177,7 @@ function relationshipSupportedOnlyBy(stackId: string, source: string): SQL {
         join stack_documents document on document.id = support.document_id
         where support.relationship_id = edge.id
           and support.stack_id = ${stackId}
+          and ${openSupportClause("support")}
           and document.stack_id = ${stackId}
           and document.storage_path <> ${source}
       )`;

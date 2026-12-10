@@ -127,18 +127,40 @@ interface StoredFile {
   readonly storagePath: string;
 }
 
-/** The existing record for these exact bytes in this Stack, if any. */
+/**
+ * The existing record for these exact bytes in this Stack, REVIVED if it was forgotten.
+ *
+ * Idempotency by content is the contract, and a forgotten row still holds the identity those bytes
+ * are: `unique_hash_per_stack` would refuse a second row for the same content anyway, so answering
+ * `201` with the forgotten id — which `GET` then 404s — is the one outcome that helps nobody. The
+ * same bytes are back, so the row is back: `forgotten_at` is cleared (S21e, the revival the graph
+ * half already performs with `retired_at`) and the record is returned exactly as an unchanged
+ * re-upload returns it.
+ *
+ * @param tx - Transaction carrying the read and the revival.
+ * @param stackId - Stack the bytes belong to.
+ * @param sourceHash - The content hash, which is the upload's identity.
+ * @returns The live row for these bytes, or `undefined` when this Stack holds none.
+ */
 async function findExistingUpload(
   tx: Database,
   stackId: string,
   sourceHash: string,
 ): Promise<DocumentRow | undefined> {
-  const rows = await tx.execute<DocumentRow>(sql`
+  const revived = await tx.execute<DocumentRow>(sql`
+    update stack_documents
+    set forgotten_at = null
+    where stack_id = ${stackId} and source_hash = ${sourceHash} and forgotten_at is not null
+    returning ${sql.raw(DOCUMENT_COLUMNS)}
+  `);
+  const reopened = revived[0];
+  if (reopened !== undefined) return reopened;
+  const live = await tx.execute<DocumentRow>(sql`
     select ${sql.raw(DOCUMENT_COLUMNS)}
     from stack_documents
     where stack_id = ${stackId} and source_hash = ${sourceHash}
   `);
-  return rows[0];
+  return live[0];
 }
 
 /**

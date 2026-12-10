@@ -60,6 +60,16 @@ export interface KgNodeState {
   readonly offending: string | null;
   /** Documents that stated this node, by id. Attribution, not a contribution count. */
   readonly documents: ReadonlySet<string>;
+  /**
+   * Documents that STOPPED being sources of this node (S21, S21a), by id.
+   *
+   * A third set rather than a removal from {@link documents}: the attribution row is CLOSED, never
+   * erased, so the projection has to keep both facts — who stated the subject, and until when. A
+   * state that dropped the member would make a closed attribution indistinguishable from one a
+   * document never stated, and the replay (S21c) could not reproduce the closed state at all.
+   * `DocumentAttached` removes a member from here, which is how a returning source re-opens it.
+   */
+  readonly detached: ReadonlySet<string>;
   /** Documents that have already contributed, which is what R3 gates the bump on. */
   readonly contributors: ReadonlySet<string>;
   /** The review markers a writer stated, or `null` when its row took the column defaults. */
@@ -86,6 +96,8 @@ export interface KgEdgeState {
   readonly reason: RejectionReason | null;
   readonly offending: string | null;
   readonly documents: ReadonlySet<string>;
+  /** Documents that stopped being sources of this edge (S21, S21a); see {@link KgNodeState}. */
+  readonly detached: ReadonlySet<string>;
   readonly provenance: KgProvenance | null;
   readonly classification: KgEdgeClassification | null;
   readonly retired: boolean;
@@ -162,4 +174,43 @@ export function withMember(
   const next = new Set(members);
   next.add(member);
   return next;
+}
+
+/**
+ * The same set with one member REMOVED, and the SAME set when it does not have it.
+ *
+ * The counterpart of {@link withMember}, and it exists for one rule: a document that becomes a
+ * source again states `DocumentAttached`, which re-opens a closed attribution. Identity when
+ * nothing changed, so a re-delivered attachment leaves the record untouched.
+ *
+ * @param members - The set to narrow.
+ * @param member - The member to remove.
+ * @returns A new set, or the input set.
+ */
+export function withoutMember(
+  members: ReadonlySet<string>,
+  member: string,
+): ReadonlySet<string> {
+  if (!members.has(member)) return members;
+  const next = new Set(members);
+  next.delete(member);
+  return next;
+}
+
+/**
+ * The attributions a READ may present: the documents that stated the subject and have not left.
+ *
+ * The projection holds both sets because a closure is a fact about validity and not an erasure
+ * (S21a); what a served attribution shows is their difference. Exported so the shadow diff measures
+ * exactly what a reader is served — a diff that compared `documents` alone would report a closed
+ * attribution as present while every read hides it.
+ *
+ * @param attribution - The subject's record, node or edge.
+ * @returns The open document ids, in no particular order.
+ */
+export function openDocuments(attribution: {
+  readonly documents: ReadonlySet<string>;
+  readonly detached: ReadonlySet<string>;
+}): readonly string[] {
+  return [...attribution.documents].filter((document) => !attribution.detached.has(document));
 }

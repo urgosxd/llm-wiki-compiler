@@ -224,11 +224,14 @@ async function loadExportRelationships(
 
 /** Load every document in the stack, newest first. */
 async function loadExportDocuments(tx: Database, stackId: string): Promise<BundleDocumentRow[]> {
+  // A FORGOTTEN document is not exported (S21e): the row stays, closed, and an export is a served
+  // read — a bundle that carried text the Stack no longer holds as a source would be the erasure's
+  // own text coming back through the side door.
   return tx.execute<BundleDocumentRow>(sql`
     select distinct sd.id, sd.filename, sd.ingested_at,
            sd.source_hash, sd.truncated, sd.original_length, sd.audit
     from stack_documents sd
-    where sd.stack_id = ${stackId}
+    where sd.stack_id = ${stackId} and sd.forgotten_at is null
     order by sd.ingested_at desc
   `);
 }

@@ -18,7 +18,9 @@
  * of deleting it, so the row is still there and the reads no longer serve it. `readRows` measures
  * what a client is SERVED — the same predicate every graph reader splices — which is the claim
  * these cases are about; the surviving row and its mark are measured in the KG's own suite, not
- * here. The document row is still deleted, so its count keeps its old meaning.
+ * here. The document row is CLOSED too since S21e — `forgotten_at` is its mark — so its count
+ * filters the mark for the same reason, and the row itself is asserted, present and closed, in
+ * `kg-events/document-detach.test.ts`.
  *
  * ## Why the provider is a double and the deformation is not
  *
@@ -215,7 +217,8 @@ async function readRows(world: World): Promise<RemovalRows> {
   try {
     return {
       documents: await count(sql`select count(*)::int as n from stack_documents
-        where stack_id = ${world.stackId} and storage_path = ${world.source}`),
+        where stack_id = ${world.stackId} and storage_path = ${world.source}
+          and forgotten_at is null`),
       entities: await count(sql`select count(*)::int as n from ontology_entities
         where stack_id = ${world.stackId} and retired_at is null`),
       relationships: await count(sql`select count(*)::int as n from ontology_relationships
@@ -287,7 +290,7 @@ describe("a retraction the endpoint applies", () => {
     });
   }, 120_000);
 
-  it("leaves no document row and closes every graph row of that source", async () => {
+  it("leaves no document ROW IN THE READS and closes every graph row of that source", async () => {
     await withWorld(async (world) => {
       // Non-vacuity: the same instrument must see the rows BEFORE their validity is closed.
       expect(await readRows(world)).not.toEqual(NOTHING);

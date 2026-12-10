@@ -214,7 +214,7 @@ create index if not exists idx_rels_to on ontology_relationships(to_entity_id);
 -- on entity pages in Group 5.
 create table if not exists entity_source_documents (
     entity_id uuid not null references ontology_entities(id) on delete cascade,
-    document_id uuid not null references stack_documents(id) on delete cascade,
+    document_id uuid not null references stack_documents(id) on delete restrict,
     stack_id uuid not null references stacks(id) on delete cascade,
     contributed_at timestamptz not null default now(),
     primary key (entity_id, document_id)
@@ -1296,7 +1296,7 @@ create policy tenant_isolation on kg_contradiction_blocks
 -- is added going forward; it is never inferred backwards.
 create table if not exists relationship_source_documents (
     relationship_id uuid not null references ontology_relationships(id) on delete cascade,
-    document_id uuid not null references stack_documents(id) on delete cascade,
+    document_id uuid not null references stack_documents(id) on delete restrict,
     stack_id uuid not null references stacks(id) on delete cascade,
     contributed_at timestamptz not null default now(),
     primary key (relationship_id, document_id)
@@ -1512,3 +1512,91 @@ begin
     end if;
 end
 $$;
+
+-- ============================================================
+-- GROUP 19: Attribution validity
+-- ============================================================
+-- A DOCUMENT LEAVING A STACK IS A FACT, NEVER AN ERASURE (S21, S21a). The `stack_documents` delete
+-- used to reach these two tables through `on delete cascade`, which erased attribution rows in the
+-- same statement that deleted the document: no event stated the change, so no replay could rebuild
+-- it. The GRAPH half of the same ruling closed validity with `retired_at` and kept the row
+-- (`db/migration_kg_retirement.sql`); the attribution half had nowhere to put the same mark.
+--
+-- `detached_at` IS THAT MARK, and it is a NEW NAME rather than a reuse of `retired_at`: the two are
+-- different facts about different subjects. `retired_at` says the source that ALONE supported a node
+-- or an edge is gone, so the SUBJECT stops being served; `detached_at` says one DOCUMENT stopped
+-- being a source of this subject, so the ATTRIBUTION stops being presented while the row and its
+-- `contributed_at` stay readable. One name for both would make every reader filter on a word that
+-- means two things.
+--
+-- WHY AN INSTANT AND NOT A VALIDITY RANGE: `contributed_at` is never rewritten, so this mark is the
+-- only mutable column on the row. A range would add a second end that needs a sentinel for "open",
+-- which is exactly the shape a nullable instant already is.
+--
+-- WHY THE FOREIGN KEYS STOP CASCADING (S21b). A cascade is what makes a log unreplayable: the rows
+-- leave inside the parent's `DELETE`, no fact states it, and a rebuild cannot reproduce what the
+-- tables no longer hold. `restrict` is the refusal side of the same rule — a document that still has
+-- attribution cannot be deleted — so the delete path must state the facts first and the two
+-- mechanisms cannot race with the winner decided by ordering.
+--
+-- APPENDED, never inserted: the served prose in `core/health/report.ts` and
+-- `core/health/staleness.ts` cites this file by ABSOLUTE line number, with suites that read the fact
+-- at each one (GROUP 17's header states this convention). An append cannot move a citation.
+--
+-- Every statement is `if not exists` / drop-then-add, because `create table if not exists` above is
+-- a no-op on a database that already holds the old shape: this block is the MIRROR, exactly as
+-- `superseded_at` and `retired_at` are, and re-running the file has to converge rather than fail.
+alter table entity_source_documents
+    add column if not exists detached_at timestamptz;
+
+alter table relationship_source_documents
+    add column if not exists detached_at timestamptz;
+
+-- The two actions, re-created so an EXISTING database converges too: the `create table` above is
+-- only the shape a FRESH volume gets, and a database built from the previous file still holds
+-- `cascade` on both. The constraint names are the ones Postgres generates for these columns, and
+-- drop-then-add is idempotent, so a database that never had the old shape ends where it would have
+-- anyway and a second pass changes nothing.
+alter table entity_source_documents
+    drop constraint if exists entity_source_documents_document_id_fkey,
+    add constraint entity_source_documents_document_id_fkey
+        foreign key (document_id) references stack_documents(id) on delete restrict;
+
+alter table relationship_source_documents
+    drop constraint if exists relationship_source_documents_document_id_fkey,
+    add constraint relationship_source_documents_document_id_fkey
+        foreign key (document_id) references stack_documents(id) on delete restrict;
+
+-- ============================================================
+-- GROUP 20: Document validity
+-- ============================================================
+-- THE DOCUMENT ROW IS CLOSED, NOT ERASED (S21e, from S21's own first line: "deleting a document is a
+-- FACT, never an erasure"). Forgetting a source used to DELETE its `stack_documents` rows and let the
+-- foreign keys take the chunks, the attribution and the evidence with them; the graph half of the same
+-- ruling closed validity with `retired_at` and kept the row, and GROUP 19 gave the attribution rows
+-- `detached_at` and kept them too. The document row had no mark, so it was the last thing still leaving
+-- silently — and once the attribution is PRESERVED, its `on delete restrict` keys make the delete
+-- impossible anyway. A row that may not be erased is MARKED.
+--
+-- `forgotten_at` AND NOT `superseded_at`: supersession is a different axis with a different meaning --
+-- "a newer claim replaced this one" -- and its columns (`superseded_at`, `superseded_by`,
+-- `superseded_reason`) are the CLAIM axis, asserted by three suites never to be written by any other
+-- path (`schema-claim-supersession.test.ts`, `schema-claim-supersession-migration.test.ts` and the
+-- staleness/report pins). Reusing it here would make a forgotten document read as a superseded claim.
+-- A forgotten source's text is not superseded by anything; it is no longer a source.
+--
+-- WHERE THE FILTER IS OWED. Every read that LISTS, SERVES or COUNTS a document or a chunk filters this
+-- column, exactly as every graph read filters `retired_at`: the document list and the single-document
+-- read, the Stack export, retrieval over chunks, the page-context grounding read and the synthesized
+-- description's grounding chunks. The reads that decide what a WRITE states (the ingest's own document
+-- lookup, the chunk compile, the reclassify selection, the retraction's own count and identity reads)
+-- deliberately do NOT filter it, for the reason `loadKnownIdentities` records: a write decision made
+-- blind to a row the Stack still holds is how an identity forks.
+--
+-- APPENDED, because the served prose cites this file by ABSOLUTE line number (GROUP 17's header), and
+-- `add column if not exists` rather than a column in the `create table` above, because the `create
+-- table if not exists` is a no-op on a database that already holds the row: this statement is the
+-- mirror, and it reaches a fresh volume and an existing one through the same file, which
+-- `scripts/apply-schemas.sh` always applies first.
+alter table stack_documents
+    add column if not exists forgotten_at timestamptz;

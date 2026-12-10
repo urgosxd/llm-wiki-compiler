@@ -31,6 +31,7 @@ import { streamOf } from "./streams.js";
 import { ACCEPTED_CLASS, rejectedClass } from "./vocabulary.js";
 import type {
   DocumentAttachedPayload,
+  DocumentDetachedPayload,
   EdgeClaim,
   EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
@@ -273,6 +274,26 @@ export function attachedEdge(card: EdgeCard = {}): DocumentAttachedPayload {
   };
 }
 
+/** `DocumentDetached` on a node: the document stopped being a source of it (S21). */
+export function detachedNode(
+  card: { readonly identityKey?: string; readonly documentId?: string } = {},
+): DocumentDetachedPayload {
+  return {
+    eventType: "DocumentDetached",
+    subject: { kind: "node", identityKey: card.identityKey ?? DEFAULT_IDENTITY },
+    documentId: card.documentId ?? FIRST_DOCUMENT,
+  };
+}
+
+/** `DocumentDetached` on an edge. */
+export function detachedEdge(card: EdgeCard = {}): DocumentDetachedPayload {
+  return {
+    eventType: "DocumentDetached",
+    subject: { kind: "edge", identity: { ...claimOf(card) } },
+    documentId: card.documentId ?? FIRST_DOCUMENT,
+  };
+}
+
 /** `NodeApproved`, carrying the proposal's confidence, its candidate and the review markers. */
 export function approvedNode(card: ApprovalCard = {}): NodeApprovedPayload {
   return {
@@ -378,6 +399,7 @@ export const KG_EVENT_SAMPLES: {
   EdgeRetired: retiredEdge({}),
   EdgeClassificationRecorded: classifiedEdgeRecord({}),
   DocumentAttached: attachedNode({}),
+  DocumentDetached: detachedNode({}),
 };
 
 /**

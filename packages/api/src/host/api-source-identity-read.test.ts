@@ -39,7 +39,10 @@ import { sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { isSettled } from "@repo/wiki/job-registry";
 import { readIngestJob } from "@repo/wiki/job-store";
-import { registerDocumentRow } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
+import {
+  forgetDocumentRow,
+  registerDocumentRow,
+} from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
 import {
   markSourceRetracted,
   saveSourceDocument,
@@ -68,6 +71,9 @@ const INGESTED = "notes/alfa.md";
 
 /** A compiler-ingested source the removal route has since retracted. */
 const RETRACTED = "notes/zulu.md";
+
+/** A document whose own row was CLOSED by a forget (S21e). */
+const FORGOTTEN = "notes/forgotten.md";
 
 /** An uploaded document: the path family, which has no ledger row at all. */
 const UPLOAD = "uploads/9f1c0c7e-0c4e-4f0a-9e1f-1c2b3a4d5e6f/8d2b6a10-6a1f-4f2c-8f66-1a2b3c4d5e6f.txt";
@@ -337,6 +343,39 @@ describe("the read publishes both families, one entry per document (S1, S4)", ()
       "sourceIdentity",
       "state",
     ]);
+  });
+});
+
+describe("a forgotten document is not a source (S21e)", () => {
+  it("drops the entry once the document's own validity is closed, and keeps the live sibling", async () => {
+    const world = await startRetractionHost("e8-sources-forgotten-");
+    const forgottenId = await seedDocumentRow(FORGOTTEN, "hash-forgotten");
+    const liveId = await seedDocumentRow(UPLOAD, "hash-live");
+
+    // BEFORE: the entry this case is about is present, so the assertion below cannot pass for an
+    // empty Stack.
+    const before = sourcesOf(await request(world, sourcesPath(world.stackId)));
+    expect(before.map((entry) => entry.documentId)).toEqual([forgottenId, liveId]);
+
+    await withDatabase((db) => forgetDocumentRow(db, world.stackId, forgottenId));
+
+    // AFTER: the closed document is gone from the payload and its row is still stored and marked —
+    // the row survives, the SERVED list does not publish it. A payload that still carried it is the
+    // leak this case was written for: `GET` on that id answers 404 while this endpoint listed it.
+    const after = sourcesOf(await request(world, sourcesPath(world.stackId)));
+    expect(after).toEqual([
+      { documentId: liveId, storagePath: UPLOAD, sourceIdentity: null, state: null },
+    ]);
+    const stored = await withDatabase(
+      async (db) =>
+        (
+          await db.execute<{ forgotten: string | null }>(sql`
+            select forgotten_at::text as forgotten from stack_documents
+            where stack_id = ${world.stackId} and id = ${forgottenId}::uuid
+          `)
+        )[0],
+    );
+    expect(stored?.forgotten).not.toBeNull();
   });
 });
 

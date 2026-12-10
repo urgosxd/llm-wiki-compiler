@@ -162,6 +162,11 @@ function classificationOf(entity: SynthesisEntityRow): SynthesisClassification |
  * because short passages are the densely relevant ones. The join yields one row
  * per (chunk, source-document) pair and can therefore repeat a chunk — that is
  * the oracle's behaviour and it is preserved.
+ *
+ * A CLOSED attribution grounds nothing (S21, S21a): a document that left the Stack is no longer a
+ * source of the entity, so its chunks cannot be the passages the description is compiled from. The
+ * document's own row is filtered too (S21e), so a chunk whose document is forgotten cannot ground a
+ * description even if an attribution to it were still open.
  */
 async function readGroundingChunks(
   tx: Database,
@@ -175,7 +180,10 @@ async function readGroundingChunks(
     join entity_source_documents esd
       on esd.document_id = dc.document_id
       and esd.entity_id = ${entityId}
+      and esd.detached_at is null
+    join stack_documents sd on sd.id = dc.document_id
     where dc.stack_id = ${stackId}
+      and sd.forgotten_at is null
       and dc.content ilike ${`%${entityName}%`}
     order by length(dc.content) asc
     limit ${SYNTHESIS_CHUNK_LIMIT}

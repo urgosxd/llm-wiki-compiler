@@ -147,6 +147,16 @@ type EdgeRow = {
  * produces; the grouping below then collapses a chunk's entities to one entry each, so a repeated
  * evidence row can never become a second finding.
  *
+ * ## Why a FORGOTTEN document's mentions are not read (S21f)
+ *
+ * This read serves no text — a finding names two entities and the chunk they were co-observed in —
+ * but the FINDING it produces is still "these two were mentioned together in that document", so a
+ * mention from a document the Stack no longer holds would motivate a finding no live source supports:
+ * a false positive a reader would have to disprove by opening a source that is gone. The baseline
+ * could not produce one (its document delete erased the evidence rows with the cascade), so the join
+ * RESTORES the baseline's answer rather than adding a rule. A finding is regenerated on every run
+ * (S2), so filtering here is how it disappears instead of being stored as a stale one.
+ *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose entity evidence is read.
  * @returns One row per (document, chunk, entity), or none when nothing was co-observed.
@@ -165,6 +175,10 @@ async function coOccurrenceRows(
       on entity.stack_id = e.stack_id
      and e.candidate_ref = 'entity:' || e.document_id::text || ':' || entity.identity_key
       ${retirementClause("entity")}
+    join stack_documents document
+      on document.id = e.document_id
+     and document.stack_id = e.stack_id
+     and document.forgotten_at is null
     where e.stack_id = ${stackId}
       and e.candidate_kind = 'entity'
       and e.chunk_index is not null

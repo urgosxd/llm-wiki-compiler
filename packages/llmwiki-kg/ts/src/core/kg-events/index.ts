@@ -28,6 +28,7 @@ export { ACCEPTED_CLASS, rejectedClass } from "./vocabulary.js";
 export type {
   AttachmentSubject,
   DocumentAttachedPayload,
+  DocumentDetachedPayload,
   EdgeClaim,
   EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
@@ -87,7 +88,10 @@ export {
 } from "./consolidation-emissions.js";
 export type { StoredIdentity } from "./consolidation-emissions.js";
 
-export { initialKgState } from "./state.js";
+export { detachDocumentAttributions } from "./attribution-detach.js";
+export type { DetachOutcome, DetachTarget } from "./attribution-detach.js";
+
+export { initialKgState, openDocuments } from "./state.js";
 export type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 
 export { KG_PROJECTOR_NAME, applyKgEvent, kgGraphProjector } from "./projector.js";

@@ -215,6 +215,12 @@ export function sendDocumentNotFound(res: Response, params: IngestParams): void 
  * ingest would answer 404. `:stackId` is the caller's own claim and is already the
  * filter in the WHERE clause, so binding it grants nothing that the query wasn't
  * already asking for — it only lets the policies see the rows the filter selects.
+ *
+ * A FORGOTTEN DOCUMENT IS ABSENT HERE (S21e). The row is kept so the forget stays replayable, and
+ * an ingest whose document has left the Stack must answer the baseline's `404` rather than compile
+ * the closed text: compiling it would corroborate served rows from a source that is no longer a
+ * source. This is the READ half of the revival rule — the caller that wants the source back
+ * re-registers it, and `registerDocumentRow` clears the mark on the same bytes.
  */
 export async function findDocument(
   tx: Database,
@@ -230,7 +236,7 @@ export async function findDocument(
            s.type_catalog as stack_type_catalog
     from stack_documents sd
     join stacks s on s.id = sd.stack_id
-    where sd.id = ${docId} and sd.stack_id = ${stackId}
+    where sd.id = ${docId} and sd.stack_id = ${stackId} and sd.forgotten_at is null
   `);
   return rows[0];
 }
