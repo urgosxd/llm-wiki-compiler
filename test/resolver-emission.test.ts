@@ -565,7 +565,7 @@ const DROPPED_BODIES: Bodies = { ...BASE_BODIES, "Alpha Topic": "Alpha Topic sta
 /** The link set of {@link DROPPED_BODIES} again, with different prose: the run rewrites, the set holds. */
 const SAME_LINKS_BODIES: Bodies = { ...BASE_BODIES, "Alpha Topic": "Alpha Topic stands alone and mentions Beta Topic again in passing. ^[alpha.md]" };
 
-/** GENERATION types a link into a page NOTHING rewrites, which is the backstop's own domain. */
+/** GENERATION types a link into a page whose RESOLVER-composed body stays byte-identical (F10's population). */
 const BACKSTOP_BODIES: Bodies = { ...BASE_BODIES, "Beta Topic": "Beta Topic cites [[gamma-topic|Gamma Topic]] here. ^[beta.md]" };
 
 /** Every table a compile writes into, children first, so nothing outlives what it references. */
@@ -596,8 +596,9 @@ function writingAbout(system: string): string {
  *
  * @param bodies - What each concept's page should say.
  * @param isNew - Whether the model reports the extracted concepts as new.
+ * @returns Everything the compile PRINTED, so a case can assert what a stage did or did not do.
  */
-async function compileCorpus(bodies: Bodies, isNew: boolean): Promise<void> {
+async function compileCorpus(bodies: Bodies, isNew: boolean): Promise<string> {
   for (const title of TOPICS) {
     await saveSourceDocument(db, stackId, { title, source: sourceOf(title), document: `# ${title}\n\n${markerOf(title)}: ${bodies[title]}\n` });
   }
@@ -606,15 +607,16 @@ async function compileCorpus(bodies: Bodies, isNew: boolean): Promise<void> {
     extraction: (system) => JSON.stringify({ concepts: [{ concept: topicOf(system), summary: "Summary.", is_new: isNew }] }),
     body: (system) => bodies[writingAbout(system)] ?? "",
   });
-  captureProcessIo();
+  const captured = captureProcessIo();
   try {
     expect((await compileAndReport(root, { env: COMPILE_ENV, embeddings: false })).errors).toEqual([]);
   } finally {
     // Restored so this file's own output reaches the reporter instead of the compile's capture, and
-    // so no following case inherits this one's environment.
+    // so no following case inherits this one's environment. The captured text survives the restore.
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   }
+  return captured.out();
 }
 
 /** One edge fact, reduced to what T11 discriminates on: its endpoints and its PROVENANCE. */
@@ -667,16 +669,21 @@ it.skipIf(!reachable)(
 );
 
 it.skipIf(!reachable)(
-  "leaves the pages nothing rewrites to the backstop, whose fact IS flagged (T11's boundary)",
+  "states a link GENERATION typed into a page the resolver was HANDED and did NOT rewrite (F10)",
   async () => {
     await clearStack();
     await compileCorpus(BASE_BODIES, true);
     const before = await countEvents();
-    await compileCorpus(BACKSTOP_BODIES, false);
+    const printed = await compileCorpus(BACKSTOP_BODIES, false);
 
-    // Beta's typed link is stated by RECONCILIATION, because this run rewrote no body that carries it:
-    // the fact is BACKFILLED and flagged. That is the boundary T11 draws, and it does not erase it.
-    expect(await addedEdges(before)).toEqual([["LinkEstablished", wikiPageId("beta-topic"), wikiPageId("gamma-topic"), true]]);
+    // THE POPULATION F10 IS ABOUT, asserted rather than assumed: the link resolver wrote NO page in
+    // this run, so every fact below is about a page that was handed to the gate and handed back with
+    // the bytes it already had. `changedSlugs` membership is not a resolver write, and this line is
+    // what keeps the two from being confused.
+    expect(printed, "the link resolver rewrote nothing in this run").not.toContain("Resolved links in");
+    // And the SOURCE states beta's typed edge anyway: the fact compares the gate's approved link set
+    // against the LOG, and it is an OBSERVATION of this run — never a backfill of the tables.
+    expect(await addedEdges(before)).toEqual([["LinkEstablished", wikiPageId("beta-topic"), wikiPageId("gamma-topic"), false]]);
   },
   240_000,
 );
