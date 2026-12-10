@@ -1380,13 +1380,14 @@ would be ceremony rather than a gate.
 ### The foundation strict program
 
 `packages/foundation` is the shared bottom layer both dimensions import, and on the base
-commit no program compiled it under the flags its consumers use. **That is a THIRD
-program over that directory, and the graph does not run it.** The inventory:
+commit no program compiled its `graph-events/` subpath under the flags its consumers use.
+**That is a THIRD program over that directory, and the graph does not run it.** The
+inventory:
 
 | | the program | what runs it |
 | --- | --- | --- |
 | root program | `tsconfig.json` — includes `packages/foundation/src`, sets no `exactOptionalPropertyTypes` | `tsc --noEmit`: `gates:static`, the commit hook, CI |
-| KG package program | `packages/llmwiki-kg/ts/tsconfig.json` — sets all four flags, includes zero `graph-events` files | `typecheck:kg`, as a package task and as a root script |
+| KG package program | `packages/llmwiki-kg/ts/tsconfig.json` — sets all four flags; reaches `graph-events/` only through an import a KG source makes, and none does today (this tree: `0` of those files, against the `11` other foundation files it does reach) | `typecheck:kg`, as a package task and as a root script |
 | **foundation strict program** | `tsconfig.foundation-strict.json` — `extends` the root config, adds `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noUnusedLocals`, `noUnusedParameters`, `include: ["packages/foundation/src/**/*.ts"]` | `pnpm run typecheck:foundation` — the root script, reached by `gates:static`, the commit hook and CI |
 
 **NO TURBO, deliberately and not by omission.** No `turbo.json` task names
@@ -1399,14 +1400,21 @@ workspace task, which makes "root script" the correct form rather than a gap to 
 **Why it exists is a measurement, not a preference.** The root program includes
 `packages/foundation/src` and does not set `exactOptionalPropertyTypes`, so two such
 defects reached `main` through `graph-events/` and compiled green in every gate here. The
-program that did report them belonged to a consumer — and it included **zero** files under
-`graph-events/`: `tsc -p packages/llmwiki-kg/ts/tsconfig.json --listFiles | grep -c
-graph-events` → `0`, against `11` matches for `packages/foundation/src`. So
-`pnpm run typecheck:kg` printed `KG package type-check: 693 files checked; 0 diagnostics
-baselined across 0 entries in packages/llmwiki-kg/ts/tsconfig.json; no regression.` over a
-tree carrying two real diagnostics: that is a baseline speaking, not a program. `AGENTS.md`
-("Read a gate's output for what it measured") carries the rule and the two-question
-falsification this program came out of; the defects themselves belong to
+program that did report them belonged to a consumer, and **what kept it quiet here is this
+tree, not that program's configuration**: the KG program reaches `graph-events/` only
+through an import a KG source makes, and no KG source imports
+`@repo/foundation/graph-events` today. Measured on this tree, `tsc -p
+packages/llmwiki-kg/ts/tsconfig.json --listFiles | grep -c graph-events` → `0`, against
+`11` matches for `packages/foundation/src` — the program does compile eleven of
+foundation's files, just none under that subpath. So `pnpm run typecheck:kg` printed `KG
+package type-check: 693 files checked; 0 diagnostics baselined across 0 entries in
+packages/llmwiki-kg/ts/tsconfig.json; no regression.` over a tree carrying two real
+diagnostics: a baseline speaking over files the program never included, not a program that
+passed. Add one import of that subpath to a KG source and the same measurement turns — the
+`--listFiles` count becomes `8` and `pnpm run typecheck:kg` reports the TS2379 diagnostic,
+which is exactly how this defect was reported in the first place. `AGENTS.md` ("Read a
+gate's output for what it measured") carries the rule and the two-question falsification
+this program came out of; the defects themselves belong to
 `docs/graph-event-store.md`.
 
 **It was seen red before it was trusted.** With the wiring in place, reverting the one file
