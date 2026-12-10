@@ -364,6 +364,26 @@ entry and its red result could be merged past. Renaming or splitting the lint st
 into a separate job would therefore silently un-gate it. That reasoning holds whether
 protection is enabled today or turned on later.
 
+## Where documentation lives
+
+Two kinds of file share `docs/`, and they are edited by different rules.
+
+- **The published site** — the `.mdx` pages under `concepts/`, `configuration/`, `guides/` and
+  `troubleshooting/`. Navigation lives only in `docs/docs.json`; a page absent from it is
+  unpublished.
+- **The engineering records** — seventeen plain `.md` files at the top of `docs/`
+  (`turborepo.md`, `fallow-gates.md`, `ingest-api-contract.md`, `kg-mcp.md` and the rest).
+  Unpublished, no frontmatter, consulted by maintainers and agents.
+
+`docs/README.md` routes a change to its location and indexes every record by the question it
+answers. `docs/AGENTS.md` carries the directory-scoped rules and defers to this file where the two
+disagree.
+
+**A behaviour change updates the record that describes it, in the same change.** A `turbo.json`
+change puts `docs/turborepo.md` in the change; a new MCP payload key puts
+`docs/mcp-payload-pins.md` in it. A new record adds its row to the index in `docs/README.md`,
+because that index is the only map of the set.
+
 ## Documentation is consult-only
 
 It informs a reader and gates nothing: do not add a test, gate or CI check that fails because a
@@ -425,6 +445,8 @@ and the prose is the bug — but fixing the bug is still an edit, not a ceremony
 <pi-intercom>
 Coordinate with other local pi sessions on related codebases. Use `/skill:pi-intercom`
 for transport mechanics and `/skill:multi-agent-coordination` for the protocol.
+
+**This block is harness scope, not repository convention.** Where it and the skills disagree, the skill wins and this block is the bug.
 
 **When:** same codebase in parallel worktrees, a reference codebase you are consulting,
 related repos sharing a library.
