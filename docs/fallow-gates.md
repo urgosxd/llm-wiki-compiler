@@ -349,7 +349,7 @@ Fallow CI: WARNING — refs/heads/main already contains everything this checkout
 
 **Why the local mode warns instead of refusing up front.** `.husky/pre-commit` runs
 `node scripts/pnpm-invocation.ts run fallow:ci`, and `pnpm run gates:static` runs
-the same gate as one of its six steps, while on a branch whose first commit has not
+the same gate as one of its seven steps, while on a branch whose first commit has not
 landed yet `HEAD == main` by definition. Refusing before the analyzer runs would make
 every branch's first commit impossible, and `AGENTS.md` forbids `--no-verify` — that is
 a deadlock of the authoring loop, not a safety property. The line is drawn where it is
