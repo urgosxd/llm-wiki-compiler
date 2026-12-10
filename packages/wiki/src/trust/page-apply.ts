@@ -133,7 +133,10 @@ export interface PageTopologyPageFacts {
    * Every page slug the page's final, gate-approved body resolves a link to.
    *
    * Supplied by the resolver, which owns the resolution rule (S6). When present it is the ONLY
-   * input to the edge decision; `established`/`withdrawn` are then not read.
+   * input to the edge decision; `established`/`withdrawn` are then not read. It is supplied for
+   * EVERY page the resolver HANDS the gate, not only for the pages it writes (F10): the port decides
+   * the difference against the log, so a page in sync states nothing and a page whose link set moved
+   * states exactly what moved.
    */
   readonly links?: readonly string[];
   /** Slugs a caller DECLARED this page's rewrite established, for the delta form of this request. */
@@ -185,15 +188,20 @@ export interface PageTopologyIndexEntry {
   /** Bare slugs of the pages this page's current body resolves a link to. */
   readonly links: readonly string[];
   /**
-   * Whether the resolver REWROTE this page in this run, so the source owns its edge facts.
+   * Whether the SOURCE speaks for this page's edge facts, because the run HANDED it to the resolver.
    *
    * The reader of this flag is the reconciliation backstop, and the rule it implements is the whole
-   * boundary between the two mechanisms: a page whose final body this run decided states its own
-   * edges from that body, and a page nothing rewrote is the backstop's domain. Both compare the same
-   * resolved link set against the same log state, so if they ever disagree the disagreement is a bug
-   * rather than two policies. Set by the resolver; absent means "this run did not rewrite it".
+   * boundary between the two mechanisms: a page whose final body this run READ and judged states its
+   * own edges from that verdict, and a page nothing handed is the backstop's domain. Both compare the
+   * same resolved link set against the same log state, so if they ever disagree the disagreement is a
+   * bug rather than two policies. Set by the resolver; absent means "this run did not hand it".
+   *
+   * IT IS WIDER THAN "REWRITTEN" (F10), deliberately: a page whose generated body already carries the
+   * link set the resolver composes is never written, and it is still a page this run read and judged.
+   * Gating the flag on the WRITE instead left exactly that page to the backstop, which is a dependence
+   * on the read model the criterion forbids.
    */
-  readonly rewritten?: boolean;
+  readonly sourced?: boolean;
 }
 
 /**
@@ -213,9 +221,9 @@ export interface PageTopologyIndexEntry {
  * the log a derived transcript repaired on every run (the opposite of S1) — and no diff would reveal
  * it, because the diff compares exactly those two sides. The mechanism is the source: the resolver's
  * delta now reconciles each page it REWRITES against the edges the LOG states for it, and states the
- * difference itself (T11). That is why {@link PageTopologyIndexEntry.rewritten} exists: a page the
- * run rewrote is the source's, and this backstop does not restate it. Every future read of the read
- * model inside this feature is a reportable event.
+ * difference itself (T11). That is why {@link PageTopologyIndexEntry.sourced} exists: a page the
+ * run handed to the resolver is the source's, and this backstop does not restate it. Every future
+ * read of the read model inside this feature is a reportable event.
  *
  * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index, the
  * links each page currently resolves to and whether this run CREATED each page -- it holds all three,
@@ -227,8 +235,8 @@ export interface PageTopologyIndexEntry {
  * backfill. See {@link PageTopologyIndexEntry.created}.
  *
  * THE CONTRACT IS THE PLACEMENT, like {@link PageTopologyEmitter}'s: an implementation is invoked
- * INSIDE the page batch's transaction and BEFORE the run's rewrites are applied, so the facts commit
- * or roll back with the pages they describe and the deltas that follow state only what the run moved.
+ * INSIDE the page batch's transaction and BEFORE the run's writes are applied, so the facts commit
+ * or roll back with the pages they describe and the source states only what the run resolved.
  * Absent on the file backend, where there is no log.
  */
 export type PageTopologyReconcile = (request: {
@@ -237,7 +245,7 @@ export type PageTopologyReconcile = (request: {
 }) => Promise<void>;
 
 /**
- * Append the wiki TOPOLOGY facts a page's write makes true, then the page is written.
+ * Append the wiki TOPOLOGY facts one HANDED page's final body makes true.
  *
  * Declared HERE beside {@link PageSink} and {@link PageBatchTransaction}, and for the same
  * reason: the resolver depends on this module and the trust path must stay usable with no
@@ -246,26 +254,35 @@ export type PageTopologyReconcile = (request: {
  * stored -- a fact store, a log, and a table are all invisible from here.
  *
  * THE CONTRACT IS THE PLACEMENT, not only the shape: an implementation is invoked INSIDE the
- * page batch's transaction, immediately BEFORE the page it describes is stored, so the facts
- * commit or roll back with that page. An implementation that opened a transaction of its own
- * would let the log hold a fact about a page that was never written, which is the split
- * binding rule 5 forbids.
+ * page batch's transaction, BEFORE the batch's writes are applied, so a fact commits or rolls back
+ * with the pages of the run that read it. An implementation that opened a transaction of its own
+ * would let the log hold a fact about a page state nothing committed, which is the split binding
+ * rule 5 forbids.
  *
- * CALLABLE for a rewrite's facts, and carrying {@link merge} for the orphaning of a superseded
+ * IT IS NOT CONFINED TO PAGES THE RUN WRITES (F10). A page can be handed to the gate and handed
+ * back with the bytes it already had, and it is still a page this run READ: the request carries its
+ * gate-approved link set, the implementation states the difference against the log, and a page in
+ * sync states nothing. Binding the call to the write is what left that population to the backstop.
+ *
+ * CALLABLE for one HANDED page's facts, and carrying {@link merge} for the orphaning of a superseded
  * alias page and {@link PageTopologyReconcile} for the reconciliation of the whole index against the
  * log. The call shape is kept because five call sites already hand this port to stages that
- * only ever state a rewrite; the other two are SEPARATE capabilities on the same port rather than
- * fields of the request, so nothing that states a rewrite has to know a merge or a reconciliation
+ * only ever state a page's facts; the other two are SEPARATE capabilities on the same port rather than
+ * fields of the request, so nothing that states a page has to know a merge or a reconciliation
  * exists.
+ *
+ * WHICH PAGES IT IS CALLED FOR (F10): every page the resolver HANDS the link gate, not only the pages
+ * it writes. The request carries the gate-approved link set either way, and the implementation
+ * states the difference against the log, so an unchanged page states nothing.
  *
  * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
  * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
  */
 export interface PageTopologyEmitter {
   /**
-   * State what one page's rewrite made true.
+   * State what one HANDED page's final, gate-approved body makes true.
    *
-   * @param request - The page, and what its rewrite changed.
+   * @param request - The page, and the link set its approved body resolves.
    */
   (request: PageTopologyPageFacts): Promise<void>;
   /**
@@ -276,11 +293,11 @@ export interface PageTopologyEmitter {
    */
   readonly merge: PageTopologyMerge;
   /**
-   * Reconcile the whole index against the log, before this resolution's rewrites are applied.
+   * Reconcile the whole index against the log, before this resolution's handed pages are stated.
    *
    * A BACKSTOP: it keeps the log from staying wrong about what the log itself never observed. The
-   * mechanism that keeps it true is the delta, which now compares each rewritten page's approved
-   * link set against the same log state — never this call.
+   * mechanism that keeps it true is the source, which compares each HANDED page's approved link set
+   * against the same log state — never this call.
    */
   readonly reconcile: PageTopologyReconcile;
 }

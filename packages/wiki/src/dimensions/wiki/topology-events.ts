@@ -335,6 +335,23 @@ export interface WikiEdgeStreamState {
 }
 
 /**
+ * One NODE stream as this Stack's log last stated it: who the page is, and whether it is CURRENT.
+ *
+ * The slug travels for the same reason {@link WikiEdgeStreamState}'s endpoints do — the caller builds
+ * a fact through {@link wikiTopologyFact}, which takes slugs — and `current` is the one question a
+ * version map cannot answer: a stream's PRESENCE says a page was stated at some point, while its
+ * NEWEST fact says whether that statement still holds. `ConceptDeclared` makes a node current;
+ * `ConceptMerged` and `ConceptDeprecated` end it. A node whose newest fact is a retirement is NOT
+ * stated any more, which is what lets it be declared again when its page comes back.
+ */
+export interface WikiNodeStreamState {
+  /** The page's slug, read back from the fact that stated it. */
+  readonly slug: string;
+  /** True when the stream's newest fact is `ConceptDeclared`. */
+  readonly current: boolean;
+}
+
+/**
  * A Stack's wiki log folded once: the version map, plus the current state of every edge stream.
  *
  * IT IS STILL A MAP, and that is deliberate rather than convenient: the version fold is what
@@ -346,6 +363,15 @@ export interface WikiEdgeStreamState {
 export interface WikiLogFold extends ReadonlyMap<string, number> {
   /** The edges this Stack's log holds a stream for, by stream key, at their last-stated direction. */
   readonly edges: ReadonlyMap<string, WikiEdgeStreamState>;
+  /**
+   * The NODE streams this Stack's log holds, by stream key, at their last-stated state.
+   *
+   * It rides the SAME single pass as the versions and the edge state — one read, three questions —
+   * and it is what makes "has this page been stated" answerable without one stream read per page.
+   * A stream absent from this map is not a node stream at all (an edge stream whose payload named
+   * another directory, or a stream that states no node fact), never a node that is simply gone.
+   */
+  readonly nodes: ReadonlyMap<string, WikiNodeStreamState>;
 }
 
 /**
@@ -402,7 +428,18 @@ function nodeSubjectOf(event: StoredEvent<unknown>): string | undefined {
 }
 
 /**
- * Advance the fold's NODE state by one event, closing the edges a retirement ends.
+ * Advance the fold's NODE state by one event: the node's newest fact, and the edges a retirement
+ * ends.
+ *
+ * ## Why the newest fact is recorded and not only its side effect on edges
+ *
+ * A page's node stream says two different things at two different times. Its PRESENCE says the page
+ * was stated; its NEWEST FACT says whether that statement still holds. An emitter that asked only
+ * the first would treat a RETIRED node exactly like a current one, so a page that vanished, was
+ * retired, and then came back could never be declared again — the declaration would be suppressed
+ * for the rest of the Stack's life while the edge half self-repaired on every run. That is the F9
+ * limitation, and {@link WikiNodeStreamState.current} is the answer: a retirement ends the
+ * statement, so a later declaration of the same identity is a NEW fact rather than a repeat.
  *
  * ## Why the fold reads node facts at all, and what it costs the emitter not to
  *
@@ -438,20 +475,27 @@ function nodeSubjectOf(event: StoredEvent<unknown>): string | undefined {
  */
 function foldNodeState(
   currentNodes: Set<string>,
+  nodes: Map<string, WikiNodeStreamState>,
   edges: Map<string, WikiEdgeStreamState>,
   event: StoredEvent<unknown>,
 ): void {
   const pageId = nodeSubjectOf(event);
   if (pageId === undefined) return;
+  // The slug is the payload's page id read back through the repository's parser, never a second
+  // identity decision.
+  const slug = slugFromPageId(pageId);
+  if (slug === "") return;
   if (event.eventType === DECLARING_EVENT) {
     currentNodes.add(pageId);
+    nodes.set(event.streamKey, { slug, current: true });
     return;
   }
+  // The retirement is recorded whether or not there was an interval to close: the stream's newest
+  // fact is what "stated" means, and it now says this identity ended.
+  nodes.set(event.streamKey, { slug, current: false });
   // An identity already ended (or never stated) has nothing left to close, which is the projector's
-  // own guard. The slug is the payload's page id read back through the repository's parser, never a
-  // second identity decision.
+  // own guard.
   if (!currentNodes.delete(pageId)) return;
-  const slug = slugFromPageId(pageId);
   for (const [key, edge] of edges) {
     if (edge.fromSlug !== slug && edge.toSlug !== slug) continue;
     edges.set(key, { ...edge, valid: false });
@@ -462,17 +506,18 @@ function foldNodeState(
  * Fold a Stack's whole wiki log once: the highest version each stream holds, and every edge's
  * current direction.
  *
- * ONE PASS, and it answers both questions a reconciliation needs: `stream_version` is contiguous per
- * stream while `seq` gaps, so the version is a MAX per stream; and the newest fact that moves an
- * edge is the last one in `seq` order that carries a higher version, so the direction is the
- * LAST-WINS answer. The read is this Stack's `wiki` log from the start and there is no second one.
+ * ONE PASS, and it answers all three questions a reconciliation needs: `stream_version` is
+ * contiguous per stream while `seq` gaps, so the version is a MAX per stream; the newest fact that
+ * moves an edge is the last one in `seq` order that carries a higher version, so the direction is
+ * the LAST-WINS answer; and the newest NODE fact says whether a page is still stated. The read is
+ * this Stack's `wiki` log from the start and there is no second one.
  *
  * A stream with no rows is ABSENT from the map rather than present as zero, so "no history" and
  * "history at version zero" cannot be confused; the append treats absence as "start at 1".
  *
  * @param store - The event store.
  * @param stackId - The Stack whose log is folded.
- * @returns The highest version per stream key, carrying each edge stream's current state.
+ * @returns The highest version per stream key, carrying each edge's and each node's current state.
  */
 export async function loadWikiStreamVersions(
   store: EventStore,
@@ -481,9 +526,10 @@ export async function loadWikiStreamVersions(
   const events = await store.readFrom(stackId, WIKI_TOPOLOGY_GRAPH_KIND, REPLAY_START);
   const versions = new Map<string, number>();
   const edges = new Map<string, WikiEdgeStreamState>();
+  const nodes = new Map<string, WikiNodeStreamState>();
   // The pages whose node the log currently holds as CURRENT, which is what decides whether a
-  // retirement has an identity to end (see `foldNodeState`). Kept inside this fold on purpose: the
-  // published `WikiLogFold` gains no field, so no caller and no fixture changes shape.
+  // retirement has an identity to end (see `foldNodeState`). It is this pass's local working set;
+  // the published answer is the `nodes` map beside it.
   const currentNodes = new Set<string>();
   for (const event of events) {
     // `leading` means this event is the NEWEST fact seen so far for its stream. A stream's versions
@@ -498,9 +544,9 @@ export async function loadWikiStreamVersions(
       edges.set(event.streamKey, edge);
       continue;
     }
-    foldNodeState(currentNodes, edges, event);
+    foldNodeState(currentNodes, nodes, edges, event);
   }
-  return Object.assign(versions, { edges }) as WikiLogFold;
+  return Object.assign(versions, { edges, nodes }) as WikiLogFold;
 }
 
 /** One unit of emission: the facts that became true together, and the provenance they share. */
