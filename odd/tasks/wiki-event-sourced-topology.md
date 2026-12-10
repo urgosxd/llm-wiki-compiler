@@ -2666,6 +2666,25 @@ diagnostic persists on main it is a DISTINCT site with its own lost type, and it
 where it appears rather than assumed to be this one. The measurement above is the only place the two
 were ever treated as one defect, and that was the error.
 
+**RETIRED, and recorded as retired rather than left as a phantom.** Merging main `5111d95d` into this
+branch makes it checkable at the merged tip (`68e59014`): `test/genesis-emission.test.ts` carries
+**zero** entries in `test-typecheck-baseline.json` and `tsc -p tsconfig.test.json` reports **nothing**
+against it, while `pnpm run typecheck:tests` names only the pre-existing `web-error-redaction` (F2).
+The diagnostic disappeared because T14's split moved the measurement it depended on out of that file —
+a diagnostic retired by a SPLIT is retired, and a list that keeps naming it is a list nobody can trust
+to be current.
+
+#### (g) An operating rule that follows from (d), and not a footnote
+
+**On this host the gate of record is not a reliable pass/fail signal while the stall is unexplained.**
+A run can carry the worker-RPC timeout, finish with every test passing, and still exit 1; and a run can
+carry it and exit 1 with three named failures that have nothing to do with it. So **any claim that the
+gate is green must state whether the run carried the stall** — a green that does not say so might be a
+stalled run that happened to finish clean, and a green nobody can re-read is not evidence. The same
+obligation runs the other way for a red: name the failures and say whether the stall was present, or
+the reader cannot tell a regression from a stall. This is the counter-lesson to (d) stated as an
+instruction rather than a warning.
+
 **S# covered: none, and claimed for none.** This entry is a measurement of the gate of record and of
 one adjacent type defect; it changes no behaviour, no event type and no criterion. S7 stays **(ii)**
 exactly as L22 states it, with F11 UNMEASURED, and F7's source half closed — nothing here reopens
