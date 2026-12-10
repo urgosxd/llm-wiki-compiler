@@ -405,6 +405,33 @@ truth, and it makes every later honest edit pay for the last dishonest one. Wher
 gated, the gate is the enforcement; where it can only be explained, the explanation is the
 enforcement.
 
+## A refusal that changes nothing is run telemetry, not a fact
+
+`disagreements` — `verdict_disagreements` in the ingest audit — is the one counter this feature
+deliberately does NOT mint an event for, and the reason is its lifetime rather than its truth.
+`noteRefusal` counts the identities one run REFUSED while the graph already stored them `accepted`, so
+the number describes **the run's relationship to stored state**, not a fact about the graph. Its
+authoritative record is the audit key written in the same transaction as the rows, and the writer
+REMOVES a previous run's key, because a record surviving a run that agreed everywhere would be false.
+
+**A refusal that changes nothing is reported as run telemetry and deliberately not minted, because its
+consumer deletes it next run.**
+
+Two ways of "fixing" that are both wrong, and the reason is the same for both. Minting a fact for a
+refusal that changed nothing puts an event in the log whose only consumer deletes it on the next run —
+a fact whose lifetime is one audit key is not a fact about the graph. And dropping the count loses a true
+statement — the stored acceptance really was refused by this run and really is kept — to fix a
+representation problem rather than a semantic one.
+
+What made the choice decidable was that `disagreements` was never a projection output. It is computed
+from (this run's input verdicts) × (the stored row's class), and BOTH are available at the command layer
+under the flip: the input is in hand, and the stored class is in the projection because the log states
+the acceptance. `kg-events/pass-outcome.ts`'s `recomputedDisagreements` is that derivation, and
+`pass-outcome.test.ts` measures it against the number the run recorded — `recomputed=1` where
+`recorded=1` and the log's own arm answers `0`, on the pass that writes nothing. The count comes from the
+SELECT and the input, NOT from the write's return; `graph-support.ts` said otherwise in one sentence and
+that sentence is corrected beside the field it describes.
+
 ## Named follow-ups
 
 1. **A forget is a fact on every layer it touches, and the two delete statements it replaced.**

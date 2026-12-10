@@ -27,10 +27,23 @@
  * ## How the document id travels
  *
  * `consolidateEntityRows` already receives the document id and already hands its `name → row id`
- * map to the relationship pass. The map therefore carries the document id, exactly as it carries
- * the counts only its own writes could answer (`rejectedRows`, `disagreements`) — the documented
- * pattern this file's `EntityWriteMap` names. A caller that builds a fresh map, or passes none,
- * states that it holds no document, and gets no attribution instead of a guessed one.
+ * map to the relationship pass. The map therefore carries the document id, exactly as it carries the
+ * two counts the pass reports (`rejectedRows`, `disagreements`) — the documented pattern this file's
+ * `EntityWriteMap` names. A caller that builds a fresh map, or passes none, states that it holds no
+ * document, and gets no attribution instead of a guessed one.
+ *
+ * ## The two counts are NOT answered by the same thing, and that sentence used to say they were
+ *
+ * It read "the counts only its own writes could answer", which is true of `rejectedRows` and false of
+ * `disagreements`. `rejectedRows` is the class the write REPORTED (`returning ontology_verdict`, keyed
+ * by row id). `disagreements` is decided BEFORE any write, by `noteRefusal`, from two things neither of
+ * which is a write's return: the class the SELECT found on the stored row, and the verdict this run's
+ * extraction stated. That is why the number is recomputable at the command layer from (the run's input)
+ * x (the projection) alone — `kg-events/pass-outcome.ts`'s `recomputedDisagreements`, pinned by
+ * `pass-outcome.test.ts` — and why a pass that writes NOTHING can still report one. A reader who took
+ * the old sentence at face value would rebuild `disagreements` from a `returning` that never carried it,
+ * or conclude the log owes an event for it; it does not, because the audit record that owns the number
+ * deletes its own key on the next run (a refusal that changes nothing is run telemetry).
  */
 import { sql } from "drizzle-orm";
 
@@ -47,7 +60,11 @@ export type SupportBearingNames = ReadonlyMap<string, string> & {
 };
 
 /**
- * What `consolidateEntityRows` returns: the name→id map plus the facts only its writes can answer.
+ * What `consolidateEntityRows` returns: the name→id map plus the two counts the pass reports.
+ *
+ * `rejectedRows` is the class the writes returned; `disagreements` is the SELECT's stored class times
+ * this run's input verdicts (see this file's header), which is why it survives a pass that writes
+ * nothing.
  */
 export type EntityWriteMap = Map<string, string> & {
   /** Distinct entity rows this pass left `rejected`. */

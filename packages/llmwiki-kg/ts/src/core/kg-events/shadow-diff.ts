@@ -112,7 +112,7 @@ import {
   shadowTarget,
 } from "./projection-materialization.js";
 import { initialKgState } from "./state.js";
-import type { KgGraphState } from "./state.js";
+import type { KgGraphState, ProjectionStep } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
 /** How many differing rows a direction quotes. The count is exact; this only bounds the sample. */
@@ -175,9 +175,6 @@ export interface ShadowMeasurement {
   /** `true` when the NARROW surface is empty, which is what the boundary answered before S22. */
   readonly emptyNarrow: boolean;
 }
-
-/** A step applied to the folded projection, so a test can prove the comparison can fail. */
-export type ProjectionStep = (state: KgGraphState) => KgGraphState;
 
 /** The identity step: the measurement compares the fold as it is. */
 function unchanged(state: KgGraphState): KgGraphState {

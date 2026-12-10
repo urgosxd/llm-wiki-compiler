@@ -138,6 +138,9 @@ export interface KgGraphState {
   readonly appliedVersions: ReadonlyMap<string, number>;
 }
 
+/** A step applied to a folded projection, so a measurement can prove itself able to fail. */
+export type ProjectionStep = (state: KgGraphState) => KgGraphState;
+
 /**
  * The state before any event has been applied.
  *

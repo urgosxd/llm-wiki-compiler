@@ -10,6 +10,15 @@
  * The point of the comparison is that neither side derives from the other: the write path's numbers come
  * out of PostgreSQL's own rows, and the fold's come out of the events the same transaction appended. A
  * test that recomputed one from the other would prove nothing about the log.
+ *
+ * ## `disagreements` has a THIRD reading, and it is the one the flip needs
+ *
+ * `recomputedDisagreements` answers from (THIS RUN'S INPUT) ✕ (THE PROJECTION), which is neither of the
+ * two above: no event and no `returning` is read. A pass that writes nothing — a re-ingest whose
+ * contribution is already recorded — appends no event, so the log arm answers zero while the run really
+ * did refuse a stored acceptance; the run's own input plus the projection's stored class answers the
+ * number the audit recorded. That is the proof the Manager asked for: `verdict_disagreements` is run
+ * telemetry, recomputable at the command layer, and needs no event.
  */
 import { sql } from "drizzle-orm";
 import { afterAll, expect, it } from "vitest";
@@ -19,7 +28,9 @@ import { withClient } from "../../testing/per-run-database.js";
 import { consolidateRelationshipRowsDetailed, consolidateEntityRows, registerDocumentRow } from "../document-consolidation.js";
 import type { ConsolidationEntity, ConsolidationRelationship } from "../document-consolidation.js";
 import { KG_EVENT_SAMPLES, fixtureEvent } from "./fixtures.js";
-import { passOutcome } from "./pass-outcome.js";
+import { passOutcome, recomputedDisagreements } from "./pass-outcome.js";
+import type { InputVerdict } from "./pass-outcome.js";
+import { replayAgainstLive } from "./replay-writer.js";
 import { readKgLog } from "./shadow-diff.js";
 import { kgGraphProjector } from "./projector.js";
 import { documentSourceOf, shadowFixtureContext } from "./shadow-emission-harness.js";
@@ -140,10 +151,17 @@ it.skipIf(skipped)(
     // A pass that refuses an identity the graph already stored ACCEPTED: the direction R5 keeps
     // silently. The row stays accepted, so `rejectedRows` is 0 and `disagreements` is 1 — and the log
     // states the same two numbers from the class the assertion carried.
-    expect(await countersOf(stackId, { entities: [entity("Alpha", "rejected")], edges: [] })).toEqual({
+    const keptAnAcceptance = await countersOf(stackId, { entities: [entity("Alpha", "rejected")], edges: [] });
+    expect(keptAnAcceptance).toEqual({
       sql: { rejectedRows: 0, disagreements: 1 },
       log: { rejectedRows: 0, disagreements: 1 },
     });
+    // A pass that DID write, with the same number recomputed a third way: the run's input against the
+    // class the projection holds. `ACCEPTED_WINS_SET` keeps the acceptance, so the row reads `accepted`
+    // before and after and the recomputation is stable across the pass by R5's own rule.
+    const recomputed = recomputedDisagreements(refusedInput("alpha"), await projectionOf(stackId));
+    console.log(`kept acceptance: recorded=${keptAnAcceptance.sql.disagreements} recomputed=${recomputed}`);
+    expect(recomputed).toBe(keptAnAcceptance.sql.disagreements);
 
     // The stored class really is still accepted: the disagreement is a fact about the DECISION, not
     // about the row, which is why it cannot be read back off the tables.
@@ -175,11 +193,25 @@ it.skipIf(skipped)(
 
     const before = (await eventsOf(stackId)).length;
     const replay = await countersOf(stackId, { entities: [entity("Alpha", "rejected")], edges: [] }, label);
-    console.log(`replayed pass: sql=${JSON.stringify(replay.sql)} log=${JSON.stringify(replay.log)}`);
+    // THREE readings of one number. The run recorded 1 (its verdict refused an identity the graph stores
+    // `accepted`); the log's own arm answers 0, because the pass appended nothing at all; and the
+    // recomputation from (this run's input) x (the projection) answers 1 — which is what closes the
+    // finding as `run telemetry`, not as a missing fact.
+    const recomputed = recomputedDisagreements(
+      [{ kind: "node", identityKey: "alpha", verdict: "rejected" }],
+      await projectionOf(stackId),
+    );
+    console.log(
+      `replayed pass: recorded=${replay.sql.disagreements} log=${replay.log.disagreements} recomputed=${recomputed}`,
+    );
     expect(replay.sql).toEqual({ rejectedRows: 0, disagreements: 1 });
     expect(replay.log).toEqual({ rejectedRows: 0, disagreements: 0 });
+    expect(recomputed).toBe(replay.sql.disagreements);
     // The pass appended nothing at all — that is WHY the log answers zero.
     expect((await eventsOf(stackId)).length).toBe(before);
+    // And the class the recomputation read is the REBUILD's: the replay into an empty schema agrees with
+    // the live rows on every compared column, so the projection is the log's and not the tables'.
+    expect((await replayAgainstLive(context.url, [stackId])).total).toBe(0);
   },
 );
 
@@ -196,3 +228,49 @@ it("reads EVERY kind of event, so no arm of the vocabulary dispatch is dead (S25
   expect(outcome.rejectedRows).toBeGreaterThanOrEqual(0);
   expect(outcome.disagreements).toBe(0);
 });
+
+/** The projection a rebuild produces for one Stack, reused by the three recomputation cases. */
+async function projectionOf(stackId: string): Promise<KgGraphState> {
+  return await foldedUpTo(stackId);
+}
+
+/**
+ * The input verdicts of a run that refuses one identity, in the shape the command layer holds them.
+ *
+ * @param identityKey - The node identity the resolver fixed for the mention.
+ * @returns One rejected input.
+ */
+function refusedInput(identityKey: string): readonly InputVerdict[] {
+  return [{ kind: "node", identityKey, verdict: "rejected" }];
+}
+
+it.skipIf(skipped)(
+  "the recomputation DISCRIMINATES: a refusal of a stored REJECTION is not a disagreement (S25 step 7)",
+  async () => {
+    // Without this case the recomputation could be "count the rejected inputs" and every other case would
+    // still pass. The projection term is what makes the number right: an identity the graph already
+    // stores `rejected` disagrees with nothing when a run refuses it again.
+    const stackId = await driver.newStack();
+    const first = await countersOf(stackId, { entities: [entity("Zeta", "rejected")], edges: [] });
+    expect(first.sql).toEqual({ rejectedRows: 1, disagreements: 0 });
+
+    const again = await countersOf(stackId, { entities: [entity("Zeta", "rejected")], edges: [] });
+    expect(again.sql).toEqual({ rejectedRows: 1, disagreements: 0 });
+
+    const projection = await projectionOf(stackId);
+    expect(projection.nodes.get("zeta")?.verdict).toBe("rejected");
+    // Input says rejected, the row says rejected: no disagreement, and the recomputation says so.
+    expect(recomputedDisagreements(refusedInput("zeta"), projection)).toBe(again.sql.disagreements);
+    // The contrast, in the same projection: the same INPUT against an acceptance WOULD be one.
+    expect(
+      recomputedDisagreements(
+        [{ kind: "node", identityKey: "alpha", verdict: "rejected" }],
+        await (async () => {
+          const other = await driver.newStack();
+          await countersOf(other, { entities: [entity("Alpha", "accepted")], edges: [] });
+          return await projectionOf(other);
+        })(),
+      ),
+    ).toBe(1);
+  },
+);

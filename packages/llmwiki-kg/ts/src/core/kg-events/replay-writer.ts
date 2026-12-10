@@ -57,14 +57,11 @@ import {
 import type { ProjectionTarget } from "./projection-materialization.js";
 import { liveRelation } from "./shadow-surfaces.js";
 import { initialKgState } from "./state.js";
-import type { KgGraphState } from "./state.js";
+import type { KgGraphState, ProjectionStep } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
 /** How many differing rows a non-zero surface quotes. The counts are exact; this bounds the sample. */
 const SAMPLE_ROWS = 5;
-
-/** A step applied to the folded projection, so a test can prove the comparison can fail. */
-export type ProjectionStep = (state: KgGraphState) => KgGraphState;
 
 /** The identity step: the measurement compares the fold as it is. */
 function unchanged(state: KgGraphState): KgGraphState {

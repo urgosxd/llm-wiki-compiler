@@ -23,14 +23,38 @@
  * R5's precedence is `merges.ts`'s `mergedClass`, applied here in event order rather than restated: a
  * second implementation of the verdict rule would be free to disagree with the fold about what the
  * pass ended with.
+ *
+ * ## Why `disagreements` is recomputed from the RUN'S INPUT and not from the log
+ *
+ * A disagreement is the run's relationship to the stored state, not a fact about the graph: the
+ * AUTHORITATIVE record of it is run telemetry — `verdict_disagreements` in the ingest audit, written in
+ * the same transaction as the rows and REMOVED on the next run, because a record that survived a run
+ * which agreed everywhere would be a false claim about a graph that no longer exists. A refusal that
+ * changes nothing is therefore reported as run telemetry and deliberately not minted, because its
+ * consumer deletes it next run. What the flip needs is not a new event but proof that the number is
+ * DERIVABLE at the command layer, where the run's input is in hand and the stored class is in the
+ * projection: {@link recomputedDisagreements} is that derivation, and `pass-outcome.test.ts` measures it
+ * against the value the run recorded.
  */
 import { nodeStreamKey } from "@repo/foundation/graph-events";
 import type { StoredEvent } from "@repo/foundation/graph-events";
 
+import type { OntologyVerdict } from "../../schema.js";
 import { mergedClass } from "./merges.js";
 import type { KgGraphState } from "./state.js";
-import { streamOf } from "./streams.js";
-import type { KgClass, KgEventPayload, KgEventType } from "./vocabulary.js";
+import { edgeKeyOf, streamOf } from "./streams.js";
+import type { EdgeClaim, KgClass, KgEventPayload, KgEventType } from "./vocabulary.js";
+
+/**
+ * One assertion this run handed the write path: its subject and the class the extraction stated.
+ *
+ * The two arms mirror the two tables. A node is named by the identity the resolver fixed (S4); an edge
+ * by the five components that are its stream (S3, S14). Nothing here is read out of the log — the point
+ * of {@link recomputedDisagreements} is that the INPUT is the command's own data.
+ */
+export type InputVerdict =
+  | { readonly kind: "node"; readonly identityKey: string; readonly verdict: OntologyVerdict }
+  | { readonly kind: "edge"; readonly claim: EdgeClaim; readonly verdict: OntologyVerdict };
 
 /** The two numbers one pass reports, derived from the facts it stated. */
 export interface PassOutcome {
@@ -204,4 +228,44 @@ export function passOutcome(
     if (refusedAnAcceptance) disagreements += 1;
   }
   return { rejectedRows, disagreements };
+}
+
+/** The fold key of one input assertion's subject, in the same space the projection is keyed on. */
+function inputSubjectOf(input: InputVerdict): NamedSubject {
+  return input.kind === "node"
+    ? { kind: "node", key: nodeStreamKey(input.identityKey) }
+    : { kind: "edge", key: edgeKeyOf(input.claim) };
+}
+
+/**
+ * `disagreements` recomputed from THIS RUN'S INPUT ✕ the PROJECTION — no event, no `returning`.
+ *
+ * The two terms are the ones a flipped command has in hand: the verdicts the extraction stated (its own
+ * input) and the class each subject already holds in the projection (which the log states, because every
+ * declaration and every verdict event carries it). `noteRefusal`'s rule is applied verbatim and keyed by
+ * SUBJECT, so two assertions folding onto one identity count once — the same "identities, not
+ * assertions" rule the write path's `disagreedIds` states.
+ *
+ * Why this is not circular with {@link passOutcome}'s `disagreements`: that arm reads the events a pass
+ * APPENDED, so a pass that wrote nothing answers zero. This one reads what the run was TOLD and what the
+ * graph already held, which is what the audit record has always described — the run's relationship to
+ * stored state. The test asserts the two agree with the value the run recorded, and the replayed pass is
+ * the case where only this derivation can answer.
+ *
+ * @param inputs - The verdicts the run handed the write path, one per assertion.
+ * @param projection - The rows the log rebuilds: the stored class of every subject.
+ * @returns How many distinct subjects this run refused while the projection held them `accepted`.
+ */
+export function recomputedDisagreements(
+  inputs: readonly InputVerdict[],
+  projection: KgGraphState,
+): number {
+  const refused = new Set<string>();
+  for (const input of inputs) {
+    if (input.verdict !== "rejected") continue;
+    const subject = inputSubjectOf(input);
+    if (classBefore(projection, subject)?.verdict !== "accepted") continue;
+    refused.add(`${subject.kind}:${subject.key}`);
+  }
+  return refused.size;
 }
