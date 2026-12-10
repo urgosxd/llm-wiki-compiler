@@ -2191,6 +2191,23 @@ measurement — and **S4** by one accidental consequence that is recorded and no
 F9 adds an event type; it only lets `ConceptDeclared` be stated again for an identity that ended.
 **F7 stays open, narrowed to F10; F9 is closed.**
 
+> **AMENDMENT (L23) — THE WITHDRAWAL SENTENCE ABOVE IS RETRACTED, and the retraction is a CODE PATH
+> rather than a re-measurement.** L21(a) says the withdrawal half "is independent over the WHOLE page
+> set, because it derives from absence in the index and never from a body". The second operand of
+> `log \ index` IS the index, and for a page NO stage hands the resolver, the index's out-links are
+> computed FROM THE STORED BODY — `packages/wiki/src/compiler/resolver.ts:475`:
+>
+> ```ts
+> return { slug: page.slug, created: emission.created.has(page.slug), links: [...resolvedTargets(page.originalBody ?? page.body, emission.known)] };
+> ```
+>
+> A page with no `handed` entry falls through to that `return`, so its index links are
+> `resolvedTargets` over its body. The withdrawal half therefore derives from a body outside the handed
+> set EXACTLY as the establishment half does, and S7's independent population is the HANDED page set —
+> what L22(a) states. The line was re-read at `9cd92afd` before it was quoted here. This is recorded
+> where the wrong sentence LIVES, not only where it was corrected, because a reader who stops at
+> L21(a) must not leave holding a retracted claim.
+
 ### L22 — F10 EXECUTED: the SOURCE states every page it is HANDED, S7 is **(ii)** with a much wider independent population, and the refuted design is fenced
 
 This entry executes the follow-up L21(b) narrowed F7 to, answers the three obligations F10 carried
@@ -2502,3 +2519,128 @@ removes an event type, so the S4 record is untouched.
 **F10 is EXECUTED and F7's SOURCE half is CLOSED. F7's other half — removing the establish inference
 from the backstop — is REFUTED (see the fenced AMENDMENT in L21(b)) and is not a debt: the net stays,
 narrowed to the post-seam population this entry enumerates as F11, UNMEASURED.**
+
+### L23 — THE GATE OF RECORD, MEASURED ON BOTH TREES: the red is THREE NAMED PRE-EXISTING TESTS plus a SECOND, separate shape, and neither is this feature's
+
+Boundary 3 asked for one of three things — a host-level finding with measurement, a specific config
+change with numbers, or a named pre-existing flaky test with identity captured. **The answer is the
+third, and it is the third because the failures have names and the names are identical on a tree this
+feature never touched.** No configuration change is proposed: with the three named, one would fix
+nothing.
+
+#### (a) The command, and what makes the two trees comparable
+
+`PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//`
+— the gate of record — on the feature tree (`9cd92afd`) and on a detached control checkout of
+`3dd99889` (`/tmp/gate-base`, installed with `corepack pnpm install --frozen-lockfile`, store-cached).
+`3dd99889` is an ancestor of both main (`33f10f28`) and this head, and `git diff --stat 3dd99889
+9cd92afd` touches neither `.husky/pre-commit`, nor `tsconfig.foundation-strict.json`, nor either
+failing test file. Runs were interleaved, each with its full log written to a file and `EXIT=$?`
+captured on the same command line — never piped through `tail`, so no failure could be silently
+dropped.
+
+#### (b) The runs
+
+| # | Tree | Workers | Exit | Files (pass/fail/skip) | Tests (pass/fail/skip) | Duration | `onTaskUpdate` |
+|---|---|---|---|---|---|---|---|
+| R1 | feature `9cd92afd` | 4 | **1** | 1316 / **2** / 4 of 1322 | 9245 / **3** / 5 of 9253 | 879.20 s | **1** |
+| B1 | control `3dd99889` | 4 | **1** | 1305 / **2** / 4 of 1311 | 9163 / **3** / 5 of 9171 | 996.02 s | **1** |
+| R2 | feature `9cd92afd` | 4 | **1** | 1316 / **2** / 4 of 1322 | 9245 / **3** / 5 of 9253 | 1099.34 s | **1** |
+| B2 | control `3dd99889` | 4 | **1** | 1305 / **2** / 4 of 1311 | 9163 / **3** / 5 of 9171 | 871.14 s | **0** |
+| L1 | feature `9cd92afd` | **2** | **1** | 1316 / **2** / 4 of 1322 | 9245 / **3** / 5 of 9253 | 1806.22 s | **0** |
+| L2 | feature `9cd92afd` | **2** | **1** | 1316 / **2** / 4 of 1322 | 9245 / **3** / 5 of 9253 | 1731.64 s | **1** |
+
+Suite-size delta, feature vs control: **+11 files, +82 tests**. `maxWorkers: 4` is the value pinned in
+`vitest.config.ts`; the two `2`-worker runs passed `-- --maxWorkers=2` THROUGH turbo, so they kept the
+strict-env pass-through `//#test` depends on and are comparable to the four pinned runs in environment
+as well as in worker count. Duration roughly doubles at the lower count, which is what the pin's
+rationale predicts.
+
+#### (c) The three named failures, verbatim — and they are the SAME on both trees
+
+Every "Failed Tests" section in the four pinned logs is byte-identical after stripping timing, and
+`diff` of L1's set against R1's prints `IDENTICAS`. Two failing files, three assertions:
+
+1. `scripts/pnpm-invocation.test.ts` — describe `pnpm-invocation — the hook routes through the
+   resolver`, test `keeps the gate order and never invokes a bare pnpm program`:
+   `AssertionError: pre-commit must end with its gate commands, in order`, expected
+   `["… run fallow:ci", "… exec tsc --noEmit"]`, received
+   `["… exec tsc --noEmit", "… run typecheck:foundation"]` at
+   `expectGateTail scripts/pnpm-invocation.test.ts:364`.
+2. `test/config-prose-rot-guard.test.ts` — describe `tsconfig alias target guard`, test
+   `every tsconfig that declares compilerOptions.paths resolves all of its targets`:
+   `SyntaxError: Unexpected token '/', "/**\n * The"... is not valid JSON` at
+   `readRepositoryJson test/config-prose-rot-guard.test.ts:120`.
+3. `test/config-prose-rot-guard.test.ts` — describe `guards are not silently vacuous`, test
+   `every config guard derives a non-empty collection from the real repository`: the same
+   `SyntaxError` at the same reader, call site `:245`.
+
+**All three are behavioural assertions, not timeouts**: file durations against `testTimeout: 30_000`
+were 1200-1606 ms and 249-593 ms, and there are **zero** `Test timed out` occurrences in any log.
+**They are not this feature's.** They fail identically on `3dd99889`, and they were repaired by their
+owner on a separate branch off main.
+
+#### (d) The timeout is a SECOND SHAPE, never a fourth named failure
+
+`Unhandled Error: Error: [vitest-worker]: Timeout calling "onTaskUpdate"` appears in **3 of 4 pinned
+runs and 0 of the first 2-worker run**, is reported by vitest under `Unhandled Errors`, and is
+attached to **no test**. It forces exit 1 on its own — proved by an earlier run with **0 failed
+tests** and exit 1 — but it never adds a named failure. The distinction is the whole point: a counter
+of failed tests cannot see this shape at all, which is the same lesson (h) records from the other
+direction.
+
+**What the worker-count number says, now that both counts are measured.** 3 of 4 runs at four workers
+against **1 of 2 at two**, so the shape is NOT gated on the pinned count and **configuration is not the
+argument**: lowering the workers did not remove it, it reappeared. The rate is also not explained by
+duration, which is the competing hypothesis and it dies on the same data — the 1806.22 s run carried
+**zero** occurrences while the shorter 1731.64 s run carried one, so "it fires on the slowest run" is
+excluded rather than merely unproven. With N=6 (4 at four workers, 2 at two), a per-run rate around
+four in six is what the runs show, but the two counts are statistically indistinguishable at these
+sizes and **no causal mechanism is established**. The classification is therefore unchanged and now
+measured on both sides: **a rare, intermittent, host-level worker-RPC stall that surfaces at either
+worker count, is independent of the tree, and never adds a named failure — a SECOND SHAPE, never a
+fourth named failure.** The 30 m cost of a 2-worker run is stated beside it (`1806.22 s` and
+`1731.64 s` against `879.20 s` and `1099.34 s` at four), so nobody reaches for the lower count on the
+strength of this measurement alone.
+
+#### (e) Provenance of the three: read from ancestry, not inferred
+
+`6a1274f1` ("feat(foundation): compile the shared bottom layer under the strict flags") added BOTH
+`tsconfig.foundation-strict.json` and the `node scripts/pnpm-invocation.ts run typecheck:foundation`
+line to `.husky/pre-commit`. It is an ancestor of `3dd99889`, of main `33f10f28` and of this head, and
+**it is NOT an ancestor of `a75a7ae0`** — where the hook tail was still `[run fallow:ci, exec tsc
+--noEmit]` and `tsconfig.foundation-strict.json` did not exist. That is the whole explanation of why
+L19's baseline looked clean while this one does not: **the red was already latent, and `a75a7ae0`
+predates the commit that made it fire.** Reading the ancestry is what turned a plausible story into a
+fact; inferring it from run dates would have produced the wrong one.
+
+The two mechanisms are worth keeping because both are the tidy-looking form that stopped catching
+something: the hook guard pins the hook's gate TAIL rather than the presence of a bare `pnpm`, so an
+appended line displaces it; and `readRepositoryJson` performs a strict `JSON.parse` over a format that
+permits comments by design, so a LEGAL file is rejected by the reader rather than a path target
+failing to resolve.
+
+#### (f) What the measurement did not expect to find, and did not fix: one defect in two files
+
+`pnpm run typecheck:tests` on this head reports, beside the pre-existing `web-error-redaction` (F2):
+
+```
+test/topology-cost-bound.test.ts(401,36): error TS2322: Type
+'(statement: Parameters<DatabaseHandle["execute"]>[0]) => PgRaw<postgres.RowList<Record<string, unknown>[]>>'
+is not assignable to type '<TRow extends Record<string, unknown> = Record<string, unknown>>
+(statement: string | SQLWrapper) => Promise<RowList<Assume<TRow, Row>[]>>'
+```
+
+`db` comes from `createKgPostgresHarness` and its `execute` returns `PgRaw`, which is a THENABLE but
+not a `Promise`. The apparently mirrored line at `test/topology-reconcile-vs-projection.test.ts:554`
+compiles **only because it carries a baseline allowance for the same TS2322** — so one defect lives in
+two files and the recorded allowance is what keeps the sibling compiling. That allowance is the
+defect's camouflage, and the ruling on this entry's boundary is to fix the type at the source rather
+than record a second allowance: an allowance nobody can retire after the defect is fixed is an
+allowance that will keep a future defect compiling. **The fix is not part of this measurement**, and
+this entry records the defect rather than a repair.
+
+**S# covered: none, and claimed for none.** This entry is a measurement of the gate of record and of
+one adjacent type defect; it changes no behaviour, no event type and no criterion. S7 stays **(ii)**
+exactly as L22 states it, with F11 UNMEASURED, and F7's source half closed — nothing here reopens
+either.
