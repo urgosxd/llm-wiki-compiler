@@ -1991,3 +1991,181 @@ and its diff populations stay green) and **D1** (the backstop is a projection-le
 against the resolver's index; `pages.links` and `curated_links` remain projections). Nothing in this
 entry changes an earlier one: `L19(h)` said the three numbers were owed, which was true when it was
 written; this entry pays them.
+
+### L21 — F7 REFUTED on its own terms and F9 CLOSED: S7 is (ii), and here is the reachable population
+
+This entry answers L19(d)'s question, closes L19(c)'s follow-up, and states which of the two the
+criterion now is. It rewrites no earlier entry: **L19(d)'s paragraph and T4's row stay VERBATIM**, and
+this entry is where the current sentence lives, exactly as L19(e) did for the S4 count.
+
+#### (a) The S7 sentence, as it now stands — **(ii), not (i)**
+
+> **S7 is met INDEPENDENTLY for the population the SOURCE states — every page the resolver rewrites,
+> whose delta compares its gate-approved link set against the LOG — and BY CONSTRUCTION for one
+> REACHABLE population: a page whose body the run's GENERATION stage wrote while the resolver's
+> composed body stayed byte-identical (so no rewrite happened), whose resolved link set the log does
+> not hold. That edge is stated only by the backstop, from the same body `wiki.pages.links` is derived
+> from, so an empty diff over it proves the pipeline is consistent and NOT that the emitter is
+> complete. The WITHDRAWAL half is independent over the WHOLE page set, because it derives from
+> absence in the index and never from a body.**
+
+Not (i): the claim that removing the establish inference loses no real coverage is **REFUTED**, twice,
+and the first refutation is the ordinary bootstrap rather than a corner case.
+
+#### (b) The refutation, with the scenario and the population
+
+The claim was: "a page the generation stage wrote IS rewritten in the same run (it is in
+`changedSlugs`)". `changedSlugs` membership is not a resolver WRITE. `collectFinalBodies` puts every
+written page in the gate's body set, but `rewritePage` returns `null` when the gate-approved body
+equals the one generation already stored, and only a non-null write reaches `emission.rewrites` — the
+only thing that marks an index entry `rewritten: true` and the only thing that produces a delta. So a
+model that types `[[gamma-topic|Gamma Topic]]` into a page whose resolver-composed body is otherwise
+unchanged produces a page the run wrote and the SOURCE never states.
+
+**Scenario 1 — the ordinary corpus bootstrap.** Compile a corpus: `alpha`'s generated body carries
+`[[beta-topic|Beta Topic]]`, the resolver composes the same bytes and writes nothing, so the source
+states nothing and the edge exists in the log only because reconciliation stated it. Measured, with
+the inference REMOVED (one temporary mutation of `pageFacts`' establish push, restored byte-exactly —
+`sha256sum -c` OK: `008f5a48…`):
+
+```
+[topology-diff] single compile: pages.links=1 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 | pages_not_in_log=1 | rows=[{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]
+[topology-diff] before the change: pages.links=1 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 | pages_not_in_log=1 | rows=[{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]
+```
+
+Two compile passes, and the diff is STILL non-empty: the Manager's wanted direction, arriving by
+LOSING the corpus's only edge. Six cases of the two diff suites failed under that mutation, starting
+with the first compile. **Scenario 2 — T11's recorded boundary**: a link generation types into a page
+NOTHING rewrites is stated by the backstop and IS flagged, which `test/resolver-emission.test.ts`
+pins by name ("leaves the pages nothing rewrites to the backstop, whose fact IS flagged") and L15
+records as the boundary; under the mutation that case reported `expected [] to deeply equal [
+[ 'LinkEstablished', …(3) ] ]`. **Scenario 3 — F4**, the OKF import that emits nothing: L10 says
+T9's idempotent genesis backfill is what makes that hole RECOVERABLE, and the establish rule is that
+backfill. Removing it would make F4 permanent instead of non-silent.
+
+So (i) was not available at this unit's surfaces, and it was not made to look available. **F7 stays
+OPEN**, narrowed to a NAMED follow-up **F10**: the SOURCE must state the population this entry
+measured — every page the run's GENERATION stage wrote, whether or not the resolver rewrote it — which
+needs `packages/wiki/src/compiler/resolver.ts` (the gate's body set already holds those pages; only
+`emission.rewrites` is narrower than it) and `test/resolver-emission.test.ts`. Neither is in this
+unit's allowed surfaces, so neither was touched. Until F10 lands, the establish inference is the
+coverage and no flip may assume otherwise.
+
+#### (c) The demonstration the Manager asked for, in BOTH states, quoted
+
+With the rule as it stands (a deleted fact IS healed), and with the inference removed (it is NOT):
+
+```
+# COMMITTED red line, edge side: the log-side projection vs the resolver's index, both populations
+# printed (test/topology-reconcile-vs-projection.test.ts)
+[reconcile-vs-projection] after the merge: index=1 edge(s), page_links=1 current edge(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]
+[reconcile-vs-projection] after DELETING one establishment from the log: index=3 edge(s), page_links=2 current edge(s) | rows=[{"direction":"index_not_in_log","edge":"concepts/vector-db -> concepts/embedding-index"}]
+[reconcile-vs-projection] after the next reconcile: index=3 edge(s), page_links=3 current edge(s) | rows=[]
+
+# COMMITTED red line, node side: the same tampering on a node fact (test/topology-node-diff.test.ts)
+[node-diff] after DELETING gamma's only node fact from the log: index=3 node(s), page_nodes=2 current node(s) | log_not_in_index=0 | index_not_in_log=1 | rows=[{"direction":"index_not_in_log","pageId":"concepts/gamma-topic"}]
+[node-diff] after the tampering was healed: index=3 node(s), page_nodes=3 current node(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]
+
+# MUTATION measurement, full-fidelity PAGES side (inference REMOVED, tree restored byte-exactly)
+[topology-diff] single compile: pages.links=1 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 | pages_not_in_log=1 | rows=[{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]
+[topology-diff] before the change: pages.links=1 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 | pages_not_in_log=1 | rows=[{"direction":"pages_not_in_log","fromPageId":"concepts/alpha-topic","toPageId":"concepts/beta-topic"}]
+```
+
+SAID PLAINLY, because the Manager named a file and this is not it: the tampering demonstration is
+COMMITTED in `test/topology-reconcile-vs-projection.test.ts`, whose diff compares the log-side
+projection against the resolver's INDEX, not against `wiki.pages.links`. The pages-side variant of the
+same tampering was written and measured first, and it printed
+`[topology-diff] after DELETING alpha→gamma from the log: pages.links=2 edge(s), page_links=1 current
+edge(s) | pages_not_in_log=1` and then `rows=[]` after the healing run — but `max-lines` refused it in
+`test/topology-projection-diff.test.ts` (441 against a 399 cap, with no allowance in the baseline),
+and a NEW sibling file is not in this unit's allowed edit surfaces. So the case was MOVED to the
+sibling that already owned every helper rather than compacted, and only a two-line provenance
+assertion stayed in the named file: `[topology-diff] generation-typed link: pages.links=2 edge(s),
+page_links=2 current edge(s) | rows=[]` with the fact asserted to be a BACKFILL. Same anti-join, same
+direction (`index \\ log`), and the pages-side numbers above are the mutation run's, not a claim that
+a committed case prints them.
+
+**The node half does NOT go "non-empty and stays", and that is a finding rather than an omission.**
+The node declaration infers from page EXISTENCE in the index — "the index holds this page and the log
+does not currently state it" — and reads no body, which is the same class as a withdrawal and is
+therefore not the masking S7's criterion is about. F9 EXTENDS that inference rather than narrowing it:
+a node whose newest fact is a retirement is simply not stated any more, so the same rule re-declares
+it. A tampered node fact therefore heals by design; only the EDGE half has a body in the loop.
+
+#### (d) F9 — CLOSED, and its red line flipped as a correction
+
+`alreadyStated` gated `ConceptDeclared` on stream HISTORY, so a page that vanished, was retired and
+returned stayed retired forever. It now asks the stream's NEWEST fact: `WikiLogFold.nodes` carries,
+per node stream, the page's slug and whether its last fact is a declaration, so a
+`ConceptMerged`/`ConceptDeprecated` leaves the identity DECLARABLE. That state rides the SAME single
+fold (no read per page) and the emission scope advances it with its own appends, so a declaration that
+is still uncommitted still answers "stated". The projector needed nothing: `declareNode` already
+re-declares a retired node (resets `declared_at`, clears `retired_at`), so the emitter now agrees with
+a rule the table already stated. **One improvement fell out and is recorded rather than banked
+quietly**: the retirement sweep's per-candidate `readStream` (T12's cost note, "one stream read per
+candidate") is GONE — the fold already knows every node's newest fact, so the sweep reads nothing per
+subject and T12's figure is superseded.
+
+The fifth case of `test/topology-node-diff.test.ts` is CORRECTED, and the correction is stated in the
+case: it used to pin `Nodes: [alpha, beta]` with `index_not_in_log=1` and "no re-declaration"; it now
+pins the re-declaration, the REOPENED row (`declared_at` reset, `retired_at` null, one row per page, no
+duplicate), and an EMPTY diff. It is a correction and not a loosening because the population
+assertions that made the old case honest are kept — three declarations, one retirement, then the
+re-declaration — and both populations are still printed:
+
+```
+[node-diff] before the page vanishes: index=3 node(s), page_nodes=3 current node(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]
+[node-diff] after the RETURN of a retired page: index=3 node(s), page_nodes=3 current node(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]
+```
+
+RED was observed before GREEN: with the fix in place and the case unedited, it failed with
+`CURRENT truth: the returning page is not a node again: expected [ 'concepts/alpha-topic', …(2) ] to
+deeply equal [ 'concepts/alpha-topic', …(1) ]` — the assertion that used to hold no longer did, which
+is what flipping a red line looks like from the inside.
+
+#### (e) What genesis still legitimately reads, and the trade that did NOT arrive
+
+Genesis is the ONE bootstrap: every page in the resolver's index with no node stream history gets its
+`ConceptDeclared` and its CURRENT links, flagged `metadata.genesis` (per page — a page the run CREATED
+carries no flag, because this run wrote it). It reads the resolver's index, never a second parser, and
+after it the topology is derivable from the log. **The establish inference is NOT gone and was NOT
+narrowed to the first pass**: it runs on every run, over the whole index, and it is the only cover for
+(b)'s population. So the trade the Manager anticipated — "a Stack whose log loses facts is no longer
+auto-healed from the tables; repair is explicit" — did NOT arrive: such a Stack is auto-healed here,
+and that healing is simultaneously the masking (c) measures and the coverage (b) refutes removing.
+That is F10's whole reason to exist: the day the source states what the run's generation stage wrote,
+the establish rule can be withdrawn and the trade becomes real. No per-Stack marker, no second read
+model and no new table was added for any of this.
+
+#### (f) Validation, quoted
+
+- `corepack pnpm exec vitest run test/topology-projection-diff.test.ts test/topology-node-diff.test.ts
+  test/genesis-emission.test.ts test/topology-reconcile-vs-projection.test.ts
+  test/resolver-emission.test.ts test/concept-merged-emission.test.ts` — **Test Files 6 passed (6) ·
+  Tests 47 passed (47)**. Every population the Manager named is EMPTY, quoted from that run: single
+  compile, after ADD, after REMOVE, genesis-only, generation-typed (2/2), generation-dropped (0/0),
+  node 3/3 and node 2/2.
+- Mutation RED, twice, both restored byte-exactly: the establish push removed (`sha256sum -c` OK on
+  `topology-emission.ts`, `008f5a48…`), which produced (b)'s quotes; and the F9 case's own RED above.
+- `corepack pnpm exec tsc --noEmit` — exit **0**. `corepack pnpm run lint` —
+  `ESLint ratchet: 2465 files scanned; 550 baseline violations in 392 files across 417 rule/file
+  entries; no regression.` Reached after `test/topology-projection-diff.test.ts` hit `max-lines
+  (441)`: its two new cases were MOVED rather than compacted — the tampering case to
+  `test/topology-reconcile-vs-projection.test.ts`, which already had every helper it needs and no
+  duplication, and only a two-line provenance assertion stayed behind — leaving that file at 399/399
+  with no baseline refresh and no suppression. `bash scripts/fallow-ci.sh` —
+  `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since d5173379 (verdict pass; 2
+  dead-code, 0 complexity, 0 duplication inherited, not counted)`; the script warns that this checkout
+  has no `origin/main` and that the whole-tree form was used for the uncommitted changeset, so the
+  base was named explicitly with `FALLOW_BASE=d5173379`.
+- NOT run, deliberately: the whole suite and `pnpm run typecheck:tests` (the pre-existing red of F2).
+  Nothing outside the five edited paths was touched — `git status --short` shows
+  `topology-emission.ts`, `topology-events.ts`, `topology-node-diff.test.ts`,
+  `topology-projection-diff.test.ts`, `topology-reconcile-vs-projection.test.ts` and this document.
+  No SQL, script, projector, resolver, viewer, foundation file or other test changed.
+
+**S# covered: S7** — the acceptance criterion is now stated as the measured (ii) with its reachable
+population and quoted tampering evidence, instead of "by construction" or a claim that did not survive
+measurement — and **S4** by one accidental consequence that is recorded and not claimed: nothing in
+F9 adds an event type; it only lets `ConceptDeclared` be stated again for an identity that ended.
+**F7 stays open, narrowed to F10; F9 is closed.**

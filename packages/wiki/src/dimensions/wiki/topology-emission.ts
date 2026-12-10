@@ -93,6 +93,18 @@
  *
  * ## RECONCILIATION: the second permitted read of the read model, and a BACKSTOP only
  *
+ * ## THE NODE HALF ASKS THE NEWEST FACT, NOT THE STREAM'S EXISTENCE (F9)
+ *
+ * `alreadyStated` used to be "the log holds this node's stream", which is true forever once a page is
+ * declared — including after the page vanished and its node was RETIRED. A page that vanished, was
+ * deprecated and then returned could therefore never be re-declared, so the node half of the diff
+ * stayed non-empty for the rest of the Stack's life while the edge half self-repaired on every run.
+ * The rule is now the one the log itself states: the newest fact on the node's stream decides, a
+ * `ConceptDeclared` makes the node current, `ConceptMerged`/`ConceptDeprecated` end it, and a
+ * retirement therefore leaves the identity DECLARABLE again. `WikiLogFold.nodes` carries that state
+ * out of the same single fold — no extra read per page — and this scope advances it with its own
+ * appends so a declaration that is still uncommitted still answers "stated".
+ *
  * The source states the pages a run REWROTE, so a page nothing rewrote states nothing about itself:
  * a Stack that has just started emitting holds a log describing only part of its topology (the
  * limitation T7 measured and the feature document records as L10). {@link emitReconcile} closes that
@@ -203,15 +215,15 @@ import type {
   PageTopologyPageFacts,
   PageTopologyReconcile,
 } from "../../trust/page-apply.js";
-import { pageDirectoryFromPageId, slugFromPageId } from "../../utils/page-id.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
-import { WIKI_PAGE_DIRECTORY, wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
+import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
   appendWikiTopology,
   loadWikiStreamVersions,
   wikiTopologyFact,
   type WikiEdgeStreamState,
   type WikiLogFold,
+  type WikiNodeStreamState,
   type WikiTopologyInput,
 } from "./topology-events.js";
 
@@ -263,6 +275,14 @@ interface FoldedLog {
    */
   readonly edges: Map<string, WikiEdgeStreamState>;
   /**
+   * Every NODE stream the log holds, at its newest fact's state — the same map the fold publishes.
+   *
+   * It is what "this page has been stated" MEANS here, and it is MUTABLE for the same reason
+   * {@link edges} is: the store's read cannot see this transaction's rows, so a declaration this
+   * scope appended a moment ago has to be visible to the next question this scope asks.
+   */
+  readonly nodes: Map<string, WikiNodeStreamState>;
+  /**
    * The edges the log CURRENTLY holds, keyed by the linking page: the set every fact decision here
    * is compared against.
    *
@@ -290,7 +310,12 @@ async function foldOf(
   const edges = new Map(fold.edges);
   const held = new Map<string, Set<string>>();
   for (const edge of edges.values()) if (edge.valid) holdEdge(held, edge.fromSlug, edge.toSlug);
-  return { cursor: new Map([...fold].map(([key, version]) => [key, version + 1])), edges, held };
+  return {
+    cursor: new Map([...fold].map(([key, version]) => [key, version + 1])),
+    edges,
+    nodes: new Map(fold.nodes),
+    held,
+  };
 }
 
 /**
@@ -315,11 +340,16 @@ function holdEdge(held: Map<string, Set<string>>, from: string, to: string): voi
  * own state would let the first pass state an edge and the second pass state it AGAIN, at the next
  * version, and every equality assertion about either pass alone would still hold.
  *
+ * The NODE half is advanced for exactly the same reason: reconciliation declares a page and the
+ * delta of a page it also rewrote asks "has this been stated" a moment later, and a state that only
+ * knew about committed rows would declare it twice.
+ *
  * @param folded - The scope's fold.
  * @param inputs - The facts, in domain terms, that were just appended.
  */
 function stateAppended(folded: FoldedLog, inputs: readonly WikiTopologyInput[]): void {
   for (const input of inputs) {
+    markNodeState(folded, input);
     if (input.type !== "LinkEstablished" && input.type !== "LinkWithdrawn") continue;
     const valid = input.type === "LinkEstablished";
     folded.edges.set(wikiEdgeStreamKey(input.from, input.to), {
@@ -331,15 +361,39 @@ function stateAppended(folded: FoldedLog, inputs: readonly WikiTopologyInput[]):
 }
 
 /**
- * Whether this node's stream has been stated in this scope — committed, or pending in this
- * transaction.
+ * Record what a NODE fact makes true of its page's stream, in this scope's view of the log.
+ *
+ * A declaration makes the node CURRENT and the two retirements end it. Nothing is recorded for the
+ * facts that are about an edge, and nothing is recorded for `SourceAttached`: it states provenance
+ * about a page, not whether the page exists.
+ *
+ * @param folded - The scope's fold.
+ * @param input - One fact this scope just appended.
+ */
+function markNodeState(folded: FoldedLog, input: WikiTopologyInput): void {
+  const retired = input.type === "ConceptDeprecated" || input.type === "ConceptMerged";
+  if (!retired && input.type !== "ConceptDeclared") return;
+  const slug = input.type === "ConceptMerged" ? input.aliasSlug : input.slug;
+  folded.nodes.set(wikiNodeStreamKey(slug), { slug, current: input.type === "ConceptDeclared" });
+}
+
+/**
+ * Whether this node is CURRENTLY stated in this scope — committed, or pending in this transaction.
+ *
+ * PRESENCE IS NOT ENOUGH, and that is the whole of F9: a node stream's newest fact may be a
+ * RETIREMENT, in which case the page is not a node any more and a later declaration states a new
+ * fact rather than repeating an old one. Asking only "does the stream exist" made a returning page
+ * — one that vanished, was retired, and came back — permanently undeclarable, so the node half of
+ * the diff stayed non-empty for the rest of the Stack's life while the edge half self-repaired on
+ * every run. The projector already re-declares such a node (`declareNode` resets `declared_at` and
+ * clears `retired_at`), so this is the emitter agreeing with a rule the table already states.
  *
  * @param folded - The scope's fold.
  * @param slug - The page's slug.
- * @returns True when a declaration for this node is already in the log or in flight.
+ * @returns True when a CURRENT declaration for this node is in the log or in flight.
  */
 function alreadyStated(folded: FoldedLog, slug: string): boolean {
-  return folded.cursor.has(wikiNodeStreamKey(slug));
+  return folded.nodes.get(wikiNodeStreamKey(slug))?.current === true;
 }
 
 /**
@@ -351,8 +405,7 @@ function alreadyStated(folded: FoldedLog, slug: string): boolean {
  * per-fact clock.
  *
  * @param db - The run's database handle, used for the store's reads and for nothing else.
- * @param stackId - The tenant this run's log belongs to; carried in the scope because the node
- *   sweep's per-stream reads are tenant-bound like every other read.
+ * @param stackId - The tenant this run's log belongs to; every read the scope makes is bound to it.
  * @param options - The injectable fold loader; omitted, the log is folded by the real one.
  * @returns The port the resolver's write sink calls before storing each page.
  */
@@ -366,7 +419,7 @@ export function createPageTopologyEmitter(
   // The emission scope's fold. Loaded at most once, whatever it cost: `cursor` is `Map` and not
   // `ReadonlyMap` because T3's append ADVANCES it, and every append of this scope shares it.
   let fold: Promise<FoldedLog> | undefined;
-  const scope: EmissionScope = { store, stackId, versions: () => (fold ??= foldOf(load, store, stackId)) };
+  const scope: EmissionScope = { store, versions: () => (fold ??= foldOf(load, store, stackId)) };
   return Object.assign(
     async (request: PageTopologyPageFacts) => await emitPageFacts(scope, request),
     {
@@ -385,8 +438,6 @@ export function createPageTopologyEmitter(
 interface EmissionScope {
   /** The store, built once from the run's handle. */
   readonly store: EventStore;
-  /** The Stack this scope states facts about, as every tenant-bound read must be told. */
-  readonly stackId: string;
   /** The fold, loaded at most once for the scope and shared by every append. */
   readonly versions: () => Promise<FoldedLog>;
   /** The scope's one instant, fixed the first time it emits. */
@@ -480,16 +531,13 @@ async function emitReconcile(
   if (request.pages.length === 0) return;
   const folded = await scope.versions();
   const wanted = edgesResolvedBy(request.pages);
-  const vanished = await vanishedNodesOf(scope, request.pages, folded);
+  const vanished = vanishedNodesOf(request.pages, folded);
   const { backfilled, observed } = reconcileFacts(request.pages, folded, wanted, vanished);
   // Two appends, ONE scope: the same fold, the same instant and the same ambient transaction, so the
   // versions continue across them and a run over a mixed Stack stays one atomic statement of it.
   await appendFacts(scope, folded, backfilled, "reconciliation (backfilled)", true);
   await appendFacts(scope, folded, observed, "reconciliation (observed)", false);
 }
-
-/** The node facts that leave a node CURRENT, and are therefore the only ones a retirement may end. */
-const CURRENT_NODE_FACTS: ReadonlySet<string> = new Set(["ConceptDeclared", "SourceAttached"]);
 
 /**
  * The nodes this log still holds that the index can no longer justify.
@@ -501,64 +549,36 @@ const CURRENT_NODE_FACTS: ReadonlySet<string> = new Set(["ConceptDeclared", "Sou
  * invisible to an edge-only diff.
  *
  * THE CANDIDATES COME OUT OF THE FOLD, with no key decoding: `folded.cursor` holds every stream the
- * log has, `folded.edges` holds every EDGE stream, and the keys the index justifies are derived
- * through the identity module. So "a node stream the index does not justify" is a set difference,
- * and no page-id spelling is re-derived here.
+ * log has and the keys the index justifies are derived through the identity module, so "a stream the
+ * index does not justify" is a set difference and no page-id spelling is re-derived here.
  *
- * EACH CANDIDATE IS THEN ASKED ONE QUESTION THE FOLD CANNOT ANSWER: what its NEWEST fact is. The
- * published fold carries versions and edge directions, not node directions, and that is enough to
- * tell a node that is STILL current (only such a node may be retired) from one whose identity
- * already ended. A `ConceptMerged`-ended alias is the case that matters: it is absent from the
- * index by design (D3 orphans it), and stating a `ConceptDeprecated` for it would be a second, WRONG
- * fact, because a merged identity did not stop being current -- it was absorbed.
+ * THE NEWEST FACT IS ALREADY IN THE FOLD. `WikiLogFold.nodes` carries each node stream's last-stated
+ * state, so a node the log has RETIRED is skipped without reading anything: a `ConceptMerged`-ended
+ * alias is absent from the index by design (D3 orphans it), and stating a `ConceptDeprecated` for it
+ * would be a second, WRONG fact, because a merged identity did not stop being current — it was
+ * absorbed. A stream that is not in `nodes` at all states no node fact (an edge stream whose payload
+ * named another directory) and names no node to retire.
  *
- * THE COST IS ONE STREAM READ PER CANDIDATE, never a second fold: zero in a Stack that never lost a
- * node, and one per merged-away alias or vanished page afterwards. It is the backstop's rare path,
- * and it is reported here rather than hidden because it is the only read in this module that is
- * per-subject instead of per-scope.
+ * ZERO EXTRA READS, which is what T12 left as a per-candidate `readStream`: the same single pass that
+ * answers the version cursor and the edge directions answers this too. The sweep costs one scan over
+ * the log's streams and nothing per subject.
  *
- * @param scope - The emission scope, for the store's stream reads.
  * @param pages - The index, whose pages are the nodes the log must justify.
- * @param folded - The scope's fold, for the log's stream keys and its edge streams.
+ * @param folded - The scope's fold, for the log's stream keys, its edge streams and its node state.
  * @returns One `ConceptDeprecated` per node the index no longer justifies, in the fold's key order.
  */
-async function vanishedNodesOf(
-  scope: EmissionScope,
+function vanishedNodesOf(
   pages: PageTopologyReconcileRequest["pages"],
   folded: FoldedLog,
-): Promise<WikiTopologyInput[]> {
+): WikiTopologyInput[] {
   const justified = new Set(pages.map((page) => wikiNodeStreamKey(page.slug)));
   const vanished: WikiTopologyInput[] = [];
   for (const key of folded.cursor.keys()) {
     if (justified.has(key) || folded.edges.has(key)) continue;
-    const slug = await stillCurrentSlugOf(scope, key);
-    if (slug !== undefined) vanished.push({ type: "ConceptDeprecated", slug });
+    const node = folded.nodes.get(key);
+    if (node?.current === true) vanished.push({ type: "ConceptDeprecated", slug: node.slug });
   }
   return vanished;
-}
-
-/**
- * The slug of the page a node stream still holds as CURRENT, or `undefined` when it holds none.
- *
- * A stream that states no node fact at all is not a node stream (it is an edge stream the fold's
- * edge map did not name, i.e. an edge whose payload named another directory): it answers nothing and
- * is skipped. A stream whose newest fact is a retirement answers nothing either, which is what keeps
- * a merged-away alias from being deprecated and a second reconcile from restating a retirement.
- *
- * @param scope - The emission scope, for the store and the tenant.
- * @param key - The node stream key, taken from the fold and never re-derived here.
- * @returns The current page's slug, or `undefined`.
- */
-async function stillCurrentSlugOf(scope: EmissionScope, key: string): Promise<string | undefined> {
-  const events = await scope.store.readStream(scope.stackId, "node", key);
-  const newest = events.at(-1);
-  if (newest === undefined || !CURRENT_NODE_FACTS.has(newest.eventType)) return undefined;
-  // The id comes from the PAYLOAD, which the emitter wrote through `wikiPageId`. Reading it back
-  // through the repository's parser is the inverse of that call, not a second identity decision.
-  const { pageId } = newest.payload as { readonly pageId?: unknown };
-  if (typeof pageId !== "string" || pageDirectoryFromPageId(pageId) !== WIKI_PAGE_DIRECTORY) return undefined;
-  const slug = slugFromPageId(pageId);
-  return slug === "" ? undefined : slug;
 }
 
 /**

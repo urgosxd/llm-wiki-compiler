@@ -40,6 +40,22 @@
  * `log_not_in_index=1`. Case 4 pins the counter-case — a MERGED-away alias is absent from the index
  * by design (D3 orphans it), and stating a deprecation for it would be a second, wrong fact.
  *
+ * ## Two cases that were CORRECTED, and what they now pin (F9)
+ *
+ * The fifth case used to pin a KNOWN limitation: a declaration was gated on the node stream having
+ * any HISTORY at all, so a page that vanished, was retired and returned could never be re-declared
+ * and the diff stayed `index_not_in_log=1` for the rest of the Stack's life. That is F9, and it is
+ * closed: the gate is now the stream's NEWEST fact, so a retirement leaves the identity declarable
+ * again. The case asserts the re-declaration, the reopened row and an EMPTY diff instead of the
+ * limitation it used to pin — a CORRECTION of the expectation, never a loosening of it, because the
+ * assertions that the population is real (three declarations, one retirement, then a re-declaration)
+ * are kept and the diff is required to be empty with both populations printed.
+ *
+ * The sixth case is that same rule applied to a log that LOST a fact: it deletes a node fact
+ * directly and shows the diff going non-empty and the next reconcile closing it. That is an
+ * INFERENCE — "the index holds this page and the log does not currently state it" — and it reads no
+ * page body, which is why it is legitimate here and why it is pinned rather than removed.
+ *
  * ## The inferred deprecation's instant, and why it is the RUN'S instant
  *
  * A reconciliation-inferred deprecation is a fact about an ABSENCE nobody observed at the time, so
@@ -493,7 +509,7 @@ it.skipIf(!reachable)(
 );
 
 it.skipIf(!reachable)(
-  "PINS a known limitation: a RETIRED node never comes back, so a returning page strands the diff",
+  "RE-DECLARES a node whose newest fact is a retirement, so a returning page's diff closes (F9)",
   async () => {
     await writePages();
     await reconcile(indexOf(SLUGS));
@@ -506,38 +522,70 @@ it.skipIf(!reachable)(
     await rebuild();
     expect((await nodeFacts()).map((fact) => fact.eventType))
       .toEqual(["ConceptDeclared", "ConceptDeclared", "ConceptDeclared", "ConceptDeprecated"]);
+    const retirement = (await storedRetirementInstants())[0]?.[1] ?? "";
 
     // And the page COMES BACK: written again by the real writer, and listed by the index again.
     await writePage("gamma-topic");
+    const factsBefore = (await nodeFacts()).length;
     await reconcile(indexOf(SLUGS));
     const projection = await rebuild();
 
-    // THIS CASE PINS THE CURRENT TRUTH, NOT THE WANTED ONE, and it must be read that way. A returning
-    // page is NOT re-declared: `pageFacts` gates `ConceptDeclared` on the node stream having no HISTORY
-    // (`alreadyStated`), so a node whose newest fact is a RETIREMENT is indistinguishable from a node
-    // that is simply current, and the edge half — which compares the log against the index every run —
-    // self-repairs where the node half cannot. THIS IS A PRE-EXISTING DEFECT, reachable at baseline
-    // through the MERGE route as well (a merge-retired alias that returns is stranded identically), and
-    // it is the node half's counterpart of F7. Flipping the two assertions below to `Nodes: [alpha,
-    // beta, gamma]` and `rows: []` is exactly what "the node was re-declared" would have to become
-    // true, and no production change in this task may make it true: closing it needs a declaration rule
-    // that can re-declare a node whose newest fact is a retirement (F9), which is also what the FLIP
-    // needs. The case exists so that fix has a red line to run against.
-    expect(projection.nodes, "CURRENT truth: the returning page is not a node again")
-      .toEqual([wikiPageId("alpha-topic"), wikiPageId("beta-topic")]);
-    const { totals, rows } = await reportNodeDiff("after the RETURN of a retired page");
-    expect(rows, "CURRENT truth: the node diff is NON-EMPTY, in the index direction")
-      .toEqual([{ direction: "index_not_in_log", pageId: wikiPageId("gamma-topic") }]);
-    expect(totals).toEqual({ indexNodes: 3, logNodes: 2 });
-
-    // PERMANENT, and that is the part worth pinning: a further run states nothing, because the stream's
-    // history is what gates the declaration. The gap does not close by waiting.
-    await expectSettled(indexOf(SLUGS), "no re-declaration for a returning node");
-    expect((await nodeFacts()).map((fact) => [fact.eventType, fact.pageId])).toEqual([
-      ["ConceptDeclared", wikiPageId("alpha-topic")],
-      ["ConceptDeclared", wikiPageId("beta-topic")],
-      ["ConceptDeclared", wikiPageId("gamma-topic")],
-      ["ConceptDeprecated", wikiPageId("gamma-topic")],
+    // THIS CASE WAS CORRECTED WHEN F9 CLOSED, and the correction is stated rather than made
+    // quietly: it used to pin `Nodes: [alpha, beta]`, `index_not_in_log=1` and "no second
+    // declaration for the returned page" as the CURRENT truth. A declaration gated on stream
+    // HISTORY made a retired node undeclarable forever; the rule is now the NEWEST fact, so the
+    // returning page is re-declared by the same backstop, in one fact, and the node diff closes.
+    const stated = (await nodeFacts()).slice(factsBefore);
+    expect(stated.map((fact) => [fact.eventType, fact.pageId, fact.genesis]))
+      .toEqual([["ConceptDeclared", wikiPageId("gamma-topic"), true]]);
+    expect(projection.nodes, "the returning page is a node again").toEqual([
+      wikiPageId("alpha-topic"), wikiPageId("beta-topic"), wikiPageId("gamma-topic"),
     ]);
+    // The row is REOPENED, not duplicated: `declareNode` resets `declared_at` and clears
+    // `retired_at`, which is the DDL's own rule for a re-declared node — so the new interval begins
+    // at the run that observed the return and is strictly after the retirement it ends.
+    const revived = projection.nodeRows.find((row) => row.pageId === wikiPageId("gamma-topic"));
+    expect(revived?.retiredAt).toBeNull();
+    expect(revived?.declaredAt.getTime() ?? 0).toBeGreaterThan(Date.parse(retirement));
+    expect(await nodeRowFingerprints(), "one row per page, reopened rather than added").toHaveLength(3);
+
+    await expectEmptyNodeDiff("after the RETURN of a retired page", 3);
+    // And it SETTLES: the second pass finds a node whose newest fact is a declaration, so the
+    // re-declaration is one fact about a return and not a per-run heartbeat.
+    await expectSettled(indexOf(SLUGS), "no second re-declaration for a returning node");
+  },
+);
+
+it.skipIf(!reachable)(
+  "RE-DECLARES a node whose fact was DELETED from the log, without reading any page body",
+  async () => {
+    await writePages();
+    await reconcile(indexOf(SLUGS));
+    await rebuild();
+    await expectEmptyNodeDiff("before the tampering", 3);
+
+    // TAMPERING, and the population is named so the measurement is not vacuous: NOTHING rewrites
+    // this page in this case — no writer, no index change — and the one fact that declared its node
+    // is deleted from `public.graph_events` directly. This is the state a lost fact leaves behind.
+    await db.execute(sql`
+      delete from public.graph_events
+      where stack_id = ${stackId}::uuid and graph_kind = 'wiki' and stream_kind = 'node'
+        and coalesce(payload->>'pageId', payload->>'aliasPageId') = ${wikiPageId("gamma-topic")}
+    `);
+    await rebuild();
+    const tampered = await reportNodeDiff("after DELETING gamma's only node fact from the log");
+    expect(tampered.rows, "the node the log no longer states is visible, in the index direction")
+      .toEqual([{ direction: "index_not_in_log", pageId: wikiPageId("gamma-topic") }]);
+
+    // The NEXT reconcile over the same index heals it, and the rule it applies reads NO body: "the
+    // index holds this page and the log does not currently state it" is a question about page
+    // EXISTENCE, never about the page's prose. That is why this half of the diff heals a tampered
+    // log and the edge half's establish inference does too — and why F9 EXTENDS the same rule rather
+    // than narrowing it: a node whose newest fact is a retirement is simply not stated either.
+    await reconcile(indexOf(SLUGS));
+    expect((await nodeFacts()).filter((fact) => fact.pageId === wikiPageId("gamma-topic")))
+      .toEqual([expect.objectContaining({ eventType: "ConceptDeclared", genesis: true })]);
+    await rebuild();
+    await expectEmptyNodeDiff("after the tampering was healed", 3);
   },
 );

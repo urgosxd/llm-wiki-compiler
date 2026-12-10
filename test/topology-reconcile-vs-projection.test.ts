@@ -153,6 +153,18 @@ const POST_MERGE_INDEX: readonly PageTopologyIndexEntry[] = [
   { slug: CANONICAL, created: false, links: [] },
 ];
 
+/**
+ * The index of the corpus as {@link stageCorpus} states it, before any merge.
+ *
+ * It is the same shape the resolver hands reconciliation: every page it can see, with the links its
+ * current body resolves to. Nothing here is derived from the log.
+ */
+const STAGED_INDEX: readonly PageTopologyIndexEntry[] = [
+  { slug: ALIAS, created: false, links: [KEEPER] },
+  { slug: KEEPER, created: false, links: [ALIAS, CANONICAL] },
+  { slug: CANONICAL, created: false, links: [] },
+];
+
 /** The projection the log states right now, folded and written nowhere. */
 async function project(): Promise<WikiTopologyProjection> {
   return await projectWikiTopology(createEventStore(db), stackId);
@@ -284,6 +296,53 @@ it.skipIf(!reachable)(
     const after = await tally();
     expect(after, "a reconcile over a log the merge already accounts for must append nothing").toEqual(before);
     expect(after.LinkWithdrawn ?? 0, "no redundant withdrawal for an edge the merge closed").toBe(0);
+  },
+);
+
+it.skipIf(!reachable)(
+  "RE-ESTABLISHES an edge fact DELETED from the log, which is exactly the tampering a healed diff hides",
+  async () => {
+    await stageCorpus();
+    await rebuild();
+    const index = indexEdges(STAGED_INDEX);
+    expect(index, "the index states the corpus's three edges, so the comparison is not vacuous").toHaveLength(3);
+
+    // TAMPERING, with the population named: NOTHING in this case rewrites a page — the corpus was
+    // stated through the production port — and one establishment is deleted from the log directly.
+    // This is the shape a lost or rolled-back fact leaves, and the projection loses the edge with it.
+    await db.execute(sql`
+      delete from public.graph_events
+      where stack_id = ${stackId}::uuid and graph_kind = 'wiki' and stream_kind = 'edge'
+        and event_type = 'LinkEstablished'
+        and payload->>'fromPageId' = ${wikiPageId(ALIAS)}
+        and payload->>'toPageId' = ${wikiPageId(KEEPER)}
+    `);
+    const tampered = await rebuild();
+    const before = diffOf(currentOf(tampered), index);
+    console.log(
+      `[reconcile-vs-projection] after DELETING one establishment from the log: index=${index.length} edge(s), ` +
+        `page_links=${currentOf(tampered).length} current edge(s) | rows=${JSON.stringify(before)}`,
+    );
+    expect(before, "the deleted edge is visible, on the index's side").toEqual([
+      { direction: "index_not_in_log", edge: `${wikiPageId(ALIAS)} -> ${wikiPageId(KEEPER)}` },
+    ]);
+
+    // THE HEAL, and this is F7's residue stated as a measurement: the next reconcile over the same
+    // index states the edge again from the read model, so the tampering leaves no trace in the diff.
+    // It contracts NO body read — "the index resolves this edge and the log does not hold it" — and
+    // it is the SAME rule the source would apply to a page this run rewrote.
+    const before2 = await tally();
+    await inScope(async () => {
+      await createPageTopologyEmitter(db, stackId).reconcile({ pages: STAGED_INDEX });
+    });
+    expect(await tally(), "one backfilled establishment, and nothing else").toEqual({ ...before2, LinkEstablished: (before2.LinkEstablished ?? 0) + 1 });
+    const healed = await rebuild();
+    const after = diffOf(currentOf(healed), index);
+    console.log(
+      `[reconcile-vs-projection] after the next reconcile: index=${index.length} edge(s), ` +
+        `page_links=${currentOf(healed).length} current edge(s) | rows=${JSON.stringify(after)}`,
+    );
+    expect(after, "the tampered log is indistinguishable from an intact one").toEqual([]);
   },
 );
 

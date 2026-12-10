@@ -204,13 +204,16 @@ function writingAbout(system: string): string {
  * wiki index and therefore every title compiled so far.
  *
  * @param bodies - What each concept's page should say.
+ * @param isNew - The model's own report of whether the extracted concepts are new. A later run that
+ *   says `false` is what makes a BACKFILLED fact's provenance observable instead of masked by every
+ *   page looking freshly created.
  */
-function stubProvider(bodies: Bodies): void {
+function stubProvider(bodies: Bodies, isNew = true): void {
   vi.stubEnv("LLMWIKI_PROVIDER", "anthropic");
   vi.stubEnv("ANTHROPIC_API_KEY", "offline-key");
   vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
   stubCompileProvider({
-    extraction: (system) => JSON.stringify({ concepts: [{ concept: conceptOf(system), summary: "Summary.", is_new: true }] }),
+    extraction: (system) => JSON.stringify({ concepts: [{ concept: conceptOf(system), summary: "Summary.", is_new: isNew }] }),
     body: (system) => bodies[writingAbout(system)] ?? "",
   });
 }
@@ -219,11 +222,12 @@ function stubProvider(bodies: Bodies): void {
  * Stage one instance of the corpus and compile it through the public entry point.
  *
  * @param bodies - What each concept's page should say.
+ * @param isNew - What the model reports about the concepts it extracts; see {@link stubProvider}.
  * @returns The compile's report.
  */
-async function compileCorpus(bodies: Bodies): Promise<CompileResult> {
+async function compileCorpus(bodies: Bodies, isNew = true): Promise<CompileResult> {
   await stageSources(bodies);
-  stubProvider(bodies);
+  stubProvider(bodies, isNew);
   captureProcessIo();
   try {
     return await compileAndReport(root, { env: ENV, embeddings: false });
@@ -649,8 +653,14 @@ it.skipIf(!reachable)(
     // the resolver's read-modify-write starts FROM that body, so its delta is empty and no event is
     // appended by it: the edge can only be stated by the reconciliation T10 added. This was the
     // `pages_not_in_log` half of the measured gap and it is now EMPTY — kept as the regression pin.
-    expect((await compileCorpus(TYPED_LINK_BODIES)).errors).toEqual([]);
+    expect((await compileCorpus(TYPED_LINK_BODIES, false)).errors).toEqual([]);
     await rebuild();
+    // F7's residue, MEASURED AND PINNED: the typed edge's fact is a BACKFILL. Generation wrote
+    // alpha's body and the resolver rewrote NOTHING — its composed body equals the one generation
+    // stored — so no stage of that run states this edge and the log's only cover for it is the
+    // reconciliation this feature calls a backstop. Removing that inference loses this population.
+    const typed = (await logEdges()).filter((row) => row.toPageId === wikiPageId("gamma-topic"));
+    expect(typed.map((row) => [row.eventType, row.genesis]), "the typed edge is a BACKFILL").toEqual([["LinkEstablished", true]]);
     await expectEmptyDiff("generation-typed link", 2);
 
     // (b) The mirror, on the next run: the new body carries NEITHER link, so GENERATION drops one and
