@@ -81,20 +81,27 @@ the child's stdio, accumulate both streams, and resolve on `close` — `close` r
 `exit`, so the accumulated output is complete before you assert on it. Keep a real child-level
 timeout (300 s here) so a wedged child fails one test instead of stalling the suite.
 
-The measured cost of the one site that breached, `test/package-task-gate-parity.test.ts:134`
-(the `scripts/package-tasks.ts typecheck` child):
+The measured cost of the one site that breached, `test/package-task-gate-parity.test.ts:196`
+(the `scripts/package-tasks.ts typecheck` child, cited at `3f59a662`; the call was `:134` at
+`b5c13a30` and moved with the awaited conversion, so a bare line number belongs to a
+revision):
 
 | Context | Block time | vs the 60 s deadline |
 | --- | --- | --- |
 | One call alone | 20 517 ms / 15 723 ms | 2.9x / 3.8x under |
-| File total alone | 36 240 ms | 1.7x under |
-| Inside the full gate | 68 700 ms | **1.15x over** |
+| The file alone, total | 36 240 ms | 1.7x under |
+| The same file, total, inside the full gate | 68 700 ms | **1.15x over** |
 
-The single-call figures are the reason this looked fine in isolation and only broke in the
-gate: load amplification of roughly 1.9x crossed the line, and nothing in the test said so.
-That conversion keeps a literal `spawn(` call site on purpose, because
-`scripts/test-partition.ts:93-103` classifies a file as integration on that token and this
-test must stay in the integration tier.
+Read the 68 700 ms as that file's **total** blocked time across its two routing cases, not as
+one unbroken synchronous block: each case alone measured 20 517 ms and 15 723 ms. What the
+deadline measures is how long the queued reply stays **undelivered**, so two consecutive
+blocks in one file aggregate past 60 s even though neither reaches it alone. The single-call
+figures are also why this looked fine in isolation and only broke in the gate: load
+amplification of roughly 1.9x crossed the line, and nothing in the test said so. The breach
+conclusion does not rest on the aggregate — the synchronous form reproduced the `onTaskUpdate`
+error in this environment and the converted gate reports zero. That conversion keeps a literal
+`spawn(` call site on purpose, because `scripts/test-partition.ts:93-103` classifies a file as
+integration on that token and this test must stay in the integration tier.
 
 A child that genuinely has to run synchronously belongs at a duration far under the
 deadline — treat a few seconds as the ceiling and anything longer as needing the awaited
