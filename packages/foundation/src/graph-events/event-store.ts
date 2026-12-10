@@ -449,10 +449,14 @@ function driverVerdict(error: unknown): { code?: string; constraint?: string } {
   for (let depth = 0; depth < 5 && current !== null && typeof current === "object"; depth += 1) {
     const candidate = current as { code?: unknown; constraint_name?: unknown; cause?: unknown };
     if (typeof candidate.code === "string") {
+      // The constraint name is spelled by the spread, not by an explicit `undefined`: under
+      // `exactOptionalPropertyTypes` an absent name must be an absent member, not a present one
+      // whose value is `undefined`.
       return {
         code: candidate.code,
-        constraint:
-          typeof candidate.constraint_name === "string" ? candidate.constraint_name : undefined,
+        ...(typeof candidate.constraint_name === "string"
+          ? { constraint: candidate.constraint_name }
+          : {}),
       };
     }
     current = candidate.cause;

@@ -238,8 +238,10 @@ this section is only the operating instructions.
 
 Before committing any work, and before considering any task complete, you must:
 
-1. `pnpm exec tsc --noEmit` and `pnpm run typecheck:kg` — type-check passes, including
-   `packages/llmwiki-kg`, which root `tsc` does not reach; step 2 covers the test trees
+1. `pnpm exec tsc --noEmit`, `pnpm run typecheck:foundation` and `pnpm run typecheck:kg` —
+   type-check passes, including `packages/foundation` under the four flags root `tsc` does
+   not set (`exactOptionalPropertyTypes` above all) and `packages/llmwiki-kg`, which root
+   `tsc` does not reach at all; step 2 covers the test trees
 2. `pnpm run typecheck:tests` — the test type-check ratchet passes (no new test type errors)
 3. `pnpm run build` — build succeeds
 4. `pnpm run test:affected` — tests for what you changed pass. It is local-only, and
@@ -288,33 +290,66 @@ Before committing any work, and before considering any task complete, you must:
 Never bypass these gates with `--no-verify`; fix the underlying issue instead.
 
 The statically independent gates are cheaper together: `pnpm run gates:static` runs
-`tsc`, `typecheck:tests`, `typecheck:kg`, `lint`, `fallow:ci` and `fallow:kg` two at a
-time, buffers each gate's output and prints it as its own labelled block, and exits
-non-zero if any gate failed. Measured on the reference host, those six gates took 35.6 s
-serially (`tsc` 5.1 s, `typecheck:tests` 12.5 s, `typecheck:kg` 5.2 s, `lint` 10.2 s,
-`fallow:ci` 2.1 s, `fallow:kg` 0.5 s) and ~26.7 s behind the command, peaking at ~2.2 GB
-with no swap added. `pnpm run build` is deliberately NOT in that set and must not be
-added: every gate there is read-only over the checkout, while `build` writes `dist/`, so
-it stays ordered before anything that spawns `dist/`.
+`tsc`, `typecheck:tests`, `typecheck:kg`, `typecheck:foundation`, `lint`, `fallow:ci` and
+`fallow:kg` two at a time, buffers each gate's output and prints it as its own labelled
+block, and exits non-zero if any gate failed. `typecheck:foundation` is the newest member:
+it compiles `packages/foundation/src` — and deliberately none of foundation's tests, which
+`typecheck:tests` owns with its own baselined program — under `exactOptionalPropertyTypes`,
+`noUncheckedIndexedAccess`, `noUnusedLocals` and `noUnusedParameters`, because root `tsc`
+includes that directory without setting them.
+
+The published timings are a **six-gate measurement** and are not restated as the current
+total: on the reference host `tsc` 5.1 s, `typecheck:tests` 12.5 s, `typecheck:kg` 5.2 s,
+`lint` 10.2 s, `fallow:ci` 2.1 s and `fallow:kg` 0.5 s took 35.6 s serially and ~26.7 s
+behind the command, peaking at ~2.2 GB with no swap added. The seventh gate's own cost was
+measured separately, against a set that had six: 2.1 s inside one `gates:static` table, and
+3.4–5.6 s while the other gates ran beside it on a loaded host. Nobody has re-measured the
+whole seven-gate set as one number, and this file will not invent one.
+
+`pnpm run build` is deliberately NOT in that set and must not be added: every gate there is
+read-only over the checkout, while `build` writes `dist/`, so it stays ordered before
+anything that spawns `dist/`.
 Neither hook runs it: `pnpm run gates:static` has no automated caller, so it is a
 command a human runs by hand. On a clean tip that hand-run is not a verdict on the
 repository: `merge-base(main, HEAD)` is `HEAD` there, so `fallow:ci` and `fallow:kg`
 compare zero files and report as failed by design (exit 2, from
 `scripts/check-fallow-report.mjs` refusing a vacuous comparison), and `FALLOW_BASE` is
 how you give them a real base. The commit hook runs `fallow:ci`
-(`.husky/pre-commit:26`) and `tsc --noEmit` (`.husky/pre-commit:27`); the push hook
-runs `build` (`.husky/pre-push:32`) and nothing else. `typecheck:tests`,
-`typecheck:kg`, `lint` and `fallow:kg` are declared in CI
-(`.github/workflows/typecheck-tests.yml:25`, `.github/workflows/ci.yml:196`,
-`.github/workflows/ci.yml:126`, `.github/workflows/ci.yml:219`), but no hook runs
-them, and whether those workflow runs are being created at all is the open question
-recorded under "Branch protection" — so before a push they are an obligation a human
-must remember, not a gate that fires. `build` stays ordered ahead of everything that
-spawns `dist/` through the CI graph rather than through this script:
+(`.husky/pre-commit:26`), `tsc --noEmit` (`.husky/pre-commit:27`) and
+`typecheck:foundation` (`.husky/pre-commit:32`); the push hook runs `build`
+(`.husky/pre-push:32`) and nothing else. `typecheck:tests`, `typecheck:kg`, `lint` and
+`fallow:kg` are declared in CI (`.github/workflows/typecheck-tests.yml:25`,
+`.github/workflows/ci.yml:211`, `.github/workflows/ci.yml:126`,
+`.github/workflows/ci.yml:234`), but no hook runs them, and whether those workflow runs
+are being created at all is the open question recorded under "Branch protection" — so
+before a push they are an obligation a human must remember, not a gate that fires.
+`typecheck:foundation` is the one gate declared in **both** paths: CI declares it on the
+same step as `typecheck:kg` (`.github/workflows/ci.yml:210`), and the commit hook runs it,
+so a contributor meets it before pushing rather than at CI. `build` stays ordered ahead of
+everything that spawns `dist/` through the CI graph rather than through this script:
 `.github/workflows/ci.yml:137` runs `pnpm exec turbo run build`, and `turbo.json`'s
 `//#build` task carries no `command`, so turbo runs the root package's `build` script
 (`tsup`). Grep CI for `pnpm run build` and you will not find the literal — the graph
 is the caller now, not because the rule was dropped.
+
+**Read a gate's output for what it measured, not for its colour.** `0 diagnostics
+baselined; no regression` is a statement about a baseline, not about the program:
+`pnpm run typecheck:kg` printed exactly that sentence on `a75a7ae0` over a tree carrying
+two real `exactOptionalPropertyTypes` diagnostics, because the program that sets that flag
+never included the files that carried them. A ratchet can be green while the compiler
+reports errors it was never configured to catch, so "no regression" and "green" are two
+different claims and only the second one is about the code.
+
+The cheap falsification, before acting on any diagnostic claim, is two questions with one
+command each: **which program includes the file** (`tsc -p <config> --listFiles | grep
+<path>` — if that prints nothing, the file is in no program under discussion and no
+diagnostic from it can exist there), and **does that program set the flag the diagnostic
+needs** (`grep <flag> <config>`). Both were needed here and both were one command: the
+root program includes `packages/foundation/src` but does not set
+`exactOptionalPropertyTypes`, while the KG program sets it and included zero `graph-events`
+files. That is what turned "`typecheck:kg` is green, so nothing is broken" into a
+falsified claim instead of a disagreement. The program that closes the gap for foundation
+is described in `docs/turborepo.md` under "The foundation strict program".
 
 ### Branch protection
 
@@ -363,6 +398,26 @@ step inherits that job's check name, while a new job name has no branch-protecti
 entry and its red result could be merged past. Renaming or splitting the lint step
 into a separate job would therefore silently un-gate it. That reasoning holds whether
 protection is enabled today or turned on later.
+
+## Where documentation lives
+
+Two kinds of file share `docs/`, and they are edited by different rules.
+
+- **The published site** — the `.mdx` pages under `concepts/`, `configuration/`, `guides/` and
+  `troubleshooting/`. Navigation lives only in `docs/docs.json`; a page absent from it is
+  unpublished.
+- **The engineering records** — seventeen plain `.md` files at the top of `docs/`
+  (`turborepo.md`, `fallow-gates.md`, `ingest-api-contract.md`, `kg-mcp.md` and the rest).
+  Unpublished, no frontmatter, consulted by maintainers and agents.
+
+`docs/README.md` routes a change to its location and indexes every record by the question it
+answers. `docs/AGENTS.md` carries the directory-scoped rules and defers to this file where the two
+disagree.
+
+**A behaviour change updates the record that describes it, in the same change.** A `turbo.json`
+change puts `docs/turborepo.md` in the change; a new MCP payload key puts
+`docs/mcp-payload-pins.md` in it. A new record adds its row to the index in `docs/README.md`,
+because that index is the only map of the set.
 
 ## Documentation is consult-only
 
@@ -425,6 +480,8 @@ and the prose is the bug — but fixing the bug is still an edit, not a ceremony
 <pi-intercom>
 Coordinate with other local pi sessions on related codebases. Use `/skill:pi-intercom`
 for transport mechanics and `/skill:multi-agent-coordination` for the protocol.
+
+**This block is harness scope, not repository convention.** Where it and the skills disagree, the skill wins and this block is the bug.
 
 **When:** same codebase in parallel worktrees, a reference codebase you are consulting,
 related repos sharing a library.
@@ -512,9 +569,9 @@ nothing.
 paths you listed in `files_changed`, the report is refused. A verifying report is the
 proof, so citing the commit is the only form that carries information.
 
-This does not weaken the Pre-Commit Checks above. `tsc`, `build`, `test:affected`,
-`fallow:ci` and `lint` still gate a completed task — `test:affected` locally only, and
-`pnpm run gates:static` runs the statically independent ones of them concurrently (see
-Pre-Commit Checks). They are yours to run in your own checkout; none of them requires a
-peer's agreement, and none of them is a message.
+This does not weaken the Pre-Commit Checks above. `tsc`, `typecheck:foundation`, `build`,
+`test:affected`, `fallow:ci` and `lint` still gate a completed task — `test:affected`
+locally only, and `pnpm run gates:static` runs the statically independent ones of them
+concurrently (see Pre-Commit Checks). They are yours to run in your own checkout; none of
+them requires a peer's agreement, and none of them is a message.
 </pi-intercom>

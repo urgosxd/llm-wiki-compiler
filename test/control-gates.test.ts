@@ -95,12 +95,17 @@ function jobCommands(workflow: Workflow, job: string): string[] {
   return (workflow.jobs[job]?.steps ?? []).flatMap((step) => (step.run ? [step.run.trim()] : []));
 }
 
-/** Parse `turbo.json` the way its JSONC readers do, so comments never break the parse. */
-function turboGraph(): { globalEnv?: string[]; globalPassThroughEnv?: string[] } {
-  const stripped = readRepositoryFile("turbo.json").replace(STRING_OR_COMMENT, (match) =>
+/** Read a repository config as JSON: these files are JSONC, so comments are stripped first. */
+function jsonc<T>(relative: string): T {
+  const stripped = readRepositoryFile(relative).replace(STRING_OR_COMMENT, (match) =>
     match.startsWith('"') ? match : "",
   );
-  return JSON.parse(stripped) as { globalEnv?: string[]; globalPassThroughEnv?: string[] };
+  return JSON.parse(stripped) as T;
+}
+
+/** Parse `turbo.json` the way its JSONC readers do, so comments never break the parse. */
+function turboGraph(): { globalEnv?: string[]; globalPassThroughEnv?: string[] } {
+  return jsonc<{ globalEnv?: string[]; globalPassThroughEnv?: string[] }>("turbo.json");
 }
 
 /** A synthetic snapshot for the ratchet comparison: counts are derived, never passed in. */
@@ -163,6 +168,81 @@ describe("control gates — CI wiring", () => {
     const labels = stepLabels(readWorkflow(".github/workflows/ci.yml"), "build-and-test");
     const labelled = labels.filter((label) => label === IMAGE_BUILD_LABEL);
     expect(labelled, "a duplicate label would make the ordering pin resolve the wrong step").toHaveLength(1);
+  });
+});
+
+/**
+ * The foundation strict gate has to RUN in CI, not merely exist.
+ *
+ * `scripts/static-gates.test.ts` pins the set the developer path executes; nothing pinned
+ * the CI side until this block, and a gate wired to no job is the exact green nobody
+ * earned — it exists in `package.json`, runs on a laptop, and never gates a merge. Its own
+ * `describe` for a one-assertion reason: the CI-wiring block above is already at the house
+ * function-length ceiling, and the alternative was a lint allowance for a pin.
+ *
+ * Checked LINE by line, because this command shares one authored `run:` block with
+ * `typecheck:kg`, so `jobCommands` answers with both commands as a single string.
+ */
+describe("control gates — the foundation gate reaches CI", () => {
+  it("runs the foundation strict type-check inside build-and-test", () => {
+    const commands = jobCommands(readWorkflow(".github/workflows/ci.yml"), "build-and-test");
+    const lines = commands.flatMap((command) => command.split("\n").map((line) => line.trim()));
+    expect(lines, "a gate that exists but does not run is not a gate").toContain("pnpm run typecheck:foundation");
+  });
+});
+
+/**
+ * The commit path is the developer path a contributor cannot forget.
+ *
+ * `pnpm run gates:static` has no automated caller, so a contributor who never runs it by
+ * hand met the foundation strict program for the first time in CI — which is the asymmetry
+ * the program exists to close, one layer further out. The hook's own invariant is that
+ * every gate line goes through `scripts/pnpm-invocation.ts` (bare `pnpm` resolves and then
+ * exits 127 on this host), so a gate added here in any other form is the bypass this pin
+ * refuses.
+ *
+ * Pinned at all because dropping one line from a shell script fails no typecheck and no
+ * lint: without this assertion the gate returns to CI-only in a green edit, the same
+ * "exists but does not run" shape the CI pin above refuses. It lives HERE rather than in
+ * `test/hooks-wiring.test.ts` because that file pins the hook chain's fail-closed wiring and
+ * is already at the house line ceiling, while this file is the one that pins gate wiring.
+ */
+describe("control gates — the commit path runs the developer gates", () => {
+  it("runs the foundation strict type check from .husky/pre-commit, through the resolver", () => {
+    const lines = readRepositoryFile(".husky/pre-commit")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.startsWith("#"));
+    expect(lines, "a contributor must meet the foundation program before pushing").toContain(
+      "node scripts/pnpm-invocation.ts run typecheck:foundation",
+    );
+    for (const line of lines.filter((entry) => /(^|\s)pnpm(\s|$)/.test(entry))) {
+      expect(line, "a gate line must go through scripts/pnpm-invocation.ts").toContain(
+        "node scripts/pnpm-invocation.ts",
+      );
+    }
+  });
+});
+
+/**
+ * S6 rests on the CONSUMER's program setting the flag, not on foundation's.
+ *
+ * `packages/llmwiki-kg/ts/tsconfig.json` is the program that made this defect visible: it sets
+ * `exactOptionalPropertyTypes` (with `strict`, which carries `strictNullChecks`), so a
+ * foundation optional member spelled `undefined` reports where a consumer compiles it. Turn
+ * either off and the program that could see the defect stops being able to see it, while
+ * `kg-typecheck-baseline.json` absorbs the difference in silence — a baselined ratchet counts
+ * diagnostics, it does not re-derive the strictness that produces them, so "0 diagnostics, no
+ * regression" can be green over a program that was never configured to catch this class.
+ */
+describe("control gates — the strict consumer stays strict", () => {
+  it("keeps exactOptionalPropertyTypes and strict on in the KG program", () => {
+    const config = jsonc<{ compilerOptions?: Record<string, unknown> }>("packages/llmwiki-kg/ts/tsconfig.json");
+    expect(
+      config.compilerOptions?.exactOptionalPropertyTypes,
+      "without it the consumer cannot see the optional-member defect this gate exists for",
+    ).toBe(true);
+    expect(config.compilerOptions?.strict, "strict carries strictNullChecks, which those diagnostics need").toBe(true);
   });
 });
 

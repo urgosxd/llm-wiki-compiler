@@ -43,6 +43,7 @@ import {
   graphEvent,
   inStackTransaction,
   inTransaction,
+  sqlStateOf,
   startEventStoreHarness,
   waitForBlockedInsert,
   type EventStoreHarness,
@@ -66,6 +67,50 @@ beforeAll(async () => {
 afterAll(async () => {
   await harness.stop();
 }, 60_000);
+
+/**
+ * The stream key the trigger below refuses and the message it raises; both live inside the DDL,
+ * which cannot take parameters.
+ */
+const REFUSED_STREAM_KEY = "node-code-only-23505";
+const RAISED_REFUSAL = "the append probe refused a version that was never registered";
+
+/**
+ * A unique violation that carries NO constraint name, installed for one stream key only.
+ *
+ * `raise exception ... using errcode` produces an error whose `constraint_name` is absent, which is
+ * the shape the driver reports for a `23505` this table's own index did not raise; `when` scoping
+ * keeps every other append in this suite untouched.
+ */
+const REFUSE_ONE_KEY_DDL = `
+create or replace function ges_refuse_one_stream_key() returns trigger
+language plpgsql as $probe$
+begin
+  raise exception '${RAISED_REFUSAL}' using errcode = '23505';
+end
+$probe$;
+create trigger ges_refuse_one_stream_key
+  before insert on public.graph_events
+  for each row when (new.stream_key = '${REFUSED_STREAM_KEY}')
+  execute function ges_refuse_one_stream_key();
+`;
+
+/** Remove the probe, whether the append it refused threw or not. */
+const UNINSTALL_PROBE_DDL = `
+drop trigger if exists ges_refuse_one_stream_key on public.graph_events;
+drop function if exists ges_refuse_one_stream_key();
+`;
+
+/**
+ * The sentence the database raised, one cause down from the wrapper drizzle threw.
+ *
+ * The SQLSTATE assertion below already proves the driver's error is in the chain (it is the link
+ * that carries `code`); this names the same link's message, so a refusal is pinned to the sentence
+ * the trigger raised rather than to whichever message happened to reach the caller.
+ */
+function raisedMessageOf(error: unknown): unknown {
+  return (error as { cause?: { message?: unknown } }).cause?.message;
+}
 
 /** Run one append and hand back either its result or what it threw, without narrowing to `any`. */
 async function attempt(run: () => Promise<unknown>): Promise<{ value?: unknown; error?: unknown }> {
@@ -231,6 +276,26 @@ it("append: turns the version the database refused into a ConcurrencyError", asy
   ]);
   expect(conflict.sqlState).toBe("23505");
   expect(await store.readStream(harness.stackId, "node", "node-race")).toHaveLength(2);
+});
+
+it("append: passes a code-only 23505 through instead of calling it a lost race", async () => {
+  await harness.db.execute(sql.raw(REFUSE_ONE_KEY_DDL));
+  try {
+    const before = await countEvents(harness);
+    const { error } = await attempt(() =>
+      inTransaction(harness, (tx) => store.append(tx, [graphEvent(REFUSED_STREAM_KEY, 1)])),
+    );
+
+    // A `23505` with no constraint name is not the stream-version index answering, so translating
+    // it into a ConcurrencyError would tell the caller to re-read a stream that never moved.
+    expect(error).not.toBeInstanceOf(ConcurrencyError);
+    expect(sqlStateOf(error)).toBe("23505");
+    expect(raisedMessageOf(error)).toBe(RAISED_REFUSAL);
+    expect(await countEvents(harness)).toBe(before);
+    expect(await store.readStream(harness.stackId, "node", REFUSED_STREAM_KEY)).toEqual([]);
+  } finally {
+    await harness.db.execute(sql.raw(UNINSTALL_PROBE_DDL));
+  }
 });
 
 it("readStream: returns one stream in version order and nothing from another stream", async () => {

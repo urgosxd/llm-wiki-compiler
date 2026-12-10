@@ -18,10 +18,15 @@ llmwiki_hook_use_node pre-commit "$@"
 # block every commit in a correctly installed worktree, which is how every other
 # gate gets bypassed with --no-verify. Do not "simplify" this back to pnpm exec fallow.
 #
-# Both lines go through `scripts/pnpm-invocation.ts` instead of the bare name
+# All three lines go through `scripts/pnpm-invocation.ts` instead of the bare name
 # `pnpm`, which resolves and then exits 127 wherever the launcher is stale — a
 # gate that only runs behind a hand-built PATH shim is a gate that gets bypassed.
 # No `set -e` statement here on purpose: the shebang above already runs this file as
 # `sh -e`, and the resolver exits non-zero on its own, so each line fails by itself.
 node scripts/pnpm-invocation.ts run fallow:ci
 node scripts/pnpm-invocation.ts exec tsc --noEmit
+# The foundation strict program belongs HERE and not only in `pnpm run gates:static`:
+# that command has no automated caller, so a contributor who never runs it by hand would
+# meet this gate for the first time in CI. A foundation-only `exactOptionalPropertyTypes`
+# defect is cheap to catch at ~2.1 s and expensive to discover at push time.
+node scripts/pnpm-invocation.ts run typecheck:foundation
