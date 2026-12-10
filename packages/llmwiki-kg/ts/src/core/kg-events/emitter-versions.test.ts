@@ -72,7 +72,10 @@ function classified(identityKey: string): KgEventPayload {
 
 /** A declaration for one identity, as `stateEntity` would build it. */
 function declared(name: string, identityKey: string): KgEventPayload {
-  return nodeDeclaration(node(name), identityKey, DOCUMENT, "test-model");
+  return nodeDeclaration(node(name), identityKey, DOCUMENT, {
+    id: `row-of-${identityKey}`,
+    extractedByModel: "test-model",
+  });
 }
 
 /**

@@ -8,10 +8,10 @@
  * The projection is compared with the LIVE tables (S7's first criterion) and with ITSELF across two
  * replays (the second, stronger one). Both comparisons need the same thing: the graph on the
  * identity the log can derive — `identity_key` for a node, `(from identity_key, to identity_key,
- * type, polarity, modality)` for an edge — with `id`, the clock and the tenant left out, because
- * none of them is rebuildable (B2). A comparison that used the row uuid would fail for a reason that
- * has nothing to do with the log's fidelity, and a comparison that included `updated_at` would fail
- * BECAUSE the log is faithful.
+ * type, polarity, modality)` for an edge — with the clock and the tenant left out, because neither
+ * is rebuildable, and with the row's `id` off the KEYED surface because it is an address and not a
+ * domain identity (the canonical form still covers it: S26 makes it a stated fact). A comparison
+ * that included `updated_at` would fail BECAUSE the log is faithful.
  *
  * ## Why the serializer is written by hand
  *

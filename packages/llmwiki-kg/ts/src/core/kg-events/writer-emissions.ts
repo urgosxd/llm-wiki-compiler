@@ -25,13 +25,14 @@
  * as the column defaults and a stated one as the stated values, which is why the field is optional
  * rather than why a second declaration kind exists.
  *
- * ## Why two functions here read the database, and what they read
+ * ## Why one function here still reads the database, and what it reads
  *
- * `identityKeysOf` and `edgeClaimOfRow` read the identities the events must NAME. An edge event
- * states `(from identity_key, to identity_key, type, polarity, modality)` and a uuid is not part of
- * that tuple; the backfeed arm holds two row ids and the classification arm holds one, so each gets
- * one read here, in a module about the log, instead of a second SQL literal in a writer that is
- * already the size it is. Nothing here reads a clock, and nothing here decides what a fact is.
+ * `edgeClaimOfRow` reads the identity tuple the CATALOG arm's event must name: `applyRelationDecision`
+ * holds one edge row id and an edge event states `(from identity_key, to identity_key, type,
+ * polarity, modality)`, so the read lives here instead of a second SQL literal in a route. The
+ * BACKFEED arm no longer reads anything: since S26 its endpoints arrive resolved from the log's own
+ * declarations, which is also why the name→id lookup it used to carry is gone. Nothing here reads a
+ * clock, and nothing here decides what a fact is.
  */
 import { sql } from "drizzle-orm";
 
@@ -45,6 +46,7 @@ import type {
 import type { KgEmitter } from "./emitter.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type {
+  DeclarationFacts,
   EdgeClaim,
   EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
@@ -106,19 +108,25 @@ export function reviewProvenance(markers: ReviewMarkers): KgProvenance {
  * no source document supports it. The class is the column default, because the INSERT does not bind
  * a verdict column at all.
  *
+ * `facts.id` is the id the command layer minted and the INSERT bound (S26): one derivation feeds the
+ * row and this declaration, so a rebuild reproduces the address every consumer of the row holds.
+ *
  * @param node - The entity the proposal declared.
  * @param identityKey - The key the row is fixed at: the same one its INSERT leaves to the trigger.
  * @param provenance - The review markers the INSERT bound.
+ * @param facts - The row's id and its model; the INSERT binds no model, so it is always `null`.
  * @returns The declaration.
  */
 export function reviewedNodeDeclaration(
   node: ReviewedNode,
   identityKey: string,
   provenance: KgProvenance,
+  facts: DeclarationFacts,
 ): NodeDeclaredPayload {
   return {
     eventType: "NodeDeclared",
     identityKey,
+    id: facts.id,
     name: node.name,
     type: node.type,
     description: node.description,
@@ -129,7 +137,7 @@ export function reviewedNodeDeclaration(
     provenance,
     // The backfeed INSERT binds no `extracted_by_model` (measured on the oracle: an absorbed row
     // reads NULL), so the declaration states the ABSENCE, never the current configuration (S25).
-    extractedByModel: null,
+    extractedByModel: facts.extractedByModel,
   };
 }
 
@@ -180,16 +188,19 @@ function predicateIdentityKey(predicate: string): string {
  * @param claim - The five components that identify the edge, in domain identity keys.
  * @param relationship - The edge the proposal asserted.
  * @param provenance - The review markers the INSERT bound.
+ * @param facts - The row's id and its model; the INSERT binds no model, so it is always `null`.
  * @returns The declaration.
  */
 function reviewedEdgeDeclaration(
   claim: EdgeClaim,
   relationship: ReviewedEdge,
   provenance: KgProvenance,
+  facts: DeclarationFacts,
 ): EdgeDeclaredPayload {
   return {
     eventType: "EdgeDeclared",
     ...claim,
+    id: facts.id,
     predicate: relationship.type,
     identityKey: predicateIdentityKey(relationship.type),
     description: relationship.description,
@@ -199,7 +210,7 @@ function reviewedEdgeDeclaration(
     provenance,
     // The backfeed INSERT binds no `extracted_by_model` at all (measured on the oracle: an absorbed
     // row reads NULL), so the declaration states the ABSENCE and not the current configuration.
-    extractedByModel: null,
+    extractedByModel: facts.extractedByModel,
   };
 }
 
@@ -329,32 +340,6 @@ export function edgeClassification(
   };
 }
 
-/** One row id, resolved to its domain identity. A type alias because `execute` binds it as a row. */
-type StoredIdentityRow = {
-  readonly id: string;
-  readonly identityKey: string;
-};
-
-/**
- * Every identity key among `ids`, read once.
- *
- * @param tx - Transaction carrying the read.
- * @param stackId - The Stack every row must belong to.
- * @param ids - The row ids a fact names.
- * @returns Row id → `identity_key`, for the ids that name a row of this Stack.
- */
-async function identityKeysOf(
-  tx: DatabaseHandle,
-  stackId: string,
-  ids: readonly string[],
-): Promise<ReadonlyMap<string, string>> {
-  const rows = await tx.execute<StoredIdentityRow>(sql`
-    select id, identity_key as "identityKey" from ontology_entities
-    where stack_id = ${stackId} and id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
-  `);
-  return new Map(rows.map((row) => [row.id, row.identityKey]));
-}
-
 /**
  * Whether the edge slot an approved proposal will land on is already occupied.
  *
@@ -427,40 +412,31 @@ export async function edgeClaimOfRow(
 /**
  * State one approved proposal's edge arm, whichever arm the upsert took.
  *
- * @param tx - Transaction carrying the read of the endpoints' identities.
+ * The claim arrives RESOLVED, from the log's own declarations (S26): this arm used to read the two
+ * endpoint identities out of `ontology_entities` after resolving their ids the same way, which made
+ * one fact depend on two statements about other rows. Both halves now come from the fold, so there is
+ * nothing left here to look up and no way for the claim to disagree with the row it describes.
+ *
  * @param emitter - The transaction's emitter.
- * @param stackId - The Stack both endpoints belong to.
- * @param endpoints - The two endpoint row ids.
  * @param relationship - The edge the proposal asserted.
+ * @param claim - The five components that identify the edge, in domain identity keys.
  * @param provenance - The review markers the statement bound.
  * @param declared - `true` for the INSERT arm, `false` for the conflict arm.
- * @throws {Error} When an endpoint states no identity, so the edge would name no stream.
+ * @param edgeId - The id the INSERT bound, stated by the declaration when this arm created the row (S26).
  */
 export async function stateReviewedEdge(
-  tx: DatabaseHandle,
   emitter: KgEmitter,
-  stackId: string,
-  endpoints: { readonly fromId: string; readonly toId: string },
   relationship: ReviewedEdge,
+  claim: EdgeClaim,
   provenance: KgProvenance,
   declared: boolean,
+  edgeId: string,
 ): Promise<void> {
-  const keys = await identityKeysOf(tx, stackId, [endpoints.fromId, endpoints.toId]);
-  const from = keys.get(endpoints.fromId);
-  const to = keys.get(endpoints.toId);
-  if (from === undefined || to === undefined) {
-    throw new Error("an endpoint of the approved relationship states no identity_key");
-  }
-  const claim: EdgeClaim = {
-    from,
-    to,
-    type: relationship.type,
-    polarity: null,
-    modality: null,
-  };
+  // The backfeed binds no model on either statement, so the declaration states the absence (S25).
+  const facts: DeclarationFacts = { id: edgeId, extractedByModel: null };
   await emitter.emit(
     declared
-      ? reviewedEdgeDeclaration(claim, relationship, provenance)
+      ? reviewedEdgeDeclaration(claim, relationship, provenance, facts)
       : reviewedEdgeCorroboration(claim, relationship, provenance),
   );
 }

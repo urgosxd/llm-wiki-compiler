@@ -2,8 +2,16 @@ import { sql } from "drizzle-orm";
 
 import type { Database } from "../db.js";
 import { declaredIdentityKey } from "./kg-events/consolidation-emissions.js";
+import {
+  declaredEndpointIn,
+  declaredNodesByName,
+  declaredRowId,
+  foldedStack,
+} from "./kg-events/declared-ids.js";
+import type { DeclaredEndpoint } from "./kg-events/declared-ids.js";
 import { createKgEmitter } from "./kg-events/emitter.js";
 import type { KgEmitter } from "./kg-events/emitter.js";
+import type { KgNodeState } from "./kg-events/state.js";
 import {
   edgeSlotOccupied,
   nodeApproval,
@@ -91,33 +99,6 @@ type EntityLookupRow = {
 };
 
 /**
- * Resolves an entity name to its id within a Stack, case-insensitively.
- *
- * Used only for relationship endpoints that the proposal itself did not carry —
- * Python looks those up against the existing ontology and skips the relationship
- * when the name is unknown rather than inventing an entity.
- *
- * ## No `retirementClause()`, because this read decides WHETHER A WRITE HAPPENS
- *
- * A retired row is kept and is still the identity, so filtering it here answered "unknown" and
- * `absorbRelationship` skipped the relationship — a fact the user approved, gone with no error and
- * no row. Measured: a backfeed naming two entities a forget had closed absorbed 0 of 1
- * relationships; with the clause gone it absorbs 1. The filter belongs on reads that SERVE a graph,
- * never on the lookup that decides what a writer produces.
- */
-async function findEntityIdByName(
-  tx: Database,
-  stackId: string,
-  name: string,
-): Promise<string | undefined> {
-  const rows = await tx.execute<{ readonly id: string }>(sql`
-    select id
-    from ontology_entities
-    where stack_id = ${stackId} and lower(name) = lower(${name})
-  `);
-  return rows[0]?.id;
-}
-
 /**
  * The Stack's existing entity with this name, case-insensitively.
  *
@@ -212,6 +193,12 @@ async function updateEntity(
  * for the callers that list their columns and do not name the key. `derived` is the same value the
  * `NodeDeclared` below states, so a stream key and a row key cannot disagree, and nothing
  * recalculates it afterwards — `identity_key_is_fixed` refuses that, and this writer never tries.
+ *
+ * ## The row's id is MINTED HERE too (S26)
+ *
+ * Same shape as the key, and for the same reason one level down: the id is bound into this INSERT and
+ * named on the declaration the same transaction emits, so the row and the log state ONE value and the
+ * writer never reads back what it decided. `returning id` is gone from this statement.
  */
 async function insertEntity(
   tx: Database,
@@ -223,41 +210,48 @@ async function insertEntity(
   // The identity this declaration FIXES: supplied by the caller when it resolved one, otherwise
   // `lower(btrim(name))` byte for byte (S4, `identity-key-parity.test.ts`).
   const identityKey = declaredIdentityKey({ name: entity.name });
-  const inserted = await tx.execute<{ readonly id: string }>(sql`
+  // ONE derivation of the row's address (S26), bound and stated.
+  const id = declaredRowId();
+  await tx.execute(sql`
     insert into ontology_entities (
-      stack_id, name, type, description, confidence,
+      id, stack_id, name, type, description, confidence,
       verified, source_kind, pipeline, identity_key
     )
-    values (${stackId}, ${entity.name}, ${entity.type},
+    values (${id}, ${stackId}, ${entity.name}, ${entity.type},
             ${entity.description}, ${entity.confidence},
             true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE}, ${identityKey})
-    returning id
   `);
 
-  const created = inserted[0];
-  if (created === undefined) {
-    throw new Error("insert into ontology_entities returned no row");
-  }
   // The identity the statement FIXED, stated on the same transaction: one derivation, so the log's
-  // stream and the row's key are the same string by construction rather than by comparison.
-  await emitter.emit(reviewedNodeDeclaration(entity, identityKey, reviewProvenance(markers)));
-  return created.id;
+  // stream and the row's key are the same string by construction rather than by comparison. The id
+  // travels the same way, and the INSERT binds no model, so the fact states its absence (S25).
+  await emitter.emit(
+    reviewedNodeDeclaration(entity, identityKey, reviewProvenance(markers), {
+      id,
+      extractedByModel: null,
+    }),
+  );
+  return id;
 }
 
 /**
- * Resolves one relationship endpoint to an entity id.
+ * Resolves one relationship endpoint from the LOG's declarations (S26).
  *
- * Prefers the ids resolved from this proposal's own entities, then falls back to
- * the existing ontology — a proposal may relate new entities to ones the Stack
- * already knows.
+ * It used to read the table — this proposal's own entities first, then `select id from
+ * ontology_entities where lower(name) = lower(%s)` — which made the edge's foreign key depend on
+ * another statement's row. The birth declarations now name both halves, so the fold answers, and a
+ * name the log never declared is `undefined`: the relationship is SKIPPED, exactly as an unknown
+ * endpoint always was, because inventing an entity for a name is what this writer must not do.
+ *
+ * @param declared - The log's nodes, keyed by lower-cased name.
+ * @param name - The endpoint as the proposal spelled it.
+ * @returns The endpoint's identity and id, or `undefined` when no declaration states it.
  */
-async function resolveEndpoint(
-  tx: Database,
-  stackId: string,
+function resolveEndpoint(
+  declared: ReadonlyMap<string, KgNodeState>,
   name: string,
-  nameToId: ReadonlyMap<string, string>,
-): Promise<string | undefined> {
-  return nameToId.get(name.toLowerCase()) ?? (await findEntityIdByName(tx, stackId, name));
+): DeclaredEndpoint | undefined {
+  return declaredEndpointIn(declared, name);
 }
 
 /**
@@ -270,20 +264,22 @@ async function resolveEndpoint(
  * @param stackId - Stack the edge belongs to.
  * @param endpoints - The two resolved endpoint row ids.
  * @param relationship - The edge the proposal asserted.
+ * @param edgeId - The id this row is created with, minted by the command layer (S26).
  */
 async function upsertApprovedEdge(
   tx: Database,
   stackId: string,
   endpoints: { readonly fromId: string; readonly toId: string },
   relationship: BackfeedRelationshipProposalDto,
+  edgeId: string,
 ): Promise<void> {
   await tx.execute(sql`
     insert into ontology_relationships (
-      stack_id, from_entity_id, to_entity_id, type,
+      id, stack_id, from_entity_id, to_entity_id, type,
       description, confidence, verified,
       source_kind, pipeline
     )
-    values (${stackId}, ${endpoints.fromId}, ${endpoints.toId}, ${relationship.type},
+    values (${edgeId}, ${stackId}, ${endpoints.fromId}, ${endpoints.toId}, ${relationship.type},
             ${relationship.description}, ${relationship.confidence},
             true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE})
     on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
@@ -312,28 +308,31 @@ async function absorbRelationship(
   tx: Database,
   stackId: string,
   relationship: BackfeedRelationshipProposalDto,
-  nameToId: ReadonlyMap<string, string>,
+  declared: ReadonlyMap<string, KgNodeState>,
   emitter: KgEmitter,
   markers: ReviewMarkers,
 ): Promise<boolean> {
-  const fromId = await resolveEndpoint(tx, stackId, relationship.from_entity, nameToId);
-  const toId = await resolveEndpoint(tx, stackId, relationship.to_entity, nameToId);
+  const from = resolveEndpoint(declared, relationship.from_entity);
+  const to = resolveEndpoint(declared, relationship.to_entity);
 
-  if (fromId === undefined || toId === undefined) {
+  if (from === undefined || to === undefined) {
     return false;
   }
 
+  const ids = { fromId: from.id, toId: to.id };
   // Asked BEFORE the upsert: a free slot is a DECLARATION, an occupied one a CORROBORATION (R1, R2).
-  const occupied = await edgeSlotOccupied(tx, stackId, { fromId, toId }, relationship.type);
-  await upsertApprovedEdge(tx, stackId, { fromId, toId }, relationship);
+  const occupied = await edgeSlotOccupied(tx, stackId, ids, relationship.type);
+  // ONE derivation of the row's address (S26): minted when the slot is free, where the INSERT binds
+  // it, and unused by the conflict arm — which keeps the row that was already there and its id.
+  const edgeId = declaredRowId();
+  await upsertApprovedEdge(tx, stackId, ids, relationship, edgeId);
   await stateReviewedEdge(
-    tx,
     emitter,
-    stackId,
-    { fromId, toId },
     relationship,
+    { from: from.identityKey, to: to.identityKey, type: relationship.type, polarity: null, modality: null },
     reviewProvenance(markers),
     !occupied,
+    edgeId,
   );
 
   return true;
@@ -389,8 +388,6 @@ export async function consolidateBackfeedProposal(
   // nothing extra.
   await bindCallerStack(tx, stackId, null);
 
-  /** Lowercased name → entity id, for this proposal only. */
-  const nameToId = new Map<string, string>();
   // One emitter for the proposal: the rows and the facts that state them commit or roll back
   // together, and its version map is what makes two events of one stream agree inside this
   // transaction (S8, `kg-events/emitter.ts`).
@@ -402,17 +399,21 @@ export async function consolidateBackfeedProposal(
 
   for (const entity of entities) {
     const existing = await findExistingEntity(tx, stackId, entity.name);
-    const id =
-      existing === undefined
-        ? await insertEntity(tx, stackId, entity, emitter, markers)
-        : await updateEntity(tx, entity, existing, emitter, markers);
-    nameToId.set(entity.name.toLowerCase(), id);
+    // The id a row is created with is minted and stated inside these arms (S26); nothing else in the
+    // proposal needs it now that the endpoints resolve from the LOG rather than from a name→id map.
+    if (existing === undefined) await insertEntity(tx, stackId, entity, emitter, markers);
+    else await updateEntity(tx, entity, existing, emitter, markers);
   }
 
   let relationshipsAbsorbed = 0;
-  for (const relationship of relationships) {
-    if (await absorbRelationship(tx, stackId, relationship, nameToId, emitter, markers)) {
-      relationshipsAbsorbed += 1;
+  if (relationships.length > 0) {
+    // The log's own name→id map, folded ONCE for the proposal and AFTER the entity loop above: the
+    // declarations this proposal just made are visible to the same transaction (S26).
+    const declared = declaredNodesByName(await foldedStack(tx, stackId));
+    for (const relationship of relationships) {
+      if (await absorbRelationship(tx, stackId, relationship, declared, emitter, markers)) {
+        relationshipsAbsorbed += 1;
+      }
     }
   }
 

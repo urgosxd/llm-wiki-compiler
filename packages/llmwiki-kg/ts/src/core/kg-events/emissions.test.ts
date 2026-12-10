@@ -21,6 +21,7 @@ import {
   nodeVerdict,
 } from "./emissions.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
+import type { NodeDeclaredPayload } from "./vocabulary.js";
 import { edge, node } from "./shadow-emission-harness.js";
 
 describe("the class an assertion carries", () => {
@@ -44,20 +45,35 @@ describe("the class an assertion carries", () => {
   });
 });
 
+/**
+ * The declaration one `nodeDeclaration` call must produce, with both BIRTH facts stated.
+ *
+ * `id` is S26's: the row's address, minted by the command layer and named here rather than read back
+ * afterwards. `extractedByModel` is S25's, and the reason they travel together is that neither moves
+ * on any later event.
+ */
+const ALPHA_DECLARATION: NodeDeclaredPayload = {
+  eventType: "NodeDeclared",
+  identityKey: "alpha",
+  id: "a-row-id",
+  name: "Alpha",
+  type: "concept",
+  description: "",
+  confidence: 0.7,
+  properties: {},
+  documentId: "document-id",
+  class: ACCEPTED_CLASS,
+  extractedByModel: "test-model",
+};
+
 describe("the events one assertion states", () => {
   it("declares the node's own facts, with no properties because the INSERT binds none", () => {
-    expect(nodeDeclaration(node("Alpha"), "alpha", "document-id", "test-model")).toEqual({
-      eventType: "NodeDeclared",
-      identityKey: "alpha",
-      name: "Alpha",
-      type: "concept",
-      description: "",
-      confidence: 0.7,
-      properties: {},
-      documentId: "document-id",
-      class: ACCEPTED_CLASS,
-      extractedByModel: "test-model",
-    });
+    expect(
+      nodeDeclaration(node("Alpha"), "alpha", "document-id", {
+        id: "a-row-id",
+        extractedByModel: "test-model",
+      }),
+    ).toEqual(ALPHA_DECLARATION);
   });
 
   it("states no verdict event for a refusal that states no reason", () => {
@@ -67,16 +83,23 @@ describe("the events one assertion states", () => {
   });
 
   it("carries an edge's stated predicate and class on the edge event itself", () => {
-    const declared = edgeDeclaration(edge("Alpha", "Beta", "RELATES_TO"), {
-      from: "alpha",
-      to: "beta",
-      type: "RELATES_TO",
-      polarity: null,
-      modality: null,
-    }, "relates_to", "document-id", "test-model");
+    const declared = edgeDeclaration(
+      edge("Alpha", "Beta", "RELATES_TO"),
+      {
+        from: "alpha",
+        to: "beta",
+        type: "RELATES_TO",
+        polarity: null,
+        modality: null,
+      },
+      "relates_to",
+      "document-id",
+      { id: "an-edge-row-id", extractedByModel: "test-model" },
+    );
 
     expect(declared).toMatchObject({
       eventType: "EdgeDeclared",
+      id: "an-edge-row-id",
       from: "alpha",
       to: "beta",
       predicate: "RELATES_TO",

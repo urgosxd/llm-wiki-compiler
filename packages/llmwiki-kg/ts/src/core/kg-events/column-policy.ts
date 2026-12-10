@@ -5,12 +5,15 @@
  *
  * ## The rule this file exists to state
  *
- * **The log decides; the database may only generate what the log cannot distinguish** — a surrogate key,
- * or a value invariant under replay. Everything else is a fact and must be projected from a fact. A column
- * declared `default now()` is a value the DATABASE invents at write time; under projection it would become
- * the time of the last REBUILD, which does not change who writes it — it changes what it MEANS.
+ * **The log decides, and the database generates nothing a fact could state.** A column declared
+ * `default now()` is a value the DATABASE invents at write time; under projection it would become the
+ * time of the last REBUILD, which does not change who writes it — it changes what it MEANS. The same
+ * argument, one level down, is why the row's `id` is here as a FACT rather than as a lookup (S26): the
+ * command layer mints it and the birth event names it, so it is stated like everything else. Until S26
+ * this file carried a `resolved-by-lookup` label for the surrogate keys; it has NO members now, and a
+ * label no column carries is a concept nobody holds, so it is gone rather than kept at zero.
  *
- * ## Why six labels and not a free-text note per column
+ * ## Why five labels and not a free-text note per column
  *
  * A note is unenumerable: nothing can assert that every column HAS one, and a column added tomorrow
  * arrives with none. A closed label set is countable, and `column-policy.test.ts` derives the live
@@ -23,10 +26,9 @@
  *
  * - `folded-state` — a fact: the value is in the projection because an event states it (or a merge rule
  *   folds two events). `identity_key`, `confidence` (R1/R3), `verified` (`NodeApproved`), the verdict trio
- *   (R5) and the validity marks are all here.
- * - `resolved-by-lookup` — the surrogate keys: `id` and the four foreign keys. **The log does not state
- *   them and must not** (B2): they are database-owned, so the projector resolves them FROM the projection
- *   it just wrote (identity → id, pair → id), which is a lookup and not a fact.
+ *   (R5), the validity marks, and — since S26 — the row ids and every foreign key that points at one: the
+ *   id is minted and named by the birth event, and the FKs resolve from the log's own name→id map
+ *   (`declared-ids.ts`), which is why that resolver REFUSES an endpoint the log never declared.
  * - `event-clock` — a timestamp, and NOT `now()`: the `occurredAt` of the fact that dates it. Every such
  *   entry names its dating fact, because "a clock" without a fact to date it is the defect this label
  *   exists to make visible. Their instrument is S7's, not the `EXCEPT`: a clock cannot be verified by
@@ -50,10 +52,9 @@ export type PolicyTable =
   | "entity_source_documents"
   | "relationship_source_documents";
 
-/** The six labels, and the whole of the policy: nothing else may produce a column. */
+/** The five labels, and the whole of the policy: nothing else may produce a column. */
 export type ColumnLabel =
   | "folded-state"
-  | "resolved-by-lookup"
   | "event-clock"
   | "writer-constant"
   | "trigger-owned"
@@ -137,7 +138,8 @@ const ATTRIBUTION_FACTS: ClockFact = {
  * finding rather than regenerated with `now()`.
  */
 const ENTITIES: readonly PolicyColumn[] = [
-  plain("id", "resolved-by-lookup"),
+  // S26: minted by the command layer and named by `NodeDeclared` — a fact, not a lookup.
+  plain("id", "folded-state"),
   plain("stack_id", "writer-constant"),
   plain("name", "folded-state"),
   plain("type", "folded-state"),
@@ -166,10 +168,11 @@ const ENTITIES: readonly PolicyColumn[] = [
 
 /** `ontology_relationships`, all 36 live columns. An edge row has no `updated_at`/`last_seen_at`. */
 const RELATIONSHIPS: readonly PolicyColumn[] = [
-  plain("id", "resolved-by-lookup"),
+  // S26: the row id is `EdgeDeclared`'s, and the two endpoint keys are the log's name→id map.
+  plain("id", "folded-state"),
   plain("stack_id", "writer-constant"),
-  plain("from_entity_id", "resolved-by-lookup"),
-  plain("to_entity_id", "resolved-by-lookup"),
+  plain("from_entity_id", "folded-state"),
+  plain("to_entity_id", "folded-state"),
   plain("type", "folded-state"),
   plain("polarity", "folded-state"),
   plain("modality", "folded-state"),
@@ -197,11 +200,17 @@ const RELATIONSHIPS: readonly PolicyColumn[] = [
   plain("superseded_reason", "ceases-to-be-stored"),
 ];
 
-/** One attribution table's five columns; the pair's other half is the subject's FK. */
+/**
+ * One attribution table's five columns; the pair's other half is the subject's FK.
+ *
+ * Both halves are `folded-state` since S26: the subject's id is the declaration's, and the document id
+ * was always fold state (the events name the document). A rebuild writes both from the fold, with no
+ * `select` naming another row anywhere.
+ */
 function attributionColumns(subjectKey: string): readonly PolicyColumn[] {
   return [
-    plain(subjectKey, "resolved-by-lookup"),
-    plain("document_id", "resolved-by-lookup"),
+    plain(subjectKey, "folded-state"),
+    plain("document_id", "folded-state"),
     plain("stack_id", "writer-constant"),
     plain("detached_at", "folded-state"),
     clock("contributed_at", ATTRIBUTION_FACTS),
@@ -271,7 +280,6 @@ export interface LabelCount {
 export function policyCounts(): readonly LabelCount[] {
   const labels: readonly ColumnLabel[] = [
     "folded-state",
-    "resolved-by-lookup",
     "event-clock",
     "writer-constant",
     "trigger-owned",

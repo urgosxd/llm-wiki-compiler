@@ -21,7 +21,7 @@ import { createDatabase } from "../db.js";
 import { FixtureStacks } from "../routes/fixture-tenant.js";
 import { withClient } from "../testing/per-run-database.js";
 import { suiteDatabase } from "../testing/suite-database.js";
-import { consolidateRelationshipRows } from "./document-consolidation.js";
+import { consolidateEntityRows, consolidateRelationshipRows, registerDocumentRow } from "./document-consolidation.js";
 import type { ConsolidationRelationship } from "./document-consolidation.js";
 
 /** This process's database, and the gate for every block below. */
@@ -45,18 +45,38 @@ async function newStack(): Promise<string> {
   return stackId;
 }
 
-/** Two entity rows and the name→id map consolidation resolves endpoints through. */
+/**
+ * The two entities every case relates, declared through the ENTITY PASS rather than seeded raw.
+ *
+ * They used to be inserted with one `insert into ontology_entities`, which was enough while the edge
+ * pass resolved its endpoints from the table. S26 makes an endpoint a fact the log states, so a fixture
+ * that bypassed the entity pass would be a graph whose nodes no event describes — and the edge over it
+ * is REFUSED by name (`declared-ids.ts`), which is the correct answer and not something this case is
+ * about. Declaring them the way ingest does keeps the case on the force columns it pins.
+ *
+ * @param tx - Transaction carrying the writes.
+ * @param stackId - Stack to write into.
+ * @returns The name→id map consolidation resolves endpoints through.
+ */
 async function seedEndpoints(
   tx: DatabaseHandle,
   stackId: string,
 ): Promise<ReadonlyMap<string, string>> {
-  const rows = await tx.execute<{ id: string; name: string }>(sql`
-    insert into ontology_entities (stack_id, name, type) values
-      (${stackId}, 'servicio-pagos', 'SERVICE'),
-      (${stackId}, 'redis', 'COMPONENT')
-    returning id, name
-  `);
-  return new Map(rows.map((row) => [row.name.toLowerCase(), row.id]));
+  const documentId = await registerDocumentRow(tx, {
+    stackId,
+    source: `kg-polarity/${stackId}/endpoints.md`,
+    body: "the two endpoints a force claim relates",
+    title: "endpoints.md",
+  });
+  return consolidateEntityRows(tx, stackId, documentId, [
+    entityNamed("servicio-pagos", "SERVICE"),
+    entityNamed("redis", "COMPONENT"),
+  ]);
+}
+
+/** One entity as the extraction asserts it. */
+function entityNamed(name: string, type: string) {
+  return { name, type, description: "", confidence: 0.7, sourceChunkIndices: [] };
 }
 
 /** One relationship as consolidation receives it, with the force it states. */

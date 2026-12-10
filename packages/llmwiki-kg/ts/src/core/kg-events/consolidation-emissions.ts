@@ -21,25 +21,36 @@
  * both, and a divergence between "the key bound into the SQL" and "the key the declaration states"
  * is impossible by construction rather than by care.
  *
+ * ## Why the endpoints come from the LOG (S26)
+ *
+ * `declaredEndpoints` replaces a `select id, identity_key from ontology_entities where id in (…)`:
+ * the births of both endpoints are events, so the fold of the log already knows which identity a
+ * name belongs to AND which row id it was created with. Reading the table for that was the last
+ * order coupling in this pass — the projection depended on another statement having landed — and an
+ * endpoint the log never declared is now refused BY NAME (`declared-ids.ts`) instead of resolved.
+ *
  * ## What is deliberately absent
  *
  * No merge rule, no confidence arithmetic and no class precedence: an arm below states the fact the
- * write path produced, and the fold applies R1-R6. Nothing here reads the clock or the database
- * except {@link endpointKeys}, which reads the entity identities the events must name because a
- * database-owned uuid cannot be rebuilt from the log (B2).
+ * write path produced, and the fold applies R1-R6. Nothing here reads the clock, and the one read it
+ * does perform is the log itself.
  */
-import { sql } from "drizzle-orm";
-
 import type { DatabaseHandle } from "@repo/foundation";
 
 import { deriveIdentityKey } from "../identity/key.js";
 import { forceColumnsOf } from "../relationship-edge-slot.js";
 import type { SupportBearingNames } from "../graph-support.js";
 import type { ConsolidationEntity, ConsolidationRelationship } from "../document-consolidation.js";
+import {
+  declaredEndpointByName,
+  declaredNodesByName,
+  foldedStack,
+} from "./declared-ids.js";
+import type { DeclaredEndpoint } from "./declared-ids.js";
 import { edgeAttachment, edgeCorroboration, edgeDeclaration } from "./emissions.js";
 import { nodeAttachment, nodeCorroboration, nodeDeclaration, nodeVerdict } from "./emissions.js";
 import type { KgEmitter } from "./emitter.js";
-import type { EdgeClaim } from "./vocabulary.js";
+import type { DeclarationFacts, EdgeClaim } from "./vocabulary.js";
 
 /** The row a mention already occupies, on the one column the events need: its stored identity. */
 export interface StoredIdentity {
@@ -103,7 +114,7 @@ export function incomingIdentityKey(relationship: ConsolidationRelationship): st
  * @param entity - The entity as the document asserted it.
  * @param existing - The row the identity already occupied, or `undefined` for a new row.
  * @param contributed - Whether the contribution row was actually inserted.
- * @param extractedByModel - The model the INSERT bound, so the declaration states the ROW's value.
+ * @param facts - The row's id and the model the INSERT bound, read by the declaration arm only.
  */
 export async function stateEntity(
   emitter: KgEmitter,
@@ -111,11 +122,11 @@ export async function stateEntity(
   entity: ConsolidationEntity,
   existing: StoredIdentity | undefined,
   contributed: boolean,
-  extractedByModel: string | null,
+  facts: DeclarationFacts,
 ): Promise<void> {
   if (existing === undefined) {
     const identityKey = declaredIdentityKey(entity);
-    await emitter.emit(nodeDeclaration(entity, identityKey, documentId, extractedByModel));
+    await emitter.emit(nodeDeclaration(entity, identityKey, documentId, facts));
     await stateVerdict(emitter, entity, identityKey);
     if (contributed) await emitter.emit(nodeAttachment(identityKey, documentId));
     return;
@@ -144,68 +155,47 @@ async function stateVerdict(
 }
 
 /**
- * Every endpoint's DOMAIN identity, keyed by the FOLDED NAME the relationship pass looks up.
+ * Every endpoint this pass must name, resolved from the LOG rather than from the table (S26).
  *
- * The events name endpoints by `identity_key` and never by uuid: `id` is database-owned and cannot
- * be rebuilt from the log (B2). One read per pass rather than one per edge, and read here rather
- * than carried on the entity pass's map, so a caller holding a map of its own — a backfeed, a
- * repair, a hand-built fixture — is served the same way as the document path.
+ * One fold per pass rather than one per edge, and the map it returns carries BOTH halves the pass
+ * needs: the identity the edge claim states and the row id its foreign key holds. A name the pass
+ * holds in `known` but the log never declared is REFUSED by that name — the row exists and no event
+ * describes it, so a rebuild could not reproduce the edge that names it.
  *
- * @param tx - Transaction carrying the read.
- * @param stackId - The Stack whose entities are read.
+ * An endpoint the extraction never emitted is not in `known` and is therefore absent from the map;
+ * the caller SKIPS such an edge, which is the behaviour `consolidate_relationships` has always had
+ * (an edge naming an entity the extractor never produced is dropped, never invented).
+ *
+ * @param tx - Transaction carrying the log read.
+ * @param stackId - The Stack whose log is folded.
  * @param relationships - The assertions about to be written.
- * @param nameToId - Folded entity name → entity row id.
- * @returns Folded entity name → identity_key, for the endpoints these assertions name.
+ * @param known - Folded entity name → row id, as this pass's entity half built it.
+ * @returns Lower-cased endpoint name → its identity and id, for the endpoints in scope.
+ * @throws {Error} Naming an endpoint the log declares no id for.
  */
-export async function endpointKeys(
+export async function declaredEndpoints(
   tx: DatabaseHandle,
   stackId: string,
   relationships: readonly ConsolidationRelationship[],
-  nameToId: ReadonlyMap<string, string>,
-): Promise<ReadonlyMap<string, string>> {
-  const names = new Set<string>();
+  known: ReadonlyMap<string, string>,
+): Promise<ReadonlyMap<string, DeclaredEndpoint>> {
+  // Lower-cased key → the way the DOCUMENT spelled it, kept so a refusal quotes an actionable name
+  // rather than the folded key it was looked up by.
+  const spelled = new Map<string, string>();
   for (const relationship of relationships) {
-    names.add(relationship.fromEntityName.toLowerCase());
-    names.add(relationship.toEntityName.toLowerCase());
+    for (const name of [relationship.fromEntityName, relationship.toEntityName]) {
+      const key = name.toLowerCase();
+      if (!spelled.has(key)) spelled.set(key, name);
+    }
   }
-  const ids = new Set<string>();
-  for (const name of names) {
-    const id = nameToId.get(name);
-    if (id !== undefined) ids.add(id);
-  }
-  if (ids.size === 0) return new Map();
-  const list = sql.join([...ids].map((id) => sql`${id}`), sql`, `);
-  const rows = await tx.execute<{ id: string; identity_key: string }>(sql`
-    select id, identity_key from ontology_entities
-    where stack_id = ${stackId} and id in (${list})
-  `);
-  const byId = new Map(rows.map((row) => [row.id, row.identity_key]));
+  const inScope = [...spelled].filter(([key]) => known.has(key));
+  if (inScope.length === 0) return new Map();
+  const declared = declaredNodesByName(await foldedStack(tx, stackId));
   return new Map(
-    [...names].flatMap((name) => {
-      const key = byId.get(nameToId.get(name) ?? "");
-      return key === undefined ? [] : [[name, key] as const];
-    }),
+    inScope.map(
+      ([key, name]) => [key, declaredEndpointByName(declared, name)] as const,
+    ),
   );
-}
-
-/**
- * One endpoint's identity key, refused rather than guessed when the row states none.
- *
- * `identity_key` is `NOT NULL` on both tables, so an absent entry means the id names no row at all
- * and no stream can be derived for the edge. Stating the edge anyway would put it on a stream no
- * rebuild could find, which is the silent divergence this feature exists to remove.
- *
- * @param endpoints - Folded entity name → identity_key for the endpoints in scope.
- * @param name - The endpoint as the document spelled it.
- * @returns Its identity key.
- * @throws {Error} When the endpoint names no entity row of this Stack.
- */
-function endpointKeyOf(endpoints: ReadonlyMap<string, string>, name: string): string {
-  const key = endpoints.get(name.toLowerCase());
-  if (key === undefined) {
-    throw new Error(`the endpoint "${name}" states no identity_key, so its edge names no stream`);
-  }
-  return key;
 }
 
 /**
@@ -214,18 +204,20 @@ function endpointKeyOf(endpoints: ReadonlyMap<string, string>, name: string): st
  * The force is read with the same pure function the statement used, so the claim states exactly the
  * pair the row carries — including the two NULLs a relationship that states no force produces.
  *
- * @param relationship - The assertion, for its endpoints, label and force.
- * @param endpoints - Folded entity name → identity_key for the endpoints in scope.
+ * @param relationship - The assertion, for its label and force.
+ * @param from - The subject endpoint, as the log declares it.
+ * @param to - The object endpoint, as the log declares it.
  * @returns The claim every event for this edge states.
  */
-function edgeClaimOf(
+export function edgeClaimOf(
   relationship: ConsolidationRelationship,
-  endpoints: ReadonlyMap<string, string>,
+  from: DeclaredEndpoint,
+  to: DeclaredEndpoint,
 ): EdgeClaim {
   const force = forceColumnsOf(relationship.polarity, relationship.modality);
   return {
-    from: endpointKeyOf(endpoints, relationship.fromEntityName),
-    to: endpointKeyOf(endpoints, relationship.toEntityName),
+    from: from.identityKey,
+    to: to.identityKey,
     type: relationship.type,
     polarity: force.polarity,
     modality: force.modality,
@@ -246,27 +238,26 @@ function edgeClaimOf(
  *
  * @param emitter - The transaction's emitter.
  * @param relationship - The assertion the upsert wrote.
- * @param endpoints - Folded entity name → identity_key for the endpoints in scope.
+ * @param claim - The five identity components the events state, resolved from the log.
  * @param stored - The row the slot already held, or `undefined` when the slot was free.
  * @param names - The entity pass's map, which carries the document id when there is one.
  * @param attributed - Whether the attribution insert actually inserted.
- * @param extractedByModel - The model the INSERT bound, so a DECLARATION states the ROW's value.
+ * @param facts - The edge row's id and the model the INSERT bound, read by the declaration arm only.
  */
 export async function stateEdge(
   emitter: KgEmitter,
   relationship: ConsolidationRelationship,
-  endpoints: ReadonlyMap<string, string>,
+  claim: EdgeClaim,
   stored: StoredIdentity | undefined,
   names: SupportBearingNames,
   attributed: boolean,
-  extractedByModel: string | null,
+  facts: DeclarationFacts,
 ): Promise<void> {
   const documentId = names.documentId;
   if (documentId === undefined) return;
-  const claim = edgeClaimOf(relationship, endpoints);
   const fact =
     stored === undefined
-      ? edgeDeclaration(relationship, claim, incomingIdentityKey(relationship), documentId, extractedByModel)
+      ? edgeDeclaration(relationship, claim, incomingIdentityKey(relationship), documentId, facts)
       : edgeCorroboration(relationship, claim, documentId);
   await emitter.emit(fact);
   if (attributed) await emitter.emit(edgeAttachment(claim, documentId));

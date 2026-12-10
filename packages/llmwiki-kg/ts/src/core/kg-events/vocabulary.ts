@@ -89,6 +89,19 @@
  * of a row the declaration already states — the precedent is `identity_key`, which is a chosen column
  * AND the identity its `NodeDeclared` states.
  *
+ * `id` is the eighth, and it is the SAME shape a third time (S26): the command layer MINTS the row's
+ * id, binds it into the row and names it on the birth event, so one derivation feeds both sides. It
+ * is the reversal of this file's oldest exclusion, and the reason is worth stating where the field
+ * lives: B2 kept the id out of the log because the fold had nothing that could state it, and a
+ * projection that does not reproduce the id changes every foreign key and every external consumer's
+ * uuid on each rebuild. An id the log never names is an id no rebuild reproduces, so the boundary
+ * that forbade it was protecting the diff at the expense of the store (see B2's revision, S26).
+ *
+ * The field is OPTIONAL, and absence stays ABSENT, for `extractedByModel`'s reason (S25c): events
+ * written before S26 carry no id and their value is not recoverable. Unlike the model, absence here
+ * is not merely reported — a rebuild REFUSES an edge whose endpoint declaration states none
+ * (`declared-ids.ts`), because a NULL foreign key is a row nobody can join, not a hole in a report.
+ *
  * `DocumentForgotten` is the sixth, and S23 is its reason: the vocabulary was extended a SECOND
  * time because a compared column had no event that rebuilds it. `stack_documents.forgotten_at` is
  * that column, and S20d's reuse test fails in both directions again, measured rather than argued:
@@ -166,6 +179,22 @@ export interface KgProvenance {
   readonly pipeline: string;
 }
 
+/**
+ * The two facts a BIRTH event states and no later event moves: the row's id (S26) and its model (S25).
+ *
+ * One value rather than two parameters because the two travel together for the same reason: both are
+ * bound by the INSERT, both are stated by the declaration, and a second event that carried either one
+ * would be an upsert S14 forbids. A write pass builds this ONCE per row — `id` is the value the
+ * command layer minted (or the stored one when the row already existed) and `extractedByModel` is the
+ * model the INSERT would bind — so the row and the log cannot disagree by construction.
+ */
+export interface DeclarationFacts {
+  /** The id the row carries, minted by the command layer when the row is new. */
+  readonly id: string;
+  /** The extraction model the INSERT bound; `null` when it bound none. */
+  readonly extractedByModel: string | null;
+}
+
 /** The class a row holds when nothing refused it: the column default, and the common case. */
 export const ACCEPTED_CLASS: KgClass = { verdict: "accepted", reason: null, offending: null };
 
@@ -190,6 +219,15 @@ export interface NodeDeclaredPayload {
   readonly eventType: "NodeDeclared";
   /** The node's domain identity, fixed by this event. */
   readonly identityKey: string;
+  /**
+   * The id of the row this declaration created, minted by the command layer (S26).
+   *
+   * BIRTH-ONLY, exactly as `extractedByModel` is: the INSERT binds this value and no later event
+   * carries one, so a corroboration, an approval, a synthesis or a catalog decision must not move it.
+   * It is stated instead of read back after the fact — the write path already decided it, and reading
+   * it back is the coupling to the table's own statement that made the id unreproducible.
+   */
+  readonly id?: string;
   readonly name: string;
   readonly type: string;
   /** `null` is the NULL column; `""` is a document that stated no description. */
@@ -311,6 +349,8 @@ export interface EdgeDeclaredPayload extends EdgeClaim {
   readonly provenance?: KgProvenance;
   /** The model the DECLARING write asked for (S25); birth-only, and absent when the log predates it. */
   readonly extractedByModel?: string | null;
+  /** The id of the row this declaration created (S26); birth-only, absent in a log written before it. */
+  readonly id?: string;
 }
 
 /**

@@ -3,13 +3,19 @@
  * @description The projection state the fold produces: one record per node identity, one per edge
  * stream, the stream versions already consumed, and nothing that came from a row.
  *
- * ## Why the state holds no `id`, no clock and no Stack
+ * ## Why the state holds the row id and no clock and no Stack
  *
- * `id` is database-owned, so it cannot be rebuilt (B2) — keeping it here would invite a comparison
- * that silently cannot be reproduced. `created_at`, `updated_at`, `last_seen_at` and `extracted_at`
- * are the clock, and they are excluded from the compared surface for the same reason: a projector
+ * `id` IS here, and that is S26's whole point: it used to be database-owned, so the state kept it out
+ * and the boundary compared identities instead. The command layer mints it now and the BIRTH event
+ * names it, so it is a fact like any other — and a projection that does not hold it cannot write the
+ * column, which would change the row's address on every rebuild along with every foreign key and every
+ * external consumer holding a uuid. Keeping it OUT would be the coupling, not the safety. `created_at`,
+ * `updated_at`, `last_seen_at` and `extracted_at` are still excluded, for their own reason: a projector
  * that read them would make the SECOND replay differ from the first, which is exactly S7's second
  * criterion failing. The tenant is the caller's binding, not a fact of the graph.
+ *
+ * `id` is `null` for a declaration written before S26, and absence stays ABSENT (S25c's rule): the
+ * fold does not invent an id, and `declared-ids.ts` is what refuses to build a projection on a hole.
  *
  * ## Why attribution is TWO sets, and why that is the whole of R3's subtlety
  *
@@ -70,6 +76,12 @@ export interface RecordClocks {
 /** One node, as the fold has it. Keyed by `identityKey`, which nothing after the declaration moves. */
 export interface KgNodeState {
   readonly identityKey: string;
+  /**
+   * The row id the declaration minted and named (S26), or `null` when the log predates the field.
+   *
+   * Birth-only, like {@link extractedByModel}: no later event carries one, so nothing here can move it.
+   */
+  readonly id: string | null;
   readonly name: string;
   readonly type: string;
   readonly description: string | null;
@@ -115,6 +127,8 @@ export interface KgNodeState {
 /** One edge, as the fold has it. Keyed by the composite stream key: the full identity tuple. */
 export interface KgEdgeState {
   readonly streamKey: string;
+  /** The row id `EdgeDeclared` minted and named (S26); `null` when the event predates the field. */
+  readonly id: string | null;
   readonly from: string;
   readonly to: string;
   readonly type: string;

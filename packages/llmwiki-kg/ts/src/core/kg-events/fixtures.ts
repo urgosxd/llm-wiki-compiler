@@ -22,6 +22,8 @@
  * assemblers therefore count per stream key rather than per list, which is what a real append does —
  * and what makes an idempotence test meaningful instead of accidentally numbering everything 1..n.
  */
+import { createHash } from "node:crypto";
+
 import { SCHEMA_VERSION } from "@repo/foundation/graph-events";
 import type { StoredEvent } from "@repo/foundation/graph-events";
 
@@ -90,6 +92,8 @@ const DEFAULT_EDGE_TYPE = "RELATES_TO";
 /** What a node fixture states, with everything but nothing in particular defaulted. */
 export interface NodeCard {
   readonly identityKey?: string;
+  /** The row id the declaration names (S26). Omitted means {@link fixtureRowId}. */
+  readonly id?: string;
   readonly name?: string;
   readonly type?: string;
   readonly description?: string | null;
@@ -111,6 +115,8 @@ export interface CorroborationCard {
 
 /** What an edge fixture states. `predicate` defaults to the folded type, as the write path does. */
 export interface EdgeCard {
+  /** The row id `EdgeDeclared` names (S26). Omitted means {@link fixtureRowId}. */
+  readonly id?: string;
   readonly from?: string;
   readonly to?: string;
   readonly type?: string;
@@ -137,6 +143,28 @@ function documentOf(card: { readonly documentId?: string | null }): string | nul
   return card.documentId === undefined ? FIRST_DOCUMENT : card.documentId;
 }
 
+/**
+ * A DETERMINISTIC uuid-shaped row id for a fixture subject (S26).
+ *
+ * The write path MINTS its ids, and a fixture that minted one too would make two folds of the same
+ * fixture list serialize differently — the determinism this directory's headers promise is about the
+ * fold, and it needs its inputs stable. `sha256` of the subject gives the same id twice, and the
+ * uuid's own version/variant nibbles are set so nothing has to treat these as "not really uuids".
+ *
+ * @param subject - What the id belongs to, e.g. `node:alpha`.
+ * @returns A deterministic uuid-shaped id.
+ */
+function fixtureRowId(subject: string): string {
+  const hex = createHash("sha256").update(subject).digest("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
+}
+
 /** The review markers as an optional payload field, absent when the card states none. */
 function provenanceField(card: { readonly provenance?: KgProvenance }): {
   readonly provenance?: KgProvenance;
@@ -161,6 +189,7 @@ export function declaredNode(card: NodeCard = {}): NodeDeclaredPayload {
   return {
     eventType: "NodeDeclared",
     identityKey,
+    id: card.id ?? fixtureRowId(`node:${identityKey}`),
     name: card.name ?? identityKey,
     type: card.type ?? DEFAULT_TYPE,
     description: card.description === undefined ? "" : card.description,
@@ -224,9 +253,11 @@ export function retiredNode(identityKey: string = DEFAULT_IDENTITY): NodeRetired
 export function declaredEdge(card: EdgeCard = {}): EdgeDeclaredPayload {
   const claim = claimOf(card);
   const predicate = card.predicate ?? claim.type;
+  const tuple = JSON.stringify([claim.from, claim.to, claim.type, claim.polarity, claim.modality]);
   return {
     ...claim,
     eventType: "EdgeDeclared",
+    id: card.id ?? fixtureRowId(`edge:${tuple}`),
     predicate,
     identityKey: deriveIdentityKey({ name: predicate }),
     description: card.description === undefined ? "" : card.description,

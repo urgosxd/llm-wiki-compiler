@@ -28,15 +28,19 @@
  *
  * Nothing here reads internal storage: the log and the projected rows are what the acceptance
  * criterion is stated on, and the live read path is `readEntities`, the same helper the AKS routes
- * serve from.
+ * serve from. The one id this file reads off a TABLE is the declaration's own row id, and it is read
+ * for S26's reason: the event must name the address the row actually carries, so the comparison the
+ * case makes is against the row and not against a value the test invented.
  */
 import { afterAll, expect, it } from "vitest";
+
+import { sql } from "drizzle-orm";
 
 import { edgeStreamKey, nodeStreamKey } from "@repo/foundation/graph-events";
 
 import { suiteDatabase } from "../../testing/suite-database.js";
 import { extractionModel } from "../llm/endpoints.js";
-import { edge, node, shadowDriver, traceOf } from "./shadow-emission-harness.js";
+import { edge, inTransaction, node, shadowDriver, traceOf } from "./shadow-emission-harness.js";
 
 /** This process's database, and the gate every case below shares. */
 const probe = await suiteDatabase("The shadow-emission parity suite needs a Postgres database.");
@@ -114,6 +118,17 @@ it.skipIf(skipped)(
   },
 );
 
+/** The id the entity row of one identity actually carries, which is what `NodeDeclared` must name. */
+async function storedEntityId(stackId: string, identityKey: string): Promise<string> {
+  const rows = await inTransaction(probe.url, (tx) =>
+    tx.execute<{ readonly id: string }>(sql`
+      select id from ontology_entities where stack_id = ${stackId} and identity_key = ${identityKey}`),
+  );
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error(`the graph holds no entity "${identityKey}"`);
+  return id;
+}
+
 it.skipIf(skipped)("carries the declaring document's own facts, not a merged value", async () => {
   const stackId = await driver.newStack();
   const { documentId } = await driver.writeDocument(stackId, {
@@ -126,6 +141,8 @@ it.skipIf(skipped)("carries the declaring document's own facts, not a merged val
   expect(events[0]?.payload).toEqual({
     eventType: "NodeDeclared",
     identityKey: "alpha",
+    // S26: the id the command layer minted, bound into the row and stated here — the row's own value.
+    id: await storedEntityId(stackId, "alpha"),
     name: "Alpha",
     type: "concept",
     description: "",

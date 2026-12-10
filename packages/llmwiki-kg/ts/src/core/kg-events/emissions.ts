@@ -36,6 +36,7 @@ import type { RejectionReason } from "../ontology.js";
 import type { OntologyVerdict } from "../../schema.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type {
+  DeclarationFacts,
   DocumentAttachedPayload,
   EdgeClaim,
   EdgeCorroboratedPayload,
@@ -94,27 +95,29 @@ export function decidedClass(asserted: AssertedClassFacts): KgClass {
 /**
  * `NodeDeclared` for one INSERT.
  *
- * `extractedByModel` is the value the INSERT BOUND into `extracted_by_model`, passed in rather than
- * derived here: the write path calls `extractionModel()` once and hands the same string to the column
- * and to this event, exactly as `declaredIdentityKey` is both the column and the identity the event
- * states. Two derivations would let the row and the log start disagreeing the day an injected backend
- * changes between them (S25).
+ * `facts` carries the two values the INSERT bound and no later statement moves: the row's id, which
+ * the command layer minted (S26), and the extraction model (S25). Both are passed in rather than
+ * derived here: the write path mints the id once and binds the same string into the row and into this
+ * event, exactly as `declaredIdentityKey` is both the column and the identity the event states. Two
+ * derivations would let the row and the log start disagreeing the day an injected backend changes
+ * between them.
  *
  * @param asserted - The node the document asserted.
  * @param identityKey - The key the row is fixed at (S4), stated and never recalculated.
  * @param documentId - The document that stated it.
- * @param extractedByModel - The model the INSERT bound; `null` when there is none.
+ * @param facts - The row's id and the model the INSERT bound.
  * @returns The declaration.
  */
 export function nodeDeclaration(
   asserted: AssertedNodeFacts,
   identityKey: string,
   documentId: string,
-  extractedByModel: string | null,
+  facts: DeclarationFacts,
 ): NodeDeclaredPayload {
   return {
     eventType: "NodeDeclared",
     identityKey,
+    id: facts.id,
     name: asserted.name,
     type: asserted.type,
     description: asserted.description,
@@ -122,7 +125,7 @@ export function nodeDeclaration(
     properties: NO_PROPERTIES,
     documentId,
     class: decidedClass(asserted),
-    extractedByModel,
+    extractedByModel: facts.extractedByModel,
   };
 }
 
@@ -174,7 +177,8 @@ export function nodeVerdict(
  * @param claim - The five components that identify the edge, in DOMAIN identity keys.
  * @param identityKey - The predicate-derived key the row stores.
  * @param documentId - The document that stated it.
- * @param extractedByModel - The model the INSERT bound, passed in for the reason `nodeDeclaration` gives.
+ * @param facts - The row's id and the model the INSERT bound, passed in for the reason
+ *   `nodeDeclaration` gives.
  * @returns The declaration, with the class the INSERT bound.
  */
 export function edgeDeclaration(
@@ -182,18 +186,19 @@ export function edgeDeclaration(
   claim: EdgeClaim,
   identityKey: string,
   documentId: string,
-  extractedByModel: string | null,
+  facts: DeclarationFacts,
 ): EdgeDeclaredPayload {
   return {
     eventType: "EdgeDeclared",
     ...claim,
+    id: facts.id,
     predicate: asserted.predicate ?? asserted.type,
     identityKey,
     description: asserted.description,
     confidence: asserted.confidence,
     documentId,
     class: decidedClass(asserted),
-    extractedByModel,
+    extractedByModel: facts.extractedByModel,
   };
 }
 

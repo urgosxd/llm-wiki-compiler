@@ -8,15 +8,15 @@
  * An index re-exports only what a consumer imports through it, and adding a name to it requires a
  * consumer. Twenty-three names satisfy that today, and they are exactly the names the import
  * statements name — measured, not chosen: `core/document-consolidation.ts` is the only module
- * OUTSIDE this directory that imports this file (it takes `declaredIdentityKey`, `endpointKeys`,
- * `incomingIdentityKey`, `stateEdge`, `stateEntity`, `createKgEmitter`,
- * `detachDocumentAttributions`, `markDocumentsForgotten`), and the sibling suites plus
- * `shadow-emission-harness.ts` take the rest (`initialKgState`, `kgGraphProjector`, `KgGraphState`,
- * `KgEdgeState`, `KgNodeState`, `openDocuments`, `streamOf`, `edgeKeyOf`, `edgeIdentityOf`,
- * `kgEnvelope`, `KgEventPayload`, `KgEventType`, `DocumentForgottenPayload`, `canonicalJson`,
- * `keyedGraphOf`). Everything else in this directory is imported from its DEFINING module directly,
- * which is the healthy shape: a sibling that needs `applyKgEvent` says so by naming `projector.ts`,
- * and a reader can see where the code lives instead of guessing at a floor.
+ * OUTSIDE this directory that imports this file (it takes `declaredIdentityKey`, `declaredRowId`,
+ * `declaredEndpoints`, `edgeClaimOf`, `incomingIdentityKey`, `stateEdge`, `stateEntity`,
+ * `createKgEmitter`, `detachDocumentAttributions`, `markDocumentsForgotten`), and the sibling suites
+ * plus `shadow-emission-harness.ts` take the rest (`initialKgState`, `kgGraphProjector`,
+ * `KgGraphState`, `KgEdgeState`, `KgNodeState`, `openDocuments`, `streamOf`, `edgeKeyOf`,
+ * `edgeIdentityOf`, `kgEnvelope`, `KgEventPayload`, `KgEventType`, `DocumentForgottenPayload`,
+ * `canonicalJson`, `keyedGraphOf`). Everything else in this directory is imported from its DEFINING
+ * module directly, which is the healthy shape: a sibling that needs `applyKgEvent` says so by naming
+ * `projector.ts`, and a reader can see where the code lives instead of guessing at a floor.
  *
  * The rule is enforced by measurement, not by this comment. `pnpm run fallow:kg` counts unused
  * exports, so a name added here without a consumer fails that gate, naming the line. There is
@@ -51,12 +51,15 @@ export type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 export { canonicalJson, keyedGraphOf } from "./canonical.js";
 
 export {
+  declaredEndpoints,
   declaredIdentityKey,
-  endpointKeys,
+  edgeClaimOf,
   incomingIdentityKey,
   stateEdge,
   stateEntity,
 } from "./consolidation-emissions.js";
+
+export { declaredRowId } from "./declared-ids.js";
 
 export { detachDocumentAttributions, markDocumentsForgotten } from "./attribution-detach.js";
 

@@ -232,6 +232,71 @@ boundary), it stays OUT of B2's narrow scope, and forging it reds the nodes surf
 at `0/0`, so the red is attributable to that column alone. B2 is amended by this line and by nothing
 else.
 
+S26. **The row's `id` becomes a STATED FACT, and B2's rule that the log never names a uuid is
+REVISED** — ruled by the Manager, recorded here per the standing spec-change discipline. S1-S25 are not
+rewritten by this. The ruling, verbatim:
+> id CANNOT STAY resolved-by-lookup. Under the flip id is the one column every other row's foreign key
+> and every external consumer points at: relationships, both attribution tables, entity_pages, and any
+> client holding a uuid. A projection that does not reproduce it changes them on every rebuild, and a
+> subset replay that cannot resolve one produces a graph whose edges point at rows that are not there.
+> So:
+>
+> 1. THE ID BECOMES A STATED FACT. Mint it at the command layer, name it on the birth event, bind the
+> same value to the row - the declaredIdentityKey shape a third time, one derivation feeding both
+> sides. Four of your six reads disappear with it, because the writer no longer has to read back what
+> it already decided.
+> 2. THE NAME-TO-ID MAP THEN COMES FROM THE LOG, because the birth event names both the identity and
+> the id. from_entity_id and to_entity_id resolve from FOLD STATE, not from a SELECT naming another
+> row. That is the last two.
+> 3. WHAT REMAINS AFTER THAT IS A REFUSAL, STATED: an edge whose endpoint the subset never declared is
+> not rebuildable from that subset, and the replay refuses it by name instead of guessing. That is the
+> honest form of your design requirement - not "carry an id map so the table read is rare", because a
+> rare table read is still an order coupling.
+>
+> B2's RULE THAT THE LOG NEVER NAMES A UUID MUST BE REVISED WITH IT, AND SAY WHY IN BOTH DIRECTIONS.
+> Pre-flip it stopped the fold from a trivial match against the writer it was being compared to.
+> Post-flip an unnamed id is an id no rebuild reproduces, and a boundary that forbids the fact the
+> projection requires is protecting the diff at the expense of the store. That is item 3 - a boundary
+> contract changes - so it goes in the record with the before and after reasons, not as an edit.
+>
+> RE-DERIVE THE COLUMN POLICY after the change. Eight resolved-by-lookup will not be eight any more;
+> derive the population from information_schema again and let the number move wherever it moves. Do
+> not edit 8.
+
+S26a. **One derivation, bound and stated.** The command layer MINTS the id (`declaredRowId()`), binds
+the same value into the row (`insert … (id, …)`) and names it on the birth event
+(`NodeDeclared.id` / `EdgeDeclared.id`), following `declaredIdentityKey` exactly: one derivation feeds
+both sides, and the writer never reads back what it decided. The four reads that were the writer's own
+output — both row ids and the two attribution keys — are gone; the two endpoint keys come from the fold.
+The field is OPTIONAL and absence stays ABSENT, for `extractedByModel`'s reason (S25c): a log written
+before the mint states no id and the value is not recoverable.
+
+S26b. **An edge whose endpoint the log never declared is REFUSED BY NAME** — in the write path and in
+the replay, which folds a SUBSET before materializing and refuses it there instead of materializing a
+NULL foreign key. No per-pass id map is carried: a map makes the within-pass case free and leaves the
+same order coupling for the endpoint another writer created, which is the case that matters.
+
+S26c. **A declaration that states no id is refused by name too**, never rebuilt as a NULL key: absence
+in a pre-S26 log is reported by a refusal that names the endpoint, not papered over with a key nobody
+can join.
+
+S26d. **B2 is REVISED, in both directions, and it is a boundary contract change (item 3).** B2 said the
+log must not state a uuid. Pre-flip that was right and the reason was measurable: while the fold was
+being compared against the writer that had just produced the row, a stated id would have made the
+comparison a trivial match against the same statement's own output, and an id `gen_random_uuid()` owned
+could not be rebuilt anyway. Post-flip the same rule stops protecting anything: an id the log never names
+is an id no rebuild reproduces, so relationships, both attribution tables, `entity_pages` and every
+client holding a uuid change on each rebuild — a boundary that forbids the fact the projection requires
+is protecting the diff at the expense of the store. B2 therefore becomes: the log STATES the id its
+command layer minted, and the boundary still KEYS on the domain identity (its compared surface is
+unchanged). The id's reproduction is measured DIRECTLY — live row id = event id = folded id, on both
+tables — and adding it as a compared cell would be a widening this change did not make.
+
+S26e. **The column policy is RE-DERIVED, not edited.** `resolved-by-lookup` had eight members and now
+has NONE: the two row ids are stated facts and the six keys resolve from the fold. The label is removed
+rather than kept at zero, because no column carries it, and the counts are re-derived from
+`information_schema` by `column-policy.test.ts` over the same 78 live columns.
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -250,6 +315,8 @@ else.
 | T12 | S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | Commit: pending close-out — PARTIAL (L38). Slice 2 step 1 is done: R7's revival rule is one function used by every fold arm that states a subject, so an APPROVAL of a retired node re-opens it on both sides (the L28 item 1 divergence is closed and the boundary now sees agreement), and both revival limits are decided rather than inherited — S24a (a revival is not a new contribution: `declared=0.7 table=0.7 fold=0.7`, the write path's bump removed) and S24b (the document-level return is a fact, `DocumentRestored`, recorded as the rule and pinned by a measurement of the gap it closes). Slice 2 step 2 is done: `identity_key` is derived at the command layer for the backfeed INSERT too, `fill_identity_key` stays INSERT-only and `identity_key_is_fixed` is untouched. Step 3 (the deletion) did NOT run: the projection has no production writer and the log cannot rebuild `extracted_by_model` — the blockers are measured in L38. **Not the flip; the row stays open.** UNIT 1 (L39) proves the log is SUFFICIENT: `extractedByModel` is minted onto the two BIRTH declarations and is a compared column (S25-S25d), the replay writer rebuilds from the log ALONE into a scratch schema and diffs it against the live tables per column (`nodes: extracted_by_model=7`, `edges: 4`, `total=11` before → `total=0` after), the writer's only targets are `pg_temp` and a schema it creates and drops, and the two counters the write path read off `returning ontology_verdict` now have a fold arm that agrees with them on every pass that states a fact (the one arm that looked unstateable — a REPLAYED pass's disagreement — RECOMPUTES from the run's input × the projection and is run telemetry, deliberately not minted: L40). UNIT 2 is NOT done (L41): `DocumentRestored` is ruled out as ALREADY STATED AT ANOTHER GRAIN (DocumentAttached clears the mark, S21e), (b) is measured `total=0` per column, and (a)/(c) are one indivisible change whose specification is tabulated in L41 and now DECLARED as data in L42: `kg-events/column-policy.ts` covers all **78** live columns (32+36+5+5, derived from `information_schema` by `column-policy.test.ts`) with six labels — `folded-state=46 resolved-by-lookup=8 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` — every clock naming its dating fact, and the clocks proven by TWO replays (`clocks replayed twice: rows=74 identical=true`). **The flip still did not happen**; the row stays open, and two tests were red on a pinned naming index, now CLOSED by declaring the eighth naming source (L42), so the policy artifact is DONE; (a)+(c) remain — L42. L43 answered the eight `resolved-by-lookup` keys: SIX read the target table (both row ids and the four FKs that point at them — the log must not state a uuid, B2), TWO are fold state (the document ids, which the events name), the FOLD is proven order-free (`order-free: events=71 source-clocks=74 reordered-clocks=74`, identical surface and clocks under `streamKey`-then-version), and the one thing to price before (a) is a subset replay of an edge whose endpoint the subset never declared. |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
 | T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
+| T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: pending close-out — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
+
 
 ## Boundaries
 
@@ -434,8 +501,8 @@ rebuild could ever agree.
 
 | Table | Column(s) | Why it is excluded | Mutation that shows it is deliberate |
 | --- | --- | --- | --- |
-| nodes, edges | `id` (`ontology_entities.id`, `ontology_relationships.id`) | Database-owned uuids (`gen_random_uuid()`), and B2 replaced them with the identities the log CAN derive — which is the whole reason the acceptance criterion is an `EXCEPT` on identities and the second criterion (replay-twice) exists | Keying the diff on `id` reds both directions on every row for a reason the log never claimed, on a faithful log; the mutations in `shadow-diff-validity.test.ts` are addressed by identity for the same reason |
-| attribution | `entity_id`, `relationship_id`, `document_id` (the FK columns; these two tables have **no `id`** of their own — their primary key is `(entity_id, document_id)` / `(relationship_id, document_id)`) | Database-owned uuids too. The surface keys them on `(identity_key, document source_hash)` / `(identity tuple, document source_hash)`: the log states the SUBJECT's identity and the document id, and the hash is the table's key | Same measurement: a diff on these ids is red on every row of a faithful log, and the join keyed by identity is what makes the attribution comparable at all |
+| nodes, edges | `id` (`ontology_entities.id`, `ontology_relationships.id`) | **STATED since S26, and still not a compared cell.** B2's original reason ("database-owned uuids") is gone: the command layer mints the id and the birth event names it, so a rebuild reproduces it and every foreign key that points at it stays put. It is not a compared column because the boundary's KEY is the domain identity — comparing a surrogate address would make the surface about the store instead of the graph. The reproduction is measured directly instead: `declared-row-id.test.ts` reads the live row id, the event's `id` and the fold's `id` and requires one value | Same measurement in the other direction: keying the diff on `id` would now agree on a faithful log and would say nothing the identity key does not. The mutation that WOULD red is forging the event's `id`, which the replay's canonical form carries (S26) but no compared cell counts |
+| attribution | `entity_id`, `relationship_id`, `document_id` (the FK columns; these two tables have **no `id`** of their own — their primary key is `(entity_id, document_id)` / `(relationship_id, document_id)`) | **Resolved from FOLD STATE since S26**, and not compared for the reason above: the surface keys them on `(identity_key, document source_hash)` / `(identity tuple, document source_hash)`, so what the log must state is the SUBJECT's identity and the document's id — both of which it names. The subject key is the id the subject's own declaration minted; the document id was fold state already (L43) | Same measurement: a diff on these ids is not what the log's fidelity means here, and the join keyed by identity is what makes the attribution comparable at all. The refusal (`declared-ids.ts`) is what stops a subset from producing an edge whose keys point at rows that are not there |
 | all four | `stack_id` | The tenant is the caller's binding (`bindCallerStack`) and `graph_events.stack_id`, not a fact of the graph; a rebuild reads one Stack's log | A rebuild cannot name another tenant's rows at all: the log read is scoped by `stack_id` before the fold begins |
 | nodes | `created_at`, `updated_at`, `last_seen_at`, `extracted_at` | The clock. `occurredAt` is when the FACT became true, not when the row was touched, so a faithful log would disagree about any of these and the diff would be red for being faithful (S22b applied to S22's instance) | `… update ontology_entities set created_at = created_at - interval '1 day' …` leaves both scopes `0/0` — the case "the EXCLUDED columns are excluded on purpose" in `shadow-diff-validity.test.ts`, measured |
 | edges | `created_at`, `extracted_at` (an edge row has **neither `updated_at` nor `last_seen_at`** — the clock columns are the node table's, plus `created_at` here) | The same clock argument | The same measured case forges both on `ontology_relationships` with the surface staying `0/0` |
@@ -4369,3 +4436,107 @@ unchanged from L42's green run; the gate of record is re-run below.
 fold itself is order-free and proven so, but a projection that resolves endpoint and subject ids from the
 table it is writing must either keep a per-pass id map or refuse a subset replay of an edge whose endpoint
 the subset never declared — and that is the one thing to price before (a).
+
+### L44 — The id becomes a STATED FACT (S26): four reads gone, the endpoints resolve from the log, and a subset replay REFUSES by name — with B2 revised in both directions and the policy re-derived to `resolved-by-lookup=0`
+
+The ruling's three moves, all of them implemented and measured. Nothing was wired to a live projector
+(the flip's (a)+(c) stay out), no SQL was deleted from a path this round does not own, no DDL, no row
+deleted, no data dropped, `packages/foundation/` byte-untouched, no baseline, no cast, no `any`, no
+suppression. Nothing committed (head stays `184a8b3c`).
+
+**1. The id is minted at the command layer, bound into the row and named on the birth event.** There is
+ONE derivation, `declaredRowId()` (`kg-events/declared-ids.ts`), and the same string is bound into the
+INSERT (`insert into ontology_entities (id, …)`, `insert into ontology_relationships (id, …)`) and stated
+as `NodeDeclared.id` / `EdgeDeclared.id` — the `declaredIdentityKey` shape a third time, and the reason
+the field is optional is S25c's (`extractedByModel`): a log written before the mint states no id and the
+value is not recoverable. The fold holds it birth-only on both records (`KgNodeState.id`,
+`KgEdgeState.id`), and the canonical form now carries it, so replay determinism covers it too.
+
+**The four reads that disappeared, per L43's own table:** #1 and #2 (the two row ids) were the writer
+reading back its own statement — `returning id, ontology_verdict` is now `returning ontology_verdict`
+everywhere it was the writer's own output, and `insertEntity`/`upsertRelationshipRow` return the value
+they minted. #5 and #7 (`entity_id`, `relationship_id` into the two attribution tables) are the same
+value, so nothing reads them. **The last two** (`from_entity_id`, `to_entity_id`) now resolve from FOLD
+STATE: `declaredEndpoints` folds the Stack's log through the CALLER'S transaction (so the events this pass
+just appended are visible) and answers name → `{identityKey, id}` from the declarations themselves. The
+`select id, identity_key from ontology_entities where id in (…)` is gone — and so is the backfeed's
+`select id … where lower(name) = lower(%s)` (`findEntityIdByName`) plus its `identityKeysOf` read, because
+they were the same two keys reached through the same coupling in the other writer. `consolidation.ts` no
+longer carries a name→id map at all.
+
+**2. The refusal is a refusal, and it is pinned from both sides.** `declared-ids.ts` refuses an endpoint
+the folded log never declared, and — separately — one whose declaration states no id, each with a message
+that quotes the endpoint. The write path passes names it KNOWS exist (its entity pass just wrote them),
+so absence there is a row with no fact and it refuses; the backfeed may be handed a name nobody knows, and
+it keeps its documented SKIP for that case instead of inventing an entity. The replay folds a SUBSET
+before materializing and calls `assertEndpointsDeclared`, so a deficient subset fails at its deficiency
+rather than producing a graph whose edges point at rows that are not there.
+
+The four cases in `declared-row-id.test.ts`, RED observed first (the event stated `undefined` where the
+row held a uuid; `replaySubset` did not exist; the id-less replay resolved instead of refusing; the write
+path wrote the edge instead of refusing) and then green:
+
+```text
+ ✓ the birth events state the ids the rows carry, and the fold reads the same value back (S26)
+ ✓ a SUBSET replay refuses BY NAME for an endpoint it never declared, and the full log still rebuilds (S26b)
+ ✓ a declaration that states NO id is refused by name, never rebuilt as a NULL key (S26c)
+ ✓ the write path refuses an endpoint the log never declared, naming it instead of selecting it (S26b)
+ Test Files  1 passed (1)   Tests  4 passed (4)
+```
+
+and the pair that makes the refusal attributable, quoted from the first of them: the WHOLE log replays at
+`total=0`, the edge-stream-only subset rejects with
+
+```text
+the edge endpoint "alpha" is not declared by this log, so the edge's row id cannot be resolved from it
+```
+
+while the id-less case rejects with `the edge endpoint "alpha" was declared without a row id, so no
+rebuild reproduces it`.
+
+**3. B2 is revised, and it is item 3 — a boundary contract changes.** The before and after reasons are in
+S26d as prose, and the record's own exclusion row for `id` is corrected rather than deleted: the id is
+STATED now, it is still not a compared cell (the boundary keys on the domain identity, not on a surrogate
+address), and its reproduction is measured directly instead of through the diff — live row id = event id
+= folded id, on both tables, in the case quoted above. Same for the attribution FK row, which no longer
+reads "database-owned uuids".
+
+**4. The column policy is RE-DERIVED, not edited.** The population is read from `information_schema` again
+by `column-policy.test.ts` (78 live columns, 32+36+5+5), and the labels move because the columns did:
+
+```text
+column-policy counts: folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3
+```
+
+`resolved-by-lookup` was 8 and is **0**: the two row ids are stated facts and the six keys resolve from the
+fold. The label is REMOVED rather than kept at zero — no column carries it, and a label with no members is
+a concept nobody holds. `folded-state` moves 46 → 54 and every other label is unchanged.
+
+**What this unit did NOT do, stated.** No live projector writer, no SQL deletion from the projection's own
+writers, no checkpoint: (a)+(c) are the next unit and this one is their precondition. The write path still
+WRITES its rows (S12's shadow phase); what changed is that it no longer reads back what it decided and no
+longer asks the table what the log already knows. The edge insert binds the minted id and the conflict arm
+discards it, which is safe because the conflict arm keeps the existing row's id — and a concurrent insert
+of the same slot cannot make the log and the row disagree, because the inserting transaction's
+`EdgeDeclared` lands before the loser's (it holds the rows it inserts) and the fold takes the FIRST
+declaration on a stream.
+
+**Gates on this tree.** `vitest run …/src/core/` → **202 files, 1546 tests, 0 failed** (the new suite is
+4 of them). `vitest run …/src/routes/ingest …/routes/backfeed-ontology.test.ts` → **47 files passed |
+1 skipped, 250 passed | 1 skipped**. `tsc --noEmit` exit 0. `typecheck:kg` → `759 files checked; 0
+diagnostics baselined across 0 entries … no regression`. `typecheck:foundation` exit 0. `typecheck:tests`
+→ red ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17). `lint` →
+`2531 files scanned; 550 baseline violations in 392 files … no regression` (two `max-lines` findings this
+change first introduced were fixed by extraction, not baselined). `FALLOW_BASE=b4c9784a pnpm run
+fallow:kg` → `0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)`. **Gate of record**
+(`TURBO_TELEMETRY_DISABLED=1 … turbo run test --filter=//`, Node 24): `Test Files 1352 passed | 4 skipped
+(1356)`, `Tests 9546 passed | 5 skipped (9551)`, **`1 successful`** — one file and four tests more than
+`b4c9784a`'s `1351 / 9542` baseline, and zero failures anywhere.
+
+**Named follow-ups, none of them silently dropped.** (a)+(c) — the projector writer and the deletion —
+remain, and the policy is now the specification they are written against: 54 columns from fold state, 12
+dated by `occurredAt`, 8 constants, 1 left to the trigger, 3 written NULL. The `document_hash` cell of the
+attribution key is still a JOIN in the boundary (stated in `## Compared-column inventory`, unchanged). And
+one measurement this unit did NOT take: whether `properties`, `verified` and the classification family
+(S25's `total=0` columns) are reproduced by a REBUILD rather than carried by the fold — they are, in the
+canonical form, but no compared cell counts them.

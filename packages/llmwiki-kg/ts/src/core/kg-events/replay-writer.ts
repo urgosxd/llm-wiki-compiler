@@ -40,13 +40,14 @@ import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
-import { REPLAY_START, createEventStore } from "@repo/foundation/graph-events";
+import type { StoredEvent } from "@repo/foundation/graph-events";
 
 import { createDatabase } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { bindCallerStack } from "../stack_resolver.js";
 import { COMPARED_SURFACES, columnNames } from "./compared-columns.js";
 import type { ComparedSurface, SurfaceName } from "./compared-columns.js";
+import { assertEndpointsDeclared, readStackLog } from "./declared-ids.js";
 import { kgGraphProjector } from "./projector.js";
 import {
   createProjectionTables,
@@ -259,6 +260,15 @@ interface StackReplay {
 }
 
 /**
+ * Which of a Stack's committed events the replay folds.
+ *
+ * A SUBSET is what prices the refusal: a log that begins after a subject's declaration still folds the
+ * edge that names it, and the edge's endpoint ids have nothing to resolve to. The default folds all of
+ * them, which is the criterion's own population.
+ */
+export type EventSubset = (event: StoredEvent<KgEventPayload>) => boolean;
+
+/**
  * A fresh schema name this package generates, so no caller can aim the writer at a live schema.
  *
  * @returns `kg_replay_` plus twelve hex characters, which is the only shape
@@ -278,9 +288,18 @@ function scratchSchemaName(): string {
  *
  * @param url - This process's suite database.
  * @param stackId - The Stack whose log is replayed.
+ * @param project - A step applied to the fold; the measurement's own use is `unchanged`, and a test
+ *   passes a tampered fold to prove the comparison can fail.
+ * @param only - Which of the Stack's committed events to fold; the whole log by default.
  * @returns What the fold produced and what every compared cell of it found.
+ * @throws {Error} Naming the endpoint a deficient subset cannot state (S26b).
  */
-async function replayStack(url: string, stackId: string, project: ProjectionStep): Promise<StackReplay> {
+async function replayStack(
+  url: string,
+  stackId: string,
+  project: ProjectionStep,
+  only: EventSubset = () => true,
+): Promise<StackReplay> {
   return withClient(url, (client) =>
     createDatabase(client).transaction(async (tx) => {
       await bindCallerStack(tx, stackId, null);
@@ -288,10 +307,15 @@ async function replayStack(url: string, stackId: string, project: ProjectionStep
       const target: ProjectionTarget = projectionTarget(schema);
       await tx.execute(sql.raw(`create schema ${schema}`));
       await createProjectionTables(tx, target);
-      const events = await createEventStore(tx).readFrom<KgEventPayload>(stackId, "kg", REPLAY_START);
+      const log = await readStackLog(tx, stackId);
+      const events = log.filter(only);
       const state = project(
         events.reduce((folded, event) => kgGraphProjector.apply(folded, event), initialKgState()),
       );
+      // An edge whose endpoint the folded log never declared cannot state `from_entity_id` /
+      // `to_entity_id`, so the replay REFUSES it by name before materializing anything (S26b). A
+      // complete log passes here, which is what makes the refusal a property of the SUBSET.
+      assertEndpointsDeclared(state);
       await materializeProjection(tx, state, target);
       const surfaces: SurfaceCounts[] = [];
       for (const surface of COMPARED_SURFACES) {
@@ -313,6 +337,61 @@ async function replayStack(url: string, stackId: string, project: ProjectionStep
 }
 
 /**
+ * One surface, summed over the Stacks a replay measured.
+ *
+ * @param surface - The surface to total.
+ * @param stacks - What each Stack's replay found.
+ * @returns The surface's counts, added across the Stacks.
+ */
+function surfaceTotal(
+  surface: ComparedSurface,
+  stacks: readonly StackReplay[],
+): SurfaceCounts {
+  const parts = stacks.map((stack) => stack.surfaces.find((one) => one.surface === surface.name));
+  return {
+    surface: surface.name,
+    logNotInTable: parts.reduce((sum, part) => sum + (part?.logNotInTable ?? 0), 0),
+    tableNotInLog: parts.reduce((sum, part) => sum + (part?.tableNotInLog ?? 0), 0),
+    columns: columnNames(surface).map((column) => ({
+      column,
+      differs: parts.reduce(
+        (sum, part) => sum + (part?.columns.find((one) => one.column === column)?.differs ?? 0),
+        0,
+      ),
+    })),
+    sample: parts.flatMap((part) => part?.sample ?? []),
+  };
+}
+
+/**
+ * The report one or more replays add up to, so a subset and a whole log are read the same way.
+ *
+ * @param stacks - What each Stack's replay found.
+ * @returns The report the criterion is read off; `total` is zero when the log is sufficient.
+ */
+function reportOf(stacks: readonly StackReplay[]): ReplayReport {
+  const sum = (value: number, next: number): number => value + next;
+  const surfaces = COMPARED_SURFACES.map((surface) => surfaceTotal(surface, stacks));
+  const directions = surfaces.reduce(
+    (accumulated, surface) => accumulated + surface.logNotInTable + surface.tableNotInLog,
+    0,
+  );
+  const cells = surfaces.reduce(
+    (accumulated, surface) =>
+      accumulated + surface.columns.map((column) => column.differs).reduce(sum, 0),
+    0,
+  );
+  return {
+    stacks: stacks.length,
+    events: stacks.map((stack) => stack.events).reduce(sum, 0),
+    nodes: stacks.map((stack) => stack.nodes).reduce(sum, 0),
+    edges: stacks.map((stack) => stack.edges).reduce(sum, 0),
+    surfaces,
+    total: directions + cells,
+  };
+}
+
+/**
  * Replay the given Stacks and report every compared cell, summed over them.
  *
  * @param url - This process's suite database.
@@ -323,40 +402,32 @@ export async function replayAgainstLive(
   url: string,
   stackIds: readonly string[],
   project: ProjectionStep = unchanged,
+  only: EventSubset = () => true,
 ): Promise<ReplayReport> {
   const stacks: StackReplay[] = [];
-  for (const stackId of stackIds) stacks.push(await replayStack(url, stackId, project));
-  const surfaces = COMPARED_SURFACES.map((surface): SurfaceCounts => {
-    const parts = stacks.map((stack) => stack.surfaces.find((one) => one.surface === surface.name));
-    const totals = {
-      logNotInTable: parts.reduce((sum, part) => sum + (part?.logNotInTable ?? 0), 0),
-      tableNotInLog: parts.reduce((sum, part) => sum + (part?.tableNotInLog ?? 0), 0),
-      columns: columnNames(surface).map((column) => ({
-        column,
-        differs: parts.reduce(
-          (sum, part) => sum + (part?.columns.find((one) => one.column === column)?.differs ?? 0),
-          0,
-        ),
-      })),
-      sample: parts.flatMap((part) => part?.sample ?? []),
-    };
-    return { surface: surface.name, ...totals };
-  });
-  const sum = (value: number, next: number): number => value + next;
-  const total =
-    surfaces.reduce((accumulated, surface) => accumulated + surface.logNotInTable + surface.tableNotInLog, 0) +
-    surfaces.reduce(
-      (accumulated, surface) => accumulated + surface.columns.map((column) => column.differs).reduce(sum, 0),
-      0,
-    );
-  return {
-    stacks: stackIds.length,
-    events: stacks.map((stack) => stack.events).reduce(sum, 0),
-    nodes: stacks.map((stack) => stack.nodes).reduce(sum, 0),
-    edges: stacks.map((stack) => stack.edges).reduce(sum, 0),
-    surfaces,
-    total,
-  };
+  for (const stackId of stackIds) stacks.push(await replayStack(url, stackId, project, only));
+  return reportOf(stacks);
+}
+
+/**
+ * Replay a SUBSET of one Stack's log and measure it against the live tables.
+ *
+ * The subset is the instrument S26b needs: it makes a log that begins after a declaration reachable,
+ * so the refusal a deficient log provokes is OBSERVED rather than argued. A subset whose edges name
+ * endpoints it never declared throws, naming the endpoint, before anything is materialized.
+ *
+ * @param url - This process's suite database.
+ * @param stackId - The Stack whose log is replayed.
+ * @param only - Which of its committed events to fold.
+ * @returns The report, when the subset is sufficient.
+ * @throws {Error} Naming the endpoint the subset cannot state, when it cannot.
+ */
+export async function replaySubset(
+  url: string,
+  stackId: string,
+  only: EventSubset,
+): Promise<ReplayReport> {
+  return reportOf([await replayStack(url, stackId, unchanged, only)]);
 }
 
 /**

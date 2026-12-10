@@ -234,8 +234,10 @@ function noteRefusal(
  * bump a row no read serves, and the log's corroboration would state a fact the table does
  * not hold — the divergence this feature exists to remove.
  *
- * `returning id, ontology_verdict` is what makes the stored class OBSERVABLE to the caller:
- * the class rule above is decided in SQL, so the caller cannot compute it from its input.
+ * `returning ontology_verdict` is what makes the stored class OBSERVABLE to the caller:
+ * the class rule above is decided in SQL, so the caller cannot compute it from its input. The row's
+ * `id` is NOT returned: since S26 the command layer minted it and already knows it, so reading it back
+ * would be the coupling to this statement's own output that the mint removes.
  *
  * @param entity - The folded entity whose mention is being corroborated.
  * @param existing - The row already stored for it, for the id and the frozen type label.
@@ -279,7 +281,7 @@ function entityUpdateSql(
           else ontology_entities.ontology_offending_type
         end
     where id = ${existing.id}
-    returning id, ontology_verdict
+    returning ontology_verdict
   `;
 }
 
@@ -369,25 +371,29 @@ async function updateEntity(
  * `rejected` with no reason is refused by `ontology_rejection_reason_requires_rejected`,
  * and a row marked `accepted` beside a reason is refused by the same CHECK.
  *
- * It reports the row it stored for the same reason the relationship upsert does: the class
- * the CHECK admitted is only knowable from the write, and the summary counts rows, not
- * intentions.
+ * It reports the class it stored for the same reason the relationship upsert does: the class the CHECK
+ * admitted is only knowable from the write, and the summary counts rows, not intentions. The row's ID
+ * is the value the caller minted (S26), bound into the INSERT so the row and the event its declaration
+ * states cannot disagree — and never read back, because the writer already decided it.
+ *
+ * @param declaredId - The id this row is created with, minted by the command layer.
  */
 async function insertEntity(
   tx: DatabaseHandle,
   stackId: string,
   entity: ConsolidationEntity,
   extractedByModel: string,
+  declaredId: string,
 ): Promise<WrittenRow> {
   const inserted = await tx.execute<StoredVerdictRow>(sql`
     insert into ontology_entities (
-      stack_id, name, type, description, confidence,
+      id, stack_id, name, type, description, confidence,
       extracted_by_model, source_kind, pipeline,
       identity_key, proposed_type, classification_state,
       ontology_verdict, ontology_rejection_reason, ontology_offending_type
     )
     values (
-      ${stackId}, ${entity.name}, ${entity.type}, ${entity.description},
+      ${declaredId}, ${stackId}, ${entity.name}, ${entity.type}, ${entity.description},
       ${entity.confidence}, ${extractedByModel},
       ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
       ${kgEvents.declaredIdentityKey(entity)}, ${entity.proposedType ?? null},
@@ -396,10 +402,10 @@ async function insertEntity(
       ${entity.ontologyRejectionReason ?? null},
       ${entity.ontologyOffendingType ?? null}
     )
-    returning id, ontology_verdict
+    returning ontology_verdict
   `);
-  const { id, ontology_verdict: verdict } = onlyRow(inserted, "insert into ontology_entities");
-  return { id, verdict };
+  const { ontology_verdict: verdict } = onlyRow(inserted, "insert into ontology_entities");
+  return { id: declaredId, verdict };
 }
 
 /**
@@ -461,26 +467,26 @@ export async function consolidateEntityRows(
   for (const entity of extracted) {
     const existing = await findExistingEntity(tx, stackId, entity);
     noteRefusal(existing, entity.ontologyVerdict, disagreedIds);
+    // ONE derivation of this row's address (S26), binding the SAME value into the row and into the
+    // declaration that states it: minted when the row is new, the stored one when it is not. The
+    // declaration arm is the only reader, exactly as it is for the model beside it (S25).
+    const rowId = existing === undefined ? kgEvents.declaredRowId() : existing.id;
     // The write that decided this row's class, or `undefined` when nothing was written for
     // it — an insertion and an update report their own stored verdict, and the update one is
     // what makes a rejection count only when the row ended up rejected.
     let written: WrittenRow | undefined;
-    let entityId: string;
     if (existing === undefined) {
-      written = await insertEntity(tx, stackId, entity, extractedByModel);
-      entityId = written.id;
-    } else {
-      entityId = existing.id;
+      written = await insertEntity(tx, stackId, entity, extractedByModel, rowId);
     }
 
-    nameToId.set(entity.name.toLowerCase(), entityId);
+    nameToId.set(entity.name.toLowerCase(), rowId);
 
     // The contribution is recorded FIRST, because its result decides whether the
     // confidence may move. Counting a replay as corroboration is how a retried
     // outbox replay used to inflate an entity from 0.7 to 1.0 while nothing new
     // was learned: `confidence` must mean "how many documents agree", never
     // "how many times we tried". A REVIVED attribution counts once too (S24a).
-    const contribution = await recordContribution(tx, entityId, documentId, stackId);
+    const contribution = await recordContribution(tx, rowId, documentId, stackId);
     const decided = contribution !== "replayed";
     if (existing !== undefined && decided) {
       written = await updateEntity(tx, entity, existing, contribution);
@@ -488,10 +494,10 @@ export async function consolidateEntityRows(
     // What this write decided, stated in the SAME transaction: a declaration for a new row, a
     // corroboration for a contribution that decided something, and nothing at all for a replay —
     // no statement ran, so the log states no fact (see `kg-events/consolidation-emissions.ts`).
-    await kgEvents.stateEntity(emitter, documentId, entity, existing, decided, extractedByModel);
+    await kgEvents.stateEntity(emitter, documentId, entity, existing, decided, { id: rowId, extractedByModel });
     // An entity whose contribution was a REPLAY runs no statement at all, so `written` is
     // undefined and nothing is counted: its stored class was decided by an earlier ingest.
-    if (written !== undefined) verdictByRow.set(entityId, written.verdict);
+    if (written !== undefined) verdictByRow.set(rowId, written.verdict);
   }
 
   // The map IS the return, so the counts ride on it: every existing caller binds this value
@@ -684,6 +690,8 @@ function onlyRow<T>(rows: readonly T[], what: string): T {
  * @param stackId - Stack the edge belongs to.
  * @param ids - The endpoint row ids the folded names resolved to.
  * @param relationship - The folded relationship, with the class its row must carry.
+ * @param extractedByModel - The model the INSERT binds.
+ * @param edgeId - The id this row is created with, minted by the command layer (S26).
  * @returns The statement, already bound.
  */
 function relationshipUpsertSql(
@@ -691,17 +699,18 @@ function relationshipUpsertSql(
   ids: { readonly fromId: string; readonly toId: string },
   relationship: ConsolidationRelationship,
   extractedByModel: string,
+  edgeId: string,
 ) {
   return sql`
     insert into ontology_relationships (
-      stack_id, from_entity_id, to_entity_id, type,
+      id, stack_id, from_entity_id, to_entity_id, type,
       description, confidence, extracted_by_model, source_kind, pipeline,
       predicate, identity_key, classification_state,
       ontology_verdict, ontology_rejection_reason, ontology_offending_type,
       polarity, modality
     )
     values (
-      ${stackId}, ${ids.fromId}, ${ids.toId}, ${relationship.type},
+      ${edgeId}, ${stackId}, ${ids.fromId}, ${ids.toId}, ${relationship.type},
       ${relationship.description}, ${relationship.confidence},
       ${extractedByModel}, ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
       ${relationship.predicate ?? null}, ${relationship.identityKey ?? null},
@@ -721,7 +730,7 @@ function relationshipUpsertSql(
         else ontology_relationships.description
       end,
       ${ACCEPTED_WINS_SET}
-    returning id, ontology_verdict
+    returning ontology_verdict
   `;
 }
 
@@ -765,7 +774,9 @@ function relationshipUpsertSql(
  * @param stackId - Stack the edge belongs to.
  * @param ids - The endpoint row ids the folded names resolved to.
  * @param relationship - The folded relationship, with the class its row must carry.
- * @returns The row's id and the class Postgres stored for it.
+ * @param extractedByModel - The model the INSERT binds.
+ * @param edgeId - The id this row is created with, minted by the command layer (S26).
+ * @returns The row's class as Postgres stored it; the id is the caller's own `edgeId`.
  */
 async function upsertRelationshipRow(
   tx: DatabaseHandle,
@@ -773,12 +784,12 @@ async function upsertRelationshipRow(
   ids: { readonly fromId: string; readonly toId: string },
   relationship: ConsolidationRelationship,
   extractedByModel: string,
-): Promise<WrittenRow> {
+  edgeId: string,
+): Promise<OntologyVerdict> {
   const rows = await tx.execute<StoredVerdictRow>(
-    relationshipUpsertSql(stackId, ids, relationship, extractedByModel),
+    relationshipUpsertSql(stackId, ids, relationship, extractedByModel, edgeId),
   );
-  const { id, ontology_verdict: verdict } = onlyRow(rows, "upsert into ontology_relationships");
-  return { id, verdict };
+  return onlyRow(rows, "upsert into ontology_relationships").ontology_verdict;
 }
 
 /**
@@ -823,11 +834,13 @@ export async function consolidateRelationshipRowsDetailed(
   nameToId: SupportBearingNames,
 ): Promise<RelationshipWriteOutcome> {
   await bindCallerStack(tx, stackId, null);
-  // One emitter for the pass, and the endpoints' identities read ONCE: every event names endpoints
-  // by `identity_key`, because a database-owned uuid cannot be rebuilt from the log (B2).
+  // One emitter for the pass, and the endpoints' identities AND row ids read ONCE: every event names
+  // endpoints by `identity_key`, and before S26 the id was a database-owned value a `select` had to
+  // answer for. Both halves now come from the LOG's declarations (`kg-events/declared-ids.ts`), and an
+  // endpoint the log never declared is refused by name rather than guessed from the table.
   const emitter = kgEvents.createKgEmitter(tx, stackId);
   const extractedByModel = extractionModel(); // ONE derivation for the pass (S25).
-  const endpoints = await kgEvents.endpointKeys(tx, stackId, extracted, nameToId);
+  const endpoints = await kgEvents.declaredEndpoints(tx, stackId, extracted, nameToId);
   let written = 0;
   const collisions: RelationCollision[] = [];
   // Keyed by ROW id, so two assertions that fold onto one row are counted once, and the
@@ -838,28 +851,34 @@ export async function consolidateRelationshipRowsDetailed(
   const disagreedIds = new Set<string>();
 
   for (const relationship of extracted) {
-    const fromId = nameToId.get(relationship.fromEntityName.toLowerCase());
-    const toId = nameToId.get(relationship.toEntityName.toLowerCase());
-    if (fromId === undefined || toId === undefined) {
-      continue;
-    }
+    const from = endpoints.get(relationship.fromEntityName.toLowerCase());
+    const to = endpoints.get(relationship.toEntityName.toLowerCase());
+    // An endpoint the extraction never emitted is not in the map at all, and the edge is SKIPPED —
+    // never invented, which is the behaviour `consolidate_relationships` has always had.
+    if (from === undefined || to === undefined) continue;
 
-    const stored = await slotBeforeWrite(tx, stackId, { fromId, toId }, relationship);
+    const ids = { fromId: from.id, toId: to.id };
+    const stored = await slotBeforeWrite(tx, stackId, ids, relationship);
     noteCollision(stored, relationship, collisions);
     // A stored row occupying this identity IS the upsert's conflict target, so this is the
     // exact condition under which {@link ACCEPTED_WINS_SET} keeps the old class.
     noteRefusal(stored, relationship.ontologyVerdict, disagreedIds);
 
-    const row = await upsertRelationshipRow(tx, stackId, { fromId, toId }, relationship, extractedByModel);
+    // ONE derivation of the row's address (S26): minted when the slot is free, the stored row's when
+    // it is not. The INSERT binds it — the conflict arm leaves `id` untouched, so a bound value on a
+    // colliding insert is discarded with the tuple — and the declaration states it only when the slot
+    // WAS free, which is the only case in which this pass created the row.
+    const edgeId = stored === undefined ? kgEvents.declaredRowId() : stored.id;
+    const verdict = await upsertRelationshipRow(tx, stackId, ids, relationship, extractedByModel, edgeId);
     // The attribution is recorded HERE, in the same pass and on the same transaction as the
     // edge itself, and it FAILS CLOSED: a support row that cannot be written aborts this
     // transaction, so an ingest never lands an edge nothing could ever retire. `nameToId`
     // carries the document the entity pass wrote for; a caller holding none records none.
-    const attributed = await recordRelationshipSupport(tx, stackId, row.id, nameToId);
+    const attributed = await recordRelationshipSupport(tx, stackId, edgeId, nameToId);
     // What this write decided, stated in the same transaction: a declaration for a FREE slot, a
     // corroboration for an occupied one, and an attribution only when the support row is NEW.
-    await kgEvents.stateEdge(emitter, relationship, endpoints, stored, nameToId, attributed, extractedByModel);
-    verdictByRow.set(row.id, row.verdict);
+    await kgEvents.stateEdge(emitter, relationship, kgEvents.edgeClaimOf(relationship, from, to), stored, nameToId, attributed, { id: edgeId, extractedByModel });
+    verdictByRow.set(edgeId, verdict);
     written += 1;
   }
 

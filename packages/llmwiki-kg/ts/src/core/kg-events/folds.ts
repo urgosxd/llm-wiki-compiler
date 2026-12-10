@@ -119,6 +119,8 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
   if (declared !== undefined) return revivedNode(state, declared);
   const node: KgNodeState = {
     identityKey: payload.identityKey,
+    // S26: the id the command layer minted and this declaration named; absent stays absent.
+    id: payload.id ?? null,
     name: payload.name,
     type: payload.type,
     description: payload.description,
@@ -300,6 +302,8 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
   if (declared !== undefined) return revivedEdge(state, declared);
   const edge: KgEdgeState = {
     streamKey,
+    // S26: birth-only, exactly as the node declaration states it.
+    id: payload.id ?? null,
     from: payload.from,
     to: payload.to,
     type: payload.type,
