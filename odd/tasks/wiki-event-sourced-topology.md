@@ -2051,6 +2051,27 @@ needs `packages/wiki/src/compiler/resolver.ts` (the gate's body set already hold
 unit's allowed surfaces, so neither was touched. Until F10 lands, the establish inference is the
 coverage and no flip may assume otherwise.
 
+> **AMENDMENT (L22) — READ THIS BEFORE PROPOSING IT AGAIN. The design "remove the establish
+> inference from the backstop" was REFUTED, and it MUST NOT be re-proposed.** It was proposed once,
+> mutated into the tree, measured, and withdrawn; its numbers are the ones quoted above and they are
+> not a matter of taste:
+>
+> - **`pages_not_in_log=1` on the ordinary corpus bootstrap**, twice — a single compile of a corpus
+>   whose only edge the source does not state loses that edge entirely, so the diff becomes
+>   non-empty in the direction the criterion exists to forbid;
+> - **6 of 20 cases — six cases across the two diff suites — failed** under that mutation, starting
+>   with the FIRST compile, i.e. the very first thing a new Stack does;
+> - **F4 (the OKF import that emits nothing) would go from recoverable to permanently wrong**, because
+>   the establish rule is the backfill that recovers it.
+>
+> The reason it cannot work is structural and is NOT about the backstop's cost: a page the run's
+> GENERATION stage wrote can be handed to the resolver and handed back with byte-identical bytes, so
+> it is in `changedSlugs` and NOT in the emission's rewrite set, and with the inference gone nothing
+> in that run states it. The fix was to WIDEN the source to every handed page (F10, landed in L22),
+> never to narrow the net. A future reader who wants the net gone must first show that no page the
+> run does not hand over can carry a link, which the four post-seam paths L22 enumerates as F11
+> contradict today.
+
 #### (c) The demonstration the Manager asked for, in BOTH states, quoted
 
 With the rule as it stands (a deleted fact IS healed), and with the inference removed (it is NOT):
@@ -2169,3 +2190,315 @@ population and quoted tampering evidence, instead of "by construction" or a clai
 measurement — and **S4** by one accidental consequence that is recorded and not claimed: nothing in
 F9 adds an event type; it only lets `ConceptDeclared` be stated again for an identity that ended.
 **F7 stays open, narrowed to F10; F9 is closed.**
+
+### L22 — F10 EXECUTED: the SOURCE states every page it is HANDED, S7 is **(ii)** with a much wider independent population, and the refuted design is fenced
+
+This entry executes the follow-up L21(b) narrowed F7 to, answers the three obligations F10 carried
+(volume proportional to CHANGES, the pages-side form of criterion (i), and the byte-identity re-run),
+and states which of the two the criterion now is. It rewrites no earlier entry: L19(d)'s paragraph and
+T4's row stay VERBATIM, and L21(b) gained a fenced AMENDMENT rather than an edit.
+
+#### (a) The S7 sentence, as it now stands — **(ii), with the independent population WIDENED to the whole handed set**
+
+> **S7 is met INDEPENDENTLY for every page the resolver is HANDED — every page whose FINAL body this
+> run's link gate read and judged, including the pages the run did NOT rewrite, so the population
+> L21(b) measured (a link GENERATION typed into a page whose resolver-composed body stayed
+> byte-identical) is now stated AT THE SOURCE, unflagged, in the run that typed it. It remains BY
+> CONSTRUCTION for the pages NO stage of the run hands the resolver — the four post-seam paths listed
+> below as **F11** — whose edges only the NEXT run's backstop states, from the same body
+> `wiki.pages.links` is derived from, so an empty diff over them proves the pipeline is consistent and
+> NOT that the emitter is complete. WITHDRAWAL is independent over the HANDED page set, and over the
+> rest only by construction: for a page no stage hands, absence in the index is computed from the
+> stored body (`packages/wiki/src/compiler/resolver.ts:475`).**
+
+**(ii), not (i), and the reason is a CODE PATH rather than a measurement of the diff.** Everything the
+GENERATION stage writes is now handed to the resolver by construction — the compile hands it
+`pages.map((entry) => entry.slug)` as `allChangedSlugs` — so the population that made (i) unreachable
+in L21(b) is gone. What remains outside the source is a page written after the seam.
+
+**L21's WITHDRAWAL SENTENCE IS SUPERSEDED HERE, and it is a correction rather than a rewording.**
+L21(a) says the withdrawal half "is independent over the WHOLE page set, because it derives from
+absence in the index and never from a body". That was never true, and F10 is what makes the reason
+visible: withdrawal is `log \ index`, so its second operand is the index — and for a page no stage
+hands, the index's out-links ARE the stored body, read at
+`packages/wiki/src/compiler/resolver.ts:475` (`resolvedTargets(page.originalBody ?? page.body, …)`).
+The withdrawal half therefore derives from a body there EXACTLY as the establishment half does, which
+means a stored body that lost a link and a stored body that gained one are the same dependency seen
+from two directions. The corrected sentence is the one quoted above; L21 itself is left VERBATIM
+because it is committed history, and this entry is where the current sentence lives.
+
+#### (a2) F11 — the post-seam population, ENUMERATED and evaluated one path at a time
+
+"Post-seam stages" was a summary, and a summary is not a finding. Each of the four paths is listed
+with the question that matters — can it leave a page holding an edge NO stage of the run resolved? —
+and the basis is the code that was read, not an inference from the stage's name.
+
+1. **`repairAndApplyLinks`** (`packages/wiki/src/compiler/link-repair.ts:400`, called at
+   `packages/wiki/src/compiler/index.ts:2032`). **YES.** `repairBody`
+   (`link-repair.ts:243-259`) rewrites a `[[written target]]` whose target `identify` resolves into
+   `[[slug|alias]]`, so the bytes `extractWikilinkSlugs` sees change from a target that names no page
+   to one that names this page. `repairAndApplyLinks` applies those writes through
+   `applyCompilePageWritesLocked` with `pageStoreOptions(sink, remover, transaction)` and **no
+   topology port** — inside the run's transaction, after the resolution seam.
+2. **The reference review stage** (`reviewEarlierPagesForRun`, `index.ts:2051` → `reviewEarlierPages`,
+   `link-review.ts:247`). **YES.** It exists to edit pages this run did NOT generate (`index.ts:1880-1890`),
+   `wrapMention` produces the edit body, and `applyEdits` (`link-review.ts:499-510`) writes them
+   through `applyCompilePageWritesLocked` with the run's sink and transaction and **no port**. The
+   page it edits is not in `changedSlugs`, so it was never handed to the resolver.
+3. **The category assignment stage** (`assignCategoriesForRun`, `index.ts:2056` → `assignCategories`,
+   `packages/wiki/src/categories/assign.ts:232-236`). **NO, it cannot hold an edge.** It receives the
+   bodies read back for the run's ARTICLES, decides memberships from them and writes them to the
+   CATEGORY store (`store.list()` / `flushCategories`); nothing in `packages/wiki/src/categories/**`
+   or `packages/wiki/src/review/**` reaches a page writer (no `createPageWriteSink`,
+   `upsertStoredPage` or `applyCompilePageWrites` in either tree). What it changes is membership, which
+   is S5's identity input and not an edge, and no edge in this feature derives from it.
+4. **The no-port paths: the OKF refresh, and F4 by name** (`packages/wiki/src/import/okf-refresh.ts:46-47`).
+   **YES.** The call is `resolveAndApplyLinks(root, env, slugs, slugs, seams.resolver, seams.sink,
+   seams.remover, undefined, undefined, seams.curatedLinks)` — no gate, no batch transaction, no
+   topology port — so it composes and writes bodies with the resolver's OWN rule and emits nothing at
+   all. Every edge it establishes is residual, which is exactly what L10 records as F4.
+
+**F11 is NOT MEASURED.** No population was counted for any of the four paths, and nothing above says
+how often they fire. The honest end state of phases 1-2 is therefore **criterion (ii), with F11, F7 and
+F9 named as what a flip would require**: F11 for the pages no stage hands, F7 for the provenance
+obligation that removing the backfill would carry, and F9's rule (a re-declarable node) for a
+returning page. Path 3 is excluded by reading, and that exclusion is the one claim here that is
+strong enough to save a future reader a probe.
+
+#### (b) What moved, and the ONE comparison that did not
+
+**The flag changed its meaning, and therefore its name** (`packages/wiki/src/trust/page-apply.ts`):
+`PageTopologyIndexEntry.rewritten?: boolean` is now `sourced?: boolean`. It used to mean "this run
+wrote the page", which was the resolver's proxy for "the source owns its edges"; the pages that break
+that identity are exactly F10's population, so a flag named `rewritten` set on a page nobody rewrote
+would be a lie a future reader would trip on. Its only consumers — `resolver.ts` (sets it) and
+`topology-emission.ts` (both readers: the withdrawal sweep's `sourced` set and `pageFacts`' early
+return) — are in this unit's allowed surfaces; nothing else in the tree read it.
+
+**`emission.rewrites` became `emission.facts`, and it is filled for EVERY page in the gate's body set**
+(`resolver.ts`, `gateFinalBodies`): `emission.facts.set(...)` sits BEFORE `rewritePage`, so the write
+decision is no longer what decides whether a page's link set reaches the port. `indexTopology` reads
+that map for the handed population — the approved, gate-judged link set — and only falls back to the
+page's body for a page the run did NOT hand (the backstop's existing read of the read model).
+
+**Where the facts are stated** (`resolveAndApplyLinks`): inside the caller's transaction, AFTER
+reconciliation and BEFORE the batch's writes — `for (const handed of facts.values()) await
+topology(handed)`. The wrapper (`emittingSink`) is kept for the path that resolves a port WITHOUT a
+batch transaction, where the port's own contract refuses to append; that branch is behaviourally
+unchanged, because a written page is always a handed page. One transaction, one ambient scope, one
+fold, one instant: binding rule 5 is untouched and no second transaction or outbox appeared.
+
+**THE RULE THAT DID NOT MOVE, and that is the point of the whole fix:** the comparison is still
+`approved \ log` and `log \ approved` — the link set the gate's verdict produces against the edges
+the LOG currently holds, read from the log by the existing fold. `resolvedTargets(validated.body)` is
+the RESOLVER's own extraction (S6), not a read of the stored artefact: nothing in F10 reads
+`wiki.pages`, `wiki.pages.links` or `wiki.page_links` to decide a fact, and the page's PREVIOUS body
+stays the baseline of the WRITE decision only.
+
+#### (c) THE VOLUME PROOF — 0 facts in sync, 1 fact for one change, and a statement count that does not move
+
+`test/topology-reconcile-vs-projection.test.ts`, on a SIX-page chain staged through the real writer and
+resolved through the real seam with the production port (all six pages handed every run, none of them
+rewritten because their bodies are already final):
+
+```
+[f10-volume] in sync: 6 page(s) handed, 0 fact(s) emitted, 0 page(s) written, 1 statement(s) | one link added: 1 fact(s) emitted, 1 page(s) written, 1 statement(s)
+```
+
+Asserted as numbers, not as prose: the in-sync run is `{ statements: 1, facts: 0, writes: 0 }` — that
+ONE statement is the emission scope's own READ, the fold, loaded once per scope and never once per
+page — and one added link on ONE page is `{ statements: 1, facts: 1, writes: 1 }`, the fact being
+`LinkEstablished alpha-topic → gamma-topic`. The comparison is therefore proportional to CHANGES; the
+handed pages are compared in memory (`folded.held`, one lookup each) and nothing is stated per page.
+The same shape holds in the backstop's own numbers, which T14 owns and which were RE-RUN here:
+`[reconcile] emitting run: 399 fact(s) stated … | in-sync pass: 1 statement(s), 0 fact(s) emitted`.
+
+#### (d) CRITERION (i) IN THE PAGES-SIDE FORM — the tampering pair, quoted
+
+`test/topology-reconcile-vs-projection.test.ts`, the same six-page corpus, the page `alpha-topic` HANDED
+to the resolver on every run and NOT rewritten on any of them (`resolveCorpus()` returns `0` writes
+before and after the healing run, asserted):
+
+```
+[topology-diff] pages side, after DELETING alpha→beta from the log: pages.links=5 edge(s), page_links=4 current edge(s) | pages_not_in_log=1 | rows=[{"direction":"pages_not_in_log","edge":"concepts/alpha-topic -> concepts/beta-topic"}]
+[topology-diff] pages side, after the healing run: pages.links=5 edge(s), page_links=5 current edge(s) | pages_not_in_log=0 | rows=[]
+```
+
+The pages column is `wiki.pages.links` — the compiler's own artefact, read out of the table — and the
+log column is the CURRENT intervals of the projection rebuilt from `public.graph_events`. The healing
+fact is the SOURCE's, and that is asserted where the two mechanisms are distinguishable: its
+`metadata.genesis` is FALSE, so it was OBSERVED by a run, not backfilled from the tables. The
+log-side companion (T13's file, unchanged and green) still shows the same healing for the pages no run
+hands over: `[reconcile-vs-projection] after DELETING one establishment from the log: index=3 edge(s),
+page_links=2 current edge(s) | rows=[{"direction":"index_not_in_log",…}]` → `rows=[]` after the next
+reconcile.
+
+#### (e) The three corrected assertions, and why they are corrections
+
+1. `test/topology-projection-diff.test.ts`, "generation-typed link": the typed edge's fact flipped from
+   `[["LinkEstablished", true]]` to `[["LinkEstablished", false]]`. The page is handed and not
+   rewritten, so the SOURCE states it. RED observed first: `the typed edge is a SOURCE fact: expected
+   [ [ 'LinkEstablished', true ] ] to deeply equal [ [ 'LinkEstablished', false ] ]`.
+2. `test/resolver-emission.test.ts`, the case L21(b) named as T11's boundary
+   ("leaves the pages nothing rewrites to the backstop, whose fact IS flagged") became
+   "states a link GENERATION typed into a page the resolver was HANDED and did NOT rewrite (F10)", and
+   it now asserts the POPULATION before the flag: the compile's captured output contains no
+   `Resolved links in`, so the resolver wrote no page in that run, and the edge is `…gamma-topic, false`.
+3. `test/genesis-emission.test.ts`, "does not double-state an edge when ONE run both reconciles and
+   rewrites": `beta→delta` moved from the BACKFILLED population to the OBSERVED one, and the
+   backfilled population is now the one declaration of the page that appeared. The case's own claim —
+   no stream stated twice, asserted by `streamKey` — is unchanged and still holds.
+
+**What makes these corrections rather than legalisations:** each one names a POPULATION that must
+remain non-empty and a COUNTER-CASE that must stay empty. The volume case fails if the source ever
+emits per page; the tampering pair fails if the healing fact becomes a backfill (i.e. if the
+`sourced` flag stops covering handed-but-unwritten pages, which is exactly the regression a colour
+change of that assertion would hide); and `test/topology-reconcile-vs-projection.test.ts`'s merge case
+and `test/topology-node-diff.test.ts`'s merged-alias case still pin the absences (zero rows after a
+merge, no deprecation for a merged alias) that a widening sweep would break.
+
+#### (f) The obligations F10 carried, each answered
+
+- **Volume proportional to CHANGES**: (c). 0 facts in sync over six handed pages, 1 fact for one
+  change, 1 emitting statement in both — no per-page emission shipped.
+- **Reading the body to decide must not appear**: (b). The decision's two sides are the gate's
+  approved link set and the log's fold; the stored body is the `rewritePage` baseline only, exactly
+  as T11 left it.
+- **Byte identity re-run**: `test/markdown-byte-identity.test.ts`, unedited:
+  `[byte-identity] claim 1 (port vs no port): pages=3/3 (expected 3) | left_bytes=1466 | right_bytes=1466 | differing=0`
+  and `[byte-identity] claim 2 (first vs second compile): pages=3/3 … | left_bytes=1377 | right_bytes=1377 | differing=0`,
+  with `claim 2 (first compile vs full recompile): … left_bytes=1377 | right_bytes=1377 | differing=0`
+  and the recompile's report `compiled=3 skipped=0 pages_written=["alpha-topic","beta-topic","gamma-topic"] errors=[] | log facts 5 -> 5`
+  — the second compile of the same corpus states NOTHING.
+- **`wiki.pages` still has exactly one writer**: F10 added no write path. `git diff` touches no SQL and
+  no store: the compile's writer remains `upsertStoredPage` (`packages/wiki/src/dimensions/wiki/page-store.ts:434`)
+  reached through `createPageWriteSink` (`page-write-sink.ts:96`), and the projection keeps writing
+  `wiki.page_links`/`wiki.page_nodes` only. The one other pre-existing INSERT into `wiki.pages`
+  (`store-dimension.ts:367`, a different dimension seam) is as it was at `575a0db7`.
+- **Every topology population and reconcile case still green, printed**: (g).
+
+#### (g) Validation, quoted
+
+**All green, in one run, 12 files / 66 tests:** `test/resolver-emission.test.ts`,
+`test/topology-projection-diff.test.ts`, `test/topology-reconcile-vs-projection.test.ts`,
+`test/genesis-emission.test.ts`, `test/topology-node-diff.test.ts`, `test/concept-merged-emission.test.ts`,
+`test/topology-cost-bound.test.ts`, `test/markdown-byte-identity.test.ts`,
+`test/okf-import-orchestrator.test.ts`, `test/okf-links.test.ts`, `test/compile-marker-ordering.test.ts`,
+`test/resolver-dollar-patterns.test.ts` — **Test Files 12 passed (12) · Tests 66 passed (66)**. The two
+`okf` suites and the two seam suites are the PRESERVE half: they call the same shared code with NO
+port (`okf-refresh.ts:46` and the no-port resolver callers), which is the `emission === undefined`
+branch, and they are byte-for-byte the behaviour they had at HEAD.
+
+Every population, from that run: `[topology-diff] single compile`, `before the change`, `after ADDING a
+link`, `after removing a link`, `genesis only`, `generation-typed link`, `generation-dropped link` —
+`pages.links` and `page_links` equal on both sides and `rows=[]` in BOTH directions on every line
+(`generation-dropped link: pages.links=0 edge(s), page_links=0 current edge(s) | log_not_in_pages=0 |
+pages_not_in_log=0`). Node side: `declared from the index`, `before the removal`, `after the removal`,
+`before the page vanishes`, `after the RETURN of a retired page`, `before the tampering`, `after
+DELETING gamma's only node fact` (`index_not_in_log=1`), `after the tampering was healed` — `rows=[]`
+except the tampered line, which is the red line. Reconcile: `after the merge` (`rows=[]`),
+`after DELETING one establishment` (`index_not_in_log=1`), `after the next reconcile` (`rows=[]`).
+
+- `corepack pnpm exec tsc --noEmit` — exit **0**.
+- `corepack pnpm run lint` — `ESLint ratchet: 2465 files scanned; 550 baseline violations in 392 files
+  across 417 rule/file entries; no regression.` No baseline edit, no suppression, no cast and no
+  `ts-expect-error`; `resolver.ts` and `test/topology-projection-diff.test.ts` were both AT the
+  `max-lines` cap of 399 code lines, and both stayed there — the resolver lost lines where the
+  per-rewrite record collapsed and paid for the rest in comments.
+- `FALLOW_BASE=d5173379 bash scripts/fallow-ci.sh` — `Fallow CI: 0 dead-code, 0 complexity, 0
+  duplication introduced since d5173379 (verdict pass; 2 dead-code, 0 complexity, 0 duplication
+  inherited, not counted)`. It was NOT pass on the first attempt: the first run reported **1
+  duplication introduced**, a 41-line clone between `test/resolver-emission.test.ts` and this unit's
+  new cases — the per-case `mkdtemp`/`mkdir`/`rm` setup — and it was REMOVED rather than suppressed:
+  the file now creates ONE root at module scope and removes it in its own `afterAll`.
+- **NOT run, deliberately**: the whole suite and `pnpm run typecheck:tests` (the pre-existing red of
+  F2). No SQL, script, projector, viewer, foundation file or other test was touched, and
+  `test/markdown-byte-identity.test.ts` was re-run, never edited.
+
+#### (h) What a verifier must probe, and the one thing this unit does NOT do
+
+F10 changes the COMPILE WRITE PATH, so it carries risk items 3 and 6, and it must be reviewed by an
+independent verifier BEFORE it is committed — not by this implementer's reading and not by a summary
+of the tests above. The probes, in the order they matter:
+
+1. **`sourced` is set by the HANDING, not by the write.** Read `gateFinalBodies`: the `facts.set` sits
+   before `rewritePage`. Then break it — move the call after `if (write === null) continue` — and watch
+   `test/resolver-emission.test.ts`'s F10 case and
+   `test/topology-reconcile-vs-projection.test.ts`'s tampering pair go RED on the FLAG (`false` →
+   `true`), not on a count. That mutation is the whole task in one line.
+2. **The source states nothing per page.** Break the log comparison in `factsOf` (e.g. compare the
+   approved set against itself) and watch the volume case's in-sync run emit N facts instead of 0.
+3. **The backstop did not lose its own domain.** `page.rewritten === true` became
+   `page.sourced === true`; a page NOT handed must still be reconciled, and the merge/alias absences
+   must stay. Delete `pageFacts`' early return and watch the double-state case's PROVENANCE assertion
+   fail: the handed page's edge moves back into the backfilled population.
+4. **The rejection branches.** `test/resolver-emission.test.ts`'s "emits no edge for a target the
+   resolver's index does not hold" and the no-port cases assert the unchanged halves.
+5. **`test/markdown-byte-identity.test.ts`** is the byte contract and was not edited; re-run it.
+
+#### (i) The volume bound is a TEST and not a claim, in both directions — and the general lesson
+
+**P1 — the population is now ASSERTED in the file that claims it.** The verifier's first probe:
+`test/topology-projection-diff.test.ts`'s "diffs EMPTY when GENERATION types a link…" case asserted
+`genesis: false`, and `false` is ALSO true for a page the run REWROTE — so that line alone could no
+longer tell F10's population from a resolver write that would silently empty it. `compileCorpus` now
+returns `{ result, printed }` (the capture is hoisted before the `try`, and the five `.errors` call
+sites read `.result.errors`), and the case asserts the population itself:
+`expect(typedRun.printed, "the resolver wrote NO page in this run").not.toContain("Resolved links in")`.
+That assertion is not vacuous, and the proof is a mutation: **flipping it to `toContain` goes RED with
+`expected '\n\u001b[1mWiki compile\u001b[0m\n\u0…' to contain 'Resolved links in'`**, whose diff shows
+the captured text really carrying the stage's line `🔗 Resolving interlinks...` and NOT the
+`Resolved links in N page(s)` the resolver prints only when it WROTE — the two strings differ, so the
+case now distinguishes "the stage ran" from "the stage wrote".
+
+**The volume-enforcement pair, both directions.** "Volume proportional to CHANGES, not to pages" is a
+test now, and each direction was produced by breaking the mechanism it guards:
+
+- **In sync, the test asserts `{ statements: 1, facts: 0, writes: 0 }`** over six handed pages — one
+  statement is the emission scope's single fold, and nothing is stated per page.
+- **Emptying the log's held set** (`factsOf`'s `held` replaced by an empty `Set`, a one-line mutation
+  restored byte-exactly) goes **RED at `facts: 5`**: a run over an in-sync Stack states all five edges,
+  which is exactly the per-page emission this task forbade. What it shows: the zero is produced by
+  COMPARING, not by the ledger being empty.
+- **Removing the fold memoization** (`versions: () => foldOf(...)` instead of `fold ??= foldOf(...)`,
+  also restored byte-exactly) goes **RED with statements 1→7** — one fold for the run plus one per
+  handed page. What it shows: the single statement is a property of the SCOPE, so a per-page fold would
+  have been invisible to every count about facts and visible only here.
+
+**The ordering proof, recorded as the general lesson of this FEATURE — not of the resolver.** Moving
+`emission.facts.set` after `if (write === null) continue` produced **RED failures all on the PROVENANCE
+flag and none on a count** (the verifier measured 3 on the cases that existed then; the same mutation
+on the finished tree produced **5**, every one of them a `genesis: true`/`false` mismatch or a
+population-membership assertion, from `genesis-emission`'s re-attribution to the pages-side tampering
+pair). That is the lesson, and it is why each of this feature's gaps stayed invisible behind a green
+summary **until someone looked at a flag instead of a total**:
+
+- **T9's genesis scope**: a Stack whose log covers only what one run rewrote is fully self-consistent,
+  and the diff is empty because both sides read the same tables;
+- **T10's rewrite set**: a page handed back unchanged states nothing, so a generation-typed edge is
+  "covered" by the net — every count agrees, and the fact's PROVENANCE is the only witness;
+- **the node half**: a node the log never declared is an omission no edge diff can see;
+- **and now the post-seam stages** (F11): pages edited after the seam hold edges the source cannot
+  have stated, and their diffs close on the NEXT run, so a green `rows=[]` says nothing about whether
+  the source spoke.
+
+**A count cannot fail for a fact that was never considered.** That single sentence is why every probe
+in (h) is a PROVENANCE or POPULATION assertion, why the byte-identity suite was re-run rather than
+trusted, and why the F10 test suite had to grow new cases instead of tightening old counts: a counter
+measures the facts the implementation DID consider, and the whole class of defects here lives in the
+ones it did not.
+
+**Advisory 3, recorded so a later reader is not left to wonder.** The verifier reviewed the
+`genesis-emission` re-attribution and judged it **NOT a loosening**: the case states 3 facts before and
+3 after, and only the provenance split moves (`observed` 1→2, `backfilled` 2→1) — a fixed total with a
+fact moving from the net's column to the source's, which is precisely F10's claim, and the case's own
+invariant (no stream stated twice, asserted by `streamKey`) is unchanged. No action was taken on it.
+
+**S# covered: S7** — the acceptance criterion is now stated as the measured (ii) with a WIDER
+independent population, the volume proof and the pages-side tampering pair quoted, instead of the
+narrower (ii) L21 recorded — and **S6** by the same change seen from the emitter's side: the resolver
+now speaks for every page it RESOLVED, which is what S6 says the emitter is. Nothing in F10 adds or
+removes an event type, so the S4 record is untouched.
+**F10 is EXECUTED and F7's SOURCE half is CLOSED. F7's other half — removing the establish inference
+from the backstop — is REFUTED (see the fenced AMENDMENT in L21(b)) and is not a debt: the net stays,
+narrowed to the post-seam population this entry enumerates as F11, UNMEASURED.**
