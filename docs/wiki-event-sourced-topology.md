@@ -1233,3 +1233,310 @@ nothing else — **`main`'s tree `2faf8c22` is UNGATED and the branch tip's tree
 a later reason and not a better one** — so this record certifies no tree it has not measured. **ONE TREE HAS SINCE
 BEEN MEASURED — tree `7686e37b` at commit `d2ddc3cf`, in §"The gate has now run, and it gates ONE tree" — and
 neither of the two named here is it.**
+
+## The last recording of this leg: two new rules, one family, and the anomalies left standing
+
+**THIS SECTION RUNS NOTHING THAT COULD PASS OR FAIL.** No suite, no build and no gate ran for it, and none backs it:
+every command quoted below is a `git` read of an artifact (`reflog show`, `for-each-ref`, `rev-list`, `cat-file`,
+`packed-refs`, `config`), a `grep` over a file opened for the purpose, or a two-line `sed` whose input was a pipe.
+Every `path:line` was read before it was written down. **The one network-side predicate this section names,
+`git ls-remote`, was NOT run**, and no claim here rests on it.
+
+### Rule one — a remote-tracking ref is a memory of the remote, not the remote
+
+`refs/remotes/<remote>/<branch>` records what the remote said **at the last fetch**, so `git rev-parse
+origin-ssh/main` answers *what did it say last time*; **only `git ls-remote` answers *what does it say now*.**
+
+**The instance.** A pre-flight today asked to verify `rev-parse origin-ssh/main` and treated the answer as the
+remote. It happened to be right, because nothing had fetched since. **"Happened to be right" is the expression this
+record exists to delete**: a check that is correct in virtue of no intervening event is a check that reports the
+event, not the state.
+
+**The mechanics, measured rather than asserted — and they are sharper than the rule requires.**
+`refs/remotes/origin-ssh/main` carries **two** reflog entries and **neither of them is a fetch**: both read `update
+by push` (`git reflog show --date=iso refs/remotes/origin-ssh/main` prints `25254c6b` at `2026-12-11 13:47:26 -0500`
+and `9af40d05` at `13:34:57`). **So in this checkout that ref is not a memory of the remote at all — it is a record
+of what this checkout last PUSHED, written by this checkout.** The contrast sits in the same directory:
+`refs/remotes/origin/main` holds one entry and it reads `fetch --quiet origin main: storing head`. **Two refs, one
+directory, and exactly one of them ever heard from the remote.**
+
+**COROLLARY, and it is the operative sentence: THE REMOTE-SIDE PREDICATE OF ANY PRE-FLIGHT IS `ls-remote`.** A
+pre-flight that reasons from a remote-tracking ref has reasoned from a local record, and no amount of agreement
+from that record repairs the substitution.
+
+### Rule two — a guard must precede the act it guards
+
+**"Must," not "should," because A GUARD IS STRUCTURAL ONLY IN VIRTUE OF ITS POSITION — NEVER ITS EXISTENCE, AND
+NEVER ITS AUTHOR'S INTENT.**
+
+**The instance.** An independent measurement was dispatched **in parallel** with the push it was meant to gate. The
+measurement agreed, so nothing was published on an unreconciled state — **and had it disagreed, the stop condition
+would have arrived AFTER the thing it was meant to stop.** That is **A POST-MORTEM WITH A FORM**: the shape of a
+guard, carrying the shape's authority, occupying the one slot in which it cannot work.
+
+**And the note that must stay beside it, because the good outcome is what makes this easy to lose: TWO AGREEMENTS
+FROM TWO UNITS THAT STARTED TOGETHER ARE WEAKER THAN ONE THAT WAITED, AND WEAKER IN A WAY THAT TWO AGREEING RESULTS
+CANNOT REVEAL.** Agreement is evidence about the world; it is silent about order. A verdict and the *position* of the
+verdict are two facts, and only the second one is what a gate is.
+
+## The arrangement family, and the claim that makes it a finding
+
+These sentences are scattered through this leg's records and have never been gathered. **THEY ARE ONE FAMILY**, and
+the family is this: each names the same variable — **WHERE a true thing sits relative to the reader who needs it** —
+and **not one of them is about whether the thing is true.**
+
+| The sentence | Stated today at |
+| --- | --- |
+| THE EVIDENCE AND THE VERDICT MUST BE THE SAME OBJECT | `odd/tasks/kg-event-sourced-graph.md:7252` |
+| A CORRECTION PLACED AWAY FROM ITS CLAIM WILL NOT BE READ | `odd/tasks/kg-event-sourced-graph.md:7092-7093` |
+| A GUARD MUST PRECEDE THE ACT IT GUARDS | **named here**; the nearest antecedent is a quoted RED message at `odd/tasks/kg-image-baked-wiring.md:311-312`, not a rule |
+| THE BASE IS NAMED BEFORE THE DELTA IS TAKEN | `docs/wiki-event-sourced-topology.md:1055`, third clause at `:1068` |
+| THE ADDRESS TRAVELS IN THE SAME SENTENCE AS THE CONTENT IT GROUNDS | `odd/tasks/kg-event-sourced-graph.md:7184`; the citation discipline at `docs/wiki-event-sourced-topology.md:5` |
+| THE SAMPLE DISCLOSURE SITS BESIDE THE TABLE IT QUALIFIES | `docs/wiki-event-sourced-topology.md:974`; the ledger beside the certificate at `:366` |
+| THE LICENSING LIST IS PRINTED, NOT COUNTED | `odd/tasks/kg-event-sourced-graph.md:7243-7245` |
+
+**Two rows are honest about their own provenance and say so rather than pointing at a line that does not exist:** the
+general sentence for the third and the fifth is written down **here, for the first time**, and what the record
+already carries is an *instance* in a quoted RED message (`kg-image-baked-wiring.md:311-312`) or a *practice*
+(`:7184`, `:5`). **A table that
+cited a verbatim antecedent for all seven would be this record's own defect, committed in the table that describes
+it.**
+
+**THE CLAIM, in caps as the finding: NOBODY TODAY WAS WRONG ABOUT WHAT WAS TRUE.** Every error was **A TRUE THING
+PLACED SO THAT IT COULD NOT BE REACHED** — a count right about a list the reader cannot see
+(`kg-event-sourced-graph.md:7245`); a citation that resolves to nothing because the line moved; a disclosure far
+from its subject (`:974`, `:366`); a guard running beside the act instead of before it (rule two). **THE FAILURE MODE
+IS NOT IGNORANCE, IT IS ARRANGEMENT — AND ARRANGEMENT IS THE ONE PROPERTY CARE CANNOT SUPPLY, BECAUSE CARE IS A
+DISPOSITION AND ARRANGEMENT IS A POSITION.**
+
+## The upstream forensics: the worked instance of measuring an unexplained object
+
+**THE OBJECT.** `upstream/main` = `0f8ff86ef0a28f4c15627a2ea5e94a96cadd834e`, and it is a **real commit**, not a
+stale pointer: `git cat-file -t 0f8ff86e` prints `commit`, `2026-10-30T16:58:21-0700`, subject `feat(ingest): let
+LLMWIKI_MAX_SOURCE_CHARS raise the source limit (#290)`. It is reachable **only** from that ref —
+`git for-each-ref --contains 0f8ff86e` prints exactly one line, `refs/remotes/atomicstrata/main` — and it is **not an
+ancestor** of HEAD, of `main`, of `origin/main` or of `origin-ssh/main` (`git merge-base --is-ancestor 0f8ff86e
+<ref>` exits `1` against all four).
+
+**THREE-FOLD EVIDENCE THAT AGREES WITHOUT SHARING A SOURCE, and the record states which third of it is still
+readable at this tree, because one third is not:**
+
+1. **It was held in `.git/packed-refs:94` with NO backing `remote.upstream` config and NO loose ref** — true when the
+   object was found, and **NOT re-readable now**: `packed-refs` carries an mtime in the minute the new ref was
+   created, `grep -n 0f8ff86e .git/packed-refs` prints nothing, and the file holds **no `refs/remotes/*` entry at
+   all**. **The
+   one item of the three that the repair consumed is the item that had to name where the label came from** — which
+   is what the next subsection is a rule about.
+2. **A single reflog entry recording the fetch** — quoted verbatim below, and still readable.
+3. **`git rev-list --count origin/main..0f8ff86e` = 51 — FIFTY-ONE COMMITS REACHABLE ONLY FROM THAT REF.** (
+   `git rev-list --count 0f8ff86e` = 257 commits are reachable from it in total; 51 of them are reachable from
+   nothing else in this repository.)
+
+**THE RULING: A WRONG LABEL IS REPAIRED BY FIXING THE LABEL, NOT BY DESTROYING WHAT IT LABELLED.** The ref was
+renamed to `refs/remotes/atomicstrata/main`; the object was kept; the reflog was preserved; and **no `upstream`
+remote was configured**, because **a one-shot fetch is a one-shot fetch, and inventing a relationship to justify a
+ref is the same error as inventing a number to justify a count.**
+
+**AND THE META-RULE IT DEMONSTRATES, which is why this is a worked instance rather than an anecdote: AN UNEXPLAINED
+OBJECT EARNS A MEASUREMENT, NOT A THEORY.** A ref with no config behind it is exactly the shape that invites a
+story — a deleted remote, a botched clone, someone else's branch. Three measurements answered it and no story was
+needed; **the story would have been cheaper, which is the whole of the danger.**
+
+### A repair of a wrong label must not destroy the record of how the wrong label arose
+
+**THE MECHANICS, stated because they are what makes this concrete rather than pious:** creating the new ref writes
+an `update-ref:`-shaped line saying the object moved, **and the FETCH LINE says WHERE IT CAME FROM, WHEN, AND FROM
+WHICH REPOSITORY** — and **that is the line that prevents the NEXT wrong label** rather than merely correcting this
+one. So **the old reflog line is appended to the new ref's reflog BEFORE the old name is deleted**, and the
+verification includes `git reflog show refs/remotes/atomicstrata/main` **displaying the fetch line**.
+
+**The preserved line, verbatim** (`git reflog show --date=iso refs/remotes/atomicstrata/main`):
+
+```text
+0f8ff86e refs/remotes/atomicstrata/main@{2026-10-30 20:13:56 -0500}: fetch --quiet https://github.com/atomicstrata/llm-wiki-compiler.git main:refs/remotes/upstream/main: storing head
+```
+
+**Read what that one line carries: the repository URL, the instant, and THE OLD REFNAME —
+`main:refs/remotes/upstream/main`.** The wrong label survives **inside the explanation of why the label was
+wrong**, which is the only place a wrong label is ever useful.
+
+**The generalization, in caps: THE EXPLANATION IS WHAT MAKES A LABEL CORRECTABLE RATHER THAN MERELY CORRECTED.**
+
+**TWO SIBLINGS, so that this is a family and not a one-off:**
+
+- **A historical figure is kept DATED TO ITS VINTAGE instead of deleted** —
+  `docs/wiki-event-sourced-topology.md:1114-1115`, where "`ee16794e` WAS UNGATED" stays a true sentence about a past
+  state, and **A SUPERSEDED STATE IS HISTORY; ONLY A FALSE STATE IS PROSE TO BE REPLACED.**
+- **An off-by-one is recorded INSIDE THE POINTER instead of silently applied** —
+  `odd/tasks/kg-event-sourced-graph.md:7039`, where the handed label `L28(f)` is kept and the correct `L29(f)` is
+  written beside it, because "an address that resolves to something ELSE is the very defect `T20` exists to remove,
+  one level up".
+
+**In all three THE GOOD OUTCOME WAS AVAILABLE AND THE RECORD OF WHY IT WAS NEEDED WAS NOT ALLOWED TO DIE WITH IT.**
+The tempting failure is identical in each: the clean artifact — a restored tree, a corrected label, a resolved
+pointer — is what a reviewer can see, and the explanation is the part nobody would miss until the next person
+repeats the mistake.
+
+### The rename, and the readings that make it a rename rather than a loss
+
+**All seven readings were taken again** after the last change to the artifact:
+
+```text
+$ git rev-list --count origin/main..refs/remotes/atomicstrata/main
+51
+$ git cat-file -t 0f8ff86e
+commit
+$ git for-each-ref --format='%(refname) %(objectname)' refs/remotes/
+refs/remotes/atomicstrata/main 0f8ff86ef0a28f4c15627a2ea5e94a96cadd834e
+refs/remotes/origin-ssh/main 25254c6b4f0778141414a617677d00e907a997d3
+refs/remotes/origin/main 9af40d0575cd2b9c5a142bd371d00c858ad01271
+$ git reflog show refs/remotes/upstream/main
+fatal: ambiguous argument 'refs/remotes/upstream/main': unknown revision or path not in the working tree.
+```
+
+1. **`rev-list --count origin/main..refs/remotes/atomicstrata/main` STILL PRINTS 51 — and THIS IS WHAT
+   DISTINGUISHES A RENAME FROM A LOSS.** The same 51 as evidence item 3 above, now measured **through the new
+   name**.
+2. **`git cat-file -t 0f8ff86e` still `commit`.**
+3. **`refs/remotes/` shows the new name and the old one is gone** — the three lines above, and the `fatal:` for the
+   old name.
+4. **`packed-refs` observed and reported with which refname it NOW carries: NONE for this object.**
+   `grep -n 0f8ff86e .git/packed-refs` prints nothing, the file is **137 lines** and holds **no `refs/remotes/*`
+   entry at all**, and the object is held by the **loose** ref `refs/remotes/atomicstrata/main`. **That is a change
+   of CARRIER and not a loss of OBJECT** — the ref protects the commit either way — and it is named here because
+   the packed line was evidence item 1 and a reader must not go looking for a line the repair moved.
+5. **Worktree clean** — `git status --porcelain` printed nothing before this recording's own write.
+6. **No `remote.atomicstrata`, no `remote.upstream`** — `git config --get-regexp '^remote\.'` returns `origin` and
+   `origin-ssh` only.
+7. **No fetch, no prune, no gc** — this recording ran none; `FETCH_HEAD` is **0 bytes**, and neither
+   `atomicstrata` nor `upstream` exists as a remote to fetch from.
+
+### The family's purest instance: the act that honoured the rule violated it
+
+**THE RENAME PRODUCED THE PUREST INSTANCE OF THE FAMILY, BECAUSE THE ACT THAT HONOURED THE RULE VIOLATED IT.** The
+provenance was preserved — **and preserving it placed it in the wrong position**: creation before fetch in a
+chronological file that `reflog show` reverses, so **a 2026-10-30 fetch was presented as the most recent event**.
+**TRUE CONTENT, WRONG POSITION, IN THE SAME ACT, BY THE SAME AUTHOR, MINUTES AFTER ARTICULATING THE RULE, WHILE
+DOING EXACTLY WHAT THE RULE ASKED.**
+
+**THIS IS NOT A PARADOX, IT IS THE CONFIRMATION**, and it closes the family in caps: **POSITION IS NOT DELIVERED BY
+INTENTION, SO IT MUST BE CHECKED LIKE A MEASUREMENT.** A rule about arrangement cannot be satisfied by intent,
+**because INTENT DOES NOT KNOW WHERE A LINE LANDED.**
+
+**And the third confirmation is the fix itself: it was to READ THE FILE and rewrite the two lines BYTE-IDENTICAL INTO
+TIMESTAMP ORDER — not to be more careful next time.** The state that fix produced is checkable rather than
+remembered: the same two lines with their order swapped, the fetch line (`1793409236`, `2026-10-30T20:13:56-0500`)
+now **first** and the creation entry (`1797014960`, `2026-12-11 13:49:20`) **last**, which is the direction a reflog
+file reads, and the file's size **unchanged at 364 bytes**, because **a swap moves no bytes**.
+
+### The third face: a command whose order does not mean what it reads as
+
+**A COMMAND WHOSE ORDER DOES NOT MEAN WHAT IT READS AS.** The instance, verbatim: `sed -n '2p;1p' main > tmp` —
+which reads as *print the second line, then the first* **and is a NO-OP**, because **sed applies its script to each
+line IN INPUT ORDER**: for input line 1 the `2p` address does not match and the `1p` does, for line 2 the reverse, so
+every line is printed exactly once, in the order it arrived. Observed rather than argued —
+`printf 'line1\nline2\n' | sed -n '2p;1p'` prints `line1` then `line2`. **THE TEXTUAL ORDER OF A SCRIPT IS NOT ITS
+EXECUTION ORDER, WHICH IS NOT ITS OUTPUT ORDER. THREE SEPARATE ORDERS LIVING IN ONE COMMAND, AND ONLY ONE OF THEM IS
+WHAT THE EYE SEES.**
+
+**THE INVENTORY, as one family with three faces, all of them the same claim and all of them false in a way READING
+CANNOT DETECT:**
+
+1. **a LINE in the wrong position** — the reflog's creation-before-fetch;
+2. **a CHECK placed after the act it guards** — rule two's parallel measurement;
+3. **a COMMAND whose text order is not its effect order** — `sed -n '2p;1p'`.
+
+**All three assert that WHERE SOMETHING APPEARS IS HOW IT WILL BEHAVE**, and in all three the assertion is false
+while every character of the artifact is true.
+
+### The instrument: when the claim is about order, the check must be about order
+
+**WHEN THE CLAIM IS ABOUT ORDER, THE CHECK MUST BE ABOUT ORDER.** The instrument in this instance is **A SORTED DIFF
+THAT MUST BE EMPTY** — because **SORTING DESTROYS PRECISELY THE PROPERTY UNDER TEST AND LEAVES ONLY MEMBERSHIP**, so
+**content matching after a sort proves THAT CONTENT WAS NEVER THE QUESTION**, and the byte count and line count bound
+the rest (`364` bytes and `2` lines, both ends).
+
+**THE COUNTERFACTUAL, stated plainly: A CONTENT CHECK ON AN ORDERING CLAIM WOULD HAVE PASSED ON THE BROKEN FILE AS
+HAPPILY AS ON THE FIXED ONE.** That is not a weakness of the instrument — it is why the instrument has two halves:
+**the sorted diff is the CONTENT half, which cannot lie about order because it never touches it, and the ORDERING
+half is the file's own line order read against the two timestamps each line carries.** A single check cannot be both
+halves, and one that claimed to be would be the defect it is supposed to catch.
+
+**AND THE GENERALISATION, WHICH TIES IT TO THE DAY: THIS IS THE SAME DISTINCTION AS LICENSING A TREE BY PRINTING THE
+LIST** (`odd/tasks/kg-event-sourced-graph.md:7243-7245`) — **THE CHECK HAS TO MEASURE THE PROPERTY THE CLAIM IS ABOUT,
+NOT A NEIGHBOUR OF IT.** A count's neighbour is the list; a sorted list's neighbour is the order; a green suite's
+neighbour is the tree.
+
+### The empty field, as the third discipline of the same task
+
+**A REFLOG LINE THAT NEVER HAD A MESSAGE SHOULD NOT ACQUIRE ONE TO LOOK COMPLETE.** The creation entry in this ref's
+reflog carries **an empty message field** — nothing after its timestamp, no `update-ref:` text — and it is reported
+here **as the line's own byte-for-byte state**, not as a defect and not as a gap to be filled. **AN EMPTY FIELD IS A
+STATE, NOT A GAP**, and inventing text to fill it **is refusing to invent a print, wearing a tidier hat**: the
+emptiness is a fact about the command that wrote the line (an `update-ref` given no reason records none), and a tidy
+reconstruction would be a second claim in this record that no artifact supports.
+
+**And the block closes by naming the three disciplines the one task held at once: PRESERVE THE LINE, REORDER IT
+HONESTLY, AND LEAVE ITS EMPTINESS ALONE.** Each is a different act on the same file, and each had an opposite that
+was available: delete the line (a loss), leave it where it landed (a false most-recent), or write the missing
+message (a fabrication).
+
+### The non-fix: a defect and a fact look identical until you know the mechanism
+
+**The second anomaly around the rename was LEFT ALONE ON PURPOSE.** `git reflog show refs/remotes/atomicstrata/main`
+will never be refreshed — **nothing will update it and nothing will reap it — because there is NO
+`remote.atomicstrata`. THAT IS THE CORRECT STATE FOR A ONE-SHOT FETCH, NOT A DEFECT:** a remote-tracking ref belongs
+to a remote, and this one now belongs to none, deliberately.
+
+**And the rule, which answers the question "how do you know when to stop looking": A DEFECT AND A FACT LOOK
+IDENTICAL UNTIL YOU KNOW THE MECHANISM.** The two anomalies around this ref have the same shape — **an oddity in an
+artifact** — and only one was a defect (the ordering, which contradicted the file's own chronological contract); the
+other is the artifact behaving exactly as its mechanism implies, since **a ref with no remote cannot be fetched
+into**. **KNOWING WHICH ANOMALIES TO LEAVE ALONE IS AS MUCH DISCIPLINE AS FIXING THE REST.**
+
+## The unused import: a harness instance, and not a fix
+
+**AS REPORTED, and recorded rather than adopted:** the pre-push build reported `configuredDatabaseUrl` imported from
+`@repo/kg` and never used in `packages/wiki/src/dimensions/activation.ts`.
+
+**AS MEASURED AT THIS TREE, and it does not reproduce by reading.** The name is imported at
+`packages/wiki/src/dimensions/activation.ts:56-63` — the `@repo/kg` import block, `:57` being the name itself — and
+**re-exported at `:122` (`export { configuredDatabaseUrl };`)**, with the module's own comment at `:102-121` arguing
+the exact question the report raises: that a name imported **only** to be re-exported is *not a value use*, that the
+bundler drops it with an "imported from external module … but never used" warning, and that **this** republication
+survives because it has an in-bundle consumer — `packages/wiki/src/utils/lock.ts:71` imports it from this module
+and calls it (`:356`), and `scripts/link-candidates-db.ts:53` does the same (`:181`). **So the specific claim
+"never used" does not hold at this tree by reading, and the tool that would settle it — a build — was not run for
+this recording.** The honest form is **UNRECONCILED**: a report with no reproducible print here, kept beside the
+exact lines that fail to reproduce it.
+
+**THE PART THAT STANDS, AND IT IS THE FINDING: THIS DEFECT CLASS HAS NO GATE POSITIONED TO SEE IT.** `fallow:ci`
+runs `fallow audit --format json --gate new-only` (`scripts/fallow-ci.sh:148`), so **a PRE-EXISTING dead import in
+`packages/wiki` is FROZEN BY THE RATCHET** — `new-only` attributes findings to the changeset and says nothing about
+inherited debt (`:7`). The two programs that turn `noUnusedLocals` on are `typecheck:foundation` and `typecheck:kg`,
+and **`packages/wiki` is in NEITHER**: `tsconfig.foundation-strict.json:39` sets the flag and `:42` includes only
+`packages/foundation/src/**/*.ts`; `typecheck:kg` is `scripts/kg-typecheck.ts` reading
+`packages/llmwiki-kg/ts/tsconfig.json` (`:49`); and the root program that **does** include `packages/wiki/src/**/*`
+(`tsconfig.json:21-25`) **does not set `noUnusedLocals` at all** (its `:6` is `"strict": true` and the flag is
+absent). The per-package `typecheck` (`packages/wiki/package.json:10` → `scripts/package-tasks.ts`, a generated
+config extending the root one) inherits that same absence. **SO IT IS A DEFECT NO GATE IS POSITIONED TO SEE — the
+harness candidate's class for the third time.**
+
+**It is discoverable today only by `pnpm exec fallow` over the whole tree, which exits non-zero on inherited debt and
+is NOT a gate.** **Not fixed here**, and the reason is the finding: a repair would make the tree quieter without
+moving the position of a single gate.
+
+**And this subsection is the family applied to itself, which is why it says both things in one paragraph:** "imported
+but never used" is **true of a report and false of the artifact**, and the only reason the difference is visible at
+all is that the import, the export, the comment and both consumers are cited by line **beside the claim they
+qualify**.
+
+## What this last recording does not claim
+
+**No tree is gated by anything here.** This section ran no suite, no build and no gate; it measured one ref, one
+reflog file, one line-ordering, five gate definitions and one two-line `sed`. **`main`'s label is unchanged by it and
+stays what the section above established — MEASURED MODULO AN `.md`-ONLY DELTA at tree `7686e37b`, never "gated"** —
+and this recording lands inside a path that is **already one of that delta's three**, so it adds no path, touches no
+non-Markdown content, and **lengthens the delta without being able to move the label.** It was written and **left
+uncommitted**, by direction; the uncommitted state is part of what this entry reports rather than a step left
+undone.
