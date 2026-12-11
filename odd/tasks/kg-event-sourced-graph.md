@@ -5684,6 +5684,29 @@ Nothing measured this round: `typecheck:kg` (773 files, 0 diagnostics) is the wh
 the compiler IS the evidence for a type-level guarantee. No suite ran; the certificate, `S35f`, the identity
 assertion and its mutation remain owed to the suite window, with (c) still unstarted.
 
+### L56 — the consumers list is closed as a tuple, and `CitedWrite` is left alone because the only idiom that would close it needs a cast
+
+**Closed by the same trick, one level down.** `StampEvidence`'s `meaning_change` entry now requires
+`consumers: readonly [CitedConsumer, ...CitedConsumer[]]`, so `{ kind: "meaning_change", consumers: [] }` is
+not a value the type can hold — a subject change with no reader is unrepresentable rather than merely
+unreviewed. All five existing `meaning_change` entries already cited at least two readers (three for the two
+attribution closure columns, two for the two `retired_at` columns, three for `last_seen_at`), so nothing
+needed a reader invented for it; had one been empty, naming its reader would have been the fix and weakening
+the tuple to accommodate it would have been the defect.
+
+**`CitedWrite` stays two plain strings, and the reason is the constraint rather than a preference.** The repo
+DOES have a branded-string idiom (`SlugSafe`, `EntityId` in `packages/wiki/src/profile/types.ts`), and no
+reusable non-empty-string type: that brand is only constructible through an assertion function whose body is
+`return s as SlugSafe` (`profile/identity.ts:35`). Adopting it here would therefore require a cast inside a
+constructor, and a cast is exactly what this feature's constraints forbid — so the non-empty constraint would
+buy a shape at the price of the very construct the whole feature has refused. It is left as recorded: an
+empty `file` or `statement` is representable, and the review of a new entry remains what checks it.
+
+**The residue list, as it now reads:** two shapes the type cannot reach — a well-shaped but FALSE citation,
+and duplicate evidence entries collapsing to one finding (so the entry count measures nothing). The consumers
+list has left that list because it was never a limit of the type, only an unfinished application of it.
+Closing a shape is not the same as verifying the content of the evidence, and this entry says both.
+
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
 1. **(a) wire the projector as the writer.** `projectionTarget` gains exactly one live target whose

@@ -27,8 +27,11 @@
  * check added for its absence. `assertStampsAreDeclared` therefore checks CLASSIFICATION only, by design —
  * there is no un-justified stamp left for it to catch.
  *
- * What the type cannot enforce is that the cited file and statement are TRUE. That is a review obligation,
- * and it is named here so it is a known residue rather than a belief in total safety.
+ * Two things the type cannot reach, named here so they are known residues rather than a belief in total
+ * safety: it cannot enforce that a cited file and statement are TRUE (a well-shaped but false citation is
+ * representable), and a duplicate evidence entry collapses to one finding, so the entry COUNT is not a
+ * measure of anything. Neither is a shape the type left open — the consumers list was one and is now a
+ * non-empty tuple like `evidence` itself, because closing a shape is not the same as verifying content.
  *
  * ## The asymmetry that makes this coherent
  *
@@ -81,7 +84,8 @@ export interface CitedConsumer {
 /** The evidence ONE finding is built from. The label cannot be stated without it. */
 export type StampEvidence =
   | { readonly kind: "defect_being_fixed"; readonly wroteBy: CitedWrite }
-  | { readonly kind: "meaning_change"; readonly consumers: readonly CitedConsumer[] };
+  /** A TUPLE, not a list: a subject change with no reader is not representable (see the header). */
+  | { readonly kind: "meaning_change"; readonly consumers: readonly [CitedConsumer, ...CitedConsumer[]] };
 
 /**
  * One column whose pre-flip value was wall time, and the EVIDENCE for every finding it carries.
