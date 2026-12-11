@@ -17,6 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 
+import { sql } from "drizzle-orm";
 import { afterAll, expect, it } from "vitest";
 
 import {
@@ -36,7 +37,45 @@ const { driver, skipped } = context;
 
 afterAll(async () => {
   await context.dropFixtures();
+  // The pinned estate is created directly, so the driver's fixture book does not own it.
+  if (!skipped) {
+    await inTransaction(context.url, (tx) =>
+      tx.execute(sql`delete from stacks where id = ${PINNED_STACK}`),
+    ).catch(() => undefined);
+  }
 });
+
+/**
+ * The Stack id the certificate was frozen on. The estate must be the SAME estate, or the keys are not
+ * the same keys: the attribution tables are keyed by the subject identity plus `document.source_hash`,
+ * which is derived from `kg-shadow/<stackId>/<label>.md`. A random Stack id therefore makes both
+ * attribution tables compare ZERO cells — and the comparator refuses that as an empty population
+ * rather than reporting `total=0`, which is exactly how this case was caught.
+ */
+const PINNED_STACK = "00000000-0000-4000-8000-00000000f11f";
+
+/**
+ * The five-writer corpus on the PINNED Stack, so every key and every `source_hash` is run-invariant.
+ *
+ * @returns The pinned Stack id.
+ */
+async function pinnedCorpus(): Promise<string> {
+  const pinned = {
+    ...context.driver,
+    newStack: async (): Promise<string> => {
+      await inTransaction(context.url, (tx) =>
+        tx.execute(
+          sql`insert into stacks (id, name, domain) values (${PINNED_STACK}, 'kg-flip-pinned', 'kg-flip-pinned')`,
+        ),
+      );
+      return PINNED_STACK;
+    },
+  };
+  // A previous case in this process may have left the estate behind; the corpus writes into it.
+  await inTransaction(context.url, (tx) => tx.execute(sql`delete from stacks where id = ${PINNED_STACK}`));
+  const { stackId } = await writeAllWritersCorpus(context.url, pinned);
+  return stackId;
+}
 
 /** The frozen fixture, or `undefined` when the capture has not been taken yet. */
 function frozenText(): string | undefined {
@@ -91,12 +130,33 @@ it.skipIf(skipped)(
     const verdict = stabilityOf(first, second);
     console.log(describeStability(verdict));
 
-    // The freeze decision, which is what this case is for: a disagreement outside the wall-clock class is
-    // real non-determinism, and the certificate must not be frozen from it. This corpus is captured
-    // post-flip, where every instant is written once from its dating fact, so nothing is exempted here.
+    // CURRENT TRUTH, NOT ASPIRATION — the vintage, asserted as it is.
+    //
+    // The freeze decision, which is what this case is for: a disagreement outside the wall-clock class
+    // is real non-determinism, and the certificate must not be frozen from it.
     expect(verdict.freezable).toBe(true);
     expect(verdict.nonDeterminism).toEqual([]);
-    expect(verdict.meaningChanges).toEqual([]);
+    expect(verdict.rowConflicts).toEqual([]);
+    //
+    // The SIZE of `meaningChanges` is deliberately NOT pinned. This tree still writes the clocks with
+    // `now()` (`(c)` has not started), so a stored clock disagrees with the instant its own log states
+    // only when the two land in DIFFERENT milliseconds — which makes the count a coincidence of the
+    // machine's clock rather than a property of the system (measured 12 on the captured estate, 1 on
+    // this one: same code, same corpus). Pinning either number would pin the scheduler. What IS stable
+    // is the shape, and it is what this asserts: every meaning change is one of the EXEMPT columns,
+    // carrying its class, its findings and a non-zero key count.
+    //
+    // **(c) INVERTS THE PHENOMENON and must update this case in its own change (S35e):** once the
+    // projection writes the dating fact's instant, `meaningChanges` becomes empty and the exemption
+    // stops carrying the verdict at all — the assertion to add then is `toHaveLength(0)`.
+    for (const change of verdict.meaningChanges) {
+      expect(["event-clock", "folded-state"]).toContain(change.policyClass);
+      expect(change.findings.length).toBeGreaterThan(0);
+      expect(change.keys).toBeGreaterThan(0);
+      expect(verdict.exemptColumns.map((column) => `${column.table}.${column.column}`)).toContain(
+        `${change.table}.${change.column}`,
+      );
+    }
     // And no exclusion is silent: the exemption set is reported whole, with its class, its finding and
     // its stamp. The split is pinned because it is the reconciliation of the backward grep: twelve
     // `event-clock` columns carrying `defect_being_fixed` and four `folded-state` instants carrying
@@ -123,7 +183,9 @@ it.skipIf(skipped)(
       );
     }
     const frozen = readCertificate(text);
-    const { stackId } = await writeAllWritersCorpus(context.url, driver);
+    // The frozen artifact's estate, and the same documents: `assertPopulated` refuses a comparison
+    // whose attribution tables never joined, which is what a random Stack id produces here.
+    const stackId = await pinnedCorpus();
     const observed = await captureCurrent(stackId);
     const report = compareCaptures(frozen, observed);
     console.log(describeReport(report));
