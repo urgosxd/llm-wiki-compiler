@@ -1830,3 +1830,123 @@ entry lands inside a path that is already one of that delta's three, so it adds 
 content, and **cannot move the label.**
 
 **That last clause is not a limitation of this section: it is the seventh entry, restated about itself.**
+
+## Two instances and a refutation, from the closing run
+
+### The ninth instance: a brief's summary flattened a measured distribution
+
+**A BRIEF'S SUMMARY FLATTENED A MEASURED DISTRIBUTION.** The instruction handed to the unit that wrote `d14e14b7`
+stated that **three named sections appear in each of three commits**. The measurement says otherwise, and it says
+it per commit, on the headings themselves: of the three commits the section above names — `9a8dd670`, `47173608`
+and `ef480172` — **`The arrangement family, and the claim that makes it a finding` resolves in all three**, one hit
+in each of their blobs of this file, while **`The rule in its final form, and the seven instruments that looked
+right` and `The seventh entry: ours, and the reason a rule needs one` resolve in `ef480172` alone**, zero in the two
+before it. **The unit measured the distribution and wrote it instead of the brief's sentence**, and the measured
+sentence is what this file now carries at `docs/wiki-event-sourced-topology.md:1727-1731`.
+
+**MARK IT OURS, AND MARK THE POSITION, WHICH IS THE POINT: EVERY EARLIER INSTANCE WAS CAUGHT AFTER IT LANDED; THIS
+ONE WAS CAUGHT BETWEEN BRIEF AND COMMIT, BY THE UNIT THE BRIEF WAS HANDED TO.** The contrast is inside the record
+rather than beside it, because the seventh entry is the demonstration: **its own landing set was wrong and it took
+the NEXT commit to say so** (`:1733-1740`). This one cost no commit at all. **DISPOSITION UPSTREAM OF THE ARTIFACT
+IS THE ONLY PLACE WHERE CATCHING IS FREE** — after landing, a false summary costs a correction commit; before
+writing it, it costs a measurement.
+
+**And the flattening had a predecessor in the tree, which is why it was credible rather than merely mistaken.**
+`ef480172`'s version of that paragraph opened the seventh entry **"on the commits that carry these sections —
+`25254c6b`, `9a8dd670` and `47173608`"**, naming three commits for a claim one of them carried, and the paragraph at
+`:1723-1731` is the second version of that same sentence. **So the instruction repeated a sentence the record had
+already had to repair** — the mechanism by which a false summary survives is that it never has to be invented twice,
+only copied once, and a brief is the cheapest place to copy it into.
+
+**AND THE FAMILY NOW HAS FOUR MEMBERS DOING MORE WORK THAN THEIR EVIDENCE: A LABEL, A NUMBER, A SET, AND A SUMMARY.**
+The label is **"verdict pass" standing where "code verified" is read**, over a delta that contains no code
+(`:1756`). The number is **the tally that named its count correctly and its members incorrectly** (`:1738`). The set
+is **the wrong three that carried the entry's own shape and looked like the whole set** (`:1740`). **The summary is
+the most dangerous of the four because the other three are visible in the artifact and this one lives in the
+INSTRUCTION** — it is the only one whose defect is invisible to the reader of the record and visible only to whoever
+measures the thing the record was told to describe. **So the brief is the fourth place to put a claim at distance
+zero**, beside the sentence, the table and the list: a summary standing where its measurement does not is the same
+defect as a count without its list, and the reader it fails is the one who never opens the artifact, because the
+brief answered first.
+
+### The tenth instance: caught by running, not by reading
+
+**A REPAIR WAS DERIVED FROM A TRUE OBSERVATION AND WAS STILL WRONG.** The observation is real and it is this
+record's own: **at pre-commit the code-health gate audits a delta that spans two commits.** Measured in a
+scratch repository — `HEAD` at a commit that added `b.txt`, `c.txt` staged — **`git diff --name-only HEAD^` prints
+`b.txt` and `c.txt` while `git diff --name-only HEAD` prints `c.txt`**; and the day's own record measured the same
+asymmetry in the real tree, a hook run over `2 files changed, 236 insertions(+)` beside a post-commit verdict over
+`1 file changed, 120 insertions(+)`, **"a STRICT SUPERSET"** (`odd/tasks/wiki-event-sourced-topology.md:4020-4026`).
+**The repair was to substitute the exact base.** It passed review. **It was wrong, and ONLY THE GUARD CAUGHT IT, by
+refusing to run.**
+
+**The mechanism, checked against the script rather than remembered:** `refuse_vacuous_base`
+(`scripts/fallow-ci.sh:123-145`) resolves `base=$(git merge-base "$ref" HEAD)` (`:133`) and returns early unless
+that is `HEAD` (`:136`); with `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` the refusal is fatal (`:139-141`). **At pre-commit
+`HEAD` IS the commit that will become the parent** — proved here by a throwaway hook that recorded `git rev-parse
+HEAD` and, after the commit it gated, read `git rev-parse HEAD^`: **the same sha, `28cc516d…`, both times** — so an
+exact base and `HEAD` are **the same object at that instant**, and the guard forbids exactly that object. Executed
+against the real script in that scratch repository, `FALLOW_BASE=HEAD FALLOW_CI_REQUIRE_DISTINCT_BASE=1 bash
+scripts/fallow-ci.sh` exits **2** having compared nothing:
+
+```
+Fallow CI: refusing to run — HEAD already contains everything this checkout has (merge-base(HEAD, HEAD) is HEAD, 5bea813ccefd43fd93a88b505b17aafe3713fc46), so the gate compared nothing and a pass would be a statement about nothing. Point FALLOW_BASE at a base that is not HEAD, or check out the branch you meant to gate.
+```
+
+**THE LESSON OF THE POSITION IS DIFFERENT FROM THE ONE THE OTHERS CARRY: NINE INSTANCES WERE CAUGHT BY READING AN
+ARTIFACT AND ONE BY EXECUTING A PROPOSED FIX AGAINST THE THING THAT WOULD HAVE TO LIVE WITH IT.** The count is the
+ledger's and the position is this entry's, so the number is not restated as a proof here. **THE INSTRUMENT OF
+APPLICATION IS A CATCHING MECHANISM IN ITS OWN RIGHT** — review reads the proposal, and only the run puts the
+proposal inside the hook, where it has to work. **And closing a follow-up by observation is worth doing EVEN WHEN THE
+OBSERVATION REFUTES THE ENTRY RATHER THAN CONFIRMING IT**: that is the only way it would ever have been learned to be
+false, and a follow-up closed by argument would have closed in the wrong direction while looking like diligence.
+
+### The refutation, with its vintage: the exact base is unavailable by construction
+
+**THE EARLIER ENTRY'S REPAIR IS REFUTED.** That entry claimed the fix was to capture `HEAD` instead of `HEAD^`.
+**THAT IS REFUTED, AND THIS ENTRY DOES NOT CLOSE ANYTHING** — a refutation is a claim corrected, not a debt
+discharged, and the difference is the subject of this section. **AT PRE-COMMIT THE EXACT BASE IS UNAVAILABLE BY
+CONSTRUCTION: a gate that demands a distinct base and a claim that demands an exact base cannot both be honoured in
+the same hook**, because at the instant the hook runs the exact base and `HEAD` are one object and distinctness is
+precisely the prohibition on that object. **`HEAD^` is the only satisfiable base behind `HEAD`**, and the delta it
+audits is **a SUPERSET spanning two commits: safe in direction, wider than the claim** — measured above, `b.txt` and
+`c.txt` against `c.txt` alone. **A gate that over-covers cannot miss what the exact base would have caught; it can
+only report what the claim did not ask about. That is a weaker guarantee, stated as the weaker guarantee, and it is
+the only one the hook can give.**
+
+**ROOT CAUSE, IN THIS FORM: THE DEFAULT WAS THE WORKAROUND AND WE DISABLED IT.** `scripts/fallow-ci.sh` omits
+`FALLOW_CI_REQUIRE_DISTINCT_BASE` from its local default for a stated reason (`:108-118`): "`.husky/pre-commit` and
+`gates:static` both run this script, and a branch whose first commit has not landed yet has `HEAD == main`, so a
+fatal check here would make every branch's first commit impossible — and `AGENTS.md` forbids `--no-verify`."
+**The variable is correct in CI, where the base is a RANGE BOUNDARY** — `.github/workflows/ci.yml:328` takes it from
+`github.event.pull_request.base.sha || github.event.before`, `:341` points `refs/heads/main` at that commit, and
+`:330` sets the variable in the same step, **"the ONLY place that sets it"** (`:300`) — **and it is wrong in a hook,
+where the base is the WOULD-BE PARENT.** **THE CLASH IS NOT A DEFECT IN THE GUARD OR IN THE CLAIM — IT IS A CI
+VARIABLE APPLIED IN A HOOK.**
+
+**Written plainly, because the next author who sets it will otherwise meet exit 2 and conclude the script is broken:
+the script is working.** `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` beside `FALLOW_BASE=HEAD` in a pre-commit hook asks the
+guard to certify a comparison of an object with itself, which is the one thing it exists to refuse, and it refuses
+with the sentence quoted above rather than with a failure. Under the local default the same invocation **warns and
+then runs** (`:143`) — the same fact in the other register, and the reason the strict mode is not a local mode.
+
+**AND THE LIFTING IS THE PATH, NOT THE STATE.** A later mechanism can give the check the new sha **by moving it
+behind the commit**: post-commit the exact base exists, is not `HEAD`, and a comparison against it is both distinct
+and exact — the one state in which the guard and the claim agree. **That is recorded as the available path and not
+as something taken:** no commit in this leg moves the check, the hook's base is still `HEAD^`, and the superset delta
+it audits is still the delta this record has.
+
+## What these three entries do not claim
+
+**EVERY COMMAND BEHIND THEM WAS A READ OR A RUN IN A SCRATCH REPOSITORY:** one `git show <sha>:docs/wiki-event-sourced-topology.md`
+per commit with `grep -c -F` over the three headings; `git diff --name-only` twice, against `HEAD^` and against
+`HEAD`; `git rev-parse` on `HEAD`, on `HEAD^` and inside the throwaway hook; and
+two executions of `scripts/fallow-ci.sh` in a `mktemp -d` repository with no remote and no `node_modules` — the
+strict run exiting `2` before the analyzer, the default run warning and then failing on the absent binary, which is
+that repository's limit and not the gate's. **No suite, no build and no gate ran for this section, and nothing here
+claims that any tree is gated.** This section lands inside `docs/wiki-event-sourced-topology.md`, a path already
+inside the `.md`-only delta the section above measured, so it adds no path and **cannot move that label.**
+
+**And the third entry's refusal to say "closed" is not modesty.** A refuted claim and an open path are two facts,
+and a record that calls the pair a closure has performed the substitution all four members of the family make: a
+word doing more work than the evidence under it.
