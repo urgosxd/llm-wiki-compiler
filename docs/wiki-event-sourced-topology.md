@@ -175,6 +175,11 @@ the mutation RED — and item 6 is literally "no test would catch a regression i
 exactly the state of a change whose runs are owed; what discharges it is the commit that lands the
 window's evidence, so UNTIL THAT COMMIT EXISTS THE RISK LINE STANDS UNRESOLVED.**
 
+**THE DEBTS WERE ALWAYS THERE; WHAT CHANGED IS THAT THEY ARE NAMED — a branch with ONE UNNAMED DEBT is
+worse than a branch with FIVE NAMED ONES, because the first cannot be discharged in a window and the
+second can.** The consequence is that the debt count rising while the code shrinks is **not a
+regression**: it is the difference between a number and a list, and the measurement getting sharper.
+
 **The consolidation's coverage delta, as a ledger.** Four queries used to compute the pages side. One
 line each, with where its assertion lives now:
 
@@ -229,6 +234,21 @@ Both are the same class the certification produced repeatedly: **a check that ap
 and does not.** Neither is this feature's and neither is fixed here; each needs the owner of that gate
 surface.
 
+## A hook is a sequence, so citing it requires naming which gates ran
+
+**"hook green" is ambiguous, because a hook is not one check.** `.husky/pre-commit` runs three gates
+**in order** under `sh -e` — `fallow:ci`, then `tsc --noEmit`, then `typecheck:foundation` — and `sh -e`
+aborts on the first non-zero exit, so an abort at gate one leaves the other two **UNREACHED, not
+passed.**
+
+**The concrete case that produced the rule.** The first attempt to commit the coverage checkpoint was
+blocked by `fallow:ci` on an introduced duplication. "The hook passed types" would have been **false in
+a way nobody could see**, because `tsc` and `typecheck:foundation` were never reached. The retry ran all
+three, and **THAT** is why the second attempt can be cited.
+
+**The requirement, in one operative sentence: WHENEVER A HOOK IS CITED AS EVIDENCE, SAY WHICH GATES
+EXECUTED AND WHICH WERE NEVER REACHED.**
+
 ## The window rule, and the fifth clause it was missing
 
 A run is evidence only if the host could have served it, so the rule states five clauses. Four of them are
@@ -267,6 +287,31 @@ from the covered process's ppid.
 PIDS OBSERVED, THE OWNER SESSION AND PANE THAT IS ALIVE, and THE EVIDENCE USED for that liveness.** The
 reason in one sentence: a reading whose validity depends on an unrecorded liveness check is a reading
 nobody can audit — the same defect as a count whose population is unstated.
+
+## A repetition is read by which world it landed in, not by the count of greens
+
+**A repeated run answers a narrower question than it looks like it does: THREE PASSES ARE A FAILURE TO
+REPRODUCE, NOT A PROOF OF DETERMINISM** — a test that fails one run in ten passes three of three most of
+the time, so "all three green" means "not reproduced in three runs", never "the file is fine". A
+reconciliation must therefore **NAME WHICH OF THREE WORLDS** it landed in, because the consequences
+differ: **(a) DETERMINISTIC-PASS**, where the contrary observation was contention or environment;
+**(b) DETERMINISTIC-FAIL**, where the gate of record's zero-failure line is contradicted; and
+**(c) NON-DETERMINISTIC**, where **BOTH runs were true** and the suite carries a test whose verdict moves
+while the code does not.
+
+Two refinements make those distinguishable. **(i) IF THE REPETITION COMES BACK GREEN, THE NEXT STEP IS A
+READ AND NOT MORE RUNS** — look at that test for wall-clock dependence, ordering dependence, and
+dependence on shared database state left behind by another file, because a flake that will not reproduce
+under repetition is usually one that needs a resource somebody else was holding. **(ii) EVERY RUN IN A
+REPETITION MUST CARRY ITS OWN BRACKETED HOST READING**, because that is what separates a flaky test from
+a contended one: if the repetitions pass on a bracketed quiet host while the failing observation came
+from an unbracketed run, **CONTENTION IS THE LEADING HYPOTHESIS over a defect**, and the two have
+completely different consequences for what happens next.
+
+**The operative consequence: IF A GATE-OF-RECORD LINE IS EVER CONTRADICTED OR FOUND UNSTABLE, THE CAVEAT
+GOES ON THAT LINE ITSELF — THE SUITE CONTAINS A TEST WHOSE VERDICT IS NOT STABLE ACROSS RUNS ON THE SAME
+CODE — and it is a finding about the repository rather than about the feature that happened to measure
+it.** It does not get absorbed into a skip, a footnote, or a rerun.
 
 ## What is deferred, and why: the flip
 
