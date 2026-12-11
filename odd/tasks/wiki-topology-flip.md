@@ -220,7 +220,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T6b | S1, S6, S8 | worker | done | pending close-out |
 | T6c | S2, S15 | worker | done | pending close-out |
 | T7 | S10 | worker | done | pending close-out |
-| T8 | S11 | verify (read-only) | pending | pending close-out |
+| T8 | S11 | worker (route changed from `verify (read-only)` — see L12) | done | pending close-out |
 | T9 | S12 | worker | pending | pending close-out |
 | T10 | S13 | verify (read-only) | pending | pending close-out |
 
@@ -1914,3 +1914,217 @@ lint` (red at the base with the ten inherited excesses L4's addendum names, and 
 source), and the `tsconfig.test.json` typecheck (nothing in the test tree was edited).
 
 T7 is marked done on the evidence above; `Commit: pending close-out`, and nothing was committed.
+
+**L12** (T8, worker): **ROUTE CHANGED, and the change is recorded rather than absorbed**: this row
+was written as `verify (read-only)`, but S11 requires the restore command to be WRITTEN INTO THE
+RECORD, and a read-only verifier writes nothing. The measurement is a verifier's job; the record is
+a writer's, so the route is `worker` and the whole of this task's only repository edit is this
+document. Serves **S11**, verbatim: `Anything that changes what production reads is restorable: the
+state before and after are recorded, and the command that restores the previous state is written into
+the record.` T8 changed NO production file and NO test file.
+
+**PART 1 — WHAT PRODUCTION READS, AND THE COMMAND THAT PUTS IT BACK.** The feature's production
+surface, verbatim from `git diff --name-only 9af40d05 HEAD -- packages src` (12 paths; `9af40d05` is
+confirmed the merge-base: `git merge-base 9af40d05 HEAD` printed
+`9af40d0575cd2b9c5a142bd371d00c858ad01271`):
+
+```
+packages/wiki/src/compiler/link-anchoring.ts
+packages/wiki/src/compiler/resolver.ts
+packages/wiki/src/context/resolve-target.ts
+packages/wiki/src/dimensions/wiki/topology-emission.ts
+packages/wiki/src/dimensions/wiki/topology-projection.ts
+packages/wiki/src/dimensions/wiki/topology-rows.ts
+packages/wiki/src/eval/graph-health.ts
+packages/wiki/src/trust/page-apply.ts
+packages/wiki/src/viewer/api-pages.ts
+packages/wiki/src/viewer/graph.ts
+packages/wiki/src/viewer/snapshot.ts
+packages/wiki/src/viewer/types.ts
+```
+
+`git diff --name-status 9af40d05 HEAD -- packages src` classifies them as ELEVEN `M` plus ONE `A`
+(`packages/wiki/src/dimensions/wiki/topology-rows.ts`); zero `D`, zero `R`. One further changed path
+is DECLARED OUTSIDE this restore set on purpose: `eslint-baseline.json`, a lint baseline. It is not
+something production reads at runtime — restoring it would change no behaviour — and the restore set
+below is exactly what the assignment named (`packages src`). A person who also wants the lint gate at
+its pre-feature shape restores it separately and knows they are restoring a check, not behaviour.
+
+**THE COMMAND, in the paste-able form that was MEASURED TO APPLY.** The single-list form the
+assignment proposed — `git checkout 9af40d05 -- <all twelve paths>` — **DOES NOT APPLY**, and that
+measurement is why this record does not simply write it down: `git checkout` is all-or-nothing over
+its pathspec list, and `topology-rows.ts` DOES NOT EXIST at `9af40d05`, so the whole command refused
+and restored NOTHING. Observed verbatim, in the scratch copy at `7737967d`:
+
+```
+$ git checkout 9af40d05 -- packages/wiki/src/compiler/link-anchoring.ts … packages/wiki/src/viewer/types.ts
+error: pathspec 'packages/wiki/src/dimensions/wiki/topology-rows.ts' did not match any file(s) known to git
+exit status 1
+$ git status --short
+?? node_modules
+```
+
+Nothing was restored by that run — the only `git status` line is the scratch copy's own symlinked
+`node_modules`. The restore is therefore TWO statements, because a file ADDED by the feature is not
+restored by a checkout, it is restored by its ABSENCE:
+
+```bash
+# 1. the ELEVEN files the feature MODIFIED go back to 9af40d05, byte for byte
+git checkout 9af40d05 -- \
+  packages/wiki/src/compiler/link-anchoring.ts \
+  packages/wiki/src/compiler/resolver.ts \
+  packages/wiki/src/context/resolve-target.ts \
+  packages/wiki/src/dimensions/wiki/topology-emission.ts \
+  packages/wiki/src/dimensions/wiki/topology-projection.ts \
+  packages/wiki/src/eval/graph-health.ts \
+  packages/wiki/src/trust/page-apply.ts \
+  packages/wiki/src/viewer/api-pages.ts \
+  packages/wiki/src/viewer/graph.ts \
+  packages/wiki/src/viewer/snapshot.ts \
+  packages/wiki/src/viewer/types.ts
+
+# 2. the ONE file the feature ADDED is deleted, because at 9af40d05 it does not exist
+git rm -q packages/wiki/src/dimensions/wiki/topology-rows.ts
+```
+
+**WHAT THAT RESTORES, stated plainly.** Two production reads move, and both are named:
+
+1. **The graph's edge source goes back to the BODY PARSE.** `buildGraphData` stops taking a required
+   positional edge list and reads `DefaultViewerPage.outgoingLinks` / `.danglingLinks` again, both
+   assigned in `viewer/collect.ts` from `extractWikilinkSlugs(page.body)` / `extractWikilinkTargets`
+   — measured at the base: `git show 9af40d05:packages/wiki/src/viewer/graph.ts` gives `outgoingLinks`
+   at `:152` and `:201` (body-derived `outDegree`) and `danglingLinks` at `:134` and `:155`, and the
+   reverted tree has no `unavailableGraphData` at all (`grep -c` → `0`). The projection-backed read
+   `readWikiTopologyRows` loses its only production consumer with `viewer/snapshot.ts` restored, and
+   the module itself is gone (`topology-rows.ts` deleted).
+2. **The emitter's facts path goes back to ACCEPTING AN ABSOLUTE MEMBERSHIP.** At the base,
+   `approvedLinks` returns a caller's whole set verbatim — `git show`
+   `9af40d05:packages/wiki/src/dimensions/wiki/topology-emission.ts` `:843` `if (request.links !==
+   undefined) return new Set(request.links);` — and `PageTopologyPageFacts.links`
+   (`page-apply.ts:141`) / `PageTopologyIndexEntry.links` (`:233`) carry that absolute set again. That
+   is S4's RED shape still present, which is exactly what "restore the previous state" means: the
+   wrong shape becomes expressible again.
+
+**THE PROOF IT APPLIES, and how the copy was made.** A copy WITHOUT `.git` cannot run a checkout, and a
+copied `.git` FILE would point back at the real repository's `gitdir` — a `git checkout` run through
+that could have moved the REAL index. So the isolation used is a clone, which is idle toward the
+source:
+
+```
+mktemp -d /tmp/t8-revert-XXXXXX              -> /tmp/t8-revert-rhQUJb
+git clone -q --no-tags --single-branch --branch feature/wiki-topology-flip \
+  /home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feature-wiki-topology-flip \
+  /tmp/t8-revert-rhQUJb/repo                            # exit 0
+cd /tmp/t8-revert-rhQUJb/repo && git log --oneline -1   # 7737967d docs(odd): pin that the flip's comparison can fail in both directions (T7)
+ln -s <worktree>/node_modules ./node_modules            # symlinked, never copied
+```
+
+Every command below ran in the FOREGROUND, INSIDE the copy, and nothing wrote to the worktree:
+
+```
+$ node node_modules/typescript/bin/tsc --noEmit     # BASELINE, copy at 7737967d, before any revert
+tsc exit status: 0
+exit status 0 (no diagnostics)
+$ git checkout 9af40d05 -- <the eleven MODIFIED paths>
+checkout exit status: 0
+$ git rm -q packages/wiki/src/dimensions/wiki/topology-rows.ts
+git rm exit status: 0
+$ git diff --stat 9af40d05 -- packages src
+(EMPTY — the production tree is byte-identical to 9af40d05)
+$ node node_modules/typescript/bin/tsc --noEmit     # AFTER the revert
+tsc exit status: 0
+exit status 0 (no diagnostics)
+```
+
+So: baseline `0`, checkout `0`, `git rm` `0`, and `tsc` `0` with the production tree reconstructed at
+`9af40d05` — the revert COMPILES, with no diagnostic to report.
+
+**THE HONEST LIMIT, in one sentence.** Reverting PRODUCTION ALONE leaves the tests at HEAD asserting
+the FLIPPED behaviour, and they will fail against the reverted code, so the tests follow the behaviour
+and a full revert is production PLUS tests together. Measured rather than asserted: in the reverted
+copy `test/dimensions/wiki-topology-rows.test.ts:46` still imports
+`../../packages/wiki/src/dimensions/wiki/topology-rows.js` (the file step 2 deleted) and
+`test/answer-citation-viewer-stack.test.ts:7` still imports `unavailableGraphData` (count `0` in the
+reverted `graph.ts`). The full-revert form, for the record, is the same two steps over the whole
+diff — `git checkout 9af40d05 -- $(git diff --diff-filter=M --name-only 9af40d05 7737967d)` plus
+`git rm -q` of the EIGHT files the feature added outside this document
+(`packages/wiki/src/dimensions/wiki/topology-rows.ts` and the seven new `test/` files, enumerated by
+`git diff --diff-filter=A --name-only 9af40d05 HEAD`).
+
+**PART 2 — WHETHER ANY STORED STATE CHANGED. IT DID NOT.**
+
+- Migrations and schema, verbatim command and observed output:
+  `git diff --name-only 9af40d05 HEAD -- db packages/wiki/src/dimensions/wiki/migration_wiki_page_links.sql packages/wiki/src/dimensions/wiki/migration_wiki_page_nodes.sql packages/wiki/src/dimensions/wiki/schema.sql`
+  → **EMPTY** (exit 0). All three files exist at both ends (`git cat-file -e` on each → `present` at
+  `9af40d05` and at `HEAD`), and there is no `db/` directory at the base at all. The data SHAPE did
+  not move, so there is no migration to undo.
+- Data writes, verbatim command:
+  `git diff 9af40d05 HEAD -- packages | grep -nE "^\+.*(insert into|update |delete from)" | head -20`
+  → **EMPTY**. Repeated case-insensitively (`-niE "^\+.*(insert into|update .* set|delete from)"`) →
+  **EMPTY**. Widened once more to any added line mentioning one of those words at all
+  (`git diff 9af40d05 HEAD -- packages | grep -niE "^\+.*\b(insert|delete|update)\b"`) → exactly TWO
+  hits, both PROSE and neither a statement: the
+  `rebuildWikiPageLinks` doc block's "The delete is safe because this projection is both tables' ONLY
+  writer" and the same block's quotation of `migration_wiki_page_nodes.sql:83`'s
+  `grant select, insert, update, delete on … to llmwiki_app`. Classification: **pre-existing-moving =
+  none, new = none.**
+- Therefore, stated in the record as S11 asks: **this feature migrates nothing, backfills nothing, and
+  rewrites no stored row.** Nothing was found that would contradict it, so the stop condition did not
+  fire.
+
+**PART 3 — THE DERIVED STATE'S OWN RECOVERABILITY, its dividend and its hazard.**
+
+1. **The transaction contract is the CALLER's, and the function says so.**
+   `rebuildWikiPageLinks(store, tx: DatabaseHandle, stackId)` takes the transaction as a PARAMETER and
+   never opens one; its doc block, verbatim: "The delete and the insert are one unit on `tx`, so a
+   failure leaves the previous projection untouched and a commit moves both tables to exactly what the
+   log states." The only callers measured are tests and fixtures — **no production caller**:
+   `grep -rn "rebuildWikiPageLinks(" --include=*.ts packages` outside the definition file is EMPTY, the
+   wider `grep -rn "rebuildWikiPageLinks\|projectWikiTopology" --include=*.ts packages test scripts`
+   returns only comment mentions plus `test/` call sites (and `scripts/` returns nothing), and no
+   package index re-exports it. The reader side IS wired (`viewer/snapshot.ts:55` imports
+   `readWikiTopologyRows`), so at HEAD production READS a projection whose rebuild nothing in
+   production invokes; the restore below is therefore a callable function on the harness seam, not a
+   shipped CLI command.
+   The fixture's `rebuild()` opens the transaction like this, verbatim
+   (`test/fixtures/topology-window-suite.ts:299-301`):
+
+   ```ts
+     /** Rebuild BOTH projection tables from the log, on a tenant-bound transaction. */
+     async function rebuild(): Promise<WikiTopologyProjection> {
+       return await inScope((tx) => rebuildWikiPageLinks(createEventStore(db), tx, stackId));
+     }
+   ```
+
+   and `inScope` is `inTenantScope` (`test/fixtures/wiki-case.ts:89`), which — as the production seam
+   builds it — drops to the application role, binds the tenant with
+   `select set_config('app.stack_id', …, true)` and runs the work inside
+   `withPageBatchTransaction(handle, () => work(handle))`
+   (`packages/wiki/src/dimensions/wiki/page-batch-transaction.ts:48`).
+2. **What a failure mid-rebuild leaves behind.** INSIDE a transaction, nothing: the two deletes and
+   the chunked inserts roll back together and the previous projection is untouched. OUTSIDE one, a
+   TRUNCATED PROJECTION — both tables deleted for the stack with only the chunks that ran re-inserted,
+   which is a projection that exists and is wrong, not a projection that is missing.
+3. **Why the restore for this surface is a COMMAND and not a backup.** The log is the write model and
+   the tables are its read model, so re-running `rebuildWikiPageLinks` on a tenant-bound transaction
+   reconstructs both tables exactly from `public.graph_events`, and no stored snapshot need be kept.
+4. **The dependency, stated and not glossed.** That command is only a restore while the LOG IS INTACT:
+   a rebuild replaces the tables with what the log states, so over a truncated, lost or
+   partially-rolled-back log the "restore" shrinks a correct projection to match a damaged source, and
+   the delete makes the loss unrecoverable from that source. **The tables are therefore NEVER safe to
+   truncate in general — only with the log intact** — and per S8 the agreement such a rebuild can be
+   checked against is agreement, never sufficiency.
+
+**CHECKED AND CLEANED.** The scratch copy was deleted in the same command that took the final checks
+(`rm -rf /tmp/t8-revert-rhQUJb`, with the scratch path file `/tmp/t8-scratch-path.txt`), and
+`git status --short` in the worktree shows ONLY `M odd/tasks/wiki-topology-flip.md`. No production
+file, no test file, no fixture, no cache and no scratch path was left behind, and the revert never ran
+against the real tree.
+
+Not run, declared rather than implied: any test execution — the `tsc` pair above is the verification
+this assignment named, and the focused suites' verdicts belong to the tasks that own those rules; the
+full-suite gate (T10's, and it needs the Manager's agreed window); `pnpm run lint` (red at the base
+with the inherited excesses L4's addendum names, and this task changed no source); the
+`tsconfig.test.json` typecheck; and the engineering-record update (T9's).
+
+T8 is marked done on the evidence above; `Commit: pending close-out`, and nothing was committed.
