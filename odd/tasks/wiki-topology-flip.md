@@ -26,6 +26,15 @@ configuration may restore that derivation. The surface as measured before the fe
 Which reader populates `outgoingLinks` is MEASURED first and stated in the record; it is not
 assumed by this spec.
 
+**Amendment (T2 convention gate, measured).** The edge constructor is `buildEdges` at
+`packages/wiki/src/viewer/graph.ts:149`; the `:134` cited above lands inside
+`buildGhostDisplayMap` (`:131-139`). Two further body-derived quantities are graph membership and are
+covered by this spec: `buildNode` (`graph.ts:201`) computes `outDegree` from
+`page.outgoingLinks.filter(...)`, and `graph.ts:156-159` emits ghost edges from
+`page.danglingLinks`. `collect.ts:200-203` KEEPS its assignment: `outgoingLinks` has non-graph
+consumers (`viewer/api-pages.ts:468`, `viewer/server.ts:506`) and five parity pins, and this spec's
+subject is GRAPH membership, not the page payload.
+
 **S3 — For the wiki dimension the log is the write model and the graph surface is derived state.**
 `public.graph_events` rows with graph_kind='wiki' are authority for membership.
 `wiki.page_nodes` and `wiki.page_links` are written ONLY by
@@ -99,6 +108,19 @@ or is disqualified there is NO VERDICT, and no population is synthesised by tall
 counted.`
 A reconciliation discrepancy found while taking this feature's measurements is REPORTED as a finding
 with its evidence and left unrepaired. No accounting, counter or tally is changed by this feature.
+
+**S15 — The user-facing consequence of the flip is declared, not absorbed.** The wiki graph's edges
+come from the log; a checkout with no Stack has no log. In that state the viewer graph reports an
+explicit unavailable signal and NEVER renders a body-derived graph. Measured convention behind this
+rule (T2 convention gate): `viewer/snapshot.ts:122` `index: { available: false, href: INDEX_HREF,
+body: "", outgoingLinks: [] }` with its own rule "that is the honest classification of a state that
+was never read … and NO read is performed", and `eval/stats.ts:29-32` "reports available: false — a
+DISTINCT degrade signal, never silently 0".
+The documented Stack-less viewer therefore loses its page graph: `docs/introduction.mdx:47`,
+`docs/guides/clp/build-your-first-profile.mdx:20-22`, `docs/troubleshooting/faq.mdx:151`. T9 updates
+those statements in the same change that changes them (S12).
+If this consequence is rejected, the feature stops: the only alternative is a body fallback, which S2
+forbids, and a fallback reachable only in one backend is a flag by another name.
 
 ## Compared surface — S5 declaration (T1)
 
@@ -182,8 +204,8 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | --- | --- | --- | --- | --- |
 | T0 | S9 (enabling) | worker | pending | n/a — gitignored install |
 | T1 | S2, S5, S6 | verify + worker (doc edit) | done | this commit (docs-only: the declaration above) |
-| T2 | S2, S3 | worker | pending | pending close-out |
-| T3 | S2 | worker | pending | pending close-out |
+| T2 | S3, S5 | worker | pending | pending close-out |
+| T3 | S2, S15 | worker | pending | pending close-out |
 | T4 | S3, S4 | worker | pending | pending close-out |
 | T5 | S7 | worker | pending | pending close-out |
 | T6 | S1, S6, S8 | worker | pending | pending close-out |
@@ -203,12 +225,20 @@ payload types; and therefore whether a curation/kind field must be minted for th
 carry the edge set that `wiki.pages.links` carries today. Output is the S5 surface declaration,
 returned as text by the read-only verifier and appended to this document by a worker; the verifier writes nothing.
 
-T2 — Repoint production graph edges onto the projected surface, test-first, with the existing viewer
-graph behaviour pinned by a test that proves the previous behaviour still holds.
+T2 — The projection read port. A row store under `packages/wiki/src/dimensions/wiki/` that reads
+`wiki.page_links` (`valid_to is null`) and `wiki.page_nodes` (`retired_at is null`), shaped like
+`CuratedLinkStorePort` (`packages/wiki/src/compiler/curated-links.ts:130`) and living beside its
+siblings. It is the FIRST production reader of those tables, so it has an analogy, not an ancestor.
+It returns VALUES; it never hands a port to the graph.
 
-T3 — Delete the table read: remove the derivation of graph membership from
-`wiki.pages.links` / `wiki.curated_links`, with a structural test that no such read path
-remains (not a flag, not a fallback).
+T3 — Repoint the graph onto those values and delete body-derived membership. The edge input to
+`buildGraphData` is REQUIRED: an optional input is the forbidden flag (`graph.ts:66-70` documents
+"when ABSENT … byte-identical to the wikilink-only graph"). `buildEdges`, body-derived `outDegree`
+(`graph.ts:201`) and body-derived ghost edges (`graph.ts:156-159`) all go; a missing projection yields
+the explicit unavailable signal of S15. RED tests: (i) a body edge absent from the projection must
+VANISH from the graph; (ii) a projected edge absent from the body must APPEAR; (iii) degree comes from
+the projection; (iv) no projection yields unavailable and never the body. The ghost population is
+measured and reported here, decided in T6.
 
 T4 — The projector is the only writer of the graph surface, and no stage supplies a membership: drop
 any caller-supplied `known`-shaped input rather than validating it (S4).
