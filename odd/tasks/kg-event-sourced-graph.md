@@ -866,27 +866,26 @@ B4. **Phase order is a gate, not a preference (S9).** T7 does not start until T6
 
 ## Writer inventory
 
-S20a's mapping, re-derived at the flip's **(a)**, and describing the tree as it stands: **(c) has not
-run**, so the post-deletion census is a claim to reinstate when it is real and is not made here. What
-is measured today: the projection is wired and is the ONLY production writer of `ontology_entities`
-and `ontology_relationships`. `writer-inventory.ts` carries the single row (`WRITER_INVENTORY`) and
+S20a's mapping, re-derived at the flip's **(a)** and again after **(c)**, and describing the tree as it
+now stands. What is measured: the projection is the ONLY production writer of ALL FOUR tables —
+`ontology_entities`, `ontology_relationships`, `entity_source_documents` and
+`relationship_source_documents` — and no other production file in this package contains a write
+statement against any of them. `writer-inventory.ts` carries the single row (`WRITER_INVENTORY`) and
 the census of the five (`FORMER_WRITERS`), and `writer-inventory.test.ts` asserts both against the
 scan — `productionWriters()` must equal exactly `["core/kg-events/live-projection.ts"]`, every former
 writer must still be a production file, and none of them may appear in the writer set. The counts are
 derived, never edited: `productionFiles()` walks the tree and `writeStatements()` cuts each statement
 at its template's closing backtick.
 
-**Two limits of that census, stated because a scan's scope is part of its claim.** (1) The five former
-command-path writers are still present, still own their decisions, and no longer contain a write of
-these two tables — that is (a)'s effect, measured by the scan above; what (c) removes is the dead SQL
-command path they used to hold, and until it runs this inventory describes a wired projection rather
-than a deleted write path. (2) The **attribution tables are not yet proven single-writer**:
-`writer-scan.ts` recognises a writer by a statement naming `ontology_(entities|relationships)`, so a
-file that writes only `entity_source_documents` / `relationship_source_documents` is invisible to it —
-and exactly such a file still exists, `core/graph-support.ts`, holding inserts into both attribution
-tables. Its two exports have no production caller left, so what keeps attribution single-writer today is
-REACHABILITY, not the scan; widening the scan to the attribution tables is the measurement that would
-make the claim mechanical, and it is named as a follow-up rather than assumed.
+**The census's scope, widened by (c) so the claim is mechanical.** `writer-scan.ts` used to recognise a
+writer by a statement naming `ontology_(entities|relationships)` only, which made a file writing ONLY
+the attribution tables invisible — and one existed: `core/graph-support.ts` still held
+`insert into entity_source_documents` / `insert into relationship_source_documents` (plus the
+`detached_at = null` revival) with no production caller left. Single-writer for attribution was a
+statement about REACHABILITY, not about the scan. `(c)` deleted those two statements and widened the
+pattern to the four tables in the SAME change, so the population is now the one the claim is about: a
+sixth writer that writes only an attribution row fails `verdict-writers.test.ts` and
+`writer-inventory.test.ts` exactly like one that writes a node.
 
 | Writer — the statement it runs | The fact it establishes | Kind that states it | Existing or new |
 | --- | --- | --- | --- |
@@ -920,9 +919,11 @@ writer contradicts this paragraph and `writer-inventory.test.ts` is where it sho
 own list, and so are `verified`, `source_kind`, `pipeline`, `classification_state` and the rest of the
 catalog family — but no longer because the log lacks them: `provenance` and the two classification
 kinds carry all of them, and `column-policy.ts` labels each one, so the projection writes them. What no
-payload carries is the four clocks and `proposed_type`: the clocks are `occurredAt` (S22b) and
-`proposed_type` is `trigger-owned`. `## Compared-column inventory` below is that paragraph as an
-enumeration, column by column, with the event or the exclusion that answers for each.
+payload carries is the clocks, and they are `occurredAt` (S22b). `proposed_type` used to be on this list
+as `trigger-owned`; since (c) the log states it too (the declaration's own `type`, kept birth-only) and
+the label has no members, so it is removed rather than kept at zero (S26e's rule). `## Compared-column
+inventory` below is that paragraph as an enumeration, column by column, with the event or the exclusion
+that answers for each.
 
 ## Compared-column inventory
 
@@ -975,7 +976,7 @@ said so, because that is what a rebuild has to reproduce.
 | nodes | `ontology_verdict` | `NodeDeclared.class.verdict`; `NodeTypeClassified` (accepted); `NodeTypeRejected` (rejected) | `declareNode`; `applyNodeClass` with R5's `mergedClass` |
 | nodes | `ontology_rejection_reason` | the same three (`NodeDeclared.class.reason`, `NodeTypeRejected.reason`) | the same, R5 |
 | nodes | `ontology_offending_type` | `NodeDeclared.class.offending`; `NodeTypeRejected.type` (the refused type is what the column stores) | the same, R5 |
-| nodes | `retired` (bool) | `NodeRetired` closes it; `NodeDeclared` / `NodeCorroborated` re-open it | `retireNode`; `revivedNode` from `declareNode` / `corroborateNode` |
+| nodes | `retired_at` (INSTANT, by value since S35c) | `NodeRetired.occurredAt` dates it; `NodeDeclared` / `NodeCorroborated` / `NodeApproved` re-open it and write NULL | `retireNode` (`retiredInstantOf`); `revivedNode` from `declareNode` / `corroborateNode` / `approveNode` |
 | nodes | `extracted_by_model` | `NodeDeclared.extractedByModel` — the model the INSERT bound, stated by the birth event and by NO later one (S25, S25a); absent for a log written before the field existed (S25c) | `declareNode` (birth-only) |
 | nodes | `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `catalog_version`, `classifier_version` (9 cells) | `NodeClassificationRecorded.classification` — **minted into the boundary by S31**, and stated by genesis for a row that already held one | `recordNodeClassification` (straight assignment: the decision replaces the record's) |
 | edges | `from_key`, `to_key` | the edge claim on `EdgeDeclared` (and on every edge event); the tuple IS the edge's stream key | `declareEdge` (`edgeKeyOf`) |
@@ -984,16 +985,16 @@ said so, because that is what a rebuild has to reproduce.
 | edges | `description` | `EdgeDeclared.description`; `EdgeCorroborated.description` | `declareEdge`; `corroborateEdge` with R2 (`edgeDescription`: the candidate follows a STRICTLY higher confidence) |
 | edges | `confidence` | `EdgeDeclared.confidence`; `EdgeCorroborated.confidence` | `declareEdge`; `corroborateEdge` with R1 (`edgeConfidence`, `greatest`) |
 | edges | `ontology_verdict`, `ontology_rejection_reason`, `ontology_offending_type` | `EdgeDeclared.class`; `EdgeCorroborated.class` — the edge side has no verdict kind because no writer states an edge verdict on its own (L17's measurement) | `declareEdge`; `corroborateEdge` with R5's `mergedClass` |
-| edges | `retired` (bool) | `EdgeRetired` closes it; `EdgeDeclared` / `EdgeCorroborated` re-open it | `retireEdge`; `revivedEdge` |
+| edges | `retired_at` (INSTANT, by value since S35c) | `EdgeRetired.occurredAt` dates it; `EdgeDeclared` / `EdgeCorroborated` re-open it and write NULL | `retireEdge`; `revivedEdge` |
 | edges | `extracted_by_model` | `EdgeDeclared.extractedByModel` — birth-only for the same reason and with the same absence rule (S25, S25a) | `declareEdge` (birth-only) |
 | edges | the same nine cells, plus `compatibility` (10 cells) | `EdgeClassificationRecorded.classification` — the edge table's column set is the node's plus the endpoint-compatibility verdict, which is why it is 10 and not 9 (S31) | `recordEdgeClassification` |
 | entity attribution | `identity_key` (key) | the documenting payloads' `documentId` (`NodeDeclared`, `NodeCorroborated`) and `DocumentAttached` / `DocumentDetached` with a node subject | `declaredAttribution` / `assertedAttribution`; `attachDocument`; `detachDocument` |
 | entity attribution | `document_hash` (key) | **not a value the log states**: the events name the document by ID, and the surface resolves the ID to `stack_documents.source_hash` by join. Stated as a finding below | materialization's `left join stack_documents` |
-| entity attribution | `detached` (bool) | `DocumentDetached` (node subject) closes it; `DocumentAttached` re-opens it (S21e's revival) | `detachDocument`; `attachDocument` |
+| entity attribution | `detached_at` (INSTANT, by value since S35c) | `DocumentDetached.occurredAt` (node subject) dates it; `DocumentAttached` re-opens it and writes NULL (S21e's revival) | `detachDocument`; `attachDocument` |
 | entity attribution | `forgotten` (bool) | `DocumentForgotten.documentId` — **minted by S23**; `DocumentAttached` clears it (the same revival, one grain up) | `forgetDocument`; `attachDocument` |
 | edge attribution | `from_key`, `to_key`, `type`, `polarity`, `modality` (key) | the subject claim on `DocumentAttached` / `DocumentDetached` (edge subject) plus the documenting payloads' `documentId` | `attachDocument` / `detachDocument` |
 | edge attribution | `document_hash` (key) | as above: an ID in the log, a hash resolved by join | materialization's `left join stack_documents` |
-| edge attribution | `detached` (bool) | `DocumentDetached` (edge subject) closes it; `DocumentAttached` re-opens it | `detachDocument`; `attachDocument` |
+| edge attribution | `detached_at` (INSTANT, by value since S35c) | `DocumentDetached.occurredAt` (edge subject) dates it; `DocumentAttached` re-opens it and writes NULL | `detachDocument`; `attachDocument` |
 | edge attribution | `forgotten` (bool) | `DocumentForgotten.documentId` (S23); cleared by `DocumentAttached` | `forgetDocument`; `attachDocument` |
 
 Two columns share a kind and the split is deliberate: `forgotten` is rebuilt from ONE event for the
@@ -1014,12 +1015,12 @@ rebuild could ever agree.
 | nodes | `created_at`, `updated_at`, `last_seen_at`, `extracted_at` | The clock. `occurredAt` is when the FACT became true, not when the row was touched, so a faithful log would disagree about any of these and the diff would be red for being faithful (S22b applied to S22's instance) | `… update ontology_entities set created_at = created_at - interval '1 day' …` leaves both scopes `0/0` — the case "the EXCLUDED columns are excluded on purpose" in `shadow-diff-validity.test.ts`, measured |
 | edges | `created_at`, `extracted_at` (an edge row has **neither `updated_at` nor `last_seen_at`** — the clock columns are the node table's, plus `created_at` here) | The same clock argument | The same measured case forges both on `ontology_relationships` with the surface staying `0/0` |
 | attribution | `contributed_at` | The clock, same reason: a rebuild knows THAT a contribution happened, not when | same case: the attributed clocks are forged with the surface staying empty |
-| attribution | `detached_at`, `forgotten_at` as TIMESTAMPS | Compared as BOOLEANS only (`is not null`): a rebuild cannot know WHEN a row was closed (S22b) — the timestamp half is excluded while the fact half is compared | Re-stamping `detached_at` on an already closed row changes nothing the surface reads; the mutation that DOES red is the boolean one (`reopenAttribution`, `reopenDocument`) |
+| attribution | `forgotten_at` as a TIMESTAMP | Compared as the BOOLEAN `forgotten` only: the fold holds a MEMBERSHIP (`forgottenDocuments`), not an instant, because `DocumentForgotten` states a document and no time and `stack_documents` is not a policy table | Forging `forgotten_at` is the fifth pinned mutation (`reopenDocument`); the instant itself is on no surface |
 | nodes, edges | `verified`, `source_kind`, `pipeline` | Outside S2's Alcance. They are carried as `provenance` on the payloads whose writers state them (the backfeed arms), and the projection holds them so the flip can write the column | Forging all three on both tables leaves the widened surface `0/0` (the excluded-columns case); their rebuild is asserted by `writer-emissions.test.ts`, which is the payload half the diff does not see |
 | nodes | `properties` | Carried by `NodeDeclared.properties` and present in `canonicalJson` (so replay determinism covers it), and NOT one of B2's compared columns | Forging `properties` leaves both scopes `0/0` while the canonical form of the rebuild moves — the fact exists, the comparison refuses it by name |
-| nodes | `proposed_type` | The extractor's proposal, superseded by the `type` that was written; outside S2's Alcance, and no writer in the census names it (`writer-scan.ts`'s five) | Forged with the surface staying empty (the excluded-columns case), and a sixth writer setting it would red `verdict-writers.test.ts` before this row could go stale |
+| nodes | `proposed_type` — **NO LONGER EXCLUDED FROM THE CERTIFICATE, and still not a boundary cell** | It is `folded-state` since (c): the pre-flip writer bound it on the INSERT and never on the UPDATE (`${entity.proposedType ?? null}`, with the trigger as the fallback), and the value it wrote is the type the DECLARATION stated — measured on the frozen estate as `proposed_type == NodeDeclared.type` on all 9 rows, including the one whose type later moved (`acme`: birth `ALIEN`, final `COMPANY`). The fold keeps it birth-only (`KgNodeState.proposedType`) and the projection states it on the INSERT only. It is still outside B2's compared surface, so the boundary mutation that leaves both scopes `0/0` is unchanged | The certificate is what measures it now: `flip-certificate.test.ts`'s scratch replay reported `proposed_type: expected "ALIEN", observed "COMPANY"` before the field existed, which is the measurement that moved the column |
 | nodes, edges | the catalog family — **NO LONGER EXCLUDED** (S31): `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `catalog_version`, `classifier_version` on both tables, plus `compatibility` on the edge. The two CLOCKS the family writes (`jev_classified_at`, `classification_updated_at`) stay excluded for every clock's reason | Compared since S31 (vintage `catalog`), so a rebuild can no longer lose the decision invisibly. The exclusion this row used to describe was the boundary's DEFECT, not a decision: genesis stated nothing and B2 compared nothing, which is invisible loss on rebuild — the one class this feature exists to make impossible | The mutation is the pin: `oneForgedCatalog` corrupts the FOLD for one node and one edge and the shadow diff must red both graph surfaces `1/1` while B2's narrow scope stays `0/0`, with the replay report naming all nine node columns and all ten edge columns (`catalog-compared.test.ts`, measured) |
-| edges | `superseded_at`, `superseded_by`, `superseded_reason` | No writer in the census sets them: the scan finds five files writing these two tables and none names these columns, so there is nothing a kind could state | There is nothing to rebuild because nothing writes them: `… set superseded_at = now()` reds nothing (the excluded-columns case), and a writer that set them would be a sixth writer the scan reports |
+| edges | `superseded_at`, `superseded_by`, `superseded_reason` | No writer in the census sets them: the scan finds ONE production file writing these four tables and it names none of these columns, so there is nothing a kind could state | There is nothing to rebuild because nothing writes them: `… set superseded_at = now()` reds nothing (the excluded-columns case), and a writer that set them would be a sixth writer the scan reports |
 | stack_documents | `forgotten_at` as a TIMESTAMP, and its document-metadata columns: `id`, `stack_id`, `filename`, `storage_path`, `size_bytes`, `content_type`, `source_hash`, `truncated`, `original_length`, **`audit`** (the Group 3 quality-audit JSONB), **`ingested_at`**, `created_at`, and `superseded_at` / `superseded_by` / `superseded_reason` | The boundary's subject is the graph and its attribution, not the document's metadata. `source_hash` is the attribution surface's KEY and is resolved by join; `forgotten_at` is compared as the boolean `forgotten` from `DocumentForgotten`. The two that a catch-all used to hide are named here on purpose: `audit` is a nullable JSONB nothing on these surfaces reads, and `ingested_at` is a clock | Forging `filename` / `size_bytes` / `audit` / `ingested_at` leaves the surface empty; forging `forgotten_at` is the fifth pinned mutation |
 
 ### What the enumeration found, beyond the column that started it
@@ -1031,11 +1032,10 @@ rebuild could ever agree.
    table's own key) by join. The alternative — an event carrying the hash — would put the table's key
    into the log, and the ID is what the fact is about. Stated rather than discovered, because a
    reader of the first table would otherwise read the join as an omission.
-3. **One DIRECTION is still unfinished, and it is not a missing column**: `retired` has an event that
-   closes it (`NodeRetired`) and events that re-open it — except `NodeApproved`, which does not
-   re-open a retired row where `updateEntity` clears `retired_at`. L28 item 1, visible to the
-   boundary since S22 and still slice 2 step 2's to fix; the column is not unanswerable, the approval
-   arm is.
+3. **One DIRECTION was unfinished when this list was written, and it is CLOSED** (L38): `NodeApproved`
+   did not re-open a retired row where `updateEntity` cleared `retired_at`. R7's `restatedValidity` is
+   now applied by every fold arm that states a subject again, the column is compared by VALUE since
+   (c), and `shadow-diff-validity.test.ts` pins the revival on both sides.
 4. **The classification family stays out by measurement, not by preference** (L28 item 4), and that
    is now stated in the exclusion table with the mutation that shows it rather than left in a Log
    paragraph.
@@ -5909,3 +5909,360 @@ remain owed to the next window.
 projection materialises` — the test and this entry together, with the contract change, `9c8ed978`
 and this file named as its consumer inside the message. Nothing pushed; integration is the
 manager's call.
+
+### L60 — `(c)`: the SQL write path is deleted, the validity instants are compared BY VALUE, and the frozen certificate is reproduced from a SCRATCH REPLAY of the log
+
+**(c) is the flip itself, and it ran as ONE window: the six items the Manager listed, plus the one
+mutation he added for item 4.** Nothing was pushed, nothing was committed (the parent owns the commit),
+`packages/foundation/` is byte-untouched, no cast, no `any`, no `@ts-expect-error`, no tsconfig edit, no
+suppression, and no baseline edit. The frozen certificate is untouched:
+`sha256 fc76f3884246c7d8af6206b932ace4fc2daa518f42df6af8e4e4eeb0fd4b3e67`
+(`src/core/kg-events/fixtures/flip-certificate.json`), before and after the mutation below.
+
+#### 1. The SQL write path is GONE, and the commands only state
+
+- `core/graph-support.ts` is now TYPES ONLY. `recordContribution` and `recordRelationshipSupport` — the
+  last two statements in the tree that wrote one of the four graph tables outside the projector — are
+  deleted, not left reachable. The three-way contribution question survives as `ContributionOutcome`,
+  answered from the FOLD by `document-consolidation.ts`'s `contributionOf`.
+- `writer-scan.ts`'s `WRITE` pattern now names all four tables (`entity_source_documents`,
+  `relationship_source_documents` included), so the census is no longer narrower than the claim it
+  supports: an attribution-only writer can no longer hide. The population it measures is still exactly
+  `["core/kg-events/live-projection.ts"]`, and the harness census is unchanged.
+- No production file writes `retired_at` or `detached_at` any more: both are materialised by the
+  projection from the fold (`retiredInstantOf`, `nextDetachments`).
+
+**Three defects the deletion and the value comparison exposed, each measured and fixed:**
+
+1. **The writer never inserted a CLOSED attribution row.** `attributionRows` mapped
+   `openDocuments(record)`, so a row whose only fact was `DocumentDetached` had no INSERT — and the
+   closure statement is an `UPDATE`, so there was no row for it to reach. On an estate the log built from
+   scratch (exactly what a replay produces) those rows did not exist at all. The certificate's scratch
+   replay named it: `relationship_source_documents[solo one|solo two|RELATES_TO|||<hash>]:
+   expected-only`. Fixed: the writer states every attribution with its closure instant, and `detached_at`
+   comes from the fold (`S35c`). This was silent attrition of the rows a forget exists to PRESERVE.
+2. **`proposed_type` was not reproducible, and the label was wrong.** The scratch replay answered
+   `ontology_entities[acme] proposed_type (trigger-owned): expected "ALIEN", observed "COMPANY"`. The
+   pre-flip writer bound `proposed_type` on the INSERT and never on the UPDATE
+   (`${entity.proposedType ?? null}` at `bc5920ff`), so the column holds the type the DECLARATION
+   stated — the log states it, and the fold was discarding it when a later class event moved `type`.
+   Measured before the change: `proposed_type == NodeDeclared.type` on **9 of 9** rows of the frozen
+   estate, the moved one included. Fixed by keeping it birth-only (`KgNodeState.proposedType` from the
+   declaration's own `type`) and stating it on the INSERT only (`immutable`), exactly S25's shape. The
+   column is therefore `folded-state`, `trigger-owned` has NO members left, and the label is REMOVED
+   **from `ColumnLabel` itself, not only from its entries** — an empty class is a hiding place, because
+   the next column wearing it would be exempt from comparison by default and nobody would have to argue
+   for that. S26e's rule applies a second time, and the certificate also refuses a
+   declared class that compares zero cells. New counts, derived: **`folded-state=55 event-clock=12
+   writer-constant=8 ceases-to-be-stored=3`** (78 live columns).
+3. **`contributed_at` was never dated for an edge.** `ATTRIBUTION_EVENTS`/`documentOf` named the node
+   events only, so an edge whose attribution arrived with `EdgeDeclared`/`EdgeCorroborated` carried no
+   `contributedAt`; the writer fell back to the record's `bornAt` for every document, and a second
+   document's contribution was dated at the edge's declaration. Fixed by adding the two edge events.
+   Same class, same reason: the fold has to hold the value the columns are rebuilt from.
+
+**And one gap in the (a) wiring that only a compared INSTANT could see:** `backfillGenesis` ended
+without a projection, so after a genesis the live rows kept the pre-log wall-clock instants while the
+log stated T0 — `replay: total=1` on `genesis.test.ts`'s pre-log estate, `detached_at` short. It now
+makes the SAME one `projectStack` call every other command makes, once, at the end. The closure
+statement also lost its `where detached_at is null`: that guard was first-writer-wins on a COLUMN, and
+it was what kept a row closed before the log from ever being reconciled to the `DocumentDetached` that
+now states it.
+
+**The contract that buys, stated once:** after `backfillGenesis` returns, the projection reflects the
+declared estate. That was FALSE before this fix and is TRUE now, and it is true because the projection
+runs in the SAME transaction as the appends — the caller's `tx`, once, at the end — not because the two
+happen to be near each other in time.
+
+#### 2. `S35f`'s structural pin, and the widening it pins
+
+`retired_at` and `detached_at` are compared **BY VALUE** on both graph tables and both attribution
+tables: `compared-columns.ts` declares `ComparatorKind` per cell (`value` / `clock-rule` /
+`null-expectation` / `mark`), `requiredComparator(label)` is the class→kind mapping, `shadow-surfaces.ts`
+renders both sides as UTC ISO-8601 (`to_char(… at time zone 'UTC', …)`, the rendering
+`flip-capture.ts` freezes with), and the boolean is gone from the comparison. The ONE `mark` cell left is
+`forgotten`, and its justification is pinned as a closed list: `DocumentForgotten` states a document and
+no instant and `stack_documents` is not a policy table, so the fold holds a MEMBERSHIP.
+
+`compared-surface-kinds.test.ts` (6 cases, new) reads the policy AND the surface and fails by name:
+**no `folded-state` column is compared as existence** (24+ cells, non-empty population asserted), every
+compared policy column carries the kind its class requires, the four instants are on the surface as
+`text` by value, the `mark` list is exactly the two `forgotten` cells, and the two classes the boundary
+does not compare are answered by their own rule (12 declared clocks every one naming a dating fact; the
+three `superseded_*` columns on no surface). It was written WITH `(c)`, so it was never committed red.
+
+**The widening bites where the boolean could not** — the mutation S35d asks for, now permanent cases in
+`shadow-diff-validity.test.ts`: `shiftNodeRetirement` adds ONE SECOND to a closure while leaving it SET.
+A boolean answers `true` on both sides; the value comparison reds the nodes surface `1/1`, quotes both
+instants, and `Date.parse(stored) - Date.parse(stated) === 1000`; narrow stays `0/0`. The attribution
+half (`shiftAttributionClosure`) does the same on `entity-attribution`, with the row still CLOSED.
+
+#### 3. `S35g`'s identity, `12 + 5 − 1 = 16`, with its mutation
+
+`flip-certificate.test.ts` now asserts the identity explicitly (the two pinned counts plus the `− both`
+term, with `both = 1` named), counted by MEMBERSHIP. **Mutation, observed:** dropping the `− both` term
+reds the case with `AssertionError: expected 17 to be 16`, the state restored byte-for-byte
+(`sha256 e345f9b41c6fa5beceb100e260f9b664f6cde850f3549873dbccd9b35bd66201` before **and** after) and
+the file green again. A green identity over correct data proves nothing about the identity; this is the
+red that does.
+
+#### 4. THE FEATURE — the frozen certificate, reproduced from a SCRATCH REPLAY, per class
+
+The instrument: `captureScratchReplay` creates a `kg_replay_<12 hex>` schema (`projectionTarget`'s own
+guard), creates the four POLICY tables in it (`like public.<table> including all`, plus the two
+`fill_identity_key` triggers so a trigger-owned column is derived by the mechanism the policy names),
+runs **`projectIntoScratchSchema`** — the SAME `projectStack` body the live write runs, aimed by
+`search_path` — captures the four tables FROM that schema, and drops it. **The live graph tables are
+never read**; the only live reference is `stack_documents.source_hash`, the attribution KEY's join,
+which is not one of the four projection tables and is outside S2's Alcance.
+
+```text
+[test-database] started pgvector/pgvector:pg16 container cool_carver on postgres://test:test@localhost:34087/test; fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0; schema replayed
+certificate: produced_by=bc5920ff compared_to=working-tree total=0 excused=6
+  folded-state: columns=55 cells=397 by_rule=64 conflicts=0
+  event-clock: columns=12 cells=94 by_rule=94 conflicts=0
+  writer-constant: columns=8 cells=62 by_rule=0 conflicts=0
+  ceases-to-be-stored: columns=3 cells=15 by_rule=0 conflicts=0
+```
+
+Both instruments (the scratch replay and the live comparison beside it) print that block. Read per
+class, as the ruling asks: `folded-state` exact on 391 of its cells and **excused by the artifact on
+the six closed instants** (the four `folded-state` columns the artifact declares, on the rows they
+close); `event-clock` measured BY RULE on all 94 cells (`auditClocks` against the replay's own log);
+`writer-constant` exact; `ceases-to-be-stored` NULL. The six excused conflicts are exactly the frozen
+estate's non-empty instant cells (`closedInstantCells(frozen) = 6`), the case asserts that bound and
+that every excused conflict is one of the four declared columns with a non-empty reason.
+
+**A second hole the instrument found, and fixed:** `subjectOf`'s resolution (the record a captured
+attribution's clocks belong to) split an attribution key at its FIRST pipe, which is right for `(identity_key, document_hash)` and wrong for the
+five-component edge tuple. All six `relationship_source_documents.contributed_at` cells were audited
+against a record that does not exist, reported as conflicts, and then EXCUSED as `event-clock` meaning
+changes — the class read as measured while six cells were unreadable. Fixed to split at the LAST pipe;
+the excused count dropped from 12 to the six real instants.
+
+**The host's addition, run on the REAL replay, not on a synthetic comparison.** One exemption removed
+from the frozen set (`ontology_entities.retired_at`), the scratch-replay case re-run:
+
+```text
+certificate: produced_by=bc5920ff compared_to=working-tree total=2 excused=4
+  folded-state: columns=55 cells=397 by_rule=64 conflicts=2
+  ontology_entities[solo one] retired_at (folded-state): expected "2026-12-11 05:46:43.004889+00", observed "2026-12-11 07:45:01.141+00"
+  ontology_entities[solo two] retired_at (folded-state): expected "2026-12-11 05:46:43.004889+00", observed "2026-12-11 07:45:01.143+00"
+```
+
+`total=2`, both conflicts on the column whose exemption was removed and on no other, the case red. The
+artifact was restored and the digest is identical before and after —
+`sha256 fc76f3884246c7d8af6206b932ace4fc2daa518f42df6af8e4e4eeb0fd4b3e67` — and the case is green
+again at `total=0 excused=6`. **So the exemption path still bites while it is carrying a real post-`(c)`
+replay**, not only the synthetic fixture comparison it was tested on.
+
+#### 5. The emission half's mutation proof (owed at L59, paid here)
+
+The node half's emit dropped from `retireGraphRowsOnlySupportedBy` (`await stateRetirements(...)` out,
+`void rows;` in), then `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`:
+
+```text
+[test-database] started pgvector/pgvector:pg16 container awesome_roentgen on postgres://test:test@localhost:34077/test; ... schema replayed
+ × … emits the retirement, and the projection materialises it on the block entity alone 120ms
+   → expected [] to deeply equal [ Array(1) ]
+ × … leaves the parent link with its retired entity, and the survivor's stays 86ms
+   → expected [ 'Shared-Concept->shared-page', …(1) ] to deeply equal [ 'Shared-Concept->shared-page' ]
+ × … rolls the retirement and the mark back with the page, and lands both on the retry 110ms
+   → expected [] to deeply equal [ Array(1) ]
+```
+
+The count in `expectMaterialised` moves `1 → 0` and the two mark assertions follow it, which is what
+makes the emission load-bearing rather than pinned by inference. Restored byte-for-byte:
+`sha256 8db88382b2e54e7fc3f9cc7563b38f04e5d6e710b16a3458e32f191bb1b9e2b7` before **and** after, and the
+file is `3 passed (3)` again.
+
+#### 6. The two record obligations
+
+**`L59`'s commit sha is `eae319db`.** That entry was written BEFORE its own commit existed, so it could
+not name itself; the `9c8ed978` it cites is a DIFFERENT, earlier commit (the one that changed the
+contract the test consumes), and reading it as L59's own sha is the error this paragraph prevents. The
+gap is stated rather than repaired: an entry cannot be un-written, so it is named here.
+
+**The gates, each with its own scope.** The `[test-database]` provenance line of the run that proves
+`(c)` is quoted above (`container cool_carver`, port 34087); the tier run's is `container gifted_villani
+on postgres://test:test@localhost:34101/test`.
+
+- `vitest run packages/llmwiki-kg/ts/src/core/kg-events/` → **32 files, 256 tests, 0 failed**.
+- `vitest run packages/llmwiki-kg/ts/src/core/` → **210 files, 1579 tests, 0 failed**.
+- `vitest run packages/llmwiki-kg/ts/src/routes/` → **`104 passed | 3 skipped (107)`** files,
+  **`622 passed | 4 skipped (626)`** tests.
+- `vitest run packages/wiki/src/dimensions/ packages/api/src/host/` → **65 files, 351 tests, 0 failed**.
+- `pnpm exec tsc --noEmit` → exit 0. `pnpm run typecheck:foundation` → exit 0.
+- `pnpm run typecheck:kg` → **774 files checked; 0 diagnostics baselined across 0 entries; no
+  regression**.
+- `pnpm run typecheck:tests` → exit 1, and its whole output is S17's pre-existing wiki diagnostic
+  (`packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`).
+- `pnpm run lint` → exit 1, and the reason is measured rather than mine: the ratchet reports **TEN
+  code-line violations in files this changeset does not touch** (`document-consolidation.ts` ×2,
+  `live-projection.test.ts`, `verdict-writers.test.ts`, `source-forget.test.ts` ×2,
+  `reclassify.test.ts`, `page-removal-retires-graph.test.ts`, and `flip-certificate.ts` ×2 — its 416
+  code lines AND `compareCaptures`' 58-line body). **The count is ten and not the nine this entry first
+  carried**: the file-level and function-level rules are two violations, and the omission was this
+  entry's, not the ratchet's. Both measures are IDENTICAL on `git show eae319db`'s own copy (416 and 58),
+  so neither is this changeset's, and every one of the ten is in a file outside it except those two
+  measures of one file it touches. All eighteen files this changeset touches are otherwise ESLint-clean
+  under the same config (the added test case adds no violation: `flip-certificate.test.ts` is absent from
+  the ratchet's list); the gate cannot be green without editing a baseline, which this unit may not do,
+  and `flip-certificate.ts` is NOT fixed by suppression. **Reported, not absorbed**, as L57/L58 did: the
+  last rounds that added tests (L57-L59) ran suites only, so these arrived on the branch before this
+  window.
+- `FALLOW_BASE=eae319db pnpm run fallow:kg` — scope `--root packages/llmwiki-kg/ts`,
+  `-c packages/llmwiki-kg/ts/.fallowrc.json`, base `eae319db29e6fe86fd51755d45ccaaa77779e005`:
+  **`0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass; 5 dead-code, 6 complexity
+  inherited, not counted)`**. The verdict is quoted WITH that inheritance and with the missing-remote
+  condition this checkout has recorded since L29: `fatal: Could not read from remote repository` /
+  `warning: could not fetch eae319db; using last-known cached state`. The first run of the same gate read
+  `2 duplication introduced` (two clone groups in `shadow-diff-validity.test.ts`); the two helpers
+  `expectInstantMoved` / `expectOnlySurfaceRed` are the extraction that took it to zero, and the second
+  run is the one quoted.
+
+**Not run, and said plainly.** The FULL suite was attempted (`node_modules/.bin/vitest run` under Node
+24.21.0 from the repository root) and **was CUT by a 45-minute timeout with no summary** — the tail was
+`Unhandled Rejection … Error: Channel closed / Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }` —
+while another feature's unit was running on this host, so the gate of record is **not measured for this
+changeset**; the tiers above are. One tier failure was a LOAD artifact and is named rather than hidden:
+`writer-emissions.test.ts`'s "a node's catalog decision" hit `Test timed out in 30000ms` at 42.6 s while
+that suite was running, and the file alone is `5 passed` in 2.0 s. No full-suite number is claimed.
+
+#### What the Manager has to rule on, because it is not this unit's to decide
+
+1. **The `trigger-owned` label is gone and `proposed_type` is `folded-state`.** The measurement is
+   unambiguous (9/9 rows, and the scratch replay reds without it), but it is a policy-shape change: it
+   removes a member of the closed label set, and the classes the certificate prints go from five to four.
+   S25 and S26e are the precedents it follows. It wants an `S#` appended, and S34's quoted ruling keeps
+   its historical "trigger-owned (1)" wording because a ruling is not rewritten. **RULED before this
+   record landed, and the ruling is the stricter one: the label leaves the TYPE, not only the entries
+   (§7).**
+2. **`backfillGenesis` now ends with the one `projectStack` call.** It is the same command shape every
+   other writer has, and the alternative was a genesis that covers an estate without reconciling it —
+   with the validity marks compared by value that is a red boundary, not a note.
+3. **Two instrument defects were fixed, not excluded:** the writer never inserting a closed attribution
+   row, and `contributed_at` never being dated for an edge. Both are `folded-state` facts the fold now
+   holds; neither narrows a surface.
+
+**Follow-ups, named and not silently dropped.** The full-suite gate of record for this changeset is taken
+next, on the COMMITTED tree and detached — the 45-minute cut is recorded as CONTENDED in §7.4, not as a
+failure, and it is not the gate of record; its measurement lands in `L61`, because an entry cannot name a
+number it has not observed. Also owed: the
+`typecheck:tests` wiki diagnostic (S17, the Manager's); the TEN pre-existing lint violations above (their
+scope, as measured: `document-consolidation.ts` ×2, `live-projection.test.ts`, `verdict-writers.test.ts`,
+`source-forget.test.ts` ×2, `reclassify.test.ts`, `page-removal-retires-graph.test.ts`, and
+`flip-certificate.ts` ×2 — its 416 code lines and `compareCaptures`' 58-line body, both identical at
+`eae319db`; every one of them outside this changeset, and none of them fixed by suppression); the
+five inherited `fallow:kg` dead exports (`CERTIFICATE_VERSION`, `foldCapture`, `describeNonDeterminism`,
+`PURITY_NOTE`, `serializeCapture` — inherited, so not counted, but they are real names nobody imports).
+
+**The commits, and the slice boundary the hook asked for.** This window changed **twenty paths: eighteen
+code/test files modified, one code/test file NEW, and this document** — and the flip is committed as TWO
+slices, split by concern, because 1 192 authored changed lines in one commit is not a reviewable unit:
+
+| slice | sha | what it holds | authored lines |
+| --- | --- | --- | --- |
+| A1 — the writer/projection | `d9401cc8` | the SQL write path deleted, the fold's `proposedType`, the two edge attribution events, the genesis projection, the widened writer scan, the label's removal | **517** (293 +, 224 −, 11 paths) |
+| A2 — the comparison surface and its pins | `7f9f260c` | the instants compared by value, the scratch-replay instrument, the `subjectOf` fix, the enumerated excusals, `compared-surface-kinds.test.ts`, the one-second mutation | **675** (617 +, 58 −, 8 paths) |
+
+Neither half is under ~400, and that is stated rather than massaged: the pinned half of A2 is 480 authored
+lines of test on its own (`flip-certificate.test.ts` 145, `shadow-diff-validity.test.ts` 143,
+`compared-surface-kinds.test.ts` 181, `document-forget-boundary.test.ts` 11), and separating the pins from
+the surface they contradict would commit a widened comparison with nothing that reds when it narrows
+again. The slice B commit that carries THIS entry cannot name its own sha — the same gap L59's entry had —
+so it is named in `L61` with the measurement.
+
+#### 7. The four rulings that landed inside these slices
+
+**7.1 — `trigger-owned` left the TYPE, not only the entries.** `ColumnLabel` in `column-policy.ts` now has
+four members (`folded-state`, `event-clock`, `writer-constant`, `ceases-to-be-stored`), so the wrong shape
+is UNREPRESENTABLE rather than merely absent: a fifth column cannot arrive exempt from comparison by
+wearing a label that already exists and is empty, and a return of the class has to be argued for — the
+PageTopologyRewrite precedent applied to a policy vocabulary. `proposed_type` to `folded-state` is approved
+for the reason the measurement gave: the class was FALSIFIED by measurement (9 of 9 rows equal
+`NodeDeclared.type` is reproducibility), and the surface GREW — a column moved out of an exempt class into
+exact comparison. Where it landed: `column-policy.ts` (the type, `policyCounts()`'s label list, and the
+legend, which now keeps the name only as the record of a label that no longer exists),
+`flip-certificate.ts`'s `LABELS`, and `compared-surface-kinds.test.ts`'s own label list — the last three
+would not compile with a five-member type, which is the ruling doing its work. And
+`createLiveShapeTables`' comment no longer claims a `trigger-owned` column for the two `fill_identity_key`
+triggers it installs: they are shape fidelity now, not a class.
+
+**7.2 — the `backfillGenesis` contract is one sentence, and it is in §1**: after `backfillGenesis`
+returns, the projection reflects the declared estate — false before the fix, true because of the same-tx
+discipline, not merely likely.
+
+**7.3 — `excused=6` enumerated. SAME NUMBER, DIFFERENT REASON — and measured, NOT the same six.** Every
+excused conflict the scratch-replay case produces, as printed by the case itself
+(`excused cells (6):`, `folded-state` on all six, the artifact's reason quoted in full):
+
+| # | table | key | column | class | why it is excused NOW |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `ontology_entities` | `solo one` | `retired_at` | `folded-state` | the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after |
+| 2 | `ontology_entities` | `solo two` | `retired_at` | `folded-state` | same reason |
+| 3 | `ontology_relationships` | `solo one\|solo two\|RELATES_TO\|\|` | `retired_at` | `folded-state` | same reason |
+| 4 | `entity_source_documents` | `solo one\|faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6` | `detached_at` | `folded-state` | same reason |
+| 5 | `entity_source_documents` | `solo two\|faa41a5e…b1a2b6` | `detached_at` | `folded-state` | same reason |
+| 6 | `relationship_source_documents` | `solo one\|solo two\|RELATES_TO\|\|\|faa41a5e…b1a2b6` | `detached_at` | `folded-state` | same reason |
+
+The reason is the artifact's own, and it is the SAME for all six: these are the four exempt
+`folded-state` INSTANT columns on the six rows the frozen estate CLOSED, and the excused value is a wall
+clock the log cannot state instead of the dating fact's instant. `closedInstantCells(frozen) = 6` is the
+bound the case asserts, so that list cannot grow silently.
+
+**And the "before": the same case with ONLY the `subjectOf` split reverted** (`key.split("|")[0]` in place
+of `key.lastIndexOf("|")` — one expression, everything else untouched) reads `total=0 excused=12`, and the
+SIX EXTRA were:
+
+```text
+relationship_source_documents[alpha|beta|DEJA_SIN_EFECTO|||e7126d5e…] contributed_at (event-clock): the stored value was never the event's time
+relationship_source_documents[alpha|beta|DEJA_SIN_EFECTO|||ef18f71a…] contributed_at (event-clock): the stored value was never the event's time
+relationship_source_documents[alpha|beta|OPPOSES|||b228c55f…]          contributed_at (event-clock): the stored value was never the event's time
+relationship_source_documents[alpha|beta|RELATES_TO|||e7126d5e…]       contributed_at (event-clock): the stored value was never the event's time
+relationship_source_documents[alpha|beta|RELATES_TO|||ef18f71a…]       contributed_at (event-clock): the stored value was never the event's time
+relationship_source_documents[solo one|solo two|RELATES_TO|||faa41a5e…] contributed_at (event-clock): the stored value was never the event's time
+```
+
+So the two readings are **12 and 6, not 6 and 6**, and the answer to the question this record was asked to
+settle is that **they are NOT the same six**: the six instants above are excused in BOTH readings (they are
+conflicts the artifact is entitled to excuse because their meaning changes), and the six edge
+`contributed_at` cells were the EXTRA six — unreadable, not different. The pipe fix made them MEASURED:
+they now agree with the fact that dates them and produce no conflict at all. The instrument cannot show
+that in its counts — `event-clock: cells=94 by_rule=94 conflicts=0` reads IDENTICALLY in both runs, which
+is exactly the blind spot L60 §4 describes — so the difference is visible only in `excused` and in WHICH
+cells it holds. That is why the case now prints the enumeration instead of the count. The reverted
+expression was restored byte-for-byte (`sha256 0442b12b0b828d658f0e745f6222972d1c6009a1d33a6998053829d03c1a260d`
+before and after) and the case is green at `total=0 excused=6` again.
+
+**7.4 — the 45-minute cut was CONTENDED, not failed.** `ERR_IPC_CHANNEL_CLOSED` is what a CUT run leaves
+behind (`Channel closed` is the IPC channel, not an assertion): it is a threshold converting SLOW into
+FAILED, and the run found nothing. The evidence that something else held the host is recorded above —
+another feature's unit was running on this machine while that attempt ran — and a suite that finishes in
+~23 minutes at two workers cannot need 45 on an idle host. It is therefore NOT the gate of record and it is
+not reported as a red suite. The real window is taken detached, on the COMMITTED tree, with the timeout set
+well above the measured duration rather than at a number somebody picked; `L61` carries its
+`[test-database]` provenance line, population, counts, skip names and delta.
+
+**7.5 — the exemption mutation, re-observed under the REAL scratch-schema replay, and what it proves.**
+Confirmed on this tree, not on a synthetic fixture comparison: the exemption REMOVED was
+`ontology_entities.retired_at` (`folded-state`; the frozen set went 16 → 15 declarations), and the column
+that surfaced is exactly that one — two cells, on the two rows that carry a closed instant:
+
+```text
+certificate: produced_by=bc5920ff compared_to=working-tree total=2 excused=4
+  folded-state: columns=55 cells=397 by_rule=64 conflicts=2
+  ontology_entities[solo one] retired_at (folded-state): expected "2026-12-11 05:46:43.004889+00", observed "2026-12-11 08:14:56.023+00"
+  ontology_entities[solo two] retired_at (folded-state): expected "2026-12-11 05:46:43.004889+00", observed "2026-12-11 08:14:56.025+00"
+```
+
+`total=2`, both conflicts on the column whose exemption was removed and on NO other, every other class at
+`conflicts=0`, `excused` down to the remaining four, and the case RED. The frozen side is the artifact's
+(`2026-12-11 05:46:43.004889+00`, stable); the observed side is the REPLAY's own event instant and is
+therefore different on every run — the corpus is written with `now()` — so the two values quoted here are
+*this* run's, not a pinned constant. The artifact was then restored from a copy taken before the mutation
+and its digest is identical:
+`sha256 fc76f3884246c7d8af6206b932ace4fc2daa518f42df6af8e4e4eeb0fd4b3e67` before **and** after, `git
+status` clean for that path, and the case green again at `total=0 excused=6`. **So the same pin still bites
+while it is carrying a real post-`(c)` replay**: an exemption removed from the artifact turns the exact
+cells it was excusing into disagreements, and the instrument names the column and both values.
