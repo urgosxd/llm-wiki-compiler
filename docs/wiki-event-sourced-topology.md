@@ -484,6 +484,49 @@ PIDS OBSERVED, THE OWNER SESSION AND PANE THAT IS ALIVE, and THE EVIDENCE USED f
 reason in one sentence: a reading whose validity depends on an unrecorded liveness check is a reading
 nobody can audit — the same defect as a count whose population is unstated.
 
+**THE SIXTH CLAUSE, EARNED BY A COLLISION THAT BOTH BOUNDARY SAMPLES MISSED: THE CONTAMINATION CHECK IS
+POST-HOC OVER THE RUN'S [START, END] INTERVAL, BY `lstart`, NOT ONLY AT ITS TWO BOUNDARIES.** It JOINED
+the fifth rather than replacing it: the fifth was earned by a boundary that was MISSING, and this sixth was
+earned LATER, by a collision BOTH boundary samples missed — so the title above still describes how the rule
+BEGAN, and the sixth arrived after that rule had already been used. A boundary
+reading answers a question about an INSTANT; the run it brackets is an INTERVAL, and **a boundary check
+cannot see a process that starts between the reading and the launch.** So every process visible at the
+close is checked against the run's interval, and **ANY PROCESS WHOSE `lstart` FALLS INSIDE THAT INTERVAL
+DISQUALIFIES THE RUN — EVEN IF BOTH BOUNDARY SAMPLES WERE CLEAN.** The sample proves the instant it was
+taken; the interval is proved by `lstart` compared against it, and nothing else in the window's instrument
+set can prove it.
+
+**AND THE READ THAT MAKES THE CLAUSE HOLD: RE-READ THE CONTAMINATING PID AFTER THE RUN.** A killed parent
+can leave **POOL CHILDREN THAT RE-PARENT AND OUTLIVE THE KILL** — the same reparenting shape the `kill -0`
+guard above was written for — so **A PARENT THAT IS GONE IS NOT A SUITE THAT IS GONE.** A close that reads
+the contaminating pid once, finds it dead and files the run as clean has measured the parent rather than
+the workload; the post-run read is the only thing that tells those two facts apart, and it is the one step
+that would let this collision survive the clause above.
+
+**THE INCIDENT THAT WROTE THE CLAUSE, with the numbers that make it memorable: the opening `ps` read ZERO
+vitest, turbo and tsup processes at 08:20:2x, the contaminating suite's `lstart` is 08:20:23Z, and the gate
+started at 08:20:33Z.** So **the opening sample was TRUE and USELESS** — one or two seconds early, ten
+seconds ahead of the launch — and **the closing reading plus `lstart` is what proved the overlap end to
+end: ELEVEN vitest processes, swap 4095/4095 MB, `loadavg` 45.83.** Under that pressure the run aborted on
+`ERR_IPC_CHANNEL_CLOSED` **before vitest printed any summary**
+(`odd/tasks/gate-of-record-c584484.md:10`, `:38-39`), so it had **NO POPULATION, NO SKIP LIST and NO BUILD
+DECISION** — and **its tree remains UNGATED.** The provenance is `odd/tasks/gate-of-record-c584484.md`, whose
+window and sibling line the same numbers carry at `:4` and `:38`: a run that is **neither a pass nor a
+fail** is the cheapest kind of contamination to inherit, because nothing in it contradicts anything.
+
+**AND THE LINE RECORDED VERBATIM, because it is a rule about instruments rather than about hosts: A WRONG
+READING GETS QUESTIONED AND A TRUE READING GETS BELIEVED — WHICH IS WHY A TEN-SECOND GAP IS MORE DANGEROUS
+THAN AN OBVIOUSLY BROKEN INSTRUMENT.** A zero that is wrong is caught by its own absurdity; **a zero that
+is right is signed without a second look**, and the ten seconds between that signature and the launch are
+exactly the window no one reopens.
+
+**THE COROLLARY, STATED AS A RULE BECAUSE IT WILL RECUR: A STATE CHANGE IS NOT A READING.** A supervisor
+may relay that a workload was stopped, and **THE DETERMINATION THAT THE HOST IS CLEAR BELONGS TO THE
+SESSION TAKING THE SAMPLE, FROM ITS OWN SAMPLE, BY THIS CLAUSE** — because **a relayed "the host is
+clear" is the same true-and-useless input arriving through an authority instead of through a timing gap.**
+An authority reports an ending; only a post-hoc `lstart` over the interval reports whether the interval was
+clean.
+
 ## The window's evidence dies with the worktree, and the rules it earned
 
 **THE EVIDENCE THAT DIES: the window's 13 artifacts live at `.llmwiki/window-evidence/` and `.llmwiki` IS
