@@ -61,6 +61,8 @@ function page(id: PageId, kind: string): ViewerPage {
 function graph(edges: [PageId, PageId][]): GraphData {
   const ids = Array.from(new Set(edges.flat()));
   return {
+    // A graph this suite hands the expander: built, not withheld.
+    available: true,
     nodes: ids.map((id) => ({
       id,
       title: id,
@@ -74,7 +76,7 @@ function graph(edges: [PageId, PageId][]): GraphData {
 }
 
 describe("context-pack audit regressions", () => {
-  it("removes graph-neighbor when budget trimming drops the connected primary peer", async () => {
+  it("keeps both connected primaries when no projection exists to tag either as a graph-neighbor", async () => {
     await writeConcept("alpha", "Alpha Beta", "[[Alpha Beta Two]]\n\nAlpha beta.");
     await writeConcept("alpha-beta-two", "Alpha Beta Two", "Alpha beta two.");
     const pack = await buildContextPack({
@@ -84,9 +86,11 @@ describe("context-pack audit regressions", () => {
       topPages: 2,
       topChunks: 0,
     });
-    expect(pack.primary).toHaveLength(1);
-    expect(pack.budget.trimmedSections).toContain("primary");
-    expect(pack.primary[0].reasons).not.toContain("graph-neighbor");
+    // FILE MODE: the two bodies link each other, but there is no topology projection, so nothing is
+    // tagged `graph-neighbor` and the post-budget cleanup has no graph-derived peer to drop. The
+    // trimming witness this case used to carry is relocated to a Stack-backed test (S15).
+    expect(pack.primary).toHaveLength(2);
+    expect(pack.primary.some((entry) => entry.reasons.includes("graph-neighbor"))).toBe(false);
   });
 
   it("adds the compile action when pages exist but semantic retrieval has no usable store", async () => {

@@ -1,10 +1,10 @@
 /**
  * Graph health evaluator for the eval harness.
  *
- * Builds on the existing viewer graph path (collectViewerPages +
- * buildGraphData) so there is one source of truth for wikilink resolution,
- * ghost-node representation, and graph topology. All metrics are derived
- * from the viewer's immutable snapshot — no separate wikilink parser.
+ * Builds on the viewer graph path (collectViewerPages + the topology projection + buildGraphData)
+ * so there is one source of truth for wikilink resolution, ghost-node representation, and graph
+ * topology. All metrics are derived from the viewer's graph — no separate wikilink parser, and no
+ * page body: the edge set is the PROJECTION's, read exactly as `buildViewerSnapshot` reads it.
  *
  * Metrics:
  *  - unreferencedPages: real pages with indegree=0 (not dangling ghosts).
@@ -17,9 +17,17 @@
 
 import { collectViewerPages } from "../viewer/collect.js";
 import { buildGraphData } from "../viewer/graph.js";
-import type { ViewerPage, GraphData, GraphNode, GraphNodeId } from "../viewer/types.js";
+import type {
+  DefaultViewerPage,
+  ViewerPage,
+  GraphData,
+  GraphNode,
+  GraphNodeId,
+  GraphTopologyEdge,
+} from "../viewer/types.js";
 import type { GraphHealthResult, HubPage } from "./types.js";
 import { withRawPageSource } from "../dimensions/wiki/page-source-seam.js";
+import { readWikiGraphEdges } from "../viewer/snapshot.js";
 
 
 
@@ -88,16 +96,59 @@ function topDanglingTargets(graph: GraphData): GraphHealthResult["topDangling"] 
 
 /**
  * Evaluate graph health for the current wiki.
- * Returns null when there are no wiki pages (graph not measurable).
+ *
+ * Returns null when the graph is not measurable, and there are exactly TWO such states with one
+ * answer: there are no wiki pages, or there is no topology projection to read (no database
+ * configured, or the resolved Stack has none). Null is this harness's "not measurable" signal —
+ * a distinct state, never a silent zero — and it is deliberately the only unavailable answer the
+ * result type can carry.
+ *
+ * The second state is the flip's consequence and it must never be repaired with a fallback: the
+ * edges come from `wiki.page_links`, so a run without a projection has no graph, and reading the
+ * page bodies to invent one is exactly the derivation this change deletes.
+ *
  * @param root - Absolute path to the project root.
+ * @returns The metrics, or null when there is nothing measurable.
  */
 export async function evaluateGraphHealth(
   root: string,
 ): Promise<GraphHealthResult | null> {
   const pages = await withRawPageSource(root, process.env, (s) => collectViewerPages(root, s));
   if (pages.length === 0) return null;
+  const edges = await readWikiGraphEdges(process.env);
+  if (edges === undefined) return null;
+  return evaluateGraphHealthOver(pages, edges);
+}
 
-  const graph = buildGraphData(pages);
+/**
+ * Judge a graph built from a page corpus and a SUPPLIED projected edge set.
+ *
+ * The pure half of {@link evaluateGraphHealth}: it takes the edges instead of reading them, which
+ * is what makes a run in file mode measurable over the projection a test states explicitly. It
+ * never consults a body — the only edge source is its argument.
+ *
+ * @param pages - The page corpus (node membership).
+ * @param edges - The projected edge set, in the projection's `concepts/<slug>` spelling.
+ * @returns The metrics, or null when the corpus is empty.
+ */
+export function evaluateGraphHealthOver(
+  pages: DefaultViewerPage[],
+  edges: readonly GraphTopologyEdge[],
+): GraphHealthResult | null {
+  if (pages.length === 0) return null;
+  return judgeGraph(buildGraphData(pages, edges));
+}
+
+/**
+ * The metrics themselves, over a graph that has already been built.
+ *
+ * Split from the two entry points above so the availability decision (which is about READS) stays
+ * out of the arithmetic (which is about the graph).
+ *
+ * @param graph - The graph to judge.
+ * @returns The metrics.
+ */
+function judgeGraph(graph: GraphData): GraphHealthResult {
   const realNodes = graph.nodes.filter((n) => !n.isDangling);
   const realIds = new Set(realNodes.map((n) => n.id));
 

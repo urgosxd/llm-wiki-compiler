@@ -36,6 +36,10 @@ export function syntheticGraph(spec: {
   ghostIds?: PageId[];
 }): GraphData {
   return {
+    // `available: true` because this fixture STANDS IN for a graph a run serves: it is built, not
+    // withheld. `false` would claim a graph that was never read, and the type requires that claim
+    // to be paired with two empty collections — which a fixture carrying nodes and edges is not.
+    available: true,
     nodes: [
       ...spec.realIds.map(realNode),
       ...(spec.ghostIds ?? []).map(ghostNode),

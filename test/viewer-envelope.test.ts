@@ -28,7 +28,7 @@ interface ProblemView {
 interface Envelope {
   profileId: string;
   counts: Record<string, number>;
-  graph: { nodeCount: number; edgeCount: number; danglingCount: number };
+  graph: { available: boolean; nodeCount: number; edgeCount: number; danglingCount: number };
   sourceFilenames: string[];
   pages: { citationCount: number; unresolvedCitationCount: number }[];
   profileProblems?: ProblemView[];
@@ -66,7 +66,11 @@ describe("/api/pages envelope", () => {
     const env = await fetchEnvelope(await seedProject());
     expect(typeof env.graph.nodeCount).toBe("number");
     expect(typeof env.graph.edgeCount).toBe("number");
-    expect(env.graph.danglingCount).toBeGreaterThan(0);
+    // FILE MODE: the page body above links to [[Nowhere]], but there is no topology projection to
+    // read, so the summary reports the graph as never computed — the flag is what stops three
+    // zeros from being read as a measured zero.
+    expect(env.graph.available).toBe(false);
+    expect(env.graph.danglingCount).toBe(0);
   });
 
   it("defaults profileId to 'default' for the built-in profile", async () => {

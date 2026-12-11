@@ -141,7 +141,6 @@
     "packages/wiki/src/dimensions/wiki/event-log-store.ts max-lines-per-function": 1,
     "packages/wiki/src/dimensions/wiki/project-config-seam.ts no-restricted-imports": 1,
     "packages/wiki/src/dimensions/wiki/wiki-state-source.ts max-lines-per-function": 1,
-    "packages/wiki/src/eval/graph-health.ts max-lines-per-function": 1,
     "packages/wiki/src/eval/thresholds.ts max-lines-per-function": 1,
     "packages/wiki/src/export/collect.ts max-lines-per-function": 1,
     "packages/wiki/src/mcp/job-tools.ts max-lines-per-function": 1,

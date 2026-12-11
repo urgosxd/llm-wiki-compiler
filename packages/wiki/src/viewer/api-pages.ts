@@ -300,12 +300,34 @@ async function stackSnapshot(
 }
 
 /**
+ * The `/api/pages` envelope's graph summary: three counts and whether they were COMPUTED.
+ *
+ * `available` is not a fourth count. It is the distinct degrade signal the counts cannot carry:
+ * the wiki graph's edges come from the topology projection, so a Stack-less run has no graph at
+ * all, and three zeros without this flag would publish a metric that was never computed as one that
+ * came out zero — the rule `eval/stats.ts:29-32` states for its own unavailable metrics. When it is
+ * `false` the three counts are zero because nothing was read, never because the corpus had no
+ * edges.
+ */
+interface GraphSummary {
+  /** Whether a topology projection was read; `false` ⇒ every count below is zero unread. */
+  available: boolean;
+  nodeCount: number;
+  edgeCount: number;
+  danglingCount: number;
+}
+
+/**
  * Node/edge/dangling totals for the dashboard's graph panel and its
  * "needs attention" card. Summarised here so the dashboard does not have
  * to fetch the full `/api/graph` adjacency payload for three integers.
+ *
+ * @param snapshot - The frozen snapshot the envelope is built from.
+ * @returns The three counts plus the availability flag they cannot state themselves.
  */
-function graphSummary(snapshot: ViewerSnapshot): Record<string, number> {
+function graphSummary(snapshot: ViewerSnapshot): GraphSummary {
   return {
+    available: snapshot.graph.available,
     nodeCount: snapshot.graph.nodes.length,
     edgeCount: snapshot.graph.edges.length,
     danglingCount: snapshot.graph.nodes.filter((node) => node.isDangling === true).length,

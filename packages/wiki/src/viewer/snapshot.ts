@@ -31,7 +31,7 @@ import type { ClassifiedState } from "../utils/state.js";
 import { collectViewerPages, resolveBareSlugList } from "./collect.js";
 import { extractWikilinkSlugs } from "../wiki/collect.js";
 import { isMalformedCitationEntry, splitCitationMarker } from "../utils/markdown.js";
-import { buildGraphData } from "./graph.js";
+import { buildGraphData, unavailableGraphData } from "./graph.js";
 import { pageTimestamp } from "./page-fields.js";
 import { buildProjectFreshnessSnapshot, computeFreshness } from "../freshness/index.js";
 import { journalHealthWarning } from "../trust/journal-health-warning.js";
@@ -40,6 +40,8 @@ import type { FreshnessSnapshot } from "../freshness/types.js";
 import { UNRESOLVED_CITATION_CODE } from "./types.js";
 import type {
   DefaultViewerPage,
+  GraphData,
+  GraphTopologyEdge,
   ViewerCounts,
   ViewerIndex,
   ViewerPage,
@@ -49,6 +51,8 @@ import type {
   ViewerWarning,
 } from "./types.js";
 import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
+import { withResolvedBackend } from "../dimensions/wiki/page-backend-resolution.js";
+import { readWikiTopologyRows } from "../dimensions/wiki/topology-rows.js";
 import type { StackAuthority } from "../dimensions/stack-authority.js";
 
 const RECENT_PAGES_LIMIT = 8;
@@ -123,7 +127,8 @@ function unresolvedStackSnapshot(root: string): ViewerSnapshot {
     recentPages: [],
     pages: [],
     sourceFilenames: [],
-    graph: { nodes: [], edges: [] },
+    // No Stack, so no topology projection: the unavailable graph, not an empty one.
+    graph: unavailableGraphData(),
   };
 }
 
@@ -160,7 +165,7 @@ export async function buildViewerSnapshot(
   // The boot resolved nothing, so there is nothing to read: answering from `env` here is the
   // named refusal, and answering from the checkout is the silent file fallback S3 deletes.
   if (options?.stackUnresolved === true) return unresolvedStackSnapshot(root);
-  const [defaultPages, classified, pendingReviews, sourceFilenames, index] =
+  const [defaultPages, classified, pendingReviews, sourceFilenames, index, graphEdges] =
     await Promise.all([
       // Entered here, read here: `withPageContentSeam` owns the database handle and closes it
       // when this callback returns, so the seam must not outlive the call that made it.
@@ -169,6 +174,9 @@ export async function buildViewerSnapshot(
       countCandidates(root, env, authority),
       listSelectedSourceEntries(root),
       readIndexFile(root),
+      // The graph's edge set, read through the same one backend resolution as every read above:
+      // `undefined` here IS the file mode, and a file-backed run has no projection to serve.
+      readWikiGraphEdges(env, authority),
     ]);
   const freshnessSnapshot = await buildProjectFreshnessSnapshot(
     root, classified, undefined, env, authority,
@@ -193,9 +201,58 @@ export async function buildViewerSnapshot(
     recentPages: buildRecentPages(pages),
     pages,
     sourceFilenames,
-    graph: buildGraphData(annotatedDefault),
+    graph: buildSnapshotGraph(annotatedDefault, graphEdges),
     ...(journalWarning ? { warnings: [journalWarning] } : {}),
   };
+}
+
+/**
+ * Build the snapshot's graph from the projected edge set, or report it unavailable.
+ *
+ * The two arms are the whole of the availability rule: a run that read the projection gets a graph
+ * built from THOSE edges, and a run that has no projection gets the unavailable graph. There is no
+ * third arm, so no state of the world can reach a body-derived edge — the page list the first arm
+ * receives is passed to a builder that takes its edges as an argument.
+ *
+ * @param pages - The page corpus (node membership).
+ * @param edges - The projection's edges, or `undefined` when no projection was read.
+ * @returns The graph the snapshot serves.
+ */
+function buildSnapshotGraph(
+  pages: DefaultViewerPage[],
+  edges: readonly GraphTopologyEdge[] | undefined,
+): GraphData {
+  return edges === undefined ? unavailableGraphData() : buildGraphData(pages, edges);
+}
+
+/**
+ * The wiki topology PROJECTION's live edges for this run, or `undefined` when there is none.
+ *
+ * Read through `withResolvedBackend` — the ONE place a read is resolved to rows or to disk — with
+ * the same resolved `StackAuthority` the other Stack-scoped reads of the snapshot take, so the
+ * graph cannot describe a different Stack than the pages it is built over. `undefined` is the
+ * `file` mode of that resolution: no database is configured, there is no projection, and the caller
+ * reports the graph unavailable rather than deriving one from page bodies.
+ *
+ * The tenant id `readWikiTopologyRows` binds is the resolved `stack.stackId`, i.e. the handle and the
+ * Stack the resolution already produced; nothing here resolves a backend a second time.
+ *
+ * EXPORTED for `eval/graph-health.ts`, which must answer the same question the same way: one
+ * helper, so the two consumers cannot drift on which backend supplies a graph's edges.
+ *
+ * @param env - Environment the authority is resolved from.
+ * @param authority - The Stack this run already resolved, when it has one.
+ * @returns The live projected edges, or `undefined` when no projection is readable.
+ * @throws {StackAuthorityError} when a database is configured and no Stack resolves.
+ */
+export async function readWikiGraphEdges(
+  env: NodeJS.ProcessEnv,
+  authority?: StackAuthority,
+): Promise<readonly GraphTopologyEdge[] | undefined> {
+  return await withResolvedBackend(env, authority, {
+    file: async () => undefined,
+    stack: async (db, stack) => (await readWikiTopologyRows(db, stack.stackId)).edges,
+  });
 }
 
 /**

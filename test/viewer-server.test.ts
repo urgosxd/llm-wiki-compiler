@@ -218,14 +218,17 @@ describe("llmwiki view — readiness and snapshot", () => {
     const handle = await startViewer(root);
     const { status, body } = await fetchJson(handle, "/api/graph");
     expect(status).toBe(200);
-    const graph = body as { nodes: unknown[]; edges: unknown[] };
+    const graph = body as { available: boolean; nodes: unknown[]; edges: unknown[] };
     expect(Array.isArray(graph.nodes)).toBe(true);
     expect(Array.isArray(graph.edges)).toBe(true);
-    expect(graph.nodes.length).toBeGreaterThanOrEqual(2);
-    expect(graph.edges.length).toBeGreaterThanOrEqual(1);
+    // FILE MODE: no database is configured, so there is no topology projection and the graph is
+    // reported unavailable rather than derived from the two bodies above, which do link.
+    expect(graph.available).toBe(false);
+    expect(graph.nodes).toEqual([]);
+    expect(graph.edges).toEqual([]);
   });
 
-  it("/api/graph includes a ghost node for a dangling wikilink", async () => {
+  it("/api/graph gives a dangling wikilink no ghost node without a projection", async () => {
     const root = await makeTempRoot("viewer-server-graph-dangling");
     await writePage(
       path.join(root, "wiki/concepts"),
@@ -235,10 +238,12 @@ describe("llmwiki view — readiness and snapshot", () => {
     );
     const handle = await startViewer(root);
     const { body } = await fetchJson(handle, "/api/graph");
-    const graph = body as { nodes: Array<{ isDangling?: boolean; title?: string }>; edges: unknown[] };
-    const ghost = graph.nodes.find((n) => n.isDangling);
-    expect(ghost).toBeDefined();
-    expect(ghost?.title).toBe("Custom Label");
+    const graph = body as { available: boolean; nodes: Array<{ isDangling?: boolean; title?: string }>; edges: unknown[] };
+    // The body still names `missing-page`, and the collector still parses it for its own consumers;
+    // the GRAPH must not turn it into a ghost, because a body is not authority for this graph.
+    expect(graph.available).toBe(false);
+    expect(graph.nodes.find((n) => n.isDangling)).toBeUndefined();
+    expect(graph.nodes.map((n) => n.title)).not.toContain("Custom Label");
   });
 
   it("/api/health returns ISO timestamp shape when the lint cache exists", async () => {
