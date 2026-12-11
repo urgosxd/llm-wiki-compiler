@@ -49,6 +49,14 @@ S13. Binding rule 5, verbatim:
 S14. Binding rule 6, verbatim:
 > Relaciones tipadas: re-typing an edge is EdgeDeclared on a NEW stream plus EdgeRetired on the old one. Never a mutation, never an upsert.
 
+**The second half of this rule is UNMET at this tree, and the marker is HERE so that a reader of the
+requirement meets the gap in the same place (L67(c)):** no production producer closes the old stream at
+re-typing. `grep -rn 'eventType: "EdgeRetired"' packages/llmwiki-kg/ts/src --include=*.ts | grep -v
+'\.test\.ts'` returns four lines, and the two PRODUCERS are the forget's (`core/source-forget.ts:292`)
+and genesis's (`core/kg-events/genesis.ts:403`) — neither is the re-typing path; the other two are the
+payload TYPE (`core/kg-events/vocabulary.ts:397`) and a fixture builder
+(`core/kg-events/fixtures.ts:286`). The measurement sits with the grep at L23 item 3 (`:2927-2931`).
+
 S15. Binding rule 7, verbatim:
 > Do not touch the shared contract under packages/foundation/src/graph-events/ and do not change graph_events DDL. If you find a concrete defect there, STOP and report it to the manager with the measurement.
 
@@ -554,6 +562,13 @@ The counts are the policy's own, printed by `flip-certificate.ts` from `COLUMN_P
 `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` (78 live
 columns; the ruling's 46 for `folded-state` is that class BEFORE S26 moved eight resolved-by-lookup keys
 into fold state, and the certificate takes the number from the declaration rather than from the ruling).
+**AMENDED by L67(a): STALE, not false. Those were the counts `column-policy.ts` derived when this Spec
+was written, and the vocabulary they were derived with has since lost a member: `ColumnLabel` holds FOUR
+classes today — `packages/llmwiki-kg/ts/src/core/kg-events/column-policy.ts:60-64` — because `S36`
+(`:830`) removed `trigger-owned` from the union rather than keeping it at zero, and its single column
+moved into `folded-state`. The current truth is `folded-state=55 event-clock=12 writer-constant=8
+ceases-to-be-stored=3` over 78 live columns, derived and recorded at L64 `:6442-6443`, and the arithmetic
+closes from the artifact: `78 − 12 − 8 − 3 = 55`.**
 
 S34b. **A clock is frozen as its RULE.** `auditClocks` folds the capture's OWN log and reads each clock
 column's instant through the policy's `ClockFact` (`birth`/`last-change`/`latest-mention`/
@@ -573,6 +588,12 @@ the only writer, every change to a write rule must update the certificate delibe
 S34e. **The capture has NOT been taken.** The harness and the comparator are written and compile; the
 frozen fixture does not exist yet, so `flip-certificate.test.ts` FAILS (it does not skip) naming the owed
 capture. The capture is the FIRST thing owed to the suite window, ahead of (c).
+**AMENDED by L67(a): STALE, not false — the capture HAS been taken since. The fixture exists at
+`packages/llmwiki-kg/ts/src/core/kg-events/fixtures/flip-certificate.json`, and
+`sha256sum` on it prints `fc76f3884246c7d8af6206b932ace4fc2daa518f42df6af8e4e4eeb0fd4b3e67`; the case is
+GREEN at `total=0 excused=6` — `certificate: produced_by=bc5920ff compared_to=working-tree total=0
+excused=6` is quoted at L64 `:6507`, re-quoted at `:6722`, and the six excused cells are enumerated at
+`:6682`.**
 
 S34f. **`detached_at`, if the certificate names it, is a MEANING CHANGE and not a bug — pre-decided, with
 its consumer found by reading.** The prediction was registered in L56 before any capture: *`detached_at`
@@ -595,7 +616,18 @@ an endpoint), `core/kg-events/genesis.ts:318` (`detached_at is not null as detac
 (`(esd.detached_at is not null) as detached` — a BOOLEAN, per S22b, which is why the boundary has never
 compared this timestamp and never will). The writer of the instant is the projection
 (`live-projection.ts:201`, from the fold), and `core/graph-support.ts:134` / `:182` CLEAR it on a revival.
-So the meaning change is invisible to every consumer that exists, and the capture entry states the outcome
+**AMENDED by L67(a): STALE, and dated to `cc4b300a`, the commit that wrote this Spec — BOTH citations
+resolved there and both said what this sentence says: `git show
+cc4b300a:packages/llmwiki-kg/ts/src/core/graph-support.ts` is 187 lines, its `:134` is `set detached_at =
+null` inside the entity attribution's revival UPDATE, and its `:182` is `do update set detached_at = null`
+on the relationship attribution's upsert. What moved is the code, not the address's honesty: `(c)` deleted
+that SQL, so today the file is 77 lines with ZERO statements and those two lines do not exist — a DEAD
+ADDRESS, named as dead, whose truth is dated rather than transferred. The clearing now lives in the
+projection: `core/kg-events/live-projection.ts:209` (`set detached_at = ${claim.closedAt}`) from the
+fold's `detachedAt` at `:178-179`, where a document with no closure applies none. The `never will` half is
+stale for the same reason: `S35c` (`:745-747`) compares the instant BY VALUE at
+`core/kg-events/shadow-surfaces.ts:176` / `:188`, against `core/kg-events/compared-columns.ts:185`'s
+`column("detached_at", "text", "validity")`.**
 either way: prediction confirmed, or prediction wrong and what the mapping actually does.
 
 
@@ -727,7 +759,8 @@ once (R7, the approval that re-opens a retired row). A boundary that cannot tell
 apart is a boundary that cannot see a re-retirement at all.
 
 S35e. **The pre-flight checklist for (c), and what "complete" means.** (c) does not land complete unless
-all three hold: the flip certificate is frozen (S34e, still owed), **and** the three wall-time columns are
+all three hold: the flip certificate is frozen (S34e — **frozen**: fixture digest `fc76f388…`, L64 `:6507`;
+`still owed` in this parenthetical was true before the capture and is L67(a)'s stale print), **and** the three wall-time columns are
 compared by value, **and** the event-clock columns are handled per their class. Landing it otherwise would
 delete the SQL write path while keeping the blindfold over exactly the values the elimination just made
 reproducible — a boundary that certifies existence and calls it state, which is the shape of every false
@@ -818,14 +851,14 @@ its members and WITH the measurement that establishes which class each member is
 | T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | 139e0fe2 (done: emission landed and 19 new cases green, `kg-events/` 121/121, gate 1 is 182 files / 1416 tests / 0 failed, and the independent verifier returned NO BLOCKER with all eight claims confirmed; its one requested probe — the seed read across a committed stream — is added and mutation-pinned; two advisories handed to T6/T9 — L9-L11) |
 | T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | 06f3095b (done: `EXCEPT` 0/0 on all four B2 surfaces and replay-twice byte-identical over a 48-event corpus in `pg_temp`, with the comparator proven able to fail per surface and no production file touched — L12) |
 | T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | superseded by T12 (S20 ruling, L16) — blocked state closed; the work is T12 |
-| T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
+| T8 | S6 | Writer | Checkpoints, for derived projections only | pending — **FUTURE WORK by ruling, not by queue position**: `S30c` (`:418-422`) measured the fold LINEAR at `10_006` events in ~90–130 ms and returned S6 phase 4 to future work, and L46 (`:5321`) with T17's row (`:865`) record the same beside the cost table. The ordering this cell used to give — `S6 phase 4 follows T12` — **EXPIRED when T12 closed at L64 (`:6399`)** and is removed here as expired rather than silently deleted: its precondition is satisfied, so it is no longer a reason |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | `0638d341` (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 | T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | 4bbfce02 (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17; the spec half of this task is 8ece6443) |
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
-| T12 | S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | Commit: `d9401cc8` (A1, the writer/projection) + `7f9f260c` (A2, the comparison surface and its pins) + `3a1c95a5` (the L64 record) — CLOSED (L64); the PARTIAL of L38 is history, not the current state. Slice 2 step 1 is done: R7's revival rule is one function used by every fold arm that states a subject, so an APPROVAL of a retired node re-opens it on both sides (the L28 item 1 divergence is closed and the boundary now sees agreement), and both revival limits are decided rather than inherited — S24a (a revival is not a new contribution: `declared=0.7 table=0.7 fold=0.7`, the write path's bump removed) and S24b (the document-level return is a fact, `DocumentRestored`, recorded as the rule and pinned by a measurement of the gap it closes). Slice 2 step 2 is done: `identity_key` is derived at the command layer for the backfeed INSERT too, `fill_identity_key` stays INSERT-only and `identity_key_is_fixed` is untouched. Step 3 (the deletion) did NOT run: the projection has no production writer and the log cannot rebuild `extracted_by_model` — the blockers are measured in L38. **Not the flip; the row stays open.** UNIT 1 (L39) proves the log is SUFFICIENT: `extractedByModel` is minted onto the two BIRTH declarations and is a compared column (S25-S25d), the replay writer rebuilds from the log ALONE into a scratch schema and diffs it against the live tables per column (`nodes: extracted_by_model=7`, `edges: 4`, `total=11` before → `total=0` after), the writer's only targets are `pg_temp` and a schema it creates and drops, and the two counters the write path read off `returning ontology_verdict` now have a fold arm that agrees with them on every pass that states a fact (the one arm that looked unstateable — a REPLAYED pass's disagreement — RECOMPUTES from the run's input × the projection and is run telemetry, deliberately not minted: L40). UNIT 2 is NOT done (L41): `DocumentRestored` is ruled out as ALREADY STATED AT ANOTHER GRAIN (DocumentAttached clears the mark, S21e), (b) is measured `total=0` per column, and (a)/(c) are one indivisible change whose specification is tabulated in L41 and now DECLARED as data in L42: `kg-events/column-policy.ts` covers all **78** live columns (32+36+5+5, derived from `information_schema` by `column-policy.test.ts`) with six labels — `folded-state=46 resolved-by-lookup=8 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` — every clock naming its dating fact, and the clocks proven by TWO replays (`clocks replayed twice: rows=74 identical=true`). **The flip still did not happen**; the row stays open, and two tests were red on a pinned naming index, now CLOSED by declaring the eighth naming source (L42), so the policy artifact is DONE; (a)+(c) remain — L42. L43 answered the eight `resolved-by-lookup` keys: SIX read the target table (both row ids and the four FKs that point at them — the log must not state a uuid, B2), TWO are fold state (the document ids, which the events name), the FOLD is proven order-free (`order-free: events=71 source-clocks=74 reordered-clocks=74`, identical surface and clocks under `streamKey`-then-version), and the one thing to price before (a) is a subset replay of an edge whose endpoint the subset never declared. **CLOSED against L64:** `(c)` ran as one window, so every "the row stays open" and "the flip still did not happen" above is the state BEFORE `(c)`, not after it. `core/graph-support.ts` is types only, the SQL write path is deleted, `writer-scan.ts` names all four tables and its population is exactly `["core/kg-events/live-projection.ts"]`, no production file writes `retired_at` or `detached_at`, and the frozen certificate is reproduced from a SCRATCH REPLAY of the log — `certificate: produced_by=bc5920ff compared_to=working-tree total=0 excused=6` with the six excused cells enumerated as the four declared instant columns on the six rows the frozen estate closed (`closedInstantCells(frozen) = 6`). The surface widened to BY VALUE (`ComparatorKind` per cell, one `mark` cell, `compared-surface-kinds.test.ts` 6 cases), the identity `12 + 5 − 1 = 16` is asserted with `both = 1` and reds `expected 17 to be 16` when the `− both` term is dropped (restored byte-for-byte), and one removed exemption reds `total=2` on exactly the column it excused. Gates of record (L64 §6): `kg-events/` 32 files / 256 tests / 0 failed; `core/` 210 / 1579 / 0; `routes/` `104 passed | 3 skipped` files, `622 passed | 4 skipped` tests; `wiki/dimensions/ + api/host/` 65 / 351 / 0; `tsc --noEmit` exit 0; `typecheck:foundation` exit 0; `typecheck:kg` 774 files, 0 diagnostics; `fallow:kg` `0 dead-code, 0 complexity, 0 duplication` at base `eae319db`. Residual, named and NOT absorbed: the full suite was cut twice and reassigned by the Manager to the ONE final gate on the combined tree (L64 §7.4), `typecheck:tests` is S17's pre-existing wiki diagnostic, and `lint` carries ten pre-existing violations outside this changeset. The `trigger-owned` label's removal is `S36`, the number the Manager assigned at landing — it was NOT carried from the original ledger, and it is minted there rather than here (L64 §7.1, L65). Specs covered: S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d. |
+| T12 | S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | Commit: `d9401cc8` (A1, the writer/projection) + `7f9f260c` (A2, the comparison surface and its pins) + `3a1c95a5` (the L64 record) — CLOSED (L64); the PARTIAL of L38 is history, not the current state. Slice 2 step 1 is done: R7's revival rule is one function used by every fold arm that states a subject, so an APPROVAL of a retired node re-opens it on both sides (the L28 item 1 divergence is closed and the boundary now sees agreement), and both revival limits are decided rather than inherited — S24a (a revival is not a new contribution: `declared=0.7 table=0.7 fold=0.7`, the write path's bump removed) and S24b (the document-level return is a fact, `DocumentRestored`, recorded as the rule and pinned by a measurement of the gap it closes). Slice 2 step 2 is done: `identity_key` is derived at the command layer for the backfeed INSERT too, `fill_identity_key` stays INSERT-only and `identity_key_is_fixed` is untouched. Step 3 (the deletion) did NOT run: the projection has no production writer and the log cannot rebuild `extracted_by_model` — the blockers are measured in L38. **Not the flip; the row stays open.** UNIT 1 (L39) proves the log is SUFFICIENT: `extractedByModel` is minted onto the two BIRTH declarations and is a compared column (S25-S25d), the replay writer rebuilds from the log ALONE into a scratch schema and diffs it against the live tables per column (`nodes: extracted_by_model=7`, `edges: 4`, `total=11` before → `total=0` after), the writer's only targets are `pg_temp` and a schema it creates and drops, and the two counters the write path read off `returning ontology_verdict` now have a fold arm that agrees with them on every pass that states a fact (the one arm that looked unstateable — a REPLAYED pass's disagreement — RECOMPUTES from the run's input × the projection and is run telemetry, deliberately not minted: L40). UNIT 2 is NOT done (L41): `DocumentRestored` is ruled out as ALREADY STATED AT ANOTHER GRAIN (DocumentAttached clears the mark, S21e), (b) is measured `total=0` per column, and (a)/(c) are one indivisible change whose specification is tabulated in L41 and now DECLARED as data in L42: `kg-events/column-policy.ts` covers all **78** live columns (32+36+5+5, derived from `information_schema` by `column-policy.test.ts`) with six labels — `folded-state=46 resolved-by-lookup=8 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` — **a print DATED to L42's own commit `b4c9784a`, where it was true and whole: that tree's `column-policy.ts` declares SIX `ColumnLabel` members including `resolved-by-lookup`, and `46 + 8 + 12 + 8 + 1 + 3 = 78`; today's derivation is L64 `:6442-6443` (L67(b))** — every clock naming its dating fact, and the clocks proven by TWO replays (`clocks replayed twice: rows=74 identical=true`). **The flip still did not happen**; the row stays open, and two tests were red on a pinned naming index, now CLOSED by declaring the eighth naming source (L42), so the policy artifact is DONE; (a)+(c) remain — L42. L43 answered the eight `resolved-by-lookup` keys: SIX read the target table (both row ids and the four FKs that point at them — the log must not state a uuid, B2), TWO are fold state (the document ids, which the events name), the FOLD is proven order-free (`order-free: events=71 source-clocks=74 reordered-clocks=74`, identical surface and clocks under `streamKey`-then-version), and the one thing to price before (a) is a subset replay of an edge whose endpoint the subset never declared. **CLOSED against L64:** `(c)` ran as one window, so every "the row stays open" and "the flip still did not happen" above is the state BEFORE `(c)`, not after it. `core/graph-support.ts` is types only, the SQL write path is deleted, `writer-scan.ts` names all four tables and its population is exactly `["core/kg-events/live-projection.ts"]`, no production file writes `retired_at` or `detached_at`, and the frozen certificate is reproduced from a SCRATCH REPLAY of the log — `certificate: produced_by=bc5920ff compared_to=working-tree total=0 excused=6` with the six excused cells enumerated as the four declared instant columns on the six rows the frozen estate closed (`closedInstantCells(frozen) = 6`). The surface widened to BY VALUE (`ComparatorKind` per cell, one `mark` cell, `compared-surface-kinds.test.ts` 6 cases), the identity `12 + 5 − 1 = 16` is asserted with `both = 1` and reds `expected 17 to be 16` when the `− both` term is dropped (restored byte-for-byte), and one removed exemption reds `total=2` on exactly the column it excused. Gates of record (L64 §6): `kg-events/` 32 files / 256 tests / 0 failed; `core/` 210 / 1579 / 0; `routes/` `104 passed | 3 skipped` files, `622 passed | 4 skipped` tests; `wiki/dimensions/ + api/host/` 65 / 351 / 0; `tsc --noEmit` exit 0; `typecheck:foundation` exit 0; `typecheck:kg` 774 files, 0 diagnostics; `fallow:kg` `0 dead-code, 0 complexity, 0 duplication` at base `eae319db`. Residual, named and NOT absorbed: the full suite was cut twice and reassigned by the Manager to the ONE final gate on the combined tree (L64 §7.4), `typecheck:tests` is S17's pre-existing wiki diagnostic, and `lint` carries ten pre-existing violations outside this changeset. The `trigger-owned` label's removal is `S36`, the number the Manager assigned at landing — it was NOT carried from the original ledger, and it is minted there rather than here (L64 §7.1, L65). Specs covered: S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d. |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
 | T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows AS THE SURFACE STOOD AT `acac8877`** (9/12/4/8 per surface, key cells included, grouping convention stated) — S25's `extracted_by_model` and S31's catalog family landed after that commit, so the same inventory reads **54/28** today and L66(a) carries the command that derives it plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
-| T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: `032b7fc8` — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
+| T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: `032b7fc8` — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived — **and the print is DATED to this commit, `032b7fc8`, where it was both TRUE and a real RE-DERIVATION: the union then held FIVE classes (`resolved-by-lookup` removed by this very change, `trigger-owned` still populated), so `46 + 8 = 54` of 78; `(c)`'s `S36` removal of `trigger-owned` is why L64 `:6442-6443` derives `folded-state=55 event-clock=12 writer-constant=8 ceases-to-be-stored=3` today (L67(b))**: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
 
 | T16 | S27-S27d, S28-S28a, S29-S29a | Writer | The genesis backfill (`kg-events/genesis.ts`): one declaration per existing row dated at a recorded T0, idempotent by reading coverage from the log; the refusal messages name the repair (the document to re-ingest, or that the row is outside coverage); the pass's cost PRINTED at three stated log sizes with a named ceiling; and the id race settled by folding both stream orders and by measuring the store's refusal. No (a)+(c), no live writer, no SQL deleted | Commit: `8ef4c512` — DONE, measured. Production condition reproduced: rows written by raw SQL make the shipped ingest ABORT with the document-naming repair text asserted verbatim, and the SAME call SUCCEEDS after `backfillGenesis`, writing `from_entity_id`/`to_entity_id` equal to the seeded ids and replaying `total=0`. Idempotence: a second run appends nothing (`declaredNodes 2 -> 0`, `coveredNodes 2`, log length unchanged). Race: fold order decides in both directions, the store refuses two version-1 declarations for one stream (0 events landed), and a real corpus log has no stream whose versions fall with `seq`. Cost: `106 -> 67.0 ms`, `406 -> 720.0 ms`, `1_006 -> 4_535 ms` (quadratic), ceiling named in S29a/L45 |
 
@@ -2895,7 +2928,13 @@ destroyed by the `stack_documents` delete — measured `entityAttribution 2 → 
 `EdgeRetired` "has no producer anywhere in the tree" and quoted the old
 `nodes.logNotInTable.count === 2` assertion; it now records the producer this half added, the numbers
 the boundary case pins, and the narrower surviving gap — the producer is the FORGET's, so a re-typing
-still closes nothing at re-typing time. Four neighbouring sentences that the same change falsified were
+still closes nothing at re-typing time. **The grep that is part of this address** (L67(c)):
+`grep -rn 'eventType: "EdgeRetired"' packages/llmwiki-kg/ts/src --include=*.ts | grep -v '\.test\.ts'`
+returns four lines — the two PRODUCERS are `core/source-forget.ts:292` and
+`core/kg-events/genesis.ts:403`, and the other two are the payload TYPE
+(`core/kg-events/vocabulary.ts:397`) and a fixture builder (`core/kg-events/fixtures.ts:286`); none of the
+four is the re-typing path, which is what "a re-typing closes nothing" means when it is checked instead of
+stated. Four neighbouring sentences that the same change falsified were
 corrected in the same act rather than left contradicting the repaired row: the header's "four other
 production writers" (the still-silent three, plus the forget's attribution half), the writer table's
 "the only writer that emits", "the fourth is the hard DELETE", and "S7 is met over B1's population"
@@ -5991,7 +6030,11 @@ description), `core/health/attribution.ts:291` and `:296` (a closed attribution 
 endpoint), `core/kg-events/genesis.ts:318` (states the `DocumentDetached` at genesis) and
 `core/kg-events/shadow-surfaces.ts:161` / `:172` (a BOOLEAN, per S22b, which is exactly why the boundary
 never compared this timestamp). The instant's writer is the projection (`live-projection.ts:201`), and
-`core/graph-support.ts:134` / `:182` clear it on a revival. **Whatever the capture says, its entry states
+`core/graph-support.ts:134` / `:182` clear it on a revival. **AMENDED by L67(a): true when written at
+`cc4b300a` — that tree's `graph-support.ts` is 187 lines and its `:134` / `:182` ARE the two
+`detached_at = null` revival statements — and dead at this tree, where `(c)` left the file 77 lines with
+no SQL and the boundary compares the instant BY VALUE at `core/kg-events/shadow-surfaces.ts:176` / `:188`
+per `S35c` (`:745-747`).** **Whatever the capture says, its entry states
 the outcome either way — prediction confirmed, or prediction wrong and this is what the mapping actually
 does** — and the failure message names the missing fixture by path
 (`src/core/kg-events/fixtures/flip-certificate.json`) rather than only that one is absent, so an owed
@@ -7035,3 +7078,103 @@ Every row this entry edited prints 7, so the repair introduced no pipe of its ow
 characters in total, and B5 says a further form defect found after `T20` WAITS rather than being repaired
 on sight — so it is recorded here, and it is the same class as the `T20` draft B6 measured, arriving in
 the two rows whose cells quote a vitest summary.
+
+### L67 — THE FILE HELD BOTH THE CLAIM AND ITS CORRECTION WITH NO EDGE BETWEEN THEM, and one classification died in the vintage check
+
+Docs only: `odd/tasks/kg-event-sourced-graph.md`, one commit, nothing else. **No suite, no build and no
+gate ran for this entry, and none backs it** — the only commands were `git` reads at named vintages,
+`grep`, `wc -l` and `sha256sum`, quoted wherever they decide something. Base `a4778e06` (tree `311383e7`),
+no rebase, no merge. Nothing pushed, nothing merged, no branch deleted (S18).
+
+**THE CLASS, NAMED PROPERLY — and it is not "a missing correction".** The document already contained every
+correction in these seven cases; what it did not contain was the EDGE between a claim and the correction
+that supersedes it. **The correction is not missing — the POINTER is**, and the generalization is why
+every bracket below exists: **a correction placed away from the claim it corrects is a correction that
+will not be read.** So nothing here is rewritten and nothing is left unmarked: each bracket states WHAT
+WAS TRUE WHEN and POINTS AT WHERE THE CURRENT TRUTH LIVES, and every one of them carries a `path:line`, a
+sha or a digest rather than a lesson.
+
+#### (a) THE FOUR STALE PRINTS, AND THE CLASSIFICATION THAT DID NOT SURVIVE THE VINTAGE CHECK
+
+| Site | Class | What was true when | Where the current truth lives |
+| --- | --- | --- | --- |
+| `S34a` `:557` | STALE — bracket | the counts `column-policy.ts` derived when the Spec was written | `column-policy.ts:60-64` (four members; `trigger-owned` removed by `S36` `:830`) + L64 `:6442-6443` (`55/12/8/3`) |
+| `S34e` `:588-590` | STALE — bracket | the capture had not been taken | fixture `sha256 fc76f388…` + L64 `:6507` (`total=0 excused=6`), six cells enumerated `:6682` |
+| `S35e` `:762` | STALE — parenthetical | `still owed` was true before the capture | same fixture digest + L64 `:6507` |
+| `S34f` `:598-601` and `:6032-6034` | STALE — bracket | **both citations RESOLVED at `cc4b300a`** and said exactly what the sentence says | `(c)` deleted that SQL (77 lines, 0 statements); clearing at `live-projection.ts:209` from `:178-179`; by-value comparison at `shadow-surfaces.ts:176`/`:188` per `S35c` `:745-747` |
+
+**THE BORN-WRONG CLASSIFICATION FOR `S34f` DID NOT SURVIVE THE VINTAGE CHECK, and it is reported instead of
+executed.** I was told to REPLACE those two line numbers because they "never resolved at any vintage".
+**They resolved, exactly, at the commit that wrote the Spec.** `git log -S'S34f.' -- odd/tasks/kg-event-sourced-graph.md`
+puts the Spec in `cc4b300a`, and at that tree `git show
+cc4b300a:packages/llmwiki-kg/ts/src/core/graph-support.ts | wc -l` prints **187**, with `sed -n '134p;182p'`
+on the same blob printing `set detached_at = null` (the entity attribution's revival UPDATE) and `on
+conflict (relationship_id, document_id) do update set detached_at = null` (the edge attribution's upsert)
+— both revival clearings, both on the two attribution tables, which is precisely the claim. **So `S34f`
+is STALE: it has an earlier truth to be dated to, a bracket is the correct instrument, and a replacement
+would have destroyed the vintage.** The same reading also refutes the deadness ONLY at this tree: today
+the file is 77 lines with `grep -c 'insert into\|update '` = 0, so the two lines are gone — a dead address,
+named as dead in the bracket, whose truth is dated rather than transferred.
+
+**The distinction I was asked to record is real and stays recorded: a HEADING cannot be born wrong and a
+LINE NUMBER can.** The instrument that tells them apart is the check above — read the file at the commit
+that wrote the citation — and not the current tree, **because the current tree convicts every deleted line
+alike**, which is exactly how a stale citation gets buried as a fabrication.
+
+#### (b) THE TWO DATA-ROW PRINTS: BOTH EARNED A DATE, and neither turned out to be a re-derivation that never happened
+
+The test I was given: date a print only to a vintage at which it was TRUE, otherwise it is a claim of
+re-derivation that did not happen, and dating it would launder an error into a phase. Run against the tree
+at each row's commit:
+
+- **`:858` (T12's row) prints L42's six-label declaration** and L42 landed at `b4c9784a`, where
+  `column-policy.ts` declares SIX members including `resolved-by-lookup` and the print is arithmetically
+  whole: `46 + 8 + 12 + 8 + 1 + 3 = 78`. **TRUE when written → DATED to `b4c9784a`**, pointed at L64.
+- **`:861` (T15's row) says "Policy re-derived: 54…"** and T15 landed at `032b7fc8`, where the union held
+  FIVE classes — `resolved-by-lookup` removed by that very change, `trigger-owned` still populated — so
+  `46 + 8 = 54` of 78. The re-derivation was REAL and the figure was correct at that commit, and `(c)`'s
+  removal of `trigger-owned` is why L64 derives 55 today. **TRUE when written → DATED to `032b7fc8`.**
+
+Neither earned the laundering verdict, and the evidence that decides it is the arithmetic at the vintage
+(`46+8+12+8+1+3` and `46+8`), quoted rather than asserted — because "was it true then" is a question about
+a TREE, and a number alone cannot answer it.
+
+#### (c) `S14`'S UNMET HALF, AND THE GREP THAT IS PART OF THE ADDRESS
+
+The requirement at `:50` now carries a marker that its second half is unmet, pointing at L23 item 3
+(`:2927-2931`); and `:2931-2937` now carries the grep a reader needs — `grep -rn 'eventType:
+"EdgeRetired"' packages/llmwiki-kg/ts/src --include=*.ts | grep -v '\.test\.ts'`, four lines, producers
+`core/source-forget.ts:292` and `core/kg-events/genesis.ts:403`, the payload type at
+`core/kg-events/vocabulary.ts:397` and a fixture builder at `core/kg-events/fixtures.ts:286`. **"Checkable
+only by a grep the address does not give" was the rest of the address**, so the grep now sits beside the
+claim it checks.
+
+#### (d) `T8` RE-CITED ON ITS RULING RATHER THAN ON A QUEUE POSITION
+
+`T8`'s cell cited an ordering — `S6 phase 4 follows T12` — whose precondition T12's closure satisfied. It
+now cites the ruling instead: `S30c` (`:418-422`) with the measurement that produced it (LINEAR,
+`10_006` events in ~90-130 ms), and L46 (`:5321`) with T17's row (`:865`). The row stays `pending` because
+the work is not done; what changed is that `pending` now rests on a ruling instead of on a position in a
+queue — and the expired ordering is stated as removed-as-expired rather than silently dropped.
+
+#### (e) TWO ADDRESSES FROM REPORTS THAT DID NOT RESOLVE, AND THE RULE THAT COMES OUT OF THEM
+
+**An address that arrives inside a report is a CANDIDATE until somebody resolves it against the file — and
+that is a statement about status, not about the reporter.** Two were opened here and both failed. The
+independent verifier said the T12 row names the `S3` re-typing gap: `awk 'NR==858'
+odd/tasks/kg-event-sourced-graph.md | grep -c 'EdgeRetired'` prints **0**. The manager passed on `L28(f)`
+as one of "the two named F14 probes": `:3757` is "WHAT CONTENTION WOULD AND WOULD NOT INVALIDATE HERE" —
+the host-contention bracket — while the probes are defined at `L29(f)` `:3871`. **So the verifier is
+independent in JUDGMENT and not in ACCURACY, and neither is a manager: independence is about who decides,
+and resolution is about who opened the file.** The two failures are also not the same size — one was a
+missing mention, the other was a label pointing at a different subject — which is why every address in
+this entry was opened before it was written.
+
+#### (f) WHAT THIS ENTRY DOES NOT CLAIM
+
+**No `S#` changed and no requirement text was rewritten:** every Spec edit above is a bracket, and the
+`S#`s' own wording is untouched. **No run backs these edits** — no suite, no build, no gate, no project
+script; the commands used were `git show`/`git log` reads, `grep`, `wc -l`, `awk` and `sha256sum`, quoted
+where they decided something. The four line-address sites corrected here are `:557`, `:588-590`, `:762`,
+`:598-601`, `:6032-6034` — five, and the count is stated because it is the kind of number this file has
+been wrong about twice.
