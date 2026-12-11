@@ -3666,3 +3666,108 @@ all.
 **S# covered: none new, and claimed for none.** This entry changes no behaviour and no criterion; it records
 the gate that EXECUTES the evidence L25 and L26 claim for **S6** and **S7**, over a population of
 `1362` files and `9572` tests.
+
+### L28 — THE BREADTH POPULATION, MEASURED: 332 test files, 1831 tests, and the debt against `226e170e` is CLOSED
+
+#### (a) THE MECHANICAL PROOF — tree to tree, not a sentence
+
+```
+$ git diff --name-only c2afc7e4a2a56ef0322228eae086fb69c3f3b6cd 69ea34a46173017584a0b07f0830a13edc7ee241
+odd/tasks/wiki-event-sourced-topology.md
+```
+
+and the same pair's stat prints `1 file changed, 153 insertions(+)`. **IT PRINTED EXACTLY ONE PATH AND NOTHING
+ELSE**, which is the whole point: **a sentence saying "the only difference is documentation" does not survive
+someone else's future edit, while a tree-to-tree diff does.** This is the MECHANICAL FORM of the claim —
+re-runnable by anyone, and it fails the moment a fifth path appears.
+
+#### (b) COMMIT VERSUS TREE — one measured object named two ways
+
+`aae2521b` is a COMMIT and `c2afc7e4` is its TREE. They are ONE MEASURED OBJECT NAMED TWO WAYS, and that
+identity is exactly what a certificate has to fix, because **A TREE DOES NOT MOVE, A COMMIT DOES NOT MOVE,
+AND A BRANCH DOES** — so the certificate names the sha AND the tree it gated.
+
+Main then pointed ONE DOCUMENTATION COMMIT PAST THAT TREE: commit `f01376f2`, whose tree is `69ea34a4` (verified
+here with `git cat-file -t`, which prints `tree` for that object). It is a DIFFERENT TREE and **not a different
+code content** — (c) is the measurement that says so. **Reading it as two commits is the error this paragraph
+exists to prevent:** there is one measured object, named by a commit and by a tree, and then carried by a
+second commit whose only change is this document.
+
+#### (c) THE SOURCES ARE BYTE-IDENTICAL TO THE CERTIFIED UNIT
+
+`git diff --stat 226e170e HEAD -- packages/wiki/src/dimensions/wiki/topology-emission.ts
+packages/wiki/src/dimensions/wiki/topology-events.ts` printed **NO OUTPUT**, and the BLOB IDS agree at both
+refs: `topology-emission.ts` is `e1004c3899b4453954d2a5f1b46e6907700856d8` and `topology-events.ts` is
+`a0b6a47ee6b1912c791d2abc4fecf3405f721651`, at `226e170e` and at `HEAD` alike. **Therefore a related-selection
+measured on today's tree is equally valid for `226e170e`'s sources, and that is CHECKED rather than assumed.**
+
+#### (d) THE BREADTH COUNT — a COUNT, and explicitly not a verdict
+
+From `/tmp/f14-related.log`:
+
+```
+ Test Files  332 passed (332)
+      Tests  1831 passed (1831)
+   Duration  307.57s (transform 76ms, setup 4.85s, collect 687.90s, tests 343.74s, environment 93ms, prepare 33.45s)
+```
+
+**THE FILE COUNT IS `332` — A FILE COUNT, NOT A VERDICT.** The verdict was already had on the full run (L27),
+and this section does not re-claim it. Zero failed, zero skipped, exit `0` (reported by the verifier; the log
+states the two zeroes in its summary lines and prints no exit line of its own, so the exit is stated and not
+quoted).
+
+**NO FAILURE EXISTED, so there was NOTHING to classify as timeout-shaped or assertion-shaped** — the
+classification this feature applies to every other measurement here had an empty set in this one.
+
+**AND THE HEADROOM IS STATED IN ITS HONEST UNIT:** the slowest reported completion is `16813ms`, and it is a
+FILE line — `test/dimensions/wiki-reader.test.ts (7 tests) 16813ms` — because this reporter prints per-FILE
+durations and no per-test ones. Against the configured `30_000` per-test budget (`vitest.config.ts:4`) that
+leaves at least 13.2 s, so the headroom is **INTACT rather than merely sufficient**.
+
+**THE PER-FILE LINES ARE COUNTED, NOT TRUSTED:** the log holds **332** file-completion lines and **332 DISTINCT**
+ones, matching the summary's total exactly — so the summary is not a number standing above an unexamined list.
+
+**WHY THE COUNT IS WORTH HAVING EVEN THOUGH THE VERDICT IS NOT:** the full 1362-file collection already ran
+(L27), so a related selection CANNOT FAIL WHERE THE FULL RUN PASSED — its verdict adds nothing. **What it adds
+is the NUMBER: the two changed sources reach 332 test files**, which is a fact about the import graph that the
+gate's own summary could not state, because that summary counts everything and this one counts what the change
+touches.
+
+#### (e) THE HOST BRACKET for that count, window-reported
+
+Bracket **23:50:53 → 23:56:22** — a gap of **5m29s** containing the 307.57 s run. Before: CPU idle minimum **77**
+(values 86, 87, 91, 77, 81, 79, 88, 87, 89), swap activity `si` sum **1096** with a single one-second ~1 MB
+page-in blip and `so` sum **0**, zero vitest/turbo/tsup, available **4.8 Gi**, swap occupancy **4.0/4.0 Gi**
+reported only. After: idle minimum **70** (92, 92, 85, 86, 70, 90, 91, 92, 93), `si`/`so` all zero, zero
+suites, available **4.7 Gi**. The only `dist/api` process at either boundary was **PID `3704`**, the long-lived
+container service.
+
+**DISCLOSED: at the AFTER boundary a sibling agent's shell in an adjacent worktree was running its own bracket
+probe** — a sleep/date/pgrep host check, not a suite, and **no vitest process existed at either boundary.**
+
+#### (f) WHAT CONTENTION WOULD AND WOULD NOT INVALIDATE HERE
+
+**WOULD:** a pass count. A timeout-shaped failure, or a test pushed past its `30_000` budget, is exactly what
+load produces — and **neither occurred**: zero failures with at least 10.4 s of headroom on the slowest line.
+
+**WOULD NOT:** the `332`-file / `1831`-test DENOMINATORS. `vitest related` selects by **STATIC IMPORT-GRAPH
+analysis** — load can inflate durations, it cannot change WHICH FILES ARE SELECTED. **The count is structurally
+immune to the thing the bracket exists to catch**, which is why this measurement is trustworthy even on a
+shared host, and why the bracket is stated beside it rather than instead of it.
+
+#### (g) THE DEBT AGAINST `226e170e` IS CLOSED — item by item, all paid
+
+- (i) **the helper extraction EXECUTED** — L26, green.
+- (ii) **`lint` and `fallow` under the settled convention** — L26, and the commit of this entry.
+- (iii) **the gate of record, GREEN on the certified tree** — L27, `aae2521b` / tree `c2afc7e4`.
+- (iv) **the breadth count, MEASURED** — this entry.
+
+**Nothing about that unit remains owed.** The framing is unchanged and it is the point: **each debt was NAMED
+AGAINST THE SHA, and it is closed AGAINST THE SHA** — not against a branch, not against a session, and not
+against a summary that happened to look green.
+
+#### (h) S#
+
+**No S# claimed new.** This entry changes no behaviour and no criterion; it EXECUTES the evidence L25, L26 and
+L27 claim for **S6** and **S7**, and adds the import-graph population (`332` files, `1831` tests) that the gate's
+own summary could not name.
