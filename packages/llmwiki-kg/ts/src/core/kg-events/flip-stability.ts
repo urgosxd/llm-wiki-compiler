@@ -82,6 +82,7 @@
  */
 import { CLOCK_COLUMNS } from "./column-policy.js";
 import type { ColumnLabel, PolicyTable } from "./column-policy.js";
+import type { ExemptionDeclaration } from "./flip-capture.js";
 import { auditClocks, auditStatedIds, compareCaptures } from "./flip-certificate.js";
 import type { CellConflict } from "./flip-certificate.js";
 import type { CapturedCell, FlipCapture } from "./flip-capture.js";
@@ -485,6 +486,29 @@ export function describeStability(verdict: StabilityVerdict): string {
   );
   const rows = verdict.rowConflicts.map((row) => `  NON-DETERMINISM ${row.table}[${row.key}]: ${row.side}`);
   return [head, ...exempt, ...changes, ...real, ...rows].join("\n");
+}
+
+/**
+ * The exemption declaration the FREEZE writes into the artifact, derived and never hand-listed.
+ *
+ * One entry per exempt column: the CLASS is read from `column-policy.ts` (the single declaration), and
+ * the findings and reason are derived from the stamp evidence, so a column cannot arrive in the frozen
+ * artifact with a label nobody justified. The comparator reads this block back and refuses to excuse
+ * anything whose declared class no longer matches the policy.
+ *
+ * @returns The declarations, in the exemption set's own order.
+ */
+export function exemptDeclarations(): readonly ExemptionDeclaration[] {
+  return PRE_FLIP_WALL_CLOCK_COLUMNS.map((stamp) => {
+    const findings = findingsOf(stamp);
+    return {
+      table: stamp.table,
+      column: stamp.column,
+      policyClass: labelOf(stamp.table, stamp.column),
+      findings,
+      reason: findings.map((finding) => FINDING_SENTENCE[finding]).join(" / "),
+    };
+  });
 }
 
 /**

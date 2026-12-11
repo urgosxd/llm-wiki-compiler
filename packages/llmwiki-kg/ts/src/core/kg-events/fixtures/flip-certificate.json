@@ -2058,6 +2058,157 @@
     {
       "sha256": "fd8852e177ecddd46cf4c469a5f52f400d61cc1f9061e560dbcfbe58f0b1d739",
       "reason": "read the captured log in LEXICOGRAPHIC order (order by seq bound the text alias), so this fixture holds a PERMUTED log: every clock audit derived from it is VOID"
+    },
+    {
+      "sha256": "bae3a45c49c95a20600229a30769846850d683fd23a699bca26db139db91b005",
+      "reason": "frozen without the exemption declaration its own post-(c) instrument needs"
+    }
+  ],
+  "exemptions": [
+    {
+      "table": "ontology_entities",
+      "column": "created_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_entities",
+      "column": "extracted_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_entities",
+      "column": "updated_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_entities",
+      "column": "last_seen_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed",
+        "meaning_change"
+      ],
+      "reason": "the stored value was never the event's time / the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after"
+    },
+    {
+      "table": "ontology_entities",
+      "column": "jev_classified_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_entities",
+      "column": "classification_updated_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_relationships",
+      "column": "created_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_relationships",
+      "column": "extracted_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_relationships",
+      "column": "jev_classified_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "ontology_relationships",
+      "column": "classification_updated_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "entity_source_documents",
+      "column": "contributed_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "relationship_source_documents",
+      "column": "contributed_at",
+      "policyClass": "event-clock",
+      "findings": [
+        "defect_being_fixed"
+      ],
+      "reason": "the stored value was never the event's time"
+    },
+    {
+      "table": "entity_source_documents",
+      "column": "detached_at",
+      "policyClass": "folded-state",
+      "findings": [
+        "meaning_change"
+      ],
+      "reason": "the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after"
+    },
+    {
+      "table": "relationship_source_documents",
+      "column": "detached_at",
+      "policyClass": "folded-state",
+      "findings": [
+        "meaning_change"
+      ],
+      "reason": "the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after"
+    },
+    {
+      "table": "ontology_entities",
+      "column": "retired_at",
+      "policyClass": "folded-state",
+      "findings": [
+        "meaning_change"
+      ],
+      "reason": "the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after"
+    },
+    {
+      "table": "ontology_relationships",
+      "column": "retired_at",
+      "policyClass": "folded-state",
+      "findings": [
+        "meaning_change"
+      ],
+      "reason": "the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after"
     }
   ]
 }

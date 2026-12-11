@@ -36,7 +36,7 @@ import type { SQL } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 
 import { COLUMN_POLICY } from "./column-policy.js";
-import type { PolicyColumn, PolicyTable } from "./column-policy.js";
+import type { ColumnLabel, PolicyColumn, PolicyTable } from "./column-policy.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
 /**
@@ -149,6 +149,25 @@ export interface Withdrawal {
   readonly reason: string;
 }
 
+/**
+ * One column the frozen artifact DECLARES exempt, with the class it was frozen under and WHY.
+ *
+ * It is data frozen with the artifact on purpose: a reader must see the exemption in the same file as
+ * the values it excuses, which is why a code list or a sibling file would not do. The declaration is
+ * not an authority over the policy — the comparator requires `policyClass` to equal the class the
+ * policy states TODAY, and a mismatch is a disagreement, so a stale artifact cannot outvote the code.
+ */
+export interface ExemptionDeclaration {
+  readonly table: PolicyTable;
+  readonly column: string;
+  /** The class the column carried WHEN FROZEN; it must still match the policy to excuse anything. */
+  readonly policyClass: ColumnLabel;
+  /** The findings behind the exemption, derived from the stamp evidence rather than restated. */
+  readonly findings: readonly string[];
+  /** Why this column is exempt, as the sentence(s) the finding carries. Never empty. */
+  readonly reason: string;
+}
+
 /** What one run of the harness produces. */
 export interface FlipCapture {
   /** The commit whose CODE wrote these rows. `bc5920ff` for the frozen side. */
@@ -167,6 +186,8 @@ export interface FlipCapture {
   readonly purity?: PurityProof;
   /** Earlier frozen certificates this artifact REPLACES, with the reason each was withdrawn. */
   readonly withdrawn?: readonly Withdrawal[];
+  /** The columns this artifact DECLARES exempt, with the class and the reason. Read, never inferred. */
+  readonly exemptions?: readonly ExemptionDeclaration[];
   readonly stackId: string;
   readonly events: readonly CapturedEvent[];
   readonly tables: readonly CapturedTable[];
