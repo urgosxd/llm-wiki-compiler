@@ -1166,6 +1166,18 @@ the EARLIER code and test commits is covered by that run and is NOT re-verified 
 exactly one question (did landing THIS commit change what the gate measured), and it answers it from the diff: it
 does not re-open the gate, and it is not a second reading of the tree.
 
+**AND THE CARDINALITY RULE WAS USED PREDICTIVELY FOR THE FIRST TIME, which is the difference between a rule about an
+instrument and a rule that works BEFORE the artifact exists.** The landing this entry is written into edits a path
+**already inside the delta**, so **THE CARDINALITY PREDICTED THE LIST BEFORE THE LIST EXISTED** — a set does not gain
+a member because one of its members was edited — **and the list confirmed it at four**, printed rather than counted:
+`git diff --name-only 4076b81adb7f64a000564474fea37ae42186d933 HEAD` returns `docs/vitest-worker-rpc-timeout.md`,
+`docs/wiki-event-sourced-topology.md`, `odd/tasks/gate-of-record-253061bc.md` and
+`odd/tasks/kg-event-sourced-graph.md` — **four lines, every one ending `.md`, and `0` non-`.md` paths.** That base is
+**named before the delta is taken**, and it is not `7686e37b`: it is the tree of record
+`4076b81adb7f64a000564474fea37ae42186d933`, named in `odd/tasks/gate-of-record-253061bc.md`, whose verdict is the
+newest this branch carries. **A COUNT THAT AGREED WITH A PREDICTION IS STILL PRINTED AS A LIST**, because the
+agreement is what the prediction is allowed to be right about, and the list is what a reader checks.
+
 **AND NO ATTRIBUTION IS TAKEN FROM ANY OF IT.** A later gate on a later tree supplies **one conjunct** of the
 three-part argument stated above, so nothing here turns `main`'s movement into a licence to call another branch's
 failures its own. **S7 stays OBSTRUCTED with ONE reason — the absent production consumer, which no run closes — and
@@ -1494,44 +1506,131 @@ artifact** — and only one was a defect (the ordering, which contradicted the f
 other is the artifact behaving exactly as its mechanism implies, since **a ref with no remote cannot be fetched
 into**. **KNOWING WHICH ANOMALIES TO LEAVE ALONE IS AS MUCH DISCIPLINE AS FIXING THE REST.**
 
-## The unused import: a harness instance, and not a fix
+## A tool's report is also a claim at distance one
 
-**AS REPORTED, and recorded rather than adopted:** the pre-push build reported `configuredDatabaseUrl` imported from
+**THE INSTRUMENT LIST WAS UNDER AUDIT ALL DAY, AND THE INSTRUMENTS THEMSELVES WERE NOT.** Every defect this record
+corrected before this section was about a *use* of an instrument — a base named late, a count standing where a list
+belongs, an interval read in two time bases — and each correction left one object untouched: **the tool's own
+notice.** So the rule this recording adds is the one those corrections were missing, stated in caps:
+
+**A TOOL'S REPORT IS ALSO A CLAIM AT DISTANCE ONE — IT IS NOT THE CODE, IT IS WHAT A TOOL SAYS ABOUT THE CODE.**
+
+**Why the distance is not zero, mechanically: a tool reads an artifact and PRINTS A SENTENCE, and between the two sit
+its inputs, its flags, its base, its version and its notion of what the words mean** — five things that can each be
+wrong while the artifact is intact. **SO TRUSTING A TOOL NOTICE IS TRUSTING A RECOLLECTION ONE AUTHORITY FURTHER
+OUT:** a measurement is zero removed from the artifact, a report is one, a recollection of a report is two, and **a
+notice quoted inside a handoff is two as well — and nothing in it says so, because a notice is printed in the tense a
+measurement uses.**
+
+**THREE INSTANCES, IN ORDER OF ESCALATING AUTHORITY — and the order is the argument:**
+
+| Instance | What the tool said | What the artifact says |
+| --- | --- | --- |
+| **A gate** | **a pass over ZERO COMPARED FILES** — the shape `scripts/fallow-ci.sh:139-141` refuses in its own words ("the gate compared nothing and a pass would be a statement about nothing"), and the shape a filtered count produces by itself: the `grep -v`-then-`wc -l` form at `odd/tasks/gate-of-record-253061bc.md:86` printing `0` | a pass over nothing is a statement about nothing. The list was never printed, so the `0` is a verdict about a list the reader must trust exists |
+| **A rich-text screen** | **a screen tally presented as a run summary** — `13 files, 135 tests reported passing`, per file, in the record's own words "my tally of the log's `✓` lines (not the run's summary)" (`odd/tasks/gate-of-record-c584484.md:12-15`) | that run **published no summary at all** — its population is `UNAVAILABLE` and its verdict is `NO VERDICT` — so the tally is a reading of the renderer, one authority out from the run and two from the tests |
+| **A bundler** | `configuredDatabaseUrl` imported from `@repo/kg` and **never used**, in `packages/wiki/src/dimensions/activation.ts` | the symbol is **imported, re-exported and consumed** — `:57`, `:122`, `utils/lock.ts:71` and `:356`, `scripts/link-candidates-db.ts:53` and `:181` — so the notice is the **bundler's false positive** (§"The unused import", below) |
+
+**ESCALATING AUTHORITY, CONCRETELY: a gate that compared nothing never looked; a screen tally looked at a renderer;
+a bundler looked at the module graph.** And it is the third that ends the argument, **because it read the code and
+still printed what the code contradicts** — the closer an instrument stands to the artifact, the more its notice is
+trusted, **and the strongest one had to be a tool that was right about everything except its conclusion.**
+
+**AND NONE OF THE THREE IS AN OPERATOR ERROR**, which is what makes the rule structural rather than a plea for care:
+**in all three the tool did its job, printed a true sentence about its own inputs, and the defect was that the
+sentence travelled without them.** The remedy is the one this whole record has used — **go to the artifact and quote
+it**: a `path:line` for a notice about a symbol, a printed list for a count, the summary block for a run.
+
+## The citation classifier's fourth output: DATED
+
+**A dead citation is a symptom, not yet a verdict, and this record's classifier has said so from the start — first
+with three outputs** (`odd/tasks/kg-event-sourced-graph.md:5524`), **and with the amendment that made the classes
+unreachable from the present tense alone** (`:7097`). **IT NOW HAS FOUR, each with its own repair, and only one of
+them convicts the process:**
+
+- **BORN-WRONG — never resolved at all. An ORIGIN defect**, and the only output that accuses whoever wrote the
+  citation. **Repair: re-derive from the artifact** — there is no good state to return to, only a new claim made of
+  the artifact itself.
+- **STALE — resolved elsewhere and the WORLD MOVED.** The cited construct exists at another address, or the sentence's
+  subject has been superseded. **Repair: a section reference or a re-verified line** — an address chosen to survive
+  the kind of edit that moved the last one.
+- **DATED — resolved at a vintage, and the CARRIER WAS DELIBERATELY MOVED while the OBJECT is provably intact.**
+  **Repair: name the vintage, name the new carrier, and name the evidence that the object survived** — three clauses,
+  because a date alone would be a claim that a re-derivation happened when it did not.
+- **UNVERIFIABLE — cannot be checked from here**: a shallow clone, a source in another repository, a citation into
+  something this checkout cannot open. **Repair: none owed and none claimed** — it is counted as neither of the
+  others, because absence of evidence in the history this checkout can see is not evidence of absence.
+
+**THE WORKED INSTANCE IS THIS RECORD'S OWN.** The forensics citation of **`.git/packed-refs:94`** (§"The upstream
+forensics") **stopped resolving when the rename rewrote that file**, and the reading at this tree says so three ways:
+`wc -l .git/packed-refs` prints `137`, `grep -c 'refs/remotes/' .git/packed-refs` prints `0`, and line 94 is a
+`refs/stash` line. (Read in the primary checkout, which is where `.git/packed-refs` exists at all — in this worktree
+`.git` is a file, which is the carrier question in miniature.) **The object is intact: `git rev-list --count
+origin/main..refs/remotes/atomicstrata/main` prints `51`, and `git cat-file -t 0f8ff86e` prints `commit`.** The
+carrier moved **because we moved it, deliberately, to repair a wrong label** — so the citation is **DATED**: the
+**vintage** is the packed file as it stood before the rename, the **new carrier** is the loose ref
+`refs/remotes/atomicstrata/main` (§"The rename, and the readings that make it a rename rather than a loss", reading
+4), and the **evidence the object survived** is the same `51` commits reachable through the new name (reading 1).
+
+**AND THE DISTINGUISHING SENTENCE, which is what makes DATED a class rather than an excuse: A CITATION THAT DIED
+BECAUSE WE FIXED THE THING IT CITED IS NOT A LOST CITATION — IT IS A DATED ONE.** It is **the exact inverse of
+born-wrong: born-wrong never resolved, and dated resolved and THEN THE WORLD MOVED ON PURPOSE** — so the same absent
+line, read in the present tense, is in one case a fabrication and in the other a receipt.
+
+**ONE CONSEQUENCE, because a fourth output is where a classifier usually goes soft: only BORN-WRONG convicts the
+process, so it must stay the hardest to earn.** Drift is the ordinary condition of a document — everything moves,
+every citation decays, the repair is an address — while fabrication is not ordinary. **THE GUARD AGAINST A CHEAPER
+CLASSIFIER IS THAT EACH OUTPUT OWNS EVIDENCE THE OTHERS DO NOT HAVE: born-wrong the absence in EVERY vintage, dated
+the survival THROUGH the new carrier, stale the address AT the new place, unverifiable the reach OF this checkout.**
+
+## The unused import: a tool's notice, and the shape it worked in
+
+**AS REPORTED, kept as the report:** the pre-push build reported `configuredDatabaseUrl` imported from
 `@repo/kg` and never used in `packages/wiki/src/dimensions/activation.ts`.
 
-**AS MEASURED AT THIS TREE, and it does not reproduce by reading.** The name is imported at
-`packages/wiki/src/dimensions/activation.ts:56-63` — the `@repo/kg` import block, `:57` being the name itself — and
-**re-exported at `:122` (`export { configuredDatabaseUrl };`)**, with the module's own comment at `:102-121` arguing
-the exact question the report raises: that a name imported **only** to be re-exported is *not a value use*, that the
-bundler drops it with an "imported from external module … but never used" warning, and that **this** republication
-survives because it has an in-bundle consumer — `packages/wiki/src/utils/lock.ts:71` imports it from this module
-and calls it (`:356`), and `scripts/link-candidates-db.ts:53` does the same (`:181`). **So the specific claim
-"never used" does not hold at this tree by reading, and the tool that would settle it — a build — was not run for
-this recording.** The honest form is **UNRECONCILED**: a report with no reproducible print here, kept beside the
-exact lines that fail to reproduce it.
+**THE CORRECTION, stated before anything else because the reported framing is wrong: THE SYMBOL IS USED, AND THE
+NOTICE IS THE BUNDLER'S FALSE POSITIVE.** It is imported at
+`packages/wiki/src/dimensions/activation.ts:57` — the `@repo/kg` import block at `:56-63` — **re-exported at `:122`
+(`export { configuredDatabaseUrl };`)**, and **consumed** in `packages/wiki/src/utils/lock.ts:71` and `:356` and in
+`scripts/link-candidates-db.ts:53` and `:181`, while the module's own comment at `:102-121` argues **exactly that**: a
+name imported **only** to be re-exported is *not a value use*, the bundler drops it with an "imported from external
+module … but never used" warning, and **this** republication survives because it has an in-bundle consumer. **So the
+notice named an unused import that is imported, re-exported and consumed** — and the reported-versus-measured history
+stays here rather than being tidied away, because **the notice arrived with more authority than the six lines that
+refute it, and only the citation pair makes that visible.** It is instance three of §"A tool's report is also a claim
+at distance one".
 
-**THE PART THAT STANDS, AND IT IS THE FINDING: THIS DEFECT CLASS HAS NO GATE POSITIONED TO SEE IT.** `fallow:ci`
-runs `fallow audit --format json --gate new-only` (`scripts/fallow-ci.sh:148`), so **a PRE-EXISTING dead import in
-`packages/wiki` is FROZEN BY THE RATCHET** — `new-only` attributes findings to the changeset and says nothing about
-inherited debt (`:7`). The two programs that turn `noUnusedLocals` on are `typecheck:foundation` and `typecheck:kg`,
-and **`packages/wiki` is in NEITHER**: `tsconfig.foundation-strict.json:39` sets the flag and `:42` includes only
-`packages/foundation/src/**/*.ts`; `typecheck:kg` is `scripts/kg-typecheck.ts` reading
-`packages/llmwiki-kg/ts/tsconfig.json` (`:49`); and the root program that **does** include `packages/wiki/src/**/*`
-(`tsconfig.json:21-25`) **does not set `noUnusedLocals` at all** (its `:6` is `"strict": true` and the flag is
-absent). The per-package `typecheck` (`packages/wiki/package.json:10` → `scripts/package-tasks.ts`, a generated
-config extending the root one) inherits that same absence. **SO IT IS A DEFECT NO GATE IS POSITIONED TO SEE — the
-harness candidate's class for the third time.**
+**WHAT STANDS IS NARROWER AND WORSE, AND IT IS ABOUT THE TOOLCHAIN'S SHAPE RATHER THAN A LINE OF CODE: `packages/wiki`
+IS A PLACE WHERE A DEFECT WOULD BE INVISIBLE.** **Three config citations, and not one tool notice:** the root program
+**does** include the package (`tsconfig.json:21-25`, `packages/wiki/src/**/*`) and **does not set `noUnusedLocals` at
+all** (`tsconfig.json:6` is `"strict": true` and the flag is absent), while **the two programs that DO set it exclude
+it** — `tsconfig.foundation-strict.json:39` sets the flag and `:42` includes only `packages/foundation/src/**/*.ts`,
+and `typecheck:kg` is `scripts/kg-typecheck.ts:49` reading `packages/llmwiki-kg/ts/tsconfig.json`. The per-package
+`typecheck` (`packages/wiki/package.json:10` → `scripts/package-tasks.ts`, a generated config extending the root one)
+inherits that same absence. **And the gate that reports the class at all attributes only what the changeset touched:**
+`fallow:ci` runs `fallow audit --format json --gate new-only` (`scripts/fallow-ci.sh:148`), so inherited debt in
+`packages/wiki` is **FROZEN BY THE RATCHET** (`:7`).
+
+**THAT IS WHY THIS IS THE STRONGEST HARNESS INSTANCE IN THE RECORD: IT IS MEASURED RATHER THAN EXEMPLIFIED.** The
+claim is not about a line of code a tool misjudged; it is about **which programs read which files with which flags**,
+and every clause of it is a `path:line` in a config, checkable without a build, a suite or a gate. A notice about one
+import is refutable by reading one file; **a package no strict program includes is refutable by nothing downstream,
+because the ABSENCE of the diagnostic is the evidence.**
 
 **It is discoverable today only by `pnpm exec fallow` over the whole tree, which exits non-zero on inherited debt and
-is NOT a gate.** **Not fixed here**, and the reason is the finding: a repair would make the tree quieter without
-moving the position of a single gate.
+is NOT a gate.** **Not fixed here**, and the reason is the shape: a repair would make the tree quieter without moving
+the position of a single program.
 
-**And this subsection is the family applied to itself, which is why it says both things in one paragraph:** "imported
-but never used" is **true of a report and false of the artifact**, and the only reason the difference is visible at
-all is that the import, the export, the comment and both consumers are cited by line **beside the claim they
-qualify**.
+**And this subsection is the family applied to itself, which is why it carries the notice and its refutation in one
+place:** "imported but never used" is **true of a report and false of the artifact**, and the only reason the
+difference is visible at all is that the import, the export, the comment and both consumers are cited by line
+**beside the claim they qualify.**
 
 ## What this last recording does not claim
+
+**THE TWO SECTIONS ADDED ABOVE ARE THAT SAME DISCIPLINE APPLIED ONE TURN FURTHER:** they were bought with
+`sed`/`grep`/`awk` reads of one import block, one re-export line, two consumers, three config lines, one packed-refs
+file and one four-path list — **no suite, no build, no gate, and no claim that any tree is gated** — and they were
+left uncommitted beside this entry, by direction.
 
 **No tree is gated by anything here.** This section ran no suite, no build and no gate; it measured one ref, one
 reflog file, one line-ordering, five gate definitions and one two-line `sed`. **`main`'s label is unchanged by it and
