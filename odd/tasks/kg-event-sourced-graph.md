@@ -7121,6 +7121,26 @@ LINE NUMBER can.** The instrument that tells them apart is the check above — r
 that wrote the citation — and not the current tree, **because the current tree convicts every deleted line
 alike**, which is exactly how a stale citation gets buried as a fabrication.
 
+**AND THAT IS A STATEMENT ABOUT THE CLASSIFIER AT REPOSITORY STRENGTH, not a note about one file.** A
+construct REMOVED by later work and a construct that NEVER EXISTED are **indistinguishable in the present
+tense** — both are simply absent, and absence carries no history. So the classifier's third output,
+**BORN-WRONG** — the unrecoverable origin defect — **cannot be awarded from the current file AT ALL.**
+It requires reading the file **at the commit that wrote the citation** (`git show
+cc4b300a:packages/llmwiki-kg/ts/src/core/graph-support.ts`, which is what refuted the verdict here), or
+`git log -S` over the deleted symbol to show that no tree ever contained it. **The classifier had been
+quietly assuming that STALE and BORN-WRONG look different from here. They do not:** from here they both
+look like a line number with nothing behind it, and only one of the two is a defect at the origin.
+
+**The corollary is the reason the distinction matters: born-wrong is the ONLY output that convicts the
+PROCESS rather than the maintenance, so it must be the HARDEST to earn.** Drift is the ordinary condition
+of a document — everything moves, every citation decays, and the repair is a bracket; fabrication is not
+ordinary. **A misapplied `born-wrong` accuses the origin of a defect that is really drift, and it does so
+in a verdict that cannot be answered, because the accused is a commit.** How close that came is recorded
+rather than remembered: **the owner reached for the graver verdict on ordinary evidence** — a 77-line
+file with no SQL, read at the current tree — **and the vintage check refuted him** at `cc4b300a`, where
+the same two lines are the revival statements the sentence claims. The verdict was available, plausible,
+argued, and wrong.
+
 #### (b) THE TWO DATA-ROW PRINTS: BOTH EARNED A DATE, and neither turned out to be a re-derivation that never happened
 
 The test I was given: date a print only to a vintage at which it was TRUE, otherwise it is a claim of
@@ -7138,6 +7158,21 @@ at each row's commit:
 Neither earned the laundering verdict, and the evidence that decides it is the arithmetic at the vintage
 (`46+8+12+8+1+3` and `46+8`), quoted rather than asserted — because "was it true then" is a question about
 a TREE, and a number alone cannot answer it.
+
+**THE ARCHAEOLOGY, as its own line, because it is the first complete history of a number in this
+repository:** `b4c9784a` — SIX labels, `46 + 8 + 12 + 8 + 1 + 3 = 78`, `resolved-by-lookup` present →
+`032b7fc8` — FIVE, `46 + 8 = 54` of 78, `resolved-by-lookup` removed by that very change → after `S36` —
+FOUR, `78 − 12 − 8 − 3 = 55`. **Three vintages, three CORRECT numbers, one arithmetic chain** — which is
+what makes `54` a DATUM rather than a mistake, and it is visible only because the COMMIT was checked
+instead of the file.
+
+**And `54` was CORRECT at `032b7fc8` and became WRONG WITHOUT BEING EDITED:** `S36` removed
+`trigger-owned` later, in a different change, and nothing went looking for the number that counted it.
+**The rule, stated as the mechanism rather than as the history: a number's drift is never authored by the
+person who wrote it; it is authored by whoever changed the thing it counted and did not look for it.**
+That is what earns this line its place: **a number that was RIGHT THREE TIMES and WRONG NEVER** — it never
+went wrong by being mis-stated, it went wrong by being **CARRIED FORWARD UNCHANGED while the label set
+moved underneath it**.
 
 #### (c) `S14`'S UNMET HALF, AND THE GREP THAT IS PART OF THE ADDRESS
 
@@ -7178,3 +7213,19 @@ script; the commands used were `git show`/`git log` reads, `grep`, `wc -l`, `awk
 where they decided something. The four line-address sites corrected here are `:557`, `:588-590`, `:762`,
 `:598-601`, `:6032-6034` — five, and the count is stated because it is the kind of number this file has
 been wrong about twice.
+
+#### (g) THE SELF-REFERENTIAL HAZARD, SURVIVED AND NOT FIXED
+
+**This document's own insertions move the very lines its brackets cite.** Every citation in this entry was
+therefore RE-RESOLVED after the text was final, and **twenty anchors were verified against their intended
+content** in one pass — the run printed `all anchors OK`. That is the entire guarantee, and its limit is
+the point: **`all anchors OK` is a MEASUREMENT AT A MOMENT, not a property of the file** — the next
+insertion above `:557` re-opens every anchor beneath it, and nothing in the file would say so. **A
+SELF-REFERENTIAL DOCUMENT IS ONE WHERE THE REPAIR MOVES ITS OWN EVIDENCE**, and this is the closest this
+feature gets to a shape it cannot close: the fix for a moved address is a new address that can move again,
+which is why the check is re-run rather than trusted.
+
+**No run backs these three additions** — the classifier correction above, the archaeology line, and this
+section — exactly as no run backs the rest of the entry: the commands were `git show`/`git log` reads at
+named vintages, `grep`, `wc -l`, `awk` and `sha256sum`, and no suite, build or gate executed for either
+commit.
