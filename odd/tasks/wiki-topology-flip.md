@@ -216,7 +216,8 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T4 (T4a) | S3 | worker | done | pending close-out |
 | T4b | S4 | worker | done | pending close-out |
 | T5 | S7 | worker | done | pending close-out |
-| T6 | S1, S6, S8 | worker | pending | pending close-out |
+| T6a | S5, S6 | worker | done | pending close-out |
+| T6b | S1, S6, S8 | worker | pending | pending close-out |
 | T7 | S10 | worker | pending | pending close-out |
 | T8 | S11 | verify (read-only) | pending | pending close-out |
 | T9 | S12 | worker | pending | pending close-out |
@@ -274,8 +275,12 @@ stating a membership, not a fixture declaring a delta).
 T5 — Narrowing on targets only through `index-membership.ts`, with a RED test proving a
 source-narrowing shape is refused (S7).
 
-T6 — The rebuild-from-the-log-alone comparison: scratch schema, derived and NAMED population, zero
-divergence, exemptions declared and each shown to bite.
+T6 — RE-SLICED (L8), and the split is recorded rather than absorbed: the assignment's T6 was TWO
+changes — CAPTURE the surfaces the number is taken over, and TAKE the number — so it is **T6a** (this
+row, done: the three surfaces, normalized, with `P_stack` and its exclusions) and **T6b** (the
+rebuild-from-the-log-alone comparison itself: scratch schema, derived and NAMED population, zero
+divergence, exemptions declared and each shown to bite). T6a asserts no divergence at all: taking it
+before its exemptions exist is the shape S6 forbids.
 
 T7 — The mutation pin: the comparison observed able to fail on that named population, byte-exact
 restore, digest recorded.
@@ -1170,3 +1175,169 @@ and `pnpm run lint` (red at the base with ten inherited excesses, L4 addendum; t
 18 and 19 lines, so no `max-lines-per-function` exposure was added).
 
 Nothing was committed; the row keeps `Commit: pending close-out` and no SHA is invented.
+
+**L8** (T6a, worker): the THREE SURFACES the zero-divergence number will be taken over are captured
+from ONE staged compile, normalized, and asserted for SHAPE only. The number itself is T6b's, and
+this entry deliberately does not state it. Serves S5 (the declared surface, with every population the
+comparison will not look at NAMED) and S6 (a derived, named population). T6 was RE-SLICED into
+**T6a** (this row, done) and **T6b** (pending), recorded in the table and in T6's paragraph.
+
+WHAT EXISTS. `test/fixtures/wiki-flip-surfaces.ts` (new, 354 lines) captures the three surfaces of one
+run; `test/topology-flip-surfaces.test.ts` (new, 185 lines, 6 cases) states every claim.
+
+- **BODIES** — `collectViewerPages(root)` over the corpus's markdown root, i.e. the pre-flip
+  authority the S5 declaration measured (the body parsed at READ TIME). `outgoingLinks` are edges;
+  `danglingLinks` are GHOSTS, returned as their OWN population and never merged into the edge set.
+- **FOLD** — `projectWikiTopology(createEventStore(db), stackId)`, `links` filtered to
+  `validTo === null` and `nodeRows` to `retiredAt === null`. This IS "rebuilt from the log alone":
+  `rebuildWikiPageLinks` computes exactly this fold before inserting.
+- **TABLES** — `wiki.page_links` / `wiki.page_nodes` for the Stack, current rows only, read on the
+  HARNESS connection, which BYPASSES the policy (it connects as a superuser) — the same caveat the
+  sibling fixture states for its fingerprint read, so this surface says what was STORED and nothing
+  about what a tenant-bound reader would see.
+
+ONE RUN, staged exactly as `test/fixtures/topology-window-suite.ts` stages its corpora: the corpus is
+written to the markdown root FIRST, then the pages go through the PRODUCTION sink
+(`createPageWriteSink`) and the run through the PRODUCTION seam (`resolveAndApplyLinks`) with the REAL
+emitter (`createPageTopologyEmitter`). No log row is inserted by hand and no projection is
+hand-built. TWO decisions the fixture records and the reason for each:
+
+1. The TABLES surface is MATERIALIZED by the projector (`rebuildWikiPageLinks`, the one function S3
+   names as both tables' writer) on a tenant-bound transaction, exactly as the sibling fixture's
+   `rebuild()` does. A derived surface nothing ever wrote would make the agreement case compare a
+   real fold against an empty table — which is what the first run of this file OBSERVED, and it is
+   recorded below as the agreement case's own RED.
+2. No resolver `source` is handed: in file mode `buildTitleIndex` reads the markdown directory and
+   DROPS a page whose frontmatter retires it, so one set of bytes feeds the run AND the bodies
+   surface. A caller-supplied page list could not carry the retirement flag (`ResolverPage` has no
+   `orphaned`), and stating the index a second way is the shape S4 deletes.
+
+THE CORPUS, and why each element is there. Nothing was chosen after seeing a divergence.
+
+- ORDINARY population: `alpha-topic -> beta-topic -> gamma-topic`, the chain all three surfaces
+  describe.
+- GHOST: alpha mentions `[[quantum-foam]]`, which no page backs, so the ghost population is
+  measurably separate (`concepts/quantum-foam`).
+- ORPHANED page: `retired-note` exists as a page and a body but is retired (frontmatter
+  `orphaned: true`, the file-mode spelling of D3), so `beta-topic`'s mention of it is a real BODY
+  edge the index — and therefore the log — cannot state.
+- A page whose IDENTITY THE QUALIFIED GRAMMAR CANNOT EXPRESS: `Ratio 3:1`. A colon is an ordinary
+  title character, the file backend keeps filename stems VERBATIM, and the id it forms
+  (`concepts/Ratio 3:1`) is rejected by `parseQualifiedPageId` (a page part may not contain `:`), so
+  `isWikiPageId` is false for it. That row is what the declaration's exclusion exists for — `no
+  event kind can name them, so no log could reconstruct them` — and it is retired too, so it never
+  enters the resolver's index and the emitter is never asked to key an identity the store would
+  refuse. **This element is the one addition to the corpus the assignment named, and the reason is a
+  correction it makes to the record: the assignment expected the ORPHANED page to give `P_stack`
+  something to exclude, and it does not.** The orphaned page's id is `concepts/retired-note`, which
+  satisfies the predicate; its effect is a DIVERGENCE between BODIES and FOLD (one edge and one node
+  present on one side only), not an exclusion. Measured: the exclusion is non-empty only because of
+  the page whose id the grammar cannot spell.
+
+NORMALIZATION. Every surface is reduced to the same canonical pairs — edges `[fromPageId, toPageId]`,
+nodes as page-id strings — both SORTED, so two surfaces compare structurally and never by Map or read
+order. NO TIMESTAMP IS CONTENT: validity is compared as `is null`, the two validity marks are
+filtered in SQL without being SELECTed, and no surface carries a `Date` or a key naming one.
+
+`P_stack` (`pStackOf`) is the predicate the T1 declaration fixed: a row whose `from_page_id` /
+`page_id` satisfies `isWikiPageId`. It returns `{ kept, excluded, counts }` — the excluded rows are
+RETURNED, never dropped, because `Anything the comparison does not look at must be named as excluded,
+on purpose, in the record`. The declaration narrows `from_page_id`/`page_id` only; the projector
+guards BOTH ends when it writes, which is why a row with a foreign target can never come from it, and
+this reads the population that was DECLARED rather than a stricter one nobody declared.
+`isWikiPageId` is PRIVATE in `topology-projection.ts:214`, so the fixture RESTATES it from the same
+primitives (`pageDirectoryFromPageId`, `slugFromPageId`, `WIKI_PAGE_DIRECTORY`); the restatement is
+the drift risk this fixture carries, named in its doc comment.
+
+THE THREE PRINTED COUNT LINES, verbatim, one labelled line each so no reader can sum them:
+
+```
+[BODIES] edges 3 nodes 5 ghosts 1
+[FOLD] edges 2 nodes 3
+[TABLES] edges 2 nodes 3
+```
+
+THE AGREEMENT LINE, verbatim — labelled in the assertion's own message as
+`AGREEMENT (materialization is faithful), never SUFFICIENCY of the log`, and in the case title
+`AGREEMENT, never sufficiency: ...`, per S8:
+
+```
+[AGREEMENT, not sufficiency] fold vs tables: {"edges":2,"nodes":3,"same":true}
+```
+
+THE `P_stack` POPULATION, verbatim — these are the numbers T6b will state BEFORE the divergence:
+
+```
+[P_stack BODIES] edges 3 nodes 4 excluded edges 0 excluded nodes 1 named concepts/Ratio 3:1
+[P_stack FOLD] edges 2 nodes 3 excluded edges 0 excluded nodes 0 named none
+[P_stack TABLES] edges 2 nodes 3 excluded edges 0 excluded nodes 0 named none
+```
+
+So: `P_stack` keeps 3 edges / 4 nodes on BODIES, 2 / 3 on FOLD and 2 / 3 on TABLES, and excludes 1
+node on BODIES (`concepts/Ratio 3:1`) and nothing on FOLD or TABLES — an exclusion the projector
+cannot produce, because it guards both ends before writing. The ghost population is 1
+(`concepts/alpha-topic -> concepts/quantum-foam`), separate from BODIES' 3 edges.
+
+WHAT THE TEST ASSERTS, and what it refuses to. Six cases: (1) the three surfaces of ONE staged run,
+one labelled count line each, every surface non-empty so no equality below compares two empty sets;
+(2) FOLD equals TABLES, titled and messaged AGREEMENT-not-sufficiency; (3) BODIES' ghost population is
+non-empty, no ghost edge appears in the edge set and no ghost is a node; (4) `P_stack` PARTITIONS
+every surface — kept plus excluded equals every row, three surfaces, and the excluded rows are
+EXACTLY `surface.filter(row => !isWikiPageId(...))`, never a set chosen after the fact — plus the
+non-emptiness assertion and the excluded id; (5) no validity instant appears in any captured payload
+(no ISO-shaped instant, no `valid_from`/`valid_to`/`declared_at`/`retired_at` key anywhere in the
+serialized capture); (6) `P_stack` BITES: a row in another directory (`queries/legacy`,
+`entities/acme`) lands in `excluded` and is never silently kept, so the predicate is not a constant
+that happens to keep everything.
+
+**The divergence between BODIES and FOLD is deliberately NOT asserted — zero or non-zero.** That is
+T6b's number, and taking it here, before its exemptions exist, would be building the answer. The
+counts above are printed precisely so T6b can state it over a population that was fixed first.
+
+CHECKS ACTUALLY RUN, exact commands and observed results:
+
+- RED (test file written BEFORE the fixture existed):
+  `node node_modules/vitest/vitest.mjs run test/topology-flip-surfaces.test.ts` -> exit 1,
+  `Error: Cannot find module './fixtures/wiki-flip-surfaces.js'`, `Test Files 1 failed (1)`,
+  `Tests no tests`.
+- A SECOND, REAL RED observed during development, and the reason the agreement case is not vacuous:
+  with the fixture present but BEFORE the projector materialized the tables, the run reported
+  `Tests 2 failed | 4 passed (6)` — `AssertionError: TABLES holds edges: expected 0 to be greater
+  than 0` and `AGREEMENT ...: expected { edges: [ …(2) ], …(1) } to deeply equal { edges: [], nodes:
+  [] }`. The agreement case caught a surface nothing had written, which is exactly the failure a
+  tables-vs-fold equality exists to catch.
+- GREEN (same command, after the projector call):
+  `Test Files 1 passed (1)`, `Tests 6 passed (6)`, and the printed lines above.
+- `node node_modules/vitest/vitest.mjs run test/topology-window-suite.ts 2>/dev/null || node
+  node_modules/vitest/vitest.mjs run test/topology-reconcile.test.ts test/topology-projection.test.ts
+  test/genesis-emission.test.ts` -> exit 0, `Test Files 3 passed (3)`, `Tests 25 passed (25)` (the
+  fallback arm ran: `topology-window-suite.ts` is a fixture, not a test file, so the first arm
+  matches no test). The suites whose corpus and seams this capture reuses are green.
+- `node node_modules/typescript/bin/tsc --noEmit` -> exit 0, no diagnostics. Scope note unchanged
+  from L3-L7: the root `tsconfig.json` EXCLUDES `**/*.test.ts`, so that run covers the fixture (which
+  is not `.test.ts`) and NOT the new test file; `tsconfig.test.json` carries a pre-existing repo-wide
+  error baseline (L3) and was not re-run, so the test file's typing under that project is NOT claimed.
+- `./node_modules/.bin/fallow --root . audit --gate new-only` -> exit 0,
+  `✓ No issues in 35 changed files (2.23s)`; no clone and no new issue.
+- `wc -l` -> `354 test/fixtures/wiki-flip-surfaces.ts`, `185 test/topology-flip-surfaces.test.ts`,
+  both under 400. Largest function `pStackOf` 18 lines; largest case 30 lines; every function and
+  every case under 40.
+- `git status --short` -> exactly two untracked paths, both inside the granted surfaces:
+  `?? test/fixtures/wiki-flip-surfaces.ts`, `?? test/topology-flip-surfaces.test.ts`, plus this
+  document. No scratch path, cache or temp directory remains in the worktree; the corpus root is
+  `mkdtemp` under the system temp directory and `useWikiCase`'s teardown removes it per case.
+
+TEST-FIRST DISCLOSURE: the first RED was the missing module, not a behavioural failure, so the
+behavioural RED is the SECOND one quoted above (tables never materialized). No mutation pin is
+claimed here: T6a's rules are not comparisons against a named population — the comparison is T6b's —
+and case 6 is the substitute for an absent corpus row, proving the predicate's reach rather than the
+corpus's content.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window), the mutation pin (T7's), the reversibility record (T8's — this task writes no production
+file and stores nothing beyond the scratch Stack each case builds and the harness discards), the
+`tsconfig.test.json` typecheck of the new test file (see above), `pnpm run lint` (red at the base with
+ten inherited excesses, L4 addendum; the largest new function is 18 lines, so no
+`max-lines-per-function` exposure was added), and the engineering-record update (T9's).
+
+Nothing was committed; the T6a row keeps `Commit: pending close-out` and no SHA is invented.
