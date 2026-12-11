@@ -4975,3 +4975,37 @@ three times", and nothing needs it to. What it does NOT cover: a write that does
 `withNode`/`withEdge` — a direct `state.nodes.set(...)` inside an arm — because the witness is recorded by those
 two functions. That is the same structural property that makes the rule reliable, stated here so the reliance is
 explicit rather than assumed.
+
+### L48 — the flip is paused, and the draft it left behind
+
+The wiki dimension takes the working slot, so `(a)+(c)` stops here. `9c00a3af` is the stopping
+point: tree clean, nothing pushed, main still `bc5920ff`. Its merge is held and will be batched,
+not skipped — a separate merge round for a cross-check commit is ceremony.
+
+**`stash@{0}` exists and needs a deliberate decision, not a habit.** It holds an unverified draft of
+`(a)+(c)`: 17 modified files and 3 new ones (`command.ts`, `live-projection.ts`,
+`live-projection.test.ts`), written by a worker that was stopped by the priority change *after* it
+had begun. It is **not green** — no rebuild-diff, no boundary run, no gate. Nothing in it is
+information the flip needs, because the settled design supersedes it: row ids are stated facts
+stated on the birth events, the column policy is a declaration with a coverage suite, and the
+touched-identity cross-check is in the fold. It is kept as a recoverable artifact rather than a
+plan, and it is **not dropped automatically and not popped silently**: whoever resumes the flip
+decides between popping and reviewing it, or dropping it deliberately. A stash message is fragile;
+this paragraph is what a resumed worker will actually read.
+
+## What `(a)+(c)` is when it resumes — the specification, unchanged
+
+1. **(a) wire the projector as the writer.** `projectionTarget` gains exactly one live target whose
+   only caller is the projection writer; each of the seven command sites becomes read-decide →
+   emit → project, keeping its exported return shape by reading what the projection wrote.
+2. **(b) rebuild-diff zero against the live tables, per column, from the log alone.** This gates
+   (c): a non-zero column stops the unit and is named.
+3. **(c) delete the SQL command path** for the four graph tables. The rows stay; the code that
+   authored them directly goes.
+4. **(d) rebuild-diff zero again, and the shadow boundary green AFTER the deletion** — four surfaces
+   `0/0` in both scopes, replay-twice byte-identical, tamper still `1/1, 1/1, 0/1, 0/1`.
+   **A green that exists because a surface stopped being compared is a failure, not a pass.**
+
+With (c), re-derive `## Writer inventory` from `writer-scan.ts`'s post-deletion population — one
+writer, former rows becoming readers or emitters, counts derived and never edited. Then an
+independent verifier per `S#`, its verdicts reported as given, including any it refuses.
