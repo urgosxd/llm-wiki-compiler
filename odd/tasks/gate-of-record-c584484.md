@@ -37,7 +37,11 @@ The run's own output prints NO worker count. External observation (ps, 08:23:11�
 ## Why there is no verdict
 A sibling full suite from worktree `feat-kg-event-sourced-graph` (pid 1555207, started 08:20:23Z, still running at close)
 overlapped this gate end to end. Load average reached 45–55; swap went 3894 MB → 4095 MB of 4095 MB (100% full);
-available memory fell to 1401 MB. A worker's IPC channel closed under that pressure — the abort signature above.
+available memory fell to 1401 MB. The two figures the record states exactly are added here EXACT rather than as a
+tighter band of that `45–55` — **ELEVEN `vitest` processes visible at the closing reading, and `loadavg` 45.83** —
+because a range is not the absence of precision, it is precision's alibi: a figure recorded as a band becomes
+uncheckable while still looking documented, and this band CONTAINED 45.83 without RECORDING it.
+A worker's IPC channel closed under that pressure — the abort signature above.
 
 ## Limits of this file — a distillation, not evidence of execution. The raw log is the primary artifact while it survives:
 `/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-wiki-topology-delegated/.llmwiki/evidence/gate-9e8aff47.log`

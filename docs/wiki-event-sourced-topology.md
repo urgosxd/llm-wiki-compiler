@@ -507,9 +507,13 @@ that would let this collision survive the clause above.
 vitest, turbo and tsup processes at 08:20:2x, the contaminating suite's `lstart` is 08:20:23Z, and the gate
 started at 08:20:33Z.** So **the opening sample was TRUE and USELESS** — one or two seconds early, ten
 seconds ahead of the launch — and **the closing reading plus `lstart` is what proved the overlap end to
-end: ELEVEN vitest processes, swap 4095/4095 MB, `loadavg` 45.83.** Under that pressure the run aborted on
+end: ELEVEN vitest processes, swap 4095/4095 MB, `loadavg` 45.83.** **THE ELEVEN AND THE 45.83 ARE NOW RECORDED
+EXACT IN THAT ARTIFACT, ADDED AS EXACT FIGURES RATHER THAN AS A TIGHTER BAND OF THE `45–55` IT ALREADY CARRIED** —
+because **A RANGE IS NOT THE ABSENCE OF PRECISION, IT IS PRECISION'S ALIBI: a figure recorded as a band becomes
+uncheckable while still looking documented**, and the band it sat inside contained it without recording it. Under
+that pressure the run aborted on
 `ERR_IPC_CHANNEL_CLOSED` **before vitest printed any summary**
-(`odd/tasks/gate-of-record-c584484.md:10`, `:38-39`), so it had **NO POPULATION, NO SKIP LIST and NO BUILD
+(`odd/tasks/gate-of-record-c584484.md:10`, `:38-44`), so it had **NO POPULATION, NO SKIP LIST and NO BUILD
 DECISION** — and **its tree remains UNGATED.** The provenance is `odd/tasks/gate-of-record-c584484.md`, whose
 window and sibling line the same numbers carry at `:4` and `:38`: a run that is **neither a pass nor a
 fail** is the cheapest kind of contamination to inherit, because nothing in it contradicts anything.
@@ -948,6 +952,105 @@ earned: the certificate names the FINAL sha and the FINAL tree, and EVERY INTERM
 UNGATED** — `ee16794e` and tree `2faf8c22` among them, and the branch tip `9e8aff47` with tree `ee514a5c`
 beside them, which is why this section exists at all.
 
+**THAT GATE HAS SINCE RUN, ON A TREE LATER THAN THAT TIP, AND IT DISCHARGED THE OBLIGATION FOR ITS OWN TREE AND
+FOR NO OTHER.** The two sections that follow state what it measured, what the delta against the certificate is, and
+**what it does not licence** — and neither of them certifies a tree named above.
+
+## The gate has now run, and it gates ONE tree — the two before it stay UNGATED
+
+**THE OBLIGATION ABOVE IS DISCHARGED FOR ONE TREE AND NOT RETROACTIVELY FOR ANY OTHER.** The full suite ran on
+**commit `d2ddc3cf6d58fc7834b912863907e614d8b1db08`, tree `7686e37b8a597c34ce47dd75c8f4bf4174bb5da5`**, and **that
+tree is GATED**. `main`'s tree **`2faf8c22` remains UNGATED** and the tip's tree **`ee514a5c` remains UNGATED**;
+this gate postdates both, so it certifies neither, and **no sentence above is retracted by it.**
+
+- **window**: `2026-12-11T08:38:38.893Z → 08:54:15.556Z`, **15m36.663s wall**, turbo `Time: 15m35.884s`.
+- **population, verbatim**: `Test Files  1360 passed | 4 skipped (1364)` · `Tests  9574 passed | 5 skipped (9579)` ·
+  `Duration  934.53s`. **Split: passed 9574 · skipped 5 · FAILED 0.**
+- **turbo, verbatim**: `Tasks:    1 successful, 1 total` · `Cached:    0 cached, 1 total`. **NOTHING WAS CACHED**, so
+  **no green in this run is a cache hit** — the zero cached line is quoted beside the population rather than assumed.
+- **container, verbatim**: `[test-database] started pgvector/pgvector:pg16 container intelligent_hypatia on
+  postgres://test:test@localhost:34130/test; fsync=off synchronous_commit=off full_page_writes=off
+  wal_level=minimal max_wal_senders=0; schema replayed` — **STARTED and replayed, not adopted**, which is the
+  shape §"The database-provenance hypothesis…" requires before a green on that harness is quotable.
+- **post-hoc contamination check CLEAN over the interval**: no vitest, turbo or tsup process alive at check time; the
+  known contaminant **pid 1555207 is DEAD**; the sibling worktree's only live processes are a `zsh` and a `pi` whose
+  `lstart` is **Dec 9**, **OUTSIDE the interval**. The sixth clause was applied **to an interval** and not only to
+  its two boundaries, which is the whole of what that clause asks for.
+- **build decision UNOBSERVABLE from the log**, and stated as such rather than as "stamp held":
+  `.llmwiki/build-stamp.json` mtime **07:49:42Z** and `dist/api.js` **07:49:33Z** both predate START, and those
+  mtimes are labelled **INFERENCE, not evidence** — the same label the aborted run's note carries.
+- the claim cites `odd/tasks/gate-of-record-d2ddc3cf.md`, the ~45-line summary the retention section above demands on
+  the COMMITTED rung — **cited by path here, and by path and commit once it lands.**
+
+**THE DURATION, STATED AS A FACT AND NOT AS AN EXPLANATION: THIS RUN TOOK 15m37s AGAINST A 23m23s REFERENCE**
+(`odd/tasks/kg-event-sourced-graph.md`, run 3 at `23m23.207s`). **THAT IT WAS FASTER IS A FACT; THAT CONTENTION
+EXPLAINS THE REFERENCE IS AN INFERENCE, AND IT STAYS ONE** — labelled exactly as the stamp and `dist` mtimes are.
+It is not adopted, and it is not discarded either: the reference states a `--maxWorkers=2` cap it marks **"stated,
+NOT verified"** while this run ran the config's own `maxWorkers: 4` (`vitest.config.ts:73`), so **two variables moved
+at once and the faster wall time cannot be assigned to either.**
+
+**THE POPULATION RECONCILIATION, HONESTLY: +2 FILES AND +7 TESTS, SIX ACCOUNTED FOR AND ONE THAT IS NOT.** The
+certificate of record measured **1362 files / 9572 tests** at `aae2521b`; this run measures **1364 / 9579**, a delta
+of **+2 files and +7 tests**.
+
+**THE FILE DELTA IS RECONCILED, and the arithmetic closes on the run's own number:** the tree holds **1365**
+`*.test.ts` paths (`git ls-tree -r --name-only 7686e37b | grep -cE '\.test\.ts$'` prints it), the single configured
+exclusion `test/sdk/packaging.test.ts` (`vitest.config.ts:78-82`) removes one, and **1365 - 1 = 1364 is this run's file
+count exactly**; and the tree diff `c2afc7e4 → 7686e37b` over test files is **three additions and one deletion** —
+`test/topology-comparison-coverage.test.ts` (added at `7760d6bd`), `test/topology-projection.test.ts` and
+`test/topology-reconcile.test.ts` (both added at `9e8aff47`, in place of the deleted
+`test/topology-reconcile-vs-projection.test.ts`) — which is **net +2**: **the coverage suite (+1) and the
+split, one file into two (+1).**
+
+**THE TEST DELTA IS RECONCILED ONLY IN PART: +3 AND +3 IS +6 OF +7.** **+3** is the coverage suite's three cases
+(`test/topology-comparison-coverage.test.ts:114`, `:140`, `:173`); **+3** is the split's seven becoming ten
+(`test/topology-projection.test.ts:56`, `:75`, `:111`, `:176`, `:206` plus `test/topology-reconcile.test.ts:65`,
+`:116`, `:172`, `:217`, `:237`, against the seven `it.skipIf(!reachable)(` cases the deleted file carried at
+`ee16794e`). **THE REMAINING +1 IS UNRECONCILED, AND IT IS FLAGGED RATHER THAN ROUNDED AWAY:** no path in the delta
+accounts for it, and the honest form is the flag — **a delta whose parts do not sum is a measurement with a hole in
+it, and +6 of +7 stated as +7 would be a total no file supports.** The counts on both sides are **READS OF THE FILES
+(case declarations), not per-file runs**, so the arithmetic is structural and is named as structural.
+
+**WHAT THIS GATE LICENCES, AND THE ONE THING IT DOES NOT: THE BASELINE, NOT AN ATTRIBUTION.** **This run licences
+one sentence — "these failures are not explained by this commit"** — **and it does NOT licence "a later gate's
+failures belong to another branch".** Attribution is a **THREE-PART ARGUMENT**: this tree green on a clean interval,
+that tree's run clean **on ITS OWN interval**, and **the only delta between the two being the other branch** — and
+**ONE GATE SUPPLIES ONE CONJUNCT.** **What exists now is THE BASELINE; the licence is produced later or it is not
+produced at all**, and no sentence in this record may be read as if the other two conjuncts had been measured.
+
+**AND NONE OF THIS MOVES S7.** A full-suite population is not a production consumer, so **S7 stays OBSTRUCTED with
+ONE reason**, the absent production reader, which no run closes.
+
+## One candidate, two findings: a suite that cannot describe what it did
+
+**THE HARNESS MUST BE ABLE TO SAY WHAT IT DID NOT DO.** Two gaps in this record are **ONE DEFECT WITH TWO FACES**,
+and they are named as **one candidate rather than two** because **each half alone looks like a small tooling fix**,
+while **a reviewer can see they are one problem** — **the harness has no obligation to report its own coverage** — and
+the remedy is the same for both: give it one.
+
+- **THE `typecheck:tests` HOLE HIDES A FAILURE — a GREEN THAT IS NOT GREEN.** The ratchet is red on a pre-existing
+  diagnostic (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `1 diagnostics exceeds baseline 0`, F2), and
+  **the only thing that would execute it is a workflow this checkout cannot trigger**:
+  `.github/workflows/typecheck-tests.yml:25` runs `pnpm run typecheck:tests -- --base-ref …` on `push` and
+  `pull_request` to `main`, and **this checkout has no remotes** (`git remote -v` prints nothing, as the landing
+  section records) — so a red gate nobody executes moves nothing about the repository's stated health.
+- **THE SKIP HOLE HIDES AN ABSENCE — a POPULATION THAT IS NOT A POPULATION.** This run published **five skips and no
+  reason text**: `test/fixtures/hatch-worker-env-probe.test.ts` (1), and
+  `packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts` (1), `ingest-gateway.test.ts` (1) and
+  `pages-gateway.test.ts` (2). **FIVE SKIPS EXIST IN THIS GATE WHOSE JUSTIFICATION CANNOT BE OBTAINED FROM THE LOG,
+  AND AN UNEXPLAINED SKIP IS AN UNCHECKED CLAIM ABOUT UNTESTABILITY.** The reporter publishes file-level `↓` lines
+  only, so the five are auditable **only by reading the guards in source — which is context, not log evidence.**
+
+**AND SOURCE GUARDS CANNOT DISTINGUISH "THIS ENVIRONMENT DOES NOT SUPPORT IT" FROM "SOMEBODY DID NOT SET AN ENV
+VAR", WHICH IS NOT ONE GAP BUT TWO DIFFERENT CLAIMS WEARING THE SAME GLYPH: a CAPABILITY SKIP says something about
+THE WORLD, a CONFIGURATION SKIP says something about US — AND THE SECOND IS THE DANGEROUS ONE, because A MISSING ENV
+VAR MASQUERADING AS AN UNSUPPORTED CAPABILITY IS EXACTLY HOW A SUITE GOES GREEN WHILE TESTING LESS THAN IT APPEARS
+TO.** The guard these skips stand behind states both halves in one condition —
+`describe.skipIf(state.skipReason !== false || process.env["AKS_TEST_GATEWAY"] !== "1")`
+(`packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts:32`, `ingest-gateway.test.ts:27`,
+`pages-gateway.test.ts:65`) — so the two halves print identically, and one skip line carries either meaning. **Named
+as its own candidate, not fixed in this unit, and no remedy proposed here beyond the obligation itself.**
+
 ## Named follow-ups
 
 1. **F1 — move the viewer off `pages.links`.** `buildGraphData`, `packages/wiki/src/viewer/graph.ts:95`.
@@ -977,4 +1080,6 @@ nowhere until `9e8aff47` split the file, and since then each one fails inside it
 acceptance criterion's pages half is therefore OBSERVED AT INSTRUMENTATION SCOPE and not satisfied as a
 property of production. The certificate in "What the gate of record certified" covers the tree it names and
 nothing else — **`main`'s tree `2faf8c22` is UNGATED and the branch tip's tree `ee514a5c` is UNGATED too, for
-a later reason and not a better one** — so this record certifies no tree it has not measured.
+a later reason and not a better one** — so this record certifies no tree it has not measured. **ONE TREE HAS SINCE
+BEEN MEASURED — tree `7686e37b` at commit `d2ddc3cf`, in §"The gate has now run, and it gates ONE tree" — and
+neither of the two named here is it.**
