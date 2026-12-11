@@ -2867,3 +2867,305 @@ resolver's index rather than a listing a stage happened to hold. S7 — the acce
 its last unmeasured mechanism: F12 is a MEASUREMENT on both cases, with the mutant as its red line, so
 the criterion's index half no longer rests on a reading. S7's PAGES half gains a named limit, F13,
 recorded rather than absorbed; nothing here narrows the criterion or reopens L21/L22/L23.
+
+### L25 — F14 measured, pinned by ORDER, and the mutant proves it — then the host HOLD stops the broad run (S6, S7)
+
+This entry executes **F14**, the finding L24(e) recorded: a merge in the SAME emission scope does not
+close its incident edges in the scope's `held` state, so the same run's reconcile states a
+`LinkWithdrawn` that justifies nothing. **There is no T-row for it and none is created here**: F13 and
+F14 were recorded as FINDINGS, and turning one into a task is the Manager's call, not this unit's.
+**The row this work would have closed is therefore named F14, and it is NOT marked done.**
+
+#### (a) THE MEASURED FACT SEQUENCE FIRST, before any production change
+
+The sequence was measured on the real Stack, through the real resolution seam and the production port,
+with the pin's own case still unedited at HEAD's behaviour — the run below is the FIRST thing this unit
+did, and its printed line is the measurement, not a reconstruction. Corpus: `alpha-topic` links
+`beta-topic`; `beta-topic` merges into `vector-database`; the source is never handed again.
+
+```
+[f14-merge] the establishing run's facts: ["ConceptDeclared concepts/alpha-topic (backfilled)","ConceptDeclared concepts/beta-topic (backfilled)","ConceptDeclared concepts/vector-database (backfilled)","LinkEstablished concepts/alpha-topic -> concepts/beta-topic"]
+[f14-merge] the run's facts, in order: ["ConceptMerged concepts/beta-topic","LinkWithdrawn concepts/alpha-topic -> concepts/beta-topic (backfilled)"] | log=[] | projection=[]
+```
+
+So the sequence the log actually contains for a same-scope merge, in order, is:
+
+1. `ConceptMerged concepts/beta-topic`
+2. `LinkWithdrawn concepts/alpha-topic -> concepts/beta-topic (backfilled)`
+
+**And `log=[] | projection=[]` is why the second one is redundant rather than merely late:** the merge
+already closed the interval in the projection, and the fold's own current-edge set — the answer the
+emitter compares every fact decision against — holds NOTHING for this corpus. The fact is therefore a
+statement about an edge the log itself does not consider current. The mechanism is exactly L24(e)'s
+reading: `ConceptMerged` was appended through the run's own port, `stateAppended` mirrored only the two
+link events, and `loadWikiStreamVersions`'s closure (T13's fix) was not mirrored at the incremental
+state — so the withdrawal sweep, `folded.edges` in `log \ index`, still saw the edge as held.
+
+#### (b) THE PIN — the ordered SEQUENCE, asserted, not a set and not a count
+
+`test/index-membership-f12.test.ts`, new sixth case, *"advances the scope's held state on a
+SAME-SCOPE merge, so the run states ONE fact (F14)"*. The merge and the reconcile that follows it share
+ONE `createPageTopologyEmitter` instance, which is the whole case, and the assertion is the exact array:
+
+```ts
+expect(stated, "one state change advances the log STATE once: the merge, and NO redundant withdrawal")
+  .toEqual(["ConceptMerged concepts/beta-topic"]);
+expect(log, "the merge closed A's edge in the log's own state, so nothing is left to withdraw").toEqual([]);
+expect(projected, "and the projection closed the same interval in the same state change").toEqual([]);
+```
+
+`stated` is `factSequence()` — a NEW reader in this file that returns EVERY `wiki` fact of the Stack in
+`seq` order as `eventType subject`, with `(backfilled)` when `metadata.genesis` is set — sliced past the
+establishing run's facts. **Order and ABSENCE are the claim**: a second withdrawal reappearing at any
+position fails the array, and trading one fact for another fails it too, which a count of `LinkWithdrawn`
+rows would not do. The two companion assertions keep the absence from being vacuous: `log` is the
+emitter's own fold (`loadWikiStreamVersions`) and `projected` is a rebuild of `wiki.page_links`.
+
+**RED, observed before any production change** (same case, unedited at HEAD's behaviour):
+
+```
+AssertionError: one state change advances the log STATE once: the merge, and NO redundant withdrawal: expected [ …(2) ] to deeply equal [ 'ConceptMerged concepts/beta-topic' ]
+- Expected
++ Received
+  [
+    "ConceptMerged concepts/beta-topic",
++   "LinkWithdrawn concepts/alpha-topic -> concepts/beta-topic (backfilled)",
+  ]
+```
+
+#### (c) THE FIX — one state change, one advance, and the rule is the projection's own
+
+`closeIncidentEdges` is now stated ONCE (`topology-events.ts`, exported): close every edge the log
+currently holds that is incident to a page whose identity ended, in EITHER direction, and RETURN what
+was closed. The fold's `foldNodeState` calls it, so the projection's rule (`retireNode`,
+`topology-projection.ts`) and the fold cannot drift; the emission scope's `markNodeState` calls the SAME
+function and advances its derived per-page `held` index **from what that one call closed** — never from a
+second scan, never from a second copy of the rule. That is what "the projection interval close and the
+scope's `held` advance once together" means in code.
+
+**The guard stays the fold's and the projector's: a retirement ends the edges of a node the log
+CURRENTLY declares.** An identity with no interval to end closes nothing — the unconditional close is
+the divergence in the other direction, and T13's third case already pins it.
+
+#### (d) THE MUTANT — only the held advance reverted, and the pin goes RED on an ASSERTION
+
+```diff
+   const current = folded.nodes.get(key)?.current === true;
+   folded.nodes.set(key, { slug, current: !retired });
+-  if (input.type !== "ConceptMerged" || !current) return;
+-  // The derived per-page index is advanced from WHAT WAS CLOSED, never by a second scan of its own.
+-  for (const edge of closeIncidentEdges(folded.edges, slug)) {
+-    folded.held.get(edge.fromSlug)?.delete(edge.toSlug);
+-  }
++  // MUTANT (F14): ONLY the held advance is reverted. The fold's close — the projection's own
++  // interval close — stays in place, so nothing else about the state change moves.
++  void current;
++  void closeIncidentEdges;
+```
+
+```
+[f14-merge] the run's facts, in order: ["ConceptMerged concepts/beta-topic","LinkWithdrawn concepts/alpha-topic -> concepts/beta-topic (backfilled)"] | log=[] | projection=[]
+ × advances the scope's held state on a SAME-SCOPE merge, so the run states ONE fact (F14)
+   → one state change advances the log STATE once: the merge, and NO redundant withdrawal: expected [ …(2) ] to deeply equal [ 'ConceptMerged concepts/beta-topic' ]
++   "LinkWithdrawn concepts/alpha-topic -> concepts/beta-topic (backfilled)",
+ Test Files  1 failed | 2 passed (3)
+      Tests  1 failed | 27 passed (28)
+```
+
+**It is an ASSERTION failure, not a timeout, and it is the only failure in the three files** — the F12
+orphan case, the F12 merge case, the other four cases of that file and all eleven of
+`test/genesis-emission.test.ts` stayed green under it, so the red is attributable to F14 and not to
+noise. Restored byte-exactly afterwards (`sha256sum -c` `d05aebb9…` OK, `diff -q` identical); an earlier
+mutant of the same shape was observed the same way before the fix was narrowed (see (e)).
+
+#### (e) THE FIRST CUT WAS WRONG, it was measured, and the narrowing is recorded rather than hidden
+
+The first version closed incident edges on BOTH retirements. That is the fold's rule, and it is the
+WRONG rule at the incremental state, measured as a real regression on an existing assertion — not on a
+count, and not on a timeout:
+
+```
+FAIL  test/resolver-emission.test.ts > emits no edge for a target the resolver's index does not hold
+AssertionError: a target the index does not hold is not an edge: expected [] to deeply equal [ [ 'LinkWithdrawn', …(2) ] ]
+- [ [ "LinkWithdrawn", "[\"concepts/alpha\",\"concepts/beta\",\"links-to\",null,null]", false ] ]
++ []
+```
+
+**Why it is a regression and not a preference:** a `ConceptDeprecated` is stated BY reconciliation, in
+the same pass that decides the edges of the page it is deprecating, and those edges are decided from the
+state as it stood BEFORE the deprecation (`reconcileFacts` computes every fact before anything is
+appended). Its incident edges are closed by their own `LinkWithdrawn` facts — the sweep's for a page no
+stage hands, the source's for a page a stage does, which is T12's two-fact rule. Closing them at the
+deprecation erased the statement the pass was about to make, so a vanished page's edge went unstated.
+
+The narrowing is therefore about WHEN the retirement reaches the log, not about which event is
+"special": a `ConceptMerged` is stated by the compile's orphan pass BEFORE the resolution seam, so this
+run's reconciliation and deltas read a fold that has already applied it, and the scope catching up is
+the fix; a `ConceptDeprecated` arrives mid-pass and its edges are that pass's own business. Both
+directions are now pinned — the merge by (b), the vanishing page by
+`test/genesis-emission.test.ts`'s two-fact case and `test/resolver-emission.test.ts`'s
+"emits no edge for a target the resolver's index does not hold", which the narrowing restores.
+
+#### (f) THE TWO REGRESSIONS THE BRIEF NAMED, as last observed
+
+- **F12 MERGE CASE — green, and it needed a RECALIBRATED MEASUREMENT that is recorded as such.** Before
+  this unit it asserted `expect(newest?.type).not.toBe("LinkEstablished")` over the newest EDGE fact,
+  which is a measurement of how the closure happened to be stated. With F14 fixed the merge closes the
+  edge through the retirement, so the raw newest edge fact is the establishment again and the old
+  assertion went RED: `the log no longer holds A's edge to the merged-away B: expected 'LinkEstablished'
+  not to be 'LinkEstablished'`. The CLAIM did not move — the log does not hold the edge — so the
+  measurement did: `expect(held, "the log no longer holds A's edge to the merged-away B").not.toContainEqual([wikiPageId(SOURCE), wikiPageId(TARGET)])`
+  over the fold's current-edge set, printed as `[f12-merge] A→B newest edge fact: {"type":"LinkEstablished","genesis":false} | log=[] | projection=0 | index=0 | rows=[]`.
+  Its other assertions are untouched (bytes unmoved, projection = index in both directions, no silent
+  retarget). **What keeps it a correction and not a legalisation:** the ORPHAN case below still asserts
+  the `LinkWithdrawn` BY PROVENANCE as its own claim, so the backstop's statement is still pinned where
+  no retirement explains the closure.
+- **ORPHAN CASE — UNCHANGED, before and after, byte for byte.**
+  `[f12-orphan] A's edge to the orphaned B, newest fact: {"type":"LinkWithdrawn","genesis":true} | index=[]`
+  and `[f12-orphan] projection=0 current edge(s) | index=0 | rows=[]`. The BEFORE capture is the run made
+  before any production change; the AFTER capture is identical in every character, and the case passed
+  in every run of this unit, including under the mutant.
+
+#### (g) Validation — HARVESTED BEFORE A HOST-WIDE HOLD, and what is withheld
+
+Nothing below was obtained by re-running anything after the hold. In the order observed:
+
+1. `test/index-membership-f12.test.ts` at HEAD's behaviour, pin present, no production change —
+   **`Test Files 1 failed | 5 skipped (6)`**, the measurement and RED of (a)/(b).
+2. The same file after the fix, before the F12 recalibration — **`1 failed | 5 passed (6)`**, the RED of
+   (f) and the GREEN of the pin: `[f14-merge] the run's facts, in order: ["ConceptMerged concepts/beta-topic"] | log=[] | projection=[]`.
+3. The same file after the recalibration — **`Test Files 1 passed (1) · Tests 6 passed (6)`**.
+4. `vitest related topology-emission.ts topology-events.ts test/index-membership-f12.test.ts` —
+   **`Test Files 3 failed | 329 passed (332) · Tests 3 failed | 1828 passed (1831)`**. One of the three is
+   the REAL regression of (e) (`test/resolver-emission.test.ts`, 155 ms, assertion). The other two are
+   30-SECOND TIMEOUTS in suites this diff does not reach — `test/okf-mcp-stdio.test.ts` (31213 ms) and
+   `test/viewer-query-frontmatter.test.ts` (30027 ms) — and are classified CONTENDED below.
+5. After the narrowing, `test/index-membership-f12.test.ts test/resolver-emission.test.ts
+   test/genesis-emission.test.ts` — **`Test Files 3 passed (3) · Tests 28 passed (28)`**.
+6. The mutant of (d) over the same three files — **`Test Files 1 failed | 2 passed (3) · Tests 1 failed | 27 passed (28)`**, assertion only.
+7. The topology family over the shared code — `test/topology-reconcile-vs-projection.test.ts`,
+   `test/topology-node-diff.test.ts`, `test/topology-projection-diff.test.ts`,
+   `test/concept-merged-emission.test.ts`, `test/topology-cost-bound.test.ts`,
+   `test/post-seam-emission.test.ts`, `test/markdown-byte-identity.test.ts` and the module's own
+   `topology-events.test.ts` — **`Test Files 8 passed (8) · Tests 44 passed (44)`**.
+
+**WITHHELD BY THE HOLD, and not to be read as passing:** the re-run of the `vitest related` population
+(its first run carried two contended timeouts, so its 329/332 is not a clean statement), `tsc --noEmit`,
+`pnpm run lint`, `scripts/fallow-ci.sh`, and **the gate of record**, which was never started in this
+unit. The unit is therefore **PARTIAL on validation breadth, COMPLETE on the mechanism and its red
+line**, and the missing runs are a window the Manager owns, not a defect this entry hides.
+
+**Trustworthy (assertion-shaped, and fast per case — 89–307 ms in every case quoted above):** (1)-(3),
+(5), (6) and (7) are assertion results; the measurement of (a) is a printed sequence, not an inference.
+**Contended (timeout-shaped):** the two 30-second timeouts of (4) and nothing else. No assertion in this
+unit failed for a timing reason, and no timeout was ever read as evidence about this diff.
+
+**S# covered: S6 and S7.** S6 — *"Quien emite: El resolvedor de enlaces, en el momento en que resuelve
+una mencion a un destino. Ahi esta el contenido semantico: un enlace que no resolvio no es una arista.
+pages.links pasa a ser proyeccion de esas resoluciones."* — is the reason a `LinkWithdrawn` for an edge
+a merge already closed is not a fact anyone observed: the emitter states what IT resolved and what the
+LOG holds, and the log's own state said the edge was gone. S7 — *"Criterio de aceptacion: La topologia
+reconstruida tiene que ser identica a la que el resolver produce hoy, y el render de paginas tiene que
+seguir dando el mismo markdown."* — is why the redundant fact matters at all: the topology was identical
+before and after it, so no diff could ever have caught it; the pin is the FACT SEQUENCE, which is the
+only place the difference existed. **S1-S5 and S8 are untouched, no event type, payload, table, DDL,
+script, resolver or projector changed, and the S4 record (five of six produced, `SourceAttached` the
+only declared-not-produced type) is unchanged with it.**
+
+#### (h) THE RE-POINT of the F12 merge measurement, with BOTH wordings and why it moved
+
+The recalibration in (f) is a moved measurement, and it is recorded here as a word-for-word pair so a
+reader does not have to reconstruct it from a summary.
+
+- **The OLD assertion text, replaced:** `the log no longer holds A's edge to the merged-away B`,
+  measured as the newest EDGE fact on the stream, `expected 'LinkEstablished' not to be
+  'LinkEstablished'` — i.e. `expect(newest?.type).not.toBe("LinkEstablished")`.
+- **The NEW assertion:** the fold's current-edge set no longer holds A→B —
+  `expect(held, "the log no longer holds A's edge to the merged-away B").not.toContainEqual([wikiPageId(SOURCE), wikiPageId(TARGET)])`,
+  where `held` is `logEdges()`, the emitter's own fold over this Stack's log.
+- **WHY the measurement had to move, said as the reason and not as the conclusion:** the merge now
+  closes the edge through the RETIREMENT, so the old measurement was asking a question the fix had made
+  unaskable — after the fix there is no withdrawal fact on that stream to find, because the closure
+  belongs to the retirement rather than to a link fact, and no amount of looking at edge facts can see
+  a closure that is not stated as one.
+- **The defence is CHECKABLE, not argued.** The orphan case still pins the backstop's withdrawal BY
+  PROVENANCE — `[f12-orphan] A's edge to the orphaned B, newest fact: {"type":"LinkWithdrawn","genesis":true} | index=[]`
+  — in the one shape where no retirement explains the closure. That is what separates a moved
+  measurement from a legalised one: the mechanism the old assertion named is still asserted, by name
+  and by provenance, on the case where it is the only explanation.
+- **What makes it verifiable rather than trusting:** the probe the verifier should run is *"does the
+  re-pointed assertion still have teeth with the merge closure removed?"* — take the closure out of the
+  FOLD (`foldNodeState`, T13's rule, which is the `log=[]` half of the new assertion) and the F12 merge
+  case must go RED, because the log would then claim the edge the projection closed. **NOT run in this
+  unit, and stated as unrun.** What WAS observed, and is worth keeping because it shows the two pins are
+  not the same claim: under the F14 mutant of (d) the F12 merge case stayed GREEN
+  (`[f12-merge] A→B newest edge fact: {"type":"LinkWithdrawn","genesis":true} | log=[] | projection=0 | index=0 | rows=[]`)
+  while the F14 pin went RED. The re-pointed assertion is therefore sensitive to the FOLD's closure, and
+  the ordered-sequence pin to the SCOPE's — two different halves, each with its own red line.
+
+#### (i) THE MERGE/DEPRECATION ASYMMETRY IS A NAMED DEPENDENCY, and it is NOT settled
+
+The asymmetry of (e) — a `ConceptMerged` closes the incident edges in the scope's state, a
+`ConceptDeprecated` does not — is recorded here as an OPEN DEPENDENCY rather than as a rule this unit
+settled.
+
+- **Both directions are pinned** (`Test Files 3 passed (3) · Tests 28 passed (28)`): the merge by the
+  F14 pin, the vanishing page by `test/genesis-emission.test.ts`'s two-fact case and
+  `test/resolver-emission.test.ts`'s "emits no edge for a target the resolver's index does not hold".
+- **What the asymmetry actually rests on is FACT ORDER, not the event type.** A merge arrives BEFORE the
+  resolution seam, so the run's reconciliation and deltas read a fold that has already applied it; a
+  deprecation arrives MID-PASS, and its edges are closed by their own `LinkWithdrawn` facts, decided
+  from the state as it stood before the deprecation because `reconcileFacts` computes every fact before
+  anything is appended.
+- **THE RISK, stated explicitly: a future change to WHEN a deprecation arrives would silently make the
+  asymmetry wrong while the pins stay green.** Move the deprecation's append earlier (or decide the
+  edges after it), and closing its incident edges here becomes correct while the current guard becomes
+  the defect — and neither the merge pin nor the vanishing-page case would say so, because both describe
+  today's ordering. Any change to the ordering of emitReconcile's appends or of the resolution seam
+  must re-open this asymmetry deliberately.
+- **And the one reason the symmetric version is known to be WRONG rather than merely untried** — recorded
+  as its own sentence because it is evidence, not preference: **my first cut closed incident edges on
+  BOTH retirements, and it broke the existing assertion `a target the index does not hold is not an
+  edge` in `test/resolver-emission.test.ts` — `expected [] to deeply equal [ [ 'LinkWithdrawn', …(2) ] ]`.**
+  The withdrawal the pass was about to state had been erased by the deprecation's closure, so a vanished
+  page's edge went unstated. That failure is what the narrowing answers, and it is the reason this
+  asymmetry is carried as a dependency of the ordering above rather than as a settled invariant.
+
+#### State of this work unit, and what is still a DEPENDENCY of closure
+
+F14 is committed as **ONE work unit** — the two source files, the one test file and this entry — and its
+commit boundary is recorded as **`Commit: pending close-out`**; no SHA is invented, guessed or reserved
+here, and the real one is filled at close-out.
+
+**Withheld under the host-wide hold, and therefore DEPENDENCIES OF CLOSURE, NOT PASSES:** the breadth run
+of the `vitest related` population (its single attempt carried two 30-second timeouts in suites this diff
+does not reach, so that attempt is not a clean statement either), `tsc --noEmit`, `pnpm run lint`,
+`scripts/fallow-ci.sh`, and the gate of record, which was never started in this unit. Nothing in this
+document's task table is marked done on the strength of anything withheld, and **no row for F14 exists to
+mark**: the finding stays a finding until the Manager decides otherwise.
+
+#### (j) THIS WORKTREE HAS NO REMOTES, so the fallow gates ran without a base unless one was named
+
+`git remote -v` in this worktree is **EMPTY** — `git remote | wc -l` prints `0`, and there are no remotes
+of any kind, not merely no `origin`. Therefore `fallow:ci` cannot resolve `origin/main`, and on the
+blocked commit attempt it printed `fatal: 'origin' does not appear to be a git repository`, warned that
+it had no base to name, and compared the **WHOLE TREE** without `--changed-since` — recorded here from the
+hook's own output on that attempt, as relayed by the Manager; it was **not** re-run in this unit, and this
+paragraph is a record of that output and not a second measurement.
+
+**A green or a red from that mode is a statement about the WHOLE TREE, not about the changeset.** That is
+a different claim from the one the gate appears to make, and it is the same confusion that produced the
+`fallow:ci` versus `fallow:kg` error one layer down: the command's name suggests a scope the run does not
+have.
+
+The consequence is recorded as the **rule for this clone**: `FALLOW_BASE` naming a **LOCAL** sha is
+**MANDATORY** for the fallow gates here, not a workaround — environment variables reach pre-commit hooks,
+so the base belongs in them. The base for this unit's commit is the full local sha of `HEAD` **at the time
+of the commit**, which isolates exactly this unit's changeset; that sha is filled at close-out beside
+`Commit: pending close-out`, and **no value is invented here** because the commit has not happened.
+Reproducing it is a one-line form: `FALLOW_BASE=<full local HEAD sha> git commit …`.
+
+**And the framing is corrected, because it changes what safety here is:** "nothing pushed" is not a
+discipline this unit honoured; in this clone it is a **PHYSICAL PROPERTY** — there is nowhere to push. The
+safety comes from having no remote at all, which is worth recording precisely because it will not be true
+in every clone, and a later reader must not infer from this entry that a push was declined.
