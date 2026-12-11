@@ -3771,3 +3771,123 @@ against a summary that happened to look green.
 **No S# claimed new.** This entry changes no behaviour and no criterion; it EXECUTES the evidence L25, L26 and
 L27 claim for **S6** and **S7**, and adds the import-graph population (`332` files, `1831` tests) that the gate's
 own summary could not name.
+
+### L29 — THE CONTAINMENT CORRECTION, TWO INSTRUMENT DEFECTS, THE MERGE COMMIT'S VERDICT, AND THE SCOPE LEDGER
+
+#### (a) THE CONTAINMENT CORRECTION — the fast-forward condition, stated correctly
+
+**THE TEST, CORRECTLY STATED: a fast-forward is possible ONLY IF MAIN'S SHA IS AN ANCESTOR OF THE TIP** —
+`git merge-base --is-ancestor main HEAD` exits `0` **AND** `git merge-base main HEAD` equals main's sha.
+**A tip whose HISTORY merely passes through main is NOT containment, and "main is behind by N commits" is not
+either** — behind-ness says nothing about whether main is an ancestor.
+
+**THE MEASUREMENT THAT EXPOSED THE ERROR, taken before the merge and reproducible now from fixed objects**
+(main `81bcfec6`, tip `182cf886`): `git merge-base main HEAD` printed
+`f01376f2a91746045f284b04c520e3213074ec46`, **which is NOT main**; `git merge-base --is-ancestor main HEAD`
+**exited `1`**; and the corroborating counts were `main..HEAD` = **1** and `HEAD..main` = **2**. **So it was a
+DIVERGENCE, not a lag**, and `git merge --ff-only <that tip>` **would have been REFUSED by git rather than
+accepted.**
+
+**AN EARLIER REPORT DREW THE OPPOSITE CONCLUSION FROM A CORRECT NUMBER:** it measured merge-base = `f01376f2`
+and read that as "main is one documentation commit behind". The number was right and the inference satisfied
+**neither half** of the test — the merge-base was not main, and `--is-ancestor` was not asked. **THE RULE, IN
+THE WORDS THAT FIX IT: THE FAST-FORWARD CONDITION IS "MAIN IS AN ANCESTOR OF THE TIP", NOT "THE TIP'S HISTORY
+PASSES THROUGH MAIN".**
+
+**THE REPAIR, MEASURED:** main was merged into the branch — clean, one incoming documentation file
+`odd/tasks/kg-event-sourced-graph.md`, `1 file changed, 116 insertions(+)` — as merge commit
+`399344977750dd6a755454970c0c8260bfe92078` with parents `182cf886` and `81bcfec6`, whose tree
+`12b3b8897d7534bc1468ec51f0a93cbb24183ff0` is **IDENTICAL to the pre-amend tree `12b3b889`**, so the
+Conventional-message amend changed the MESSAGE ONLY. **Post-merge proof, re-derived here:** `git merge-base
+main HEAD` prints `81bcfec609214e3962105c8cc73f3f616d327930`, which IS main, and `git merge-base --is-ancestor main HEAD` exits **`0`**; the
+counts are `main..HEAD` = 2 and `HEAD..main` = **0**.
+
+**THE LANDING COMMAND, STATED AND NOT RUN:**
+
+```bash
+git -C <main worktree> merge --ff-only feat/wiki-topology-delegated
+```
+
+It is accepted by git from that measurement, and it was SEQUENCED BY THE OWNER after another branch's
+irreversible capture — **not run here, and not claimed as run.**
+
+#### (b) THE `fallow-ci.sh` LABEL DEFECT — a named instrument defect, with the standing rule
+
+`scripts/fallow-ci.sh` renders the verdict parenthetical as `(the merge-base with ${BASE_REF})`
+**UNCONDITIONALLY**, where `BASE_REF` is the value of `FALLOW_BASE`
+(`BASE_REF="${FALLOW_BASE:-${BASE_REMOTE}/main}"`, line 62), and line 87 then runs
+`BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)`. So the message reads **IDENTICALLY whether
+the base was SUPPLIED by the caller or DERIVED as a merge-base** — an instrument whose output describes a
+different computation than the one the caller chose.
+
+**THE STANDING RULE, IN THESE WORDS: every fallow verdict written into any record states which form was used —
+"base <sha> (supplied via FALLOW_BASE)" or "base <sha> (computed as merge-base with X)". And NEVER quote the
+`(the merge-base with X)` parenthetical as evidence of how the base was chosen.**
+
+It goes on the follow-up list as a **NAMED DEFECT**, out of scope for this feature and **NOT fixed here**.
+
+#### (c) A SECOND GATE GAP FOUND WHILE CERTIFYING THE MERGE — merge commits are not vetted
+
+Git dispatches `pre-merge-commit` for merge commits, and **this repository has NO such hook**: `git config
+core.hooksPath` prints `.husky`, and `.husky` contains `commit-msg`, `lib`, `pre-commit` and `pre-push` —
+**no `pre-merge-commit` and no `post-merge`** (verified by listing the directory). Therefore `fallow:ci`,
+`tsc --noEmit` and `typecheck:foundation` **DO NOT VET A MERGE COMMIT AT ALL** — the gates that ran on this
+merge's amend ran ONLY because the amend itself triggered `pre-commit`.
+
+**Why it matters:** a merge is where two histories COMBINE, and it was the one commit shape on this branch that
+no gate inspected. Named defect, out of scope, **not fixed here** — and phrased as the class the day kept
+producing: **a check that appears to cover a step and does not.**
+
+#### (d) THE MERGE COMMIT'S OWN CHANGESET VERDICT — in the settled form, with the corrected wording
+
+**base `182cf88695f70b97cf8a9ae07bf5495fff288c06`, SUPPLIED VIA `FALLOW_BASE`** — and **NOT** computed as a
+merge-base for this verdict, stated explicitly because (b) proves the printed parenthetical cannot tell them
+apart. **Verdict pass, 0 dead-code / 0 complexity / 0 duplication introduced, NO vacuous warning, exit `0`.**
+
+**The count is a READ from the analyzer's own JSON:** `changed_files_count` = **1**, verdict pass, `head_sha`
+`39934497` — REPORTED BY THE VERIFIER for this run, since its JSON was not kept in a file this entry can grep.
+**Git agrees independently and is greppable:** `git diff --name-only 182cf886 39934497` prints exactly
+`odd/tasks/kg-event-sourced-graph.md`, and the stat is `1 file changed, 116 insertions(+)`. **So the merge
+commit's delta against its FIRST PARENT is one incoming documentation file — counted by the tool and confirmed
+by git.**
+
+#### (e) WHY THE BASE FOR THE L28 CERTIFICATE COMMIT WAS `HEAD^` — the convention working as designed
+
+At that moment `git merge-base main HEAD` resolved to `f01376f2`, which **IS `HEAD^`** (verified: the parent of
+`182cf886` is `f01376f2`) — and it **WOULD HAVE BEEN `HEAD` ITSELF had main not advanced past the tip.** So the
+merge-base form was the VACUOUS one there, and `HEAD^` was correct **BY CONSTRUCTION** — a base that by
+definition differs from the commit being created — **rather than by habit.** That is the convention doing what
+it was written for.
+
+#### (f) THE SCOPE LEDGER FOR THIS FEATURE — and the deferral stated so it cannot be read as an omission
+
+**REMAINING IN THIS DELIVERY:**
+
+- **F13's pages-side diff narrowing**, through `packages/wiki/src/compiler/index-membership.ts` — **Option A as
+  ruled**: narrow only the TARGET set, **never the source population**, with per-run exclusion counts reported,
+  and **the pin that narrowing the SOURCE population is a RED and not an edit**;
+- **the widened-population S7 obstruction test at the RUN BOUNDARY**, including **the mutant that disconnects
+  reconcile and must go RED**;
+- **the reduced close-out** — T15's `Commit` cell, and the `docs/README.md` row;
+- **the independent fresh verifier**, with a verdict per `S#` and the **two named F14 probes**.
+
+**DEFERRED, AND IT IS A USER CONSTRAINT RATHER THAN A CHOICE: THE WIKI FLIP** — moving the readers onto
+`wiki.page_links` and leaving `wiki.pages.links` as the compiler's artefact. **The delivery is phases 1-2 only,
+and that was fixed at the start.** It is therefore **THE FIRST OBLIGATION OF THE NEXT WIKI FEATURE**, and the
+byte-identity re-proof through a new read path **MOVES WITH THE FLIP**, because it has no read path to run
+through until the flip exists.
+
+#### (g) THE EVIDENCE CLEANUP — recorded so the durable part is known to be durable
+
+The gate's scratch directory was distilled to a single summary file and then **REMOVED** (this session confirms
+`/tmp/gate-f14.vO0fOm` no longer exists), because **the durable part — the summary block, the five-line history,
+the sample histogram and the densest sample — is already quoted here in L27.** The distilled file carries **36
+lines**, and a credential-pattern grep over it returns **0** (password, connection-URL, secret and token
+patterns). **Nothing was removed from the RECORD by removing the directory** — the directory was scratch and the
+record is the quotes.
+
+#### (h) S#
+
+**No S# claimed new.** This entry changes no behaviour and no criterion; it records a CORRECTION, two NAMED
+INSTRUMENT DEFECTS, one MERGE COMMIT's verdict, and the SCOPE LEDGER — the evidence L25-L28 claim for **S6** and
+**S7** is unchanged by any of it.
