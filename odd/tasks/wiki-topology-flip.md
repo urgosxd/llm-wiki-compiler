@@ -224,7 +224,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T9 | S12 | worker | pending | pending close-out |
 | T10 | S13 | verify (read-only) | pending | pending close-out |
 | T11 | S3, S15 | worker | done | pending close-out |
-| T12 | S3, S15 | worker | pending | pending close-out |
+| T12 | S3, S15 | worker | done | pending close-out |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -2560,3 +2560,166 @@ CHECKS RUN FOR THIS ADDENDUM, exact commands and observed results.
 
 The T11 row stays `done` on the evidence above; T12 is `pending`, `Commit: pending close-out` on both,
 and nothing was committed.
+**L14** (T12, worker): THE DERIVATION NOW FOLLOWS THE REPAIR AND THE REVIEW TOO. Both stages
+materialize the projection inside the SAME batch that states their facts, so no compile leaves the log
+ahead of what this Stack's read model shows. Serves **S3** (`wiki.page_nodes` / `wiki.page_links` are
+derived state written ONLY by the projector — nothing may state a fact and leave the derivation
+behind) and **S15** (`keep working wherever a projection exists` — after a compile that repaired or
+reviewed something, the served graph must hold it).
+
+**PART 1 — THE GAP DEMONSTRATED BEFORE IT WAS CLOSED.** `test/wiki-topology-repair-materializes.test.ts`
+(new, 216 lines, 2 cases) stages a corpus through the PRODUCTION seam the sibling flip suites use (the
+production sink, `resolveAndApplyLinks`, `createPageTopologyEmitter` — no fixture-side rebuild anywhere
+in the file), then runs the stage `finalizeWiki` calls at `index.ts:2032` / `:2052`: `repairAndApplyLinks`
+and `reviewEarlierPages`, with the seams the compile supplies them. The repaired edge is one only a
+repair can state: `deployment` cites `[[Argo CD]]`, which is neither an existing slug nor a page title,
+so resolution states nothing for it — asserted as a PREMISE before the stage runs, so the case cannot
+pass by some earlier stage having stated the edge. RED, observed before any production change:
+
+```
+AssertionError: and the derivation followed the fact: a current row with no explicit rebuild anywhere: expected [] to include 'concepts/deployment -> concepts/argo-…'
+```
+
+i.e. `wiki.page_links` was EMPTY for the Stack (`expected [] to include …`) while the log held the edge
+— the gap, over a real corpus, with no rebuild call in the file. The REPAIR arm and the REVIEW arm are
+both asserted after the fix.
+
+**THE REVIEW ARM'S PREMISE, measured rather than assumed.** The first draft of the review case put the
+mention in the body during staging, and it failed its own premise:
+`expected [ Array(1) ] to not include 'concepts/caching -> concepts/vector-db'` — the RESOLUTION seam
+resolves an inbound mention of a changed page itself ("Resolved links in 1 page(s)"), so the review found
+nothing to add. The case now writes the mentioning body through the PRODUCTION sink AFTER the resolution
+seam, which writes a page and states no fact, so the review is the only stage of that case that can state
+anything. That is also the production shape the stage documents: `The pages it edits are ones the run
+never handed the resolver`.
+
+**THE SHAPE — (b), and (a) was MEASURED impossible, with its anchors.** (a) was "one materialization at
+the end of the compile's stage sequence, joined to the SAME transaction as the last stage that appended
+facts", and its condition was that `finalizeWiki` can reach a handle and a Stack id AND join the last
+stage's batch. The first half holds: `finalizeWiki` (`index.ts:2019-2057`) holds `seams.topologyEmission`
+(the port, whose `materialize()` takes no arguments precisely so the Stack, the handle and the
+transaction stay the implementation's) and `seams.transaction`, both from the ONE bundle
+`resolvePageSeams` built (`page-source-seam.ts:533`), so no second backend resolution is needed. The
+second half does not: each stage opens and closes its OWN batch — `link-repair.ts:484`,
+`link-review.ts:593`, and resolution's in `resolver.ts` — and `seams.transaction` is
+`createPageBatchTransaction` (`page-source-seam.ts:621`), which ALWAYS opens a NEW
+`handle.transaction` and binds the tenant in it; it never joins an ambient one. A `finalizeWiki` call
+would therefore be a SECOND unit of work after the last stage committed, i.e. exactly the window
+`T11` closed (`there is therefore no window in which the log is ahead of what the read model shows`).
+Reaching the stage's batch from there would mean merging the stages' transactions, which changes failure
+semantics the task did not ask for. So the shape is (b): `await topology.materialize()` at the end of
+`repairAndApplyLinks`' transaction (after `stateRepairs`, `link-repair.ts:505`) and at the end of
+`writeAndState`'s transaction (after the facts loop, `link-review.ts:613`). Both are the SAME port the
+resolution seam uses (`PageTopologyEmitter.materialize`), no second call site outside it, no flag, no
+env var, no "facts were emitted" guard — the rebuild is delete-then-insert from the log, so it is
+idempotent and rebuilding unconditionally is what lets a stale projection heal.
+
+`packages/wiki/src/compiler/index.ts` was granted and needed NOTHING: under (b) every fact-appending
+stage owns its derivation, so there is no compile-level call to place. Stated rather than passed over.
+
+**THE COST, measured on the 399-fact corpus, and it is the price (b) charges.** A probe in a scratch
+copy of the worktree (`mktemp -d /tmp/t12-cost-XXXXXX`, `rsync` minus `.git`/`node_modules`/`dist`/
+`.turbo`, `node_modules` symlinked, removed after the run; the repository gained no file for it) staged
+200 one-link pages through the production seam and then ran `repairAndApplyLinks` on a counting batch
+that wraps the ambient transaction the fold reads. Verbatim:
+
+```
+[PROBE] repair stage: statements 5 rows 399 facts 399 edges 199 nodes 200
+```
+
+So ONE stage's materialization is the same 5 statements and 399 rows T11 measured, and a compile that
+resolves, repairs and reviews now pays **THREE folds — 15 statements, 1197 rows** — where T12's extra is
+two folds: **+10 statements and +798 rows**, on a log that did not change. The single-transaction
+property is what that buys: the facts and the derived rows commit or roll back together at every stage,
+so there is no instant, not even a crash-bounded one, in which the log is ahead of `wiki.page_links`.
+The Lead's premise `a compile that appends nothing pays one cheap fold` is FALSE under this shape and is
+recorded as measured: the repair stage opens its batch whenever a port and a transaction are supplied,
+so a row-mode compile with nothing to repair pays TWO folds (resolution's and repair's). Suppressing
+that would need the "only if facts were emitted" guard the task forbids, so it is not suppressed.
+
+**COUNTS.** The four flip suites plus this task's file:
+`test/wiki-topology-repair-materializes.test.ts test/wiki-topology-materialized-by-production.test.ts
+test/topology-flip-surfaces.test.ts test/topology-flip-divergence.test.ts
+test/topology-flip-witnesses.test.ts` → exit 0, `Test Files 5 passed (5)`, `Tests 17 passed (17)`
+(2 + 1 + 6 + 5 + 3), and every printed population is the record's, BY DIFF rather than by eye: the three
+suites that print them were run on a `git archive 86f64583` copy (node_modules symlinked) and on this
+tree, their `[`-prefixed lines sorted and compared with the `[test-database]` line excluded (its container
+name and port differ per run and are never asserted) → **DIFF EMPTY**, `Test Files 3 passed (3)`,
+`Tests 14 passed (14)` on both sides. The lines this run printed verbatim:
+
+```
+[BODIES] edges 3 nodes 5 ghosts 1
+[FOLD] edges 2 nodes 3
+[TABLES] edges 2 nodes 3
+[POPULATION CORPUS-1 PRE-FLIP BODIES] edges 4 nodes 4 excluded edges 0 excluded nodes 1
+[POPULATION CORPUS-1 LOG FOLD] edges 2 nodes 3 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 LOG FOLD] edges 19 nodes 20 excluded edges 0 excluded nodes 0
+[NARROWING CORPUS-1 RHS TARGETS] edges removed 1 [...] -> narrowed edges 3
+[NARROWING CORPUS-2 RHS TARGETS] edges removed 2 [...] -> narrowed edges 23
+[RAW CORPUS-1] bodies_not_in_log edges 1 nodes 1 [...] | log_not_in_bodies edges 0 nodes 0 []
+[RAW CORPUS-2] bodies_not_in_log edges 4 nodes 2 [...] | log_not_in_bodies edges 0 nodes 0 []
+[NUMBER CORPUS-1 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 []
+[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 []
+[NODE RESIDUAL CORPUS-1] bodies_not_in_log edges 0 nodes 1 ["concepts/retired-note"] | ...
+[NODE RESIDUAL CORPUS-2] bodies_not_in_log edges 0 nodes 2 ["concepts/retired-appendix",...] | ...
+[P_stack TABLES] edges 2 nodes 3 excluded edges 0 excluded nodes 0 named none
+[AGREEMENT, not sufficiency] fold vs tables: {"edges":2,"nodes":3,"same":true}
+```
+
+The compile suites: `node node_modules/vitest/vitest.mjs run test/compiler/ test/compile-*.test.ts` →
+exit 0, `Test Files 64 passed (64)`, `Tests 271 passed (271)` (30 files under `test/compiler/` and 34
+`test/compile-*.test.ts`, i.e. every compile stage, the link gate, the review, the curated overlay and
+the write backends). The named extras plus T11's two probes:
+`test/topology-cost-bound.test.ts test/genesis-emission.test.ts test/resolver-emission.test.ts
+test/dimensions/wiki-projection-sole-writer.test.ts test/wiki-topology-materialize-cost.test.ts
+test/wiki-topology-materialize-requires-batch.test.ts` → exit 0, `Test Files 6 passed (6)`,
+`Tests 33 passed (33)`, and every cost number is UNCHANGED and unmoved:
+`emitting run: 399 fact(s) stated`, `in-sync pass: 1 statement(s), 0 fact(s) emitted`,
+`200 pages, log 399 rows`, `generation-typed pass: 1 statement(s), 1 fact(s) emitted`,
+`generation-dropped pass: 1 statement(s), 1 fact(s) emitted`, `settled pass after both: 0 fact(s)`,
+`✓ costs 5 statements and 399 rows to materialize the projection of a 200-page, 399-fact log`. They did
+not move because that suite's counter sits on the POOLED handle and only sees `handle.execute`, while
+both new folds issue on the transaction handle — the blind spot L6's addendum and L13 record, which is
+why the real number is the probe above and not that `1 statement(s)`.
+
+**THE REVIEW ARM PROVEN ABLE TO FAIL, and restored byte-exactly.** On this tree, with the materialize
+line DELETED from `link-review.ts` (line 613 removed, nothing else), the review case: `Test Files 1
+failed (1)`, `Tests 1 failed | 1 skipped (2)`, verbatim
+`AssertionError: and the derivation followed the compile's LAST fact, with no explicit rebuild anywhere:
+expected [] to include 'concepts/caching -> concepts/vector-db'`. The file was then restored from a copy
+taken before the mutation and `sha256sum -c` over the two production files printed two `OK` lines. The
+repair arm's RED is the Part 1 run above, observed before the fix existed.
+
+**`tsc`, the gate and the tree.** `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no
+diagnostics (scope note unchanged: the root `tsconfig.json` EXCLUDES `**/*.test.ts`, so the new test file
+is not covered by it). `node_modules/.bin/eslint` over the two production files and the new test file →
+exit 0, NO OUTPUT. `./node_modules/.bin/fallow --root . audit --gate new-only` → exit 0,
+`✓ No issues in 43 changed files (3.14s)`. `git status --short` → exactly the four paths this task
+touched: `M packages/wiki/src/compiler/link-repair.ts`, `M packages/wiki/src/compiler/link-review.ts`,
+`?? test/wiki-topology-repair-materializes.test.ts`, `M odd/tasks/wiki-topology-flip.md`. No scratch
+path, cache or temporary directory remains: the probe copy and the `git archive` copy were removed with
+the `/tmp/t12-*` files in the command that used them, and every corpus root is `mkdtemp` under the system
+temp directory with `useWikiCase`'s teardown removing it per case.
+
+PRESERVE, one assertion per touched behaviour that had one: the no-port / no-transaction branches of both
+stages are untouched and their suites are in the 64 files and 271 tests above (`test/compiler/link-gate`,
+`link-review`, `link-review-candidates`, `link-review-compile`, `curated-links`, `curated-link-overlay`
+among them), so a file-mode wiki still writes pages and states no facts; T11's resolution-seam
+materialization and its fixture are unchanged and their suites are green; the sole-writer pin is green,
+so the call sites added no write statement to the projector.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window); `pnpm run lint` (red at the base with the inherited excesses L4's addendum names — the three
+files here are clean under `eslint`, measured above); the `tsconfig.test.json` typecheck (a pre-existing
+repo-wide baseline, reported in L3/L4); and the engineering-record update, which S12 owes in the change
+that changes the behaviour and which is T9's row — `docs/wiki-event-sourced-topology.md` still describes
+the seam's materialization but not the repair's or the review's.
+
+Reversibility (S11 context, T8's row): nothing here changes what is STORED or what production READS; it
+adds a derivation after two existing batches. Restoring the previous behaviour is
+`git checkout 9acff808 -- packages/wiki/src/compiler/link-repair.ts packages/wiki/src/compiler/link-review.ts`
+plus deleting the new test file, and the derived tables need no restore because the projector rebuilds
+them from the log on the next compile.
+
+The T12 row is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed.

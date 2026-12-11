@@ -517,6 +517,13 @@ function curatedStoreFor(
  * states each COMMITTED page's facts from the two bodies the edit changed — after the writes, so a
  * floor-skipped page (never written) states no edge its body does not hold.
  *
+ * THE PROJECTION IS MATERIALIZED LAST, IN THAT SAME BATCH, for the reason the review runs last in
+ * `finalizeWiki`: it is the compile's final fact source, so a fact it states is one nothing else
+ * would derive. Without it a reviewed page's new edge stayed in the log and out of
+ * `wiki.page_links`, and the viewer that booted next served a graph missing it. Unconditional, as
+ * the port's own contract requires: the rebuild is delete-then-insert from the log, so it is
+ * idempotent, and a condition would skip exactly the Stack it exists to repair.
+ *
  * @param root - Project root the file backend is confined under.
  * @param edits - The pages to write.
  * @param counts - Totals to fill with the committed modifications.
@@ -601,6 +608,9 @@ async function writeAndState(
         rewrite: { before: edit.before, after: edit.after },
       });
     }
+    // Derived from the facts above and inside the same unit of work, so the log never runs ahead of
+    // what this Stack's read model shows.
+    await topology.materialize();
     return skipped;
   });
 }

@@ -456,6 +456,18 @@ async function computeRepairs(
  * writes because the resolver's facts are about a verdict it already has; this stage's are about
  * the bytes it just stored.
  *
+ * THE PROJECTION IS MATERIALIZED LAST, IN THAT SAME BATCH. This stage is one of the compile's fact
+ * sources (`finalizeWiki` calls it after resolution), so the derived tables have to follow ITS facts
+ * too: without this call a compile that repaired an edge left the log holding it and
+ * `wiki.page_links` without it, and a viewer that booted afterwards served the graph missing exactly
+ * that edge, because the snapshot freezes at boot. The port is the row owner's, so the seam still
+ * never learns what a database is, and the rebuild folds the log ON THIS TRANSACTION, so the facts
+ * above are visible to it whether they are committed or pending.
+ *
+ * NO CONDITION IS TESTED HERE. The rebuild is delete-then-insert from the log, which makes it
+ * idempotent, and rebuilding on every pass is what lets a stale projection heal — a guard would skip
+ * exactly the Stack this call exists to repair.
+ *
  * @param root - Absolute project root the writes are confined under.
  * @param env - Environment naming the Stack the pending candidates are read from.
  * @param source - Row-backed page reader, or undefined to read `wiki/`.
@@ -488,6 +500,9 @@ export async function repairAndApplyLinks(
     // ONE line of work, not one per page of the corpus: a repair pass that changed nothing states
     // nothing, because there is no rewrite to state it from.
     await stateRepairs(run, new Set(skipped.map((item) => item.item.slug)), topology);
+    // Derived from the facts above, so it follows them and stays inside this unit of work: the log
+    // and the tables this Stack serves commit or roll back together, with no window between them.
+    await topology.materialize();
   });
 }
 
