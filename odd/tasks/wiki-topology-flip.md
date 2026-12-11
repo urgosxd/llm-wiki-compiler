@@ -215,7 +215,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T3 | S2, S15 | worker | done | pending close-out |
 | T4 (T4a) | S3 | worker | done | pending close-out |
 | T4b | S4 | worker | done | pending close-out |
-| T5 | S7 | worker | pending | pending close-out |
+| T5 | S7 | worker | done | pending close-out |
 | T6 | S1, S6, S8 | worker | pending | pending close-out |
 | T7 | S10 | worker | pending | pending close-out |
 | T8 | S11 | verify (read-only) | pending | pending close-out |
@@ -1004,3 +1004,169 @@ packages/wiki/src/compiler/resolver.ts` plus the five test paths, and the log an
 untouched by construction.
 
 T4b is marked done on the evidence above; `Commit: pending close-out`.
+
+**L7** (T5, worker): S7's rule is now TWO pinned arms rather than one claim, and NO production file
+needed to move — the rule already holds, so this task is a PIN and the substitution for a RED is the
+MUTATION (S10) below, not a fabricated failure. Serves S7, verbatim: `narrowing happens on TARGETS
+through index-membership.ts and NEVER on source; narrowing source is a RED`. The measured seam was
+re-read before writing anything: `index-membership.ts` exports `isIndexMember(page)`
+(`title.length > 0 && orphaned !== true`) and `indexMembershipOf(pages)`; `resolved-targets.ts`
+(`resolvedTargets(body, known)`) maps each mention through `pageSlugOfTarget` and keeps it only when
+`known.has(slug)` — it narrows the TARGET set and touches no source id.
+
+THE TWO CASES, each able to fail on its own (`test/index-membership-f12.test.ts`, appended before the
+R1/R2 summary case, sharing one `stageT5Corpus`/`emitBody` pair):
+
+1. `states a NON-MEMBER source's edge, because the membership never narrows the SOURCE (S7)` — 18
+   lines. `retired-source` is a stored row whose identity was ORPHANED (D3, the realistic way a page
+   is absent from the membership while still existing as a row and a body), `live-target` is live. The
+   case asserts the PREMISE it depends on rather than assuming it —
+   `expect([membership.has(NON_MEMBER_SOURCE), membership.has(MEMBER_TARGET)]).toEqual([false, true])` —
+   then emits that page's body through the PRODUCTION port inside a tenant-bound page batch and
+   asserts the log's edge facts are exactly
+   `[["LinkEstablished", "concepts/retired-source -> concepts/live-target", false]]`.
+2. `states NO edge to a NON-MEMBER target, while the SAME body's member mention is stated (S7)` — 19
+   lines. One body carries TWO mentions, `[[live-target|Live Target]]` and
+   `[[retired-target|Retired Target]]`, and the case asserts the membership of both
+   (`[false, true]`). The expected fact set is the member's edge ALONE, which is deliberately the
+   non-vacuous shape: the same body's member mention being stated proves the bytes were read, so the
+   absent fact cannot be a body that stated nothing at all. The `toEqual` on the whole edge-fact list
+   also states that no other row, counter or fact moved for the rejected mention.
+
+WHY THE SPLIT IS REAL, and not two names for one behaviour: each mutation below is GREEN on the other
+arm. Mutation 1 (source narrowing) leaves arm 2 green; mutation 2 (no target narrowing) leaves arm 1
+green. One arm alone would be "no narrowing at all"; the other alone is the phantom edge this feature
+exists to delete.
+
+THE MUTATION EVIDENCE (read-only by copy, `mktemp -d /tmp/t5-mutation-XXXXXX` →
+`/tmp/t5-mutation-Ka6rej`, `rsync` of the worktree minus `.git`/`node_modules`/`dist`/`.turbo` with
+`node_modules` SYMLINKED to the worktree's, so no write could reach the real tree). A baseline run of
+the UNMUTATED copy was taken first — `Test Files 1 passed (1)`, `Tests 8 passed (8)` — so a later red
+is attributable to its mutation and not to the copy.
+
+1. SOURCE narrowing added in the copy's `packages/wiki/src/dimensions/wiki/topology-emission.ts`
+   (`emitPageFacts`: `const facts = known.has(request.slug) ? decided :
+   decided.filter((fact) => fact.type !== "LinkEstablished")`) → arm 1 FAILS, arm 2 PASSES,
+   `Test Files 1 failed (1)`, `Tests 1 failed | 7 passed (8)`. Verbatim:
+   `AssertionError: the page STATES the edge its body approves, whatever its own identity is: expected
+   [] to deeply equal [ [ 'LinkEstablished', …(2) ] ]`, with the diff removing
+   `["LinkEstablished", "concepts/retired-source -> concepts/live-target", false]` and receiving `[]`.
+2. The mutated module was restored from the worktree (`cmp` clean: "restored byte-exactly") and TARGET
+   narrowing dropped in the copy's `packages/wiki/src/compiler/resolved-targets.ts`
+   (`known.has(slug)` → no membership test at all) → arm 2 FAILS, arm 1 PASSES,
+   `Test Files 1 failed (1)`, `Tests 5 failed | 3 passed (8)`. Verbatim:
+   `AssertionError: the body states the member's edge and NEVER the non-member's: expected [ [
+   'LinkEstablished', …(2) ], …(1) ] to deeply equal [ [ 'LinkEstablished', …(2) ] ]`, with the diff
+   ADDING `["LinkEstablished", "concepts/live-source -> concepts/retired-target", false]`. The other
+   four reds in that run are the pre-existing cases that also ride target narrowing (both F12 cases,
+   F14, and R1) — reported rather than suppressed, and the reason arm 1's own green there matters:
+   dropping target narrowing does not touch the source rule.
+
+Digests of the REAL tree, identical before and after both mutations (`diff` of the before/after
+`sha256sum` output: no output, exit 0):
+
+```
+6132856d80a7a81f25f678148dbd3f7b4c86f913658bed65b4dd0bcc446eb3ca  test/index-membership-f12.test.ts
+d59c6e865bffa2b70abebd6d60bb040ff918a25a75ba069473424c84e0b52470  packages/wiki/src/dimensions/wiki/topology-emission.ts
+e9d4227d3b52a7c14408b45bf61ee7cf7dba0b4387baa9de7e0e2c54e6015577  packages/wiki/src/compiler/resolved-targets.ts
+```
+
+The scratch copy and this task's `/tmp` logs were removed in the same step
+(`rm -rf /tmp/t5-mutation-Ka6rej /tmp/t5-digests-*.txt /tmp/t5-mutation2.log`; `ls -d
+/tmp/t5-mutation-*` → no such path), and the copy's test file was `cmp`-identical to the worktree's
+before removal, so the copied pristine file was the file measured.
+
+THE GREP READING the Manager asked for as one quotable line. Exact command:
+`grep -rn "isIndexMember\|indexMembershipOf\|\.has(" packages/wiki/src/compiler
+packages/wiki/src/dimensions/wiki | head -30` — its first 30 hits are ALL plain `.has(` membership
+queries against collections that are not the index (`sharedSlugs`, `ownedSlugs`, `bySlug`,
+`skippedIdentities`, `written`, `seen`, `skippedKeys`, `retained`, `liveSlugs`, `retracted`,
+`rebuildSlugs`, `seenSlugs`, `frozenSlugs`/`affected`, `pageSlugs`, `live`, `requested`, `slugs`,
+`statusSet`, `excluded`, `visited`, `deletedFiles`, `compiledFiles`, `extractedBy`,
+`reconciliation.replaced`, `oldConcepts`, `excludeSets`), so the 30-line window does not reach the
+membership seam at all; the narrowed sweep that does, run as
+`grep -rn "isIndexMember\|indexMembershipOf" packages/wiki/src` plus
+`grep -rn "known\.has\|membership()\|scope.known" packages/wiki/src`, yields exactly these readers
+and my reading of each:
+
+- `index-membership.ts:46`, `:60-61` — the DEFINITION (`isIndexMember`, `indexMembershipOf`); consumes
+  a page's own `title`/`orphaned` to classify it AS an index entry, not to decide whether it may
+  state anything.
+- `resolver.ts:54` import, `:248` `.filter((page) => isIndexMember({ slug, title }))` — which pages
+  ARE the resolver's index, i.e. its own corpus. Named by the assignment as the one site that is not a
+  narrowing of sources, and the reading agrees: the filter builds the population, it does not gate a
+  statement.
+- `page-scan-source.ts:31` import, `:227` `indexMembershipOf(...)` — the same classification over the
+  scan listing, producing the membership a post-seam rewrite is judged against.
+- `topology-emission.ts:495` `known: async () => scope.reconciled ?? (rows ??= membership())`, `:528`
+  the field's doc, `:802-804` `await scope.known()` — the port ASKS for the membership; no id of its
+  own is ever compared to it.
+- `topology-emission.ts:699`, `:770`, `:876`, `:878`, `:909-910`, `:941` — the only CONSUMERS. Every
+  one passes a body (`page.body`, `request.body`, `rewrite.before`/`.after`) to
+  `resolvedTargets(..., known)`, so the value is applied to MENTION slugs.
+- `resolved-targets.ts:43` `known.has(slug)` where `slug` is a `pageSlugOfTarget` result derived from
+  `extractWikilinkSlugs(body)` — a TARGET slug. `request.slug`, `page.slug` and `fromSlug` never reach
+  this predicate anywhere in the package (verified by the consumer list above: the four `fromSlug`
+  uses in this module are the fold's edge keys and the withdrawal sweep, none of them membership
+  tests).
+- adjacent `known.has(...)` hits with a set that is NOT index membership, named so the sweep is
+  complete rather than convenient: `link-anchoring.ts:262` (a `Map` memo of link target identities),
+  `curated-links.ts:329` and `curated-links-row-store.ts:155` (curated links' `stableKey`
+  deduplication), `version-report.ts:354` (`known` = "Every page slug the wiki stores", refusing an
+  `unknown-page` RECOMPILE REQUEST), `dimensions/kg/index.ts:1027` (`chunk.contentHash`), and
+  `export/qualified-link-targets.test.ts:106-107` (a test's own set).
+
+So the quotable one-liner: **no site in `packages/wiki/src` consults `known`, `isIndexMember` or
+`indexMembershipOf` on a SOURCE id — every consumer applies the membership to bodies' mention slugs
+(`resolved-targets.ts:43`), and the two sites that use `isIndexMember`/`indexMembershipOf`
+(`resolver.ts:248`, `page-scan-source.ts:227`) use it to build the index, never to refuse a page the
+right to state its own edges.**
+
+CHECKS ACTUALLY RUN, exact commands and observed results:
+
+- `node node_modules/vitest/vitest.mjs run test/index-membership-f12.test.ts` → exit 0,
+  `Test Files 1 passed (1)`, `Tests 8 passed (8)`: the SIX pre-existing cases by name (both F12 cases,
+  F14, R1, R2, and the R1/R2 membership-fold summary) plus the two new arms. The database line,
+  verbatim: `[test-database] started pgvector/pgvector:pg16 container <name> on
+  postgres://test:test@localhost:<port>/test; fsync=off synchronous_commit=off full_page_writes=off
+  wal_level=minimal max_wal_senders=0; schema replayed` (each run starts its own container; the
+  container name and port differ per run and are not asserted).
+- `node node_modules/vitest/vitest.mjs run test/genesis-emission.test.ts
+  test/topology-reconcile.test.ts test/resolver-emission.test.ts test/topology-cost-bound.test.ts` →
+  exit 0, `Test Files 4 passed (4)`, `Tests 32 passed (32)` (genesis 15, reconcile 5, resolver-emission
+  11, cost-bound 1). The cost bound prints the numbers the record already holds, unchanged:
+  `emitting run: 399 fact(s) stated`, `in-sync pass: 1 statement(s), 0 fact(s) emitted`, `200 pages,
+  log 399 rows`, `settled pass after both: 0 fact(s)`.
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics. Scope note unchanged from
+  L3-L6: the root `tsconfig.json` EXCLUDES `**/*.test.ts`, so this run does not cover the test file
+  this task edited; nothing in `packages/` changed here, so nothing new is left uncovered by it.
+- `./node_modules/.bin/fallow --root . audit --gate new-only` → exit 0,
+  `✓ No issues in 33 changed files (2.31s)` (no clone: the two cases share `stageT5Corpus` and
+  `emitBody` instead of repeating their arrange blocks, and the shared parts assert nothing).
+- `wc -l test/index-membership-f12.test.ts` → `493`. HONEST CORRECTION to the expected shape: the
+  file was ALREADY over 400 by `wc -l` before this task (`403`, measured at the start), because its
+  header is a long doc block; this task added 90 lines, all of them comments, helpers and the two
+  cases (`git diff --stat` → `90 insertions(+)`, 0 deletions). The house rule is what the gate
+  enforces and it skips comments and blanks — `max-lines: { max: 399, skipComments: true,
+  skipBlankLines: true }` (`eslint.config.mjs:277`) — and on THAT measure the file is 273 code lines
+  before this task and **324** after, under the ceiling. Per-case sizes: 18 and 19 lines, both under
+  40; the two shared helpers are 5 and 3 statements.
+- `git status --short` → exactly two paths, both inside the granted surfaces: `M
+  test/index-membership-f12.test.ts` and `M odd/tasks/wiki-topology-flip.md`. No scratch path, cache
+  or temporary directory remains in the worktree.
+
+NO PRODUCTION CHANGE WAS NEEDED, which was the STOP condition: had either arm failed on the current
+code the answer would have been a report, not a pin written to match broken behaviour. Arm 1 cannot be
+RED against this tree because the rule genuinely holds — `approvedLinks` resolves a body against
+`known` and never looks at `request.slug` — so the mutation above substitutes for the RED and the
+record says so rather than claiming an unobserved failure (S9's honesty rule, L5's precedent).
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window), T7's mutation pin on the T6 COMPARISON (these mutations substitute for an absent RED; they
+are not that comparison's evidence), the reversibility record (T8's — nothing stored is changed by
+this task beyond the scratch Stack each case builds and the harness discards), `tsconfig.test.json`'s
+`--noEmit` of the edited test file (reported in L3/L4 as carrying a pre-existing repo-wide baseline),
+and `pnpm run lint` (red at the base with ten inherited excesses, L4 addendum; the new case bodies are
+18 and 19 lines, so no `max-lines-per-function` exposure was added).
+
+Nothing was committed; the row keeps `Commit: pending close-out` and no SHA is invented.

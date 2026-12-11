@@ -31,6 +31,15 @@
  * F12's whole content is that A's BYTES did not move, so a case that only compared the log against
  * the index would prove the diff and not the mechanism. Each case reads the stored body, and the
  * byte-identity assertion is the reason a coercion into "maybe the page was rewritten" is visible.
+ *
+ * ## T5 (S7) — the membership decides what a mention NAMES, never what a page may SAY
+ *
+ * Two arms, and BOTH are needed, which is why each is its own case: the SOURCE is never narrowed (a
+ * page whose own slug is absent from the membership still states the edges its body approves), and
+ * TARGETS are narrowed (a body mentioning a page that is not a member states no edge to it). Arm 1
+ * alone is "no narrowing at all"; arm 2 alone is the phantom edge this feature exists to remove.
+ * Neither arm was asked to be RED first: both rules hold in the code as it stands, so their evidence
+ * is the MUTATION recorded in L7, and a mutation that only bites one arm is why the split is real.
  */
 import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
@@ -379,6 +388,87 @@ it.skipIf(!reachable)(
     // the port's), so the only edge this stage can state is the article's — and it states it unflagged.
     expect(await edgeFacts(), "the review states the article's edge and never the orphan's").toEqual([
       ["LinkEstablished", `${wikiPageId(SOURCE)} -> ${wikiPageId(OTHER)}`, false],
+    ]);
+  },
+  180_000,
+);
+
+/** T5's source: an identity RETIRED by a merge, so its own slug is not an index member. */
+const NON_MEMBER_SOURCE = "retired-source";
+/** The live page both T5 bodies name, and the one target either case may state an edge to. */
+const MEMBER_TARGET = "live-target";
+/** A second retired identity, so ONE body can name a member and a non-member side by side. */
+const NON_MEMBER_TARGET = "retired-target";
+/** The member page that does the naming in the TARGET arm. */
+const MEMBER_SOURCE = "live-source";
+/** The source's body in the SOURCE arm: one mention, naming a MEMBER. */
+const ONE_MEMBER_MENTION = `\n\nRetired Source cites [[${MEMBER_TARGET}|Live Target]].\n`;
+/** The source's body in the TARGET arm: two mentions, one naming a member and one naming a non-member. */
+const TWO_MENTIONS = `\n\nLive Source cites [[${MEMBER_TARGET}|Live Target]] and [[${NON_MEMBER_TARGET}|Retired Target]].\n`;
+
+/**
+ * Stage the page set BOTH T5 cases read, so neither can pass over a corpus it did not build.
+ *
+ * `retired-*` rows are ORPHANED, which is how this wiki ends an identity (D3) and therefore the
+ * realistic way a page is absent from the membership while still existing as a row and a body.
+ */
+async function stageT5Corpus(): Promise<void> {
+  await stagePage(MEMBER_TARGET, "Live Target", "\n\nLive Target stands alone.\n");
+  await stagePage(NON_MEMBER_TARGET, "Retired Target", "\n\nRetired Target stands alone.\n", true);
+  await stagePage(NON_MEMBER_SOURCE, "Retired Source", ONE_MEMBER_MENTION, true);
+  await stagePage(MEMBER_SOURCE, "Live Source", TWO_MENTIONS);
+}
+
+/**
+ * Emit one page's facts through the PRODUCTION port, in ONE tenant-bound page batch.
+ *
+ * The request carries a BODY and no declared delta, which is the form whose edges the port derives
+ * itself: what it states is the answer to "which of these mentions are edges", not the caller's.
+ *
+ * @param slug - The page whose facts are being stated.
+ * @param body - The gate-approved body, which is the ONLY thing the port reads to decide them.
+ */
+async function emitBody(slug: string, body: string): Promise<void> {
+  const port = createPageTopologyEmitter(db, stackId);
+  await inTenantScope(harness, async () => {
+    await port({ slug, created: false, body });
+  });
+}
+
+it.skipIf(!reachable)(
+  "states a NON-MEMBER source's edge, because the membership never narrows the SOURCE (S7)",
+  async () => {
+    await stageT5Corpus();
+    const membership = await createIndexMembershipSource(db, stackId).membership();
+    // THE PREMISE, asserted rather than assumed: the SOURCE is not a member, its target IS.
+    expect([membership.has(NON_MEMBER_SOURCE), membership.has(MEMBER_TARGET)],
+      "the source's own slug is absent from the membership and the page it names is present")
+      .toEqual([false, true]);
+    await emitBody(NON_MEMBER_SOURCE, ONE_MEMBER_MENTION);
+    const facts = await edgeFacts();
+    console.log(`[t5-source] membership=${JSON.stringify([...membership].sort())} | facts=${JSON.stringify(facts)}`);
+    expect(facts, "the page STATES the edge its body approves, whatever its own identity is").toEqual([
+      ["LinkEstablished", `${wikiPageId(NON_MEMBER_SOURCE)} -> ${wikiPageId(MEMBER_TARGET)}`, false],
+    ]);
+  },
+  180_000,
+);
+
+it.skipIf(!reachable)(
+  "states NO edge to a NON-MEMBER target, while the SAME body's member mention is stated (S7)",
+  async () => {
+    await stageT5Corpus();
+    const membership = await createIndexMembershipSource(db, stackId).membership();
+    // THE PREMISE: the body's two mentions differ in exactly one way — their target's membership.
+    expect([membership.has(NON_MEMBER_TARGET), membership.has(MEMBER_TARGET)],
+      "one mention names a non-member and the other names a member").toEqual([false, true]);
+    await emitBody(MEMBER_SOURCE, TWO_MENTIONS);
+    const facts = await edgeFacts();
+    console.log(`[t5-target] membership=${JSON.stringify([...membership].sort())} | facts=${JSON.stringify(facts)}`);
+    // The member's edge is asserted so this cannot pass by stating nothing at all: the body WAS read,
+    // and the only mention missing from the log is the one naming a page the index does not hold.
+    expect(facts, "the body states the member's edge and NEVER the non-member's").toEqual([
+      ["LinkEstablished", `${wikiPageId(MEMBER_SOURCE)} -> ${wikiPageId(MEMBER_TARGET)}`, false],
     ]);
   },
   180_000,
