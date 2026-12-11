@@ -27,25 +27,19 @@
  * (`resolvePageSeams`) or the production compile entry point. The suites skip when the harness
  * reports the database unreachable, exactly as the sibling topology suites do.
  */
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 
 import { sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
 import { stubCompileProvider, stubWikiCompile } from "./fixtures/compile-provider.js";
-import { clearStackTables, teardownCase } from "./fixtures/stack-tables.js";
+import { stageStoredPage, storedRowOf, useWikiCase } from "./fixtures/wiki-case.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import { reviewEarlierPages } from "../packages/wiki/src/compiler/link-review.js";
 import { refreshAfterImport } from "../packages/wiki/src/import/okf-refresh.js";
 import { resolvePageSeams } from "../packages/wiki/src/dimensions/wiki/page-source-seam.js";
-import { upsertStoredPage } from "../packages/wiki/src/dimensions/wiki/page-store.js";
 import { saveSourceDocument } from "../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import { wikiPageId } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
-import { extractWikilinkSlugs } from "../packages/wiki/src/wiki/collect.js";
-import type { Page } from "../packages/wiki/src/pages/list.js";
 
 const harness = await createKgPostgresHarness("wiki-post-seam-emission");
 const { db, stackId, reachable } = harness;
@@ -66,22 +60,8 @@ interface EdgeFact {
   readonly genesis: boolean;
 }
 
-/** The project root one case runs against; a row-backed run needs no content under it. */
-let root: string;
-
-beforeEach(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "post-seam-emission-"));
-  await mkdir(path.join(root, "wiki", "concepts"), { recursive: true });
-  if (reachable) await clearStackTables(db, stackId);
-});
-
-afterEach(async () => {
-  await teardownCase(root);
-});
-
-afterAll(async () => {
-  await harness.cleanup();
-});
+/** The scratch root each case runs against, created and removed by the shared rig. */
+const projectRoot = useWikiCase(harness, "post-seam-emission-");
 
 /**
  * Store one page directly, in the state a PREVIOUS run would have left it.
@@ -96,11 +76,7 @@ afterAll(async () => {
  * @param body - Its markdown body, frontmatter excluded.
  */
 async function stagePage(slug: string, title: string, body: string): Promise<void> {
-  const page: Page = {
-    slug, pageDirectory: "concepts", title, summary: "Staged.", tags: [],
-    links: extractWikilinkSlugs(body), body, orphaned: false, archived: false,
-  };
-  await upsertStoredPage(db, stackId, page);
+  await stageStoredPage(harness, { slug, title, body });
 }
 
 /**
@@ -113,12 +89,7 @@ async function stagePage(slug: string, title: string, body: string): Promise<voi
  * @returns Its stored body and rendered link list.
  */
 async function storedPage(slug: string): Promise<{ readonly body: string; readonly links: readonly string[] }> {
-  const rows = (await db.execute(sql`
-    select body, links from wiki.pages where stack_id = ${stackId}::uuid and slug = ${slug}
-  `)) as unknown as { body: string; links: string[] }[];
-  const found = rows[0];
-  if (found === undefined) throw new Error(`no page ${slug} was stored`);
-  return found;
+  return await storedRowOf(harness, slug);
 }
 
 /** Every EDGE fact the log holds ABOUT one page's outgoing links, oldest first. */
@@ -200,7 +171,7 @@ async function compileShortLinkCorpus(alphaBody: string): Promise<void> {
   vi.stubEnv("ANTHROPIC_API_KEY", "offline-key");
   vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
   stubWikiCompile({ bodies, conceptOf });
-  await compileAndReport(root, { env: ENV, embeddings: false });
+  await compileAndReport(projectRoot(), { env: ENV, embeddings: false });
 }
 
 it.skipIf(!reachable)(
@@ -230,7 +201,7 @@ it.skipIf(!reachable)(
       review: () => JSON.stringify({ should_link: true, mention: "Delta Topic" }),
     });
     await reviewEarlierPages(
-      root,
+      projectRoot(),
       [{ slug: "delta-topic", title: "Delta Topic", aliases: [] }],
       { seams: resolvePageSeams(db as never, ENV) },
     );
@@ -251,7 +222,7 @@ it.skipIf(!reachable)(
   async () => {
     await stagePage("alpha-topic", "Alpha Topic", "\n\nAlpha Topic leans on Beta Topic.\n");
     await stagePage("beta-topic", "Beta Topic", "\n\nBeta Topic stands alone.\n");
-    await refreshAfterImport(root, ["concepts/alpha-topic", "concepts/beta-topic"], ENV);
+    await refreshAfterImport(projectRoot(), ["concepts/alpha-topic", "concepts/beta-topic"], ENV);
     const stored = await expectLogAgreesWithBody("alpha-topic");
     // The pre-existing half: the refresh still composes and writes the resolver's own bytes.
     expect(stored.body, "the resolver's link, in the form the resolver writes").toContain(

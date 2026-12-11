@@ -175,18 +175,18 @@ export interface PageTopologyPageFacts {
  * frontmatter block is not prose. A caller that passed full content would make a fact about bytes a
  * reader never sees.
  *
- * `known` is the page set the STAGE could see — the resolver's own filter, restated per call site
- * because these stages do not run inside the resolution seam. It is a fact about the corpus, never
- * a claim about the delta: a mention naming no page is not an edge (S6), so the derived set must be
- * narrowed exactly as the resolver narrows it.
+ * THE PAGE SET THE MENTIONS ARE NARROWED BY IS NOT HERE, and that is the correction this shape
+ * carries. A stage used to hand over its own `known` slugs; the repair pass reads them from the
+ * page SCAN, which keeps orphaned rows, so a repaired link naming an orphaned page became an edge
+ * the resolver's index does not hold. The membership now belongs to the PORT, which derives it from
+ * the same rows and the same rule the index is built with (`index-membership.ts`), so no site can
+ * supply a different set — it never sees one.
  */
 export interface PageTopologyRewrite {
   /** The body the stage found, frontmatter stripped. */
   readonly before: string;
   /** The body the stage is writing, frontmatter stripped. */
   readonly after: string;
-  /** Every page slug the stage's page set holds. */
-  readonly known: readonly string[];
 }
 
 /**

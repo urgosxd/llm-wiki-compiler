@@ -121,6 +121,7 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T12 | S1, S3, S4, S7, D5 | worker | done | item 2 | pending close-out | Extend the PERSISTENT projection to NODES and diff the node set from the log against the resolver's index with the same anti-join shape T10 uses. The Manager does not accept an edge-only criterion: node omission must be exactly as visible as edge omission is now. If the node side is derivable trivially from page existence, say so and SHOW it — trivial is fine, absent is not. APPENDED AFTER T6, as were T13 and T14: table order in this document is not execution order, and these three were ordered late by the Manager. **BUILT:** `wiki.page_nodes` exists in BOTH build paths — new `migration_wiki_page_nodes.sql`, mirrored statement for statement at the END of `schema.sql`, and APPENDED at the END of `SCHEMA_FILES` and of `REQUIRED_TENANT_TABLES` in `scripts/apply-schemas.sh` with no existing entry reordered (D5) — with RLS enabled AND forced, one `ALL` `tenant_isolation` policy carrying BOTH `using` and `with check` on the same `nullif(current_setting('app.stack_id', true), '')::uuid` predicate, its own grant, and `page_nodes_vigencia_check` so the zero-length skip is ENFORCED rather than preferred. `topology-projection.ts` folds nodes on the SAME replay (`nodeRows` beside `nodes`; `ConceptMerged` AND `ConceptDeprecated` retire a node; `declared_at`/`retired_at` are the events' own `occurred_at`; a same-instant declaration/retirement leaves NO row, and forcing one into the table answers 23514) and `rebuildWikiPageLinks` writes BOTH tables on the caller's transaction, delete-then-insert, idempotent. **THE FINDING IS CONFIRMED, NOT REFUTED**, and it was measured before any producer existed: `[node-diff] after the removal, before the depletion reaches the projection: index=2 node(s), page_nodes=3 current node(s) | log_not_in_index=1 | index_not_in_log=0 | rows=[{"direction":"log_not_in_index","pageId":"concepts/gamma-topic"}]`. So `ConceptDeprecated` GAINED A PRODUCER: reconciliation sweeps `log \ index` over NODE streams (`vanishedNodesOf`, `topology-emission.ts`) and states a BACKFILLED (`genesis: true`) deprecation for each; candidates are the fold's node streams minus the keys the index justifies (no key decoding, no second fold), and each candidate's NEWEST fact is read with ONE `readStream`, so a merged-away alias — absent from the index by design (D3) — is never restated as a deprecation and a steady-state run states ZERO node facts. Cost: the fold is unchanged (one read per scope); the sweep adds one stream read per candidate, which is none in steady state and one per merged alias or vanished page afterwards. After the fix, both directions are empty with the population printed: `[node-diff] after the removal: index=2 node(s), page_nodes=2 current node(s) | log_not_in_index=0 | index_not_in_log=0 | rows=[]`. **THE S4 RECORD CHANGES WITH IT: FIVE of the six declared types are now produced** (ConceptDeclared, ConceptMerged, ConceptDeprecated, LinkEstablished, LinkWithdrawn) and `SourceAttached` is the ONLY declared-not-produced type; the "four of six" count in L10 is superseded by this row and by L17, and T8's row is NOT edited, as directed — a reader must never infer coverage from the type union. Tests: new `test/topology-node-diff.test.ts` (5 cases; RED observed twice — the table absent, then the producer absent — plus the verifier's A1 probe, which pins the PRE-EXISTING limitation that a RETIRED node never returns, so a returning page strands the node diff `index_not_in_log=1`; that limitation is follow-up **F9**, and the probe is its red line) plus a node-row assertion added to the real-compile case of `test/topology-projection-diff.test.ts`. **THE TWO CHANGED ASSERTIONS ARE A CORRECTION, NOT A LEGALISATION, and are recorded as such:** two existing assertions in `test/genesis-emission.test.ts` ("withdraws the edges AND retires the node of a page that VANISHED from the index, in TWO facts") and `test/resolver-emission.test.ts` ("emits no edge for a target the resolver's index does not hold") were CHANGED because a vanished page now produces TWO facts instead of one — the edge closes AND the node is retired — and each case now asserts each claim as its OWN claim (the edge fact filtered to `streamKind = 'edge'`; the `ConceptDeprecated` separately, with `genesis: true` and its identity), so a merged expectation cannot erase which claim is which. What makes it a CORRECTION rather than a legalisation is the COUNTER-CASE: case 4 of `test/topology-node-diff.test.ts` proves a MERGED-away alias must NOT produce a deprecation, and without that test the sweep would be indistinguishable from a bug that deprecates every alias. The resolver case also names the fixture choice that decides its deprecation: it hands reconciliation an index of ONE page, a narrowing that is the FIXTURE's and not production's. **THE INFERRED DEPRECATION'S INSTANT IS AN OBLIGATION, and it is met:** its `occurred_at` is the emission scope's own instant — the one every fact of that run carries — never a fabricated past, never copied from the vanished page's other facts, never a per-fact `now()`; case 3 asserts it is strictly AFTER the node's declaring `occurred_at` and EQUAL to the row's `retired_at`, because those are one fact stated twice. `genesis: true` stays on it, and the consequence is ONE follow-up, **F7**. **`APPEND_ONLY_RELATIONS` did NOT grow:** `wiki.page_nodes` is a mutable projection and is judged by the normal INSERT+UPDATE rule, proved by mutation in L17, not by reading. Risk stays `item 2` for the independent verifier. S4 now reads FIVE of six produced with `SourceAttached` alone, and F5 is narrowed to that one type. L17 records the evidence and the exact probes the verifier should run. |
 | T13 | S7, D1 | worker | done | none | pending close-out | Ship test/topology-reconcile-vs-projection.test.ts for the verifier's advisory B: the log must not gain a fact that justifies nothing. Fold the log after a merge and assert the current edge set equals the index's resolved set, a second rebuild is byte-identical, and the next reconcile over the same index appends ZERO rows. Drop the redundant post-merge emission and assert ABSENCE if cheap; otherwise pin the current behaviour explicitly as a KNOWN redundant emission with the reason, so the next person inherits a red line instead of a paragraph. **FIXED, NOT PINNED — the fix is cheap and it was confirmed in the code.** `topology-events.ts`'s `loadWikiStreamVersions` now folds NODE state beside the edge state, in the same single pass and from the same single read: `ConceptDeclared` makes a node current, `ConceptMerged` and `ConceptDeprecated` end it, and a retirement closes every edge the fold currently holds that is incident to the page whose identity ended. That is the same rule the PROJECTOR applies (`retireNode` closes every incident interval), so the emitter's `held` and the projection's `valid_to is null` rows can no longer disagree — which is what stops the run after a merge from appending a `LinkWithdrawn` for an edge the merge already closed. **The close is CONDITIONAL, exactly as the projector's is**, and that is the one thing the task's sketch did not say: `retireNode` refuses to retire a node that has no interval to end, and my first unconditional cut disagreed in the OTHER direction (case 3 below catches it). `topology-emission.ts` was NOT changed — the fold's change needed nothing there, and the published `WikiLogFold` gained no field, so no caller, fixture or other test changed shape. New `test/topology-reconcile-vs-projection.test.ts`, 3 cases, on the real database with the real port and the real projector: the advisory-B case (populations asserted first, then the diff quoted in both directions, then ZERO rows of any type on the following reconcile and no `LinkWithdrawn` at all), the rebuild byte-identity case (row FINGERPRINT with instants at full precision, 3 rows, not a count), and the divergence case that fails if the close is ever made unconditional. RED observed three times: the defect itself (2 redundant `LinkWithdrawn`), then each mutation of the fold restored byte-exactly. L18 records the evidence. |
 | T14 | S7, D1 | worker | done | none | pending close-out | Cost of the reconcile backstop, measured and recorded as a bound beside T9's claim: facts emitted on an in-sync run (must be 0), facts emitted on EACH of the two gap populations, and the added wall time of an emitting run versus the PRE-T10 emission on the same corpus (ba44e5b6). The per-Stack marker stays rejected. **MEASURED — all three, on a 200-page / 399-fact corpus, and asserted where they are deterministic.** NUMBER 1: an in-sync run emits **0 facts / 1 statement** (printed 8.2, 8.6 and 14.7 ms). NUMBER 2, each population measured ALONE: **generation-typed = exactly 1 fact** (`LinkEstablished` gen-p001→gen-p003) and **generation-dropped = exactly 1 fact** (`LinkWithdrawn` gen-p000→gen-p001), 1 statement each, and the pass after both states 0. NUMBER 3: the emitting run read **372.1 / 311.4 / 293.5 / 251.7 / 320.9 ms at HEAD against 251.6 / 243.1 / 238.2 ms at `ba44e5b6`**, on the SAME corpus — 200 pages stating 399 facts at both ends — a delta of **roughly +60 to +120 ms, i.e. 0.3–0.6 ms per page per emitting run**. Bound: **linear in the log plus the page set, per emitting run**, beside T9's 1 statement / 399 rows fetched / ~3 ms. At **ten thousand pages this backstop costs a few seconds on every emitting run**, which is the point at which it must be revisited — not hidden behind the word "linear". The distinction the record must carry: the backstop pays its comparison EVEN WHEN IT EMITS NOTHING — the zero facts and one statement are the EMISSION, not the price; the price is the fold and the set work, which happen whether or not a fact is written. Consequence recorded with F7 (not built, not scheduled, not answered): once the source states the facts, the honest question stops being "is the backstop cheap" and becomes **whether reconcile still has to run on every emitting run, or can become a periodic repair**. The measurement lives in `test/topology-cost-bound.test.ts`, split out under the house rule that a test file over 400 lines is split rather than compacted; counts are asserted, milliseconds are printed and never asserted. L20 records the evidence, the three Manager rulings and the follow-up consequence. |
+| T15 | S6, S7 | worker | done | item 3 | pending close-out | Make the port's membership ONE derivation from the same source that builds the index, so no post-seam stage supplies a `known` set: new `index-membership.ts` (`isIndexMember`, `indexMembershipOf`) applied where the index is built AND by the port, which loads it lazily once per emission scope from `createIndexMembershipSource`; `PageTopologyRewrite` loses `known`, and `link-repair`/`link-review` stop passing one. **R1 REPRODUCED before the fix** (a repaired link onto an ORPHANED slug stated `LinkEstablished alpha-topic -> gamma-topic`, `log_not_in_index=1`) and the mutant that restores the listing as the derivation goes RED on it; **R2 cannot differ** — the review's edit is additive and its only added target is the article's own slug — pinned under BOTH memberships. **F12 is now a MEASUREMENT on both cases** (target ORPHANED, target MERGED), with the withdrawal asserted by provenance (`genesis: true`), the projection equal to the resolver's index in both directions, and A's body BYTE-IDENTICAL; the mutant that lets only a VANISHED source be closed goes RED on exactly those two assertions and stays GREEN on the three membership ones. Two findings recorded and NOT fixed: **F13** (an edge to a retired identity lives in `pages.links` and never in the log, so the pages-side comparison must narrow targets too or S7's pages half must say render-only) and **F14** (a merge in the same emission scope does not close its incident edges in the scope's `held`, so the same run's reconcile states a redundant `LinkWithdrawn`). Evidence: L24. |
 
 ## Log
 
@@ -2689,3 +2690,180 @@ instruction rather than a warning.
 one adjacent type defect; it changes no behaviour, no event type and no criterion. S7 stays **(ii)**
 exactly as L22 states it, with F11 UNMEASURED, and F7's source half closed — nothing here reopens
 either.
+
+### L24 — F12 MEASURED (the backstop really does own it, and the mutant proves it), and F13/R1/R2: the membership was a CALLER'S set and is now ONE derivation
+
+This entry executes the two pins the Manager ordered after the post-seam unit — **F12** (an untouched
+source loses an edge when its TARGET loses membership) and **R1/R2** (the membership a post-seam
+rewrite is judged against) — and it records two findings the measurements produced, **F13** and
+**F14**, neither of which is fixed here.
+
+#### (a) F12 — the mechanism was established by READING, and is now a measurement BOTH cases
+
+The claim L22 left open: `resolvedTargets` is a membership test, so orphaning a target empties an
+untouched page A's resolution without a byte of A moving, and merging B into B' does not retarget A
+either. A is not handed, so the SOURCE states nothing for it; `reconcile` does, because
+`reconcileFacts(request.pages, …)` is handed the WHOLE index and derives `vanished` from
+`log \ index`.
+
+`test/index-membership-f12.test.ts`, on a real Stack through the real resolution seam and the
+production port. Each case states the edge in a first run, then stages the target's RETIREMENT —
+the row ORPHANED, which is what makes the index drop it — and runs with the source page NOT handed
+and not written:
+
+```
+[f12-orphan] A's edge to the orphaned B, newest fact: {"type":"LinkWithdrawn","genesis":true} | index=[]
+[f12-orphan] projection=0 current edge(s) | index=0 | rows=[]
+[f12-merge] A→B newest fact: {"type":"LinkWithdrawn","genesis":true} | projection=0 | index=0 | rows=[]
+```
+
+Asserted in the order the brief named, so a failure says WHICH claim broke: the withdrawal is in the
+log (`LinkWithdrawn`, `genesis: true` — the BACKSTOP's provenance, never a rewrite's); the
+projection's current edge set equals the resolver's index in BOTH directions (via the index's own
+source, `createResolverPageSource`, and the same membership the emitter uses); and A's stored body is
+BYTE-IDENTICAL to what it was before the run — the point of F12. The merge case additionally asserts
+that A is NOT silently retargeted onto the page that absorbed B (no `A -> B'` row and none in the
+index), and it stages the ORPHANED ROW beside the `ConceptMerged` fact, because the production orphan
+pass does both and a case that only stated the fact would still resolve B.
+
+**THE MUTANT, which is why this case exists.** The narrowest change that stops the withdrawal being
+stated — only a VANISHED source may have its edges closed by reconciliation:
+
+```diff
+     for (const [key, edge] of folded.edges) {
+       if (!edge.valid || wanted.has(key) || sourced.has(edge.fromSlug)) continue;
++      // MUTANT (F12): only a VANISHED source may have its edges closed here.
++      if (pages.some((page) => page.slug === edge.fromSlug)) continue;
+```
+
+```
+[f12-orphan] A's edge to the orphaned B, newest fact: {"type":"LinkEstablished","genesis":false} | index=[]
+[f12-merge] A→B newest fact: {"type":"LinkEstablished","genesis":false} | projection=0 | index=0 | rows=[]
+ → A's WITHDRAWAL is in the log, and it is the backstop's, not a rewrite's:
+   expected { type: 'LinkEstablished', …(1) } to deeply equal { Object (type, genesis) }
+ → the log no longer holds A's edge to the merged-away B:
+   expected 'LinkEstablished' not to be 'LinkEstablished'
+ Test Files 1 failed | Tests 2 failed | 3 passed (5)
+```
+
+The three Pin B cases stayed GREEN under it, so the red is attributable to F12 and not to noise.
+Restored byte-exactly (`sha256sum` `b4efc3a2…` before and after) and re-run for the GREEN quoted
+above. **THE MERGE CASE ALSO GOES RED under the mutant, and that corrects a reading I held while
+writing it:** the merge closes the PROJECTION's interval, but the log's edge stream still says
+`LinkEstablished`, so the merge alone does NOT keep the log honest for A's edge. The backstop owns
+both cases' statements; the merge owns only the table.
+
+#### (b) R1 — MEASURED FIRST, and it REPRODUCED
+
+The pre-fix set was the page SCAN listing (`page-scan-source.ts:83-91` keeps orphaned rows on
+purpose) while the resolver's index drops them. Staged exactly that: a page whose `[[Gamma]]` is
+repairable and a `gamma-topic` that is ORPHANED. Driven through `repairAndApplyLinks` with the
+production seams. With the pre-fix membership restored as the port's derivation:
+
+```
+[r1-repair] repaired body="\n\nAlpha Topic cites [[gamma-topic|Gamma]] here.\n" | artefact=["gamma-topic"] |
+  facts=[["LinkEstablished","concepts/alpha-topic -> concepts/gamma-topic",false]]
+ → no edge for a target the resolver's index does not hold: expected [ [ 'LinkEstablished', …(2) ] ] to deeply equal []
+```
+
+**So R1 is a REPRODUCTION and not an inference:** a repaired link onto an orphaned slug states an
+edge the index does not hold, and the topology diff then reports it — `log_not_in_index=1` on the two
+F12 cases in the same run, because the test's index side went through the same defective derivation.
+Four failures, every one of them a membership failure; **R2 stayed GREEN even then**, which is
+part (d).
+
+#### (c) THE FIX — one derivation, and the PORT owns it (not two sets, one per site)
+
+The Manager's requirement forbade the site-level fix (the index's slugs at the repair site,
+`pageSet.ids` at the review site): two sets that agree today are the defect one level up. The first,
+PREFERRED shape was available and is what shipped — **no compile stage supplies a membership at
+all**:
+
+- **One rule, one module.** New `packages/wiki/src/compiler/index-membership.ts` states `isIndexMember`
+  (a title, and not orphaned) and `indexMembershipOf` (the slugs). The resolver's index is built
+  through the rule (`indexFromSource`), and its own `known` is `indexMembershipOf(titleIndex)`.
+- **One source.** New `createIndexMembershipSource(db, stackId)` in `page-scan-source.ts` reads the
+  SAME rows the index is built from, UNFILTERED, and narrows them through the same rule. Filtering in
+  the query would have been a second copy of the rule; narrowing unfiltered rows is why a later
+  WIDENING of that listing cannot change the membership.
+- **The port derives it.** `PageTopologyRewrite` LOST its `known` field. `createPageTopologyEmitter`
+  loads the membership itself, LAZILY and at most ONCE per emission scope, and only when a
+  `rewrite`-form request arrives — so the resolver's path, which supplies its whole link set, pays
+  nothing (the F10 volume case still reports `statements: 1`). `link-repair` and `link-review` no
+  longer see a membership: `RepairRun.known` is gone and `applyEdits`/`writeAndState` lost the
+  parameter. A site cannot supply a different set because it never has one.
+- **Non-reproduction, pinned as WHY.** The mutant in (b) IS the reopen mechanism — dropping the rule
+  and returning the listing — and the last case of the file pins the identity directly: over a
+  corpus that CONTAINS an orphaned row, the port's membership equals the resolver source's page set
+  and excludes the orphan, while the orphan is demonstrably present in the listing. A future edit to
+  `page-scan-source.ts` that widened the listing therefore reopens nothing, and one that dropped the
+  rule goes RED on that assertion by name.
+
+#### (d) R2 — the verdict is "cannot differ", MEASURED under the worst membership
+
+The review site supplied `pageSet.ids` (unfiltered), and it cannot leak an orphaned target, for a
+reason that is structural rather than lucky: `wrapMention` only INSERTS a wikilink, so the after
+body's link set is a superset of the before body's, and the only target it adds is the ARTICLE's own
+slug — a page this run's generation wrote, which exists and is not an orphan (the orphan pass runs in
+generation, before this stage, and a superseded alias is not one of the run's articles). The derived
+delta is therefore `{article} \ before` and `∅`, whatever the membership says.
+
+Pinned as its own case, and measured in BOTH membership states: a page that already links an
+ORPHANED page and also holds a plain mention of the article, edited through the real review stage
+with a stubbed verdict. Under the pre-fix membership the log gained exactly
+`[["LinkEstablished","concepts/alpha-topic -> concepts/delta-topic",false]]` and never the orphan's
+edge; under the fix it gains the same single fact. After the fix the REASON moves — the orphan is now
+in NEITHER side of the delta because the port's membership excludes it — and the pin asserts the
+OBSERVABLE (the article's fact present, the orphan's absent, the body's `links` still holding both)
+so it survives either reason. The structural argument is recorded as the second line of defence it
+now is, not the first.
+
+#### (e) TWO FINDINGS THE MEASUREMENTS PRODUCED, reported and NOT fixed
+
+- **F13 — an edge to a RETIRED identity lives in `wiki.pages.links` and never in the log, by design,
+  and the pages-side comparison does not say so.** After the fix, the repaired body still holds
+  `[[gamma-topic|Gamma]]` and `pages.links` still holds `gamma-topic`, while the log states nothing:
+  the link names a page the index does not hold, so it is not an edge (S6). That is D1's declared
+  split — `pages.links` is a rendered artefact, the event is the topology — but the pages-side diff
+  T13/L22 use compares the log against `pages.links` filtering the FROM page only, so over a corpus
+  containing such a link it would report `pages_not_in_log` forever. Either the pages-side comparison
+  should narrow TARGETS through the same membership, or S7's pages half must state that a link to a
+  retired identity is render-only. **Named, not fixed: it changes what a comparison asserts, which is
+  the Manager's call and not this unit's.**
+- **F14 — a MERGE in the same emission scope does not close its incident edges in the SCOPE's `held`
+  map, so the same run's reconcile states a redundant `LinkWithdrawn`.** Measured in the F12 merge
+  case: `ConceptMerged` is appended through the run's own port, the projector closes the interval,
+  and the next reconcile in the SAME scope still states `LinkWithdrawn` (backfilled) because
+  `stateAppended` mirrors only the two link events while `loadWikiStreamVersions` closes incident
+  edges on a retirement (T13's fix). The projection is unaffected (`projection=0`, `rows=[]`); the
+  LOG gains a fact that justifies nothing — T13's advisory-B class, one level down at the incremental
+  state instead of the loaded fold. **Named, not fixed: it is T13's rule and needs its own pin.**
+
+#### (f) Validation, quoted
+
+- `corepack pnpm exec vitest related <the seven changed sources, the new test and the fixture>` —
+  **Test Files 368 passed (368) · Tests 2060 passed (2060)**, after the duplication fix below.
+- `corepack pnpm run lint` — `ESLint ratchet: 2543 files scanned; 550 baseline violations in 392
+  files across 417 rule/file entries; no regression.` No baseline edit, no suppression, no cast, no
+  `ts-expect-error`; the new rule module and the new test file are both far inside `max-lines`.
+- `corepack pnpm exec tsc --noEmit` — exit **0**. `pnpm run typecheck:tests` — ONLY the pre-existing
+  `packages/wiki/src/ingest/web-error-redaction.test.ts` diagnostic (F2).
+- `FALLOW_BASE=d5173379 bash scripts/fallow-ci.sh` — first run reported **4 duplication introduced**
+  (my new suite restated the case lifecycle, `inScope`, `stageStoredPage`/`storedRowOf` and
+  `edgeFacts` that the two sibling suites already carried). REMOVED, not suppressed: new
+  `test/fixtures/wiki-case.ts` owns them, and `post-seam-emission.test.ts` and
+  `topology-reconcile-vs-projection.test.ts` now consume it — the same correction L22 recorded for its
+  own setup. Re-run: `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since d5173379
+  (verdict pass; 2 dead-code, 0 complexity, 0 duplication inherited, not counted)`.
+- NOT run, deliberately: the whole suite (`turbo run test`) — L23 already measured the gate of record
+  on this host and its three named reds are pre-existing. Nothing in `packages/llmwiki-kg/**`,
+  `packages/foundation/src/graph-events/**`, the DDL, the viewer, `.github/**` or the
+  declaration-residual fields was touched.
+
+**S# covered: S6 and S7.** S6 — "el resolvedor de enlaces … un enlace que no resolvio no es una
+arista" — is now true for the three post-seam paths too, which is exactly where it was false: a
+repaired mention naming a RETIRED identity is not an edge, and the membership that decides it is the
+resolver's index rather than a listing a stage happened to hold. S7 — the acceptance criterion — gains
+its last unmeasured mechanism: F12 is a MEASUREMENT on both cases, with the mutant as its red line, so
+the criterion's index half no longer rests on a reading. S7's PAGES half gains a named limit, F13,
+recorded rather than absorbed; nothing here narrows the criterion or reopens L21/L22/L23.

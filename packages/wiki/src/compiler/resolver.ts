@@ -51,6 +51,7 @@ import { applyCuratedOverlay } from "./curated-links-apply.js";
 import type { CuratedLinkStorePort } from "./curated-links.js";
 import type { ContextualLinkCounts, KnownPageIdentity, LinkPageSet } from "./link-anchoring.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
+import { indexMembershipOf, isIndexMember } from "./index-membership.js";
 import { resolvedTargets } from "./resolved-targets.js";
 import * as output from "../utils/output.js";
 
@@ -234,7 +235,10 @@ const aliasList = (raw: unknown): string[] =>
  *
  * The file path applies its own eligibility rule (a title is required and an orphaned
  * page is skipped); this applies the SAME rule to rows, so a page that could not be
- * linked from disk cannot be linked from the table either.
+ * linked from disk cannot be linked from the table either. Both go through
+ * `isIndexMember` (`index-membership.ts`), which is the ONE statement of that rule: the
+ * membership the post-seam stages' facts are filtered by is derived from it too, so the
+ * index and the emitter cannot describe different wikis.
  *
  * @param root - Project root, carried on each entry for the confined write.
  * @param pages - Pages with their text, as the source reported them.
@@ -242,7 +246,7 @@ const aliasList = (raw: unknown): string[] =>
  */
 function indexFromSource(root: string, pages: ResolverPage[]): PageInfo[] {
   return pages
-    .filter((page) => page.title !== "" && page.title.length > 0)
+    .filter((page) => isIndexMember({ slug: page.slug, title: page.title }))
     .map((page) => ({
       root,
       slug: page.slug,
@@ -422,9 +426,10 @@ async function resolveLinkWrites(
   const bodies = collectFinalBodies(titleIndex, changedSlugs, newSlugs);
   // The INDEX inside `known`, and not the gate's wider page set: an edge joins two pages this
   // resolver can read and rewrite, because those are the pages whose bodies this phase is about.
+  // Derived through the SAME rule the index was built with, so the two cannot disagree.
   const emission = topology === undefined ? undefined : {
     created: topology.created, facts: new Map<string, PageLinkFacts>(),
-    known: new Set(titleIndex.map((page) => page.slug)),
+    known: indexMembershipOf(titleIndex),
   };
   const writes = await gateFinalBodies(
     root, env, titleIndex, bodies, gate, source !== undefined, emission,

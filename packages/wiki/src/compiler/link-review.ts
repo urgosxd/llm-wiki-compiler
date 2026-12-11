@@ -84,7 +84,6 @@ import {
   type PageSink,
   type PageTopologyEmitter,
 } from "../trust/page-apply.js";
-import { slugFromPageId } from "../utils/page-id.js";
 import { MAX_LINK_REVIEW_PAGES_MODIFIED_PER_RUN } from "../utils/constants.js";
 import {
   addCuratedLinkCounts,
@@ -269,7 +268,7 @@ export async function reviewEarlierPages(
   if (candidates.length === 0) return counts;
   const pageSet = await listLinkPageSet(root, options.seams?.content);
   const edits = await decideEdits(candidates, pageSet, counts);
-  await applyEdits(root, edits, counts, options, pageSet.ids.map(slugFromPageId));
+  await applyEdits(root, edits, counts, options);
   return counts;
 }
 
@@ -522,20 +521,18 @@ function curatedStoreFor(
  * @param edits - The pages to write.
  * @param counts - Totals to fill with the committed modifications.
  * @param options - The run's write seams.
- * @param known - Every page slug this wiki holds, which decides whether a link names a page.
  */
 async function applyEdits(
   root: string,
   edits: readonly ReviewEdit[],
   counts: LinkReviewCounts,
   options: LinkReviewOptions,
-  known: readonly string[],
 ): Promise<void> {
   if (edits.length === 0) return;
   const topology = options.seams?.topologyEmission;
   const transaction = options.seams?.transaction;
   const skipped = topology !== undefined && transaction !== undefined
-    ? await writeAndState(root, edits, options, topology, known, transaction)
+    ? await writeAndState(root, edits, options, topology, transaction)
     : await writeOnly(root, edits, options);
   const skippedSlugs = new Set(skipped.map((item) => item.item.slug));
   const records: CuratedLinkRecord[] = [];
@@ -583,7 +580,6 @@ async function writeOnly(
  * @param edits - The pages to write.
  * @param options - The run's write seams.
  * @param topology - The topology port.
- * @param known - Every page slug this wiki holds.
  * @param transaction - The batch the writes and the facts share.
  * @returns The pages the trust floor skipped, which state nothing.
  */
@@ -592,7 +588,6 @@ async function writeAndState(
   edits: readonly ReviewEdit[],
   options: LinkReviewOptions,
   topology: PageTopologyEmitter,
-  known: readonly string[],
   transaction: PageBatchTransaction,
 ): Promise<readonly SkippedWrite[]> {
   return await transaction(async () => {
@@ -603,7 +598,7 @@ async function writeAndState(
       if (blocked.has(edit.write.slug)) continue;
       await topology({
         slug: edit.write.slug, created: false,
-        rewrite: { before: edit.before, after: edit.after, known },
+        rewrite: { before: edit.before, after: edit.after },
       });
     }
     return skipped;

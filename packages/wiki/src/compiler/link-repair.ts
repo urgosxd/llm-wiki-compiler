@@ -369,8 +369,6 @@ interface RepairRewrite {
 /** Everything one repair pass computed: what to write, and the corpus it read. */
 interface RepairRun {
   readonly rewrites: readonly RepairRewrite[];
-  /** Every page slug the pass could see, which is what decides whether a link names a page. */
-  readonly known: readonly string[];
 }
 
 /**
@@ -382,6 +380,11 @@ interface RepairRun {
  * repaired link named no page before the rewrite and names this page after it, so a repair can only
  * ADD an edge — but that is a consequence of the rule, stated once in the emitter, rather than an
  * assumption this pass asserts on the emitter's behalf.
+ *
+ * THE MEMBERSHIP IS NOT KEPT HERE, and that is deliberate: this pass reads the page SCAN, which
+ * keeps orphaned rows for its other consumers, so a set derived from it is a different set from the
+ * resolver's index. The port derives the membership itself (`index-membership.ts`), from the same
+ * rows the index is built from, so a repair naming an orphaned page states nothing.
  *
  * @param root - Absolute project root the reads and writes are confined under.
  * @param env - Environment naming the Stack the pending candidates are read from.
@@ -396,7 +399,7 @@ async function computeRepairs(
   scan?: PageScanSource,
 ): Promise<RepairRun> {
   const pages = await collectRepairPages(root, source, scan);
-  if (pages.length === 0) return { rewrites: [], known: [] };
+  if (pages.length === 0) return { rewrites: [] };
 
   const slugs = pages.map((page) => page.slug.toLowerCase());
   const pending = await listLinkResolvablePendingSlugs(root, env);
@@ -426,7 +429,7 @@ async function computeRepairs(
       output.dim(`Repaired ${repairedLinks} wikilink(s) in ${rewrites.length} page(s)`),
     );
   }
-  return { rewrites, known: pages.map((page) => page.slug) };
+  return { rewrites };
 }
 
 /**
@@ -505,7 +508,7 @@ async function stateRepairs(
     await topology({
       slug: rewrite.write.slug,
       created: false,
-      rewrite: { before: rewrite.before, after: rewrite.after, known: run.known },
+      rewrite: { before: rewrite.before, after: rewrite.after },
     });
   }
 }

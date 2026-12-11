@@ -56,11 +56,10 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { createEventStore } from "@repo/foundation/graph-events";
 
 import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
-import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
+import { edgeFactsOfStack, inTenantScope } from "./fixtures/wiki-case.js";
 import type { PageBatchTransaction, PageTopologyIndexEntry } from "../packages/wiki/src/trust/page-apply.js";
 import { resolveAndApplyLinks, type ResolverPage, type ResolverPageSource } from "../packages/wiki/src/compiler/resolver.js";
 import { createPageWriteSink } from "../packages/wiki/src/dimensions/wiki/page-write-sink.js";
-import { withPageBatchTransaction } from "../packages/wiki/src/dimensions/wiki/page-batch-transaction.js";
 import { createPageTopologyEmitter } from "../packages/wiki/src/dimensions/wiki/topology-emission.js";
 import { loadWikiStreamVersions } from "../packages/wiki/src/dimensions/wiki/topology-events.js";
 import {
@@ -118,19 +117,11 @@ afterAll(async () => {
 /**
  * Run one unit inside the page batch scope, as the production seam builds it.
  *
- * The role is dropped to the application role and the tenant is bound in the SAME transaction,
- * which is the shape `wiki.page_links`' policy and `public.graph_events`' insert policy both
- * require: the harness connects as a superuser, under which every policy is inert.
- *
  * @param work - The unit of work, given the tenant-bound handle.
  * @returns Whatever the unit returned, after the commit.
  */
 async function inScope<T>(work: (tx: DatabaseHandle) => Promise<T>): Promise<T> {
-  return await asAppRole(harness, async (tx) => {
-    await tx.execute(sql`select set_config('app.stack_id', ${stackId}, true)`);
-    const handle = tx as unknown as DatabaseHandle;
-    return await withPageBatchTransaction(handle, () => work(handle));
-  });
+  return await inTenantScope(harness, work);
 }
 
 /**
@@ -517,16 +508,8 @@ function pagesDiff(projected: readonly Edge[], pages: readonly Edge[]): Differen
 }
 
 /** Every EDGE fact this Stack's log holds, as `[eventType, edge, backfilled]`, in registration order. */
-async function edgeFacts(): Promise<readonly (readonly [string, string, boolean])[]> {
-  const rows = (await db.execute(sql`
-    select event_type as "eventType", payload->>'fromPageId' as "fromPageId",
-           payload->>'toPageId' as "toPageId",
-           coalesce((metadata->>'genesis')::boolean, false) as "genesis"
-    from public.graph_events
-    where stack_id = ${stackId}::uuid and graph_kind = 'wiki' and stream_kind = 'edge'
-    order by seq
-  `)) as unknown as readonly { readonly eventType: string; readonly fromPageId: string; readonly toPageId: string; readonly genesis: boolean }[];
-  return rows.map((row) => [row.eventType, `${row.fromPageId} -> ${row.toPageId}`, row.genesis] as const);
+async function edgeFacts(): ReturnType<typeof edgeFactsOfStack> {
+  return await edgeFactsOfStack(harness);
 }
 
 /** One run measured against a handle that COUNTS the statements the emission scope issues. */
