@@ -21,4 +21,10 @@ What still works, and is documented on the SDK and MCP pages:
 - Check them with `wiki.lint()` or the MCP tool `lint_wiki`.
 - Browse them with the local viewer: the container's host mode serves it (`node dist/api.js host --port 4173`, or the same entry inside the image). The `startViewer({ root, host, port })` constructor this page used to name still exists, but it lives in the compiler's own sources (`@repo/wiki/core-index`, internal) and is not part of the published package; the viewer a reader can actually open is the one the host mode serves.
 
+One thing that browser shows needs more than local markdown: the page graph. It is drawn
+from the wiki's compiled topology, so a hand-written `wiki/concepts/` with no Stack
+behind it renders its pages and leaves the graph canvas empty - the dashboard caption
+reads `0 nodes · 0 edges` and no node is drawn. That is a known display gap rather than a
+broken page.
+
 See the [SDK guide](/guides/sdk) and [MCP agent integration](/guides/mcp-agent-integration).

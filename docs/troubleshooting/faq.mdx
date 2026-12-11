@@ -150,6 +150,8 @@ await startViewer({ root: projectRoot, host: "0.0.0.0", port: 8080 });
 
 The viewer renders your local source files and wiki pages, so bind a loopback host (`127.0.0.1`) unless you mean another machine to reach it.
 
+The viewer's page graph is drawn from the wiki's compiled topology, so a hand-written wiki with no Stack behind it serves its pages and an empty graph: the dashboard caption reads `0 nodes · 0 edges` and the canvas stays empty. That is a known display gap, not a misconfiguration on your side.
+
 <Warning>
 Be thoughtful about what you expose. The viewer path-confines all file reads to `wiki/` and `sources/`, but any machine that can reach the port can browse your compiled wiki and (with source windows enabled) your raw ingested sources. Use this only on trusted networks.
 </Warning>

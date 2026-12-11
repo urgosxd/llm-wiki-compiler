@@ -44,7 +44,7 @@ Organize inputs with recursive source folders and literal path exclusions, suppl
 
 **Evaluations and context packs.** `runEval({ mode: "fast" })` or `runEval({ mode: "full" })` scores the compiled wiki, and `getContextPack()` assembles a budgeted, citation-traceable evidence pack for an agent prompt. Both are also MCP tools: `run_eval` and `get_context_pack`.
 
-**A local web viewer.** The launcher's `host` mode serves your compiled wiki in a browser - sidebar navigation, full-text search, a force-directed page graph, and provenance chips on every paragraph.
+**A local web viewer.** The launcher's `host` mode serves your compiled wiki in a browser - sidebar navigation, full-text search, a force-directed page graph, and provenance chips on every paragraph. The page graph is drawn from the wiki's compiled topology, so a wiki you wrote by hand - markdown under `wiki/` with no Stack behind it - has no topology for the viewer to read: the graph reports itself unavailable, the dashboard caption still reads `0 nodes · 0 edges`, and the canvas stays empty. That is a known display gap; every other part of the viewer works the same.
 
 **Agent-ready via MCP.** The launcher's `serve` mode exposes the full pipeline to Claude Desktop, Cursor, Claude Code, and any MCP-compatible agent. Agents can ingest sources, compile, query, lint, retrieve context packs, and exchange OKF bundles.
 

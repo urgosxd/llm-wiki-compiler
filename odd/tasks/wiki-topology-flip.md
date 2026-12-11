@@ -200,7 +200,7 @@ Three populations can make the number non-zero, and none may be absorbed silentl
 2. pages edited by post-sea repair (`packages/wiki/src/compiler/index.ts:2032`,
    `repairAndApplyLinks`, no topology port) -- recorded by the predecessor's F10 measurement, not
    re-measured in T1;
-3. OKF import (`okf-refresh.ts:46`, no topology port) -- same provenance as 2.
+3. OKF import (`packages/wiki/src/import/okf-refresh.ts:46`, no topology port) -- same provenance as 2.
 
 Each ends WIDENED (emission added, the criterion loosened toward truth) or NAMED EXCLUDED with its
 measured count. A third ending -- excluding it because the number was embarrassing -- is S7's RED.
@@ -221,7 +221,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T6c | S2, S15 | worker | done | pending close-out |
 | T7 | S10 | worker | done | pending close-out |
 | T8 | S11 | worker (route changed from `verify (read-only)` — see L12) | done | pending close-out |
-| T9 | S12 | worker | pending | pending close-out |
+| T9 | S12 | worker | done | pending close-out |
 | T10 | S13 | verify (read-only) | pending | pending close-out |
 | T11 | S3, S15 | worker | done | pending close-out |
 | T12 | S3, S15 | worker | done | pending close-out |
@@ -2723,3 +2723,208 @@ plus deleting the new test file, and the derived tables need no restore because 
 them from the log on the next compile.
 
 The T12 row is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed.
+
+**L15** (T9, worker): THE RECORD AND THE PUBLISHED PAGES NOW DESCRIBE THE FLIPPED BEHAVIOUR. Serves **S12**
+(`A behaviour change updates the record that describes it, in the same change`) and **S15** with its
+amendments. No source, no test, no gate and no `docs/docs.json` navigation line was touched: the three
+published pages this task edits are already listed in `docs/docs.json` (`introduction` — line 25;
+`guides/clp/build-your-first-profile` — line 80; `troubleshooting/faq` — line 91), so nothing needed
+publishing and nothing was added.
+
+**THE RECORD'S NEW SECTION, and it is ONE section as the task required.** `docs/wiki-event-sourced-topology.md`
+gained `## The flip: the graph reads its own projection`, placed after §"The two projection tables, and
+what owns each", in four subsections that state, each from a measured fact rather than from intent:
+
+1. **What the graph reads, and what was deleted.** `buildGraphData(pages, edges, opts?)` takes the edge set
+   as a REQUIRED positional parameter; the edges come from `readWikiGraphEdges`
+   (`viewer/snapshot.ts`) → `readWikiTopologyRows(db, stackId)` (`dimensions/wiki/topology-rows.ts`, two
+   statements with `valid_to is null` / `retired_at is null`), and `eval/graph-health.ts` calls the SAME
+   helper. The body parse is deleted **for graph membership only**: `viewer/collect.ts` still assigns
+   `outgoingLinks` (`:202`) / `danglingLinks` (`:203`) for non-graph consumers, and the grep over
+   `viewer/graph.ts` + `eval/graph-health.ts` is empty. A Stack-less run yields
+   `{ available: false, nodes: [], edges: [] }` from the one producer of that shape.
+2. **Who writes the projection, and from where.** The projector only; the sole-writer PIN is what keeps a
+   second writer out because the DDL does not (both migrations grant all four privileges, no trigger
+   refuses). The measured gap that preceded the fix — `available: true` with zero edges on a 3-row log, and
+   no production caller of `rebuildWikiPageLinks` — and its closure at the THREE seams, each at the end of
+   its own batch: `resolveAndApplyLinks` → `topology.materialize()`, `repairAndApplyLinks` after
+   `stateRepairs`, `reviewEarlierPages` after its facts loop. `materialize` is REQUIRED on
+   `PageTopologyEmitter`, takes no arguments, folds on `createEventStore(tx)`, and throws outside a page
+   batch instead of skipping. The measured cost is stated rather than smoothed: 5 statements / 399 rows per
+   materialization, 15 / 1197 for a compile that resolves, repairs and reviews.
+3. **The number.** `P_stack` on two corpora; the four `[POPULATION …]` lines quoted verbatim (CORPUS-1,
+   five pages, 4 edges / 4 nodes pre-flip vs 2 / 3 folded, 1 excluded node; CORPUS-2, twenty-two pages,
+   25 / 22 vs 19 / 20, no exclusion); the narrowed right-hand side with its counts (1 edge on CORPUS-1, 2 on
+   CORPUS-2) and the rule named as an EXISTING rule (`index-membership.ts` `isIndexMember`, applied to the
+   TARGET only), not as an exclusion chosen after the number; the GHOSTS exemption with its count (1 and 4)
+   and its set-equality bite; `[NUMBER … EDGES]` zero in BOTH directions on BOTH corpora; and, in the same
+   paragraph, **S8's sentence — agreement between log and projection, NEVER sufficiency.** The mutation
+   evidence is stated as TWO directions observed able to fail (`page-03 -> page-04` dropped; `page-08 ->
+   page-19` fabricated), each moving only its own direction.
+4. **The node residual, left OPEN on purpose.** 1 and 2 retired identities by name, asserted as exactly the
+   retired identities inside the population, NOT narrowed and NOT called an exclusion — with the reason:
+   node membership is the page set by design, a retired page still renders as a node, and narrowing nodes to
+   the log is a decision no ruling settles. Plus the named gap this instrument does not cover: a retired
+   page's own OUTGOING links.
+
+**THE RECORD'S FALSE PRESENT-TENSE STATEMENTS, each corrected in place** (section named, not line number,
+because these are living paragraphs):
+
+| Section | What it said (false) | What it says now |
+| --- | --- | --- |
+| Header (§ the record's scope) | "phases 1 and 2 only … **nothing in production reads those tables** … **The flip is deferred**" | the record was written for those phases, the flip has since LANDED, production reads the tables and nothing writes them but the projector; the title's "in shadow" is named as the delivery's name, not a description of this commit |
+| §"What is certified and what is NOT", opening | "**NOT certified … will not have one until the flip.** Nothing reads `wiki.page_links` or `wiki.page_nodes` in production; `buildGraphData` … **still reads `wiki.pages.links`**" | kept at the tense it was true in, plus a CORRECTED paragraph: production DOES read the projection through `readWikiGraphEdges`, and `buildGraphData` reads no body for membership; what is still uncertified is the pages-side comparison (a test instrument) and the markdown byte-identity re-proof |
+| same section, "WHAT REMAINS OWED" | "ONE reason stands … THE ABSENT PRODUCTION CONSUMER" | past tense, plus the reason it stopped standing: the flip supplied it |
+| same section, S7 definition paragraph | "what keeps S7 unproven **now** … the absent production reader" | "what kept S7 unproven **THEN** … which the flip has since supplied" |
+| same section, `bc764650` paragraph | residual "is the absent production consumer" | kept as the state at `bc764650`, with the residual named as since discharged |
+| §"What the failing test encodes, and whose change it is" | "WIKI'S BRANCH **DOES NOT CARRY THE FLIP**" | "DID NOT CARRY THE FLIP AT THAT POINT", plus: the flip has since landed in a feature of its own and changed no KG contract |
+| §"AND NONE OF THIS MOVES S7" (gate section) | "**S7 stays OBSTRUCTED** … the absent production reader" | the state at that gate, past tense, with the flip — not a run — named as what supplied the reader |
+| §"AND NO ATTRIBUTION IS TAKEN FROM ANY OF IT" | same sentence, second occurrence | same correction, and the commit it is a state of (`9357de33`) |
+| §"What is deferred, and why: the flip" | present tense: the flip "is not in this delivery", "the first obligation of the next wiki feature", and a list of what "a flip would need" | retitled **"What was deferred, and why"**, opened with THIS SECTION IS THE DEFERRAL, AT ITS OWN TENSE, and the four named obligations resolved one by one (F13 pins reported; F11 still UNMEASURED; F7 still unanswered; F1 DONE). Also states that the markdown byte-identity re-proof is **still not taken**, because the flip moved the graph's EDGE source and page text still has one writer |
+| §"Named follow-ups" F1 | "Deliberately unchanged in this delivery; it is part of the flip" | **CLOSED by the flip**, with where the deletion lives |
+| §"What this record does not claim" | "No behaviour described here was observed in production. The event log has a producer and, for the wiki, **no production consumer**; the topology tables are written by a projector and read by tests" | the shadow qualifier is named as spent where the flip landed, the false sentence is QUOTED and marked FALSE, and what remains true and unclaimed is stated (page text has one writer; the pages-side comparison is a test instrument; the certificate clauses are untouched) |
+
+**TWO DECLARATIONS THE RECORD OWED, both discharged inside the new section rather than as footnotes.** (a)
+The graph no longer shows GHOST NODES derived from page bodies — a ghost now exists only where the
+PROJECTION names a target no page backs, labelled with the slug its id names ("ghost", not "Ghost Page") —
+and it shows NO EDGE INTO a RETIRED identity, which is F13's ruled semantics reaching the graph and not a
+new defect. (b) `viewer/collect.ts`'s body-derived link fields are KEPT ON PURPOSE, addressed to the next
+maintainer **as an instruction**: do not delete them as a "cleanup", because they are the instrument the
+flip's comparison is taken with and the pre-flip right-hand side exists nowhere else; if they ever go,
+re-source that side in the same change and re-take the number.
+
+**`docs/graph-event-store.md`: the false sentence replaced, the true ones kept.** Its section heading
+"It is additive, and it is not the source of truth yet" became **"It is additive, and it is the write model
+for both graphs now"**, and the paragraph is now per dimension rather than one claim: **for the WIKI the log
+IS the write model** (`wiki.page_links` / `wiki.page_nodes` written only by `topology-projection.ts`,
+materialized at the end of each fact-stating compile stage, read through `readWikiTopologyRows`;
+`wiki.pages.links` is the compiler's rendered artefact and no longer an edge source; page TEXT is still the
+markdown compiler's). **For KG, only what is true at THIS HEAD, measured here rather than inherited:** the KG
+HAS flipped too — `packages/llmwiki-kg/ts/src/core/kg-events/live-projection.ts` is the ONE writer of
+`ontology_entities` / `ontology_relationships` and the two attribution tables, folding the Stack's log on the
+caller's transaction, with `projectStack` called from the ingest, reclassify, description-synthesis and
+consolidation paths, and `core/document-consolidation.ts` deciding from that fold instead of writing rows.
+The two dimensions' difference is stated rather than flattened: the wiki rebuild is delete-then-insert (a row
+the log does not state is REMOVED), the kg projector never deletes (absence of a fact is not a fact). The
+additivity sentence stays true for the MIGRATION and its old corollary — "revertible by not reading the log"
+— is named as no longer available for either dimension. Three further present-tense claims in the same file
+were corrected because they state the same status and would otherwise contradict the section above: the
+intro's identification of the wiki graph's tables (now `wiki.page_links` / `wiki.page_nodes`, with
+`wiki.pages` holding text and `wiki.curated_links` holding curated links); §"What a replay can and cannot
+answer today"'s "no projector for a real dimension yet"; and follow-up 3's "No per-dimension projector is
+wired". **A STALE SIBLING NAMED RATHER THAN SILENTLY CORRECTED:** `docs/kg-event-sourced-graph.md` still
+describes the kg dimension's emission-only phase — it is outside this task's surfaces, so the record now
+says that page is stale at this commit and that the corrected paragraph, not that page, is what holds for
+kg.
+
+**The published pages, in each page's own voice and register, and NEVER a client affordance that does not
+exist.** The payload carries `available: false`, the dashboard caption still prints `0 nodes · 0 edges`
+(`viewer-dashboard.js` `panel-caption`), and the canvas stays empty — measured in the tree, not assumed:
+`/api/graph` writes `snapshot.graph` verbatim (`server.ts:513`) and NO client asset reads a graph
+`available` flag. Each page now says exactly that, as a **known display gap**:
+
+- `docs/introduction.mdx` (§"What llmwiki gives you", the "A local web viewer" bullet) — the ONE page of
+  the three that actually promised a graph on a hand-written checkout: "a force-directed page graph". The
+  bullet keeps the promise for a compiled Stack and adds the gap for a hand-written `wiki/` with no Stack.
+- `docs/guides/clp/build-your-first-profile.mdx` (§"Custom Profiles in This Build"): **the promised graph is
+  NOT FOUND** — the page's viewer bullet (`:20-22`) names the host mode and the `startViewer` constructor
+  and never mentions a graph. The gap is still stated, in one sentence beside that bullet, because the page
+  teaches exactly the hand-written `wiki/concepts/` workflow that hits it.
+- `docs/troubleshooting/faq.mdx` (§ the "viewer won't open on a remote server" accordion, the former `:151`
+  the feature doc cited): **the promised graph is NOT FOUND** — that sentence says the viewer "renders your
+  local source files and wiki pages", and the page's only other graph mention is OBSIDIAN's own graph view
+  over `wiki/MOC.md` (`:101`), a different renderer this change does not touch. The gap is stated in one
+  sentence there for the same reason as the guide. **Reported rather than papered over: the assignment's
+  premise that all three pages promise a graph holds for ONE of them.**
+
+**`docs/README.md`: one index row, changed because it had become false.** The
+`wiki-event-sourced-topology.md` row ended "… and the flip this delivery deliberately does not take"; it now
+names the flip, the three materializing seams, the zero-divergence number and the one open node residual.
+The `graph-event-store.md` row was left alone — it was and is true. No row was added, and the
+rows-equals-records arithmetic in the record is unaffected (21 rows, 21 records, no file added).
+
+**THE FEATURE DOCUMENT'S OWN CITATION, fixed as instructed:** the T1 declaration's third open population
+read `okf-refresh.ts:46` without its directory; it now reads
+`packages/wiki/src/import/okf-refresh.ts:46`. Nothing else in the declaration was re-measured or
+re-argued — it is a record of the T1 measurement, and the only change is where the file resolves.
+
+**VERIFICATION, and the instruction's own grep, BEFORE and AFTER.** Exact command:
+`grep -rn 'deferred\|out of scope\|is not the source of truth\|still reads' docs/wiki-event-sourced-topology.md docs/graph-event-store.md`.
+
+BEFORE (4 hits, all false as present-tense claims):
+
+```
+docs/wiki-event-sourced-topology.md:13:outside a test**. **The flip is deferred** and §"What is deferred, and why" states the reason.
+docs/wiki-event-sourced-topology.md:251:`buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) still reads `wiki.pages.links`; and the
+docs/wiki-event-sourced-topology.md:848:## What is deferred, and why: the flip
+docs/graph-event-store.md:7:## It is additive, and it is not the source of truth yet
+docs/graph-event-store.md:11:**`graph_events` is not the source of truth for either graph.** …
+```
+
+AFTER (1 hit, and it is a DELIBERATE survival; the line number is the final tree's — the four BEFORE
+lines above carry the PRE-edit numbers, which is what that run printed):
+
+```
+docs/wiki-event-sourced-topology.md:1025:## What was deferred, and why: the flip
+```
+
+Why that one stays: it is a section TITLE naming a past event, in the past tense, over a section whose first
+sentence now says `THIS SECTION IS THE DEFERRAL, AT ITS OWN TENSE` and points at the landed flip. Deleting
+the heading would delete the record of the deferral the record exists to explain. The other three words are
+gone from both files: no `out of scope` anywhere, no `is not the source of truth`, no `still reads`. A second
+sweep for the same class — `grep -rn 'no production consumer\|nothing in production reads\|not the source of
+truth' docs/wiki-event-sourced-topology.md docs/graph-event-store.md` — returns ONE hit, and it is my own
+correction QUOTING the false sentence inside a paragraph that marks it FALSE.
+
+**What was judged HISTORY rather than a claim, and left untouched** (each a statement about a state that was
+true when written, at its own tense, and none of them about the flip's present status): the entire
+§"What the gate of record certified" section and its certificate at `aae2521b` / tree `c2afc7e4`; the
+`89190a2a`, `9e8aff47`, `ee16794e`, `2faf8c22`, `7686e37b`, `544e771c`, `9357de33` and `d2ddc3cf`
+measurements and the UNGATED labels on the trees behind them; the atomic-landing section and the eight-file
+fact; the window rules (five and six clauses), the repetition/worlds section, the database-provenance
+refutation, the determinism-alarm deaths, the copy's-tree forensics and the two traps; the coverage ledger of
+the four deleted queries; the two instrument defects; the `typecheck:tests` and skip-hole candidate; and, in
+`docs/graph-event-store.md`, the migration/convergence section, the two time axes, stream identity, provenance
+and versioning, the append-only barriers, two-projections-and-one-checkpoint, exactOptionalPropertyTypes and
+follow-ups 1, 2 and 4. Two further sentences were checked against the tree and deliberately kept because they
+are STILL TRUE: "a link to a retired identity lives in `pages.links` and never in the log" (it is the log's
+rule, and `resolvedTargets` still enforces it), and the coverage-ledger line that "no suite reads
+`wiki.pages.links` any more" is a statement about the RULE rather than about coverage.
+
+**Checks actually run, exact commands and observed results.**
+
+- `grep -rn 'deferred\|out of scope\|is not the source of truth\|still reads' …` → BEFORE 5 lines / AFTER 1,
+  both quoted above.
+- `grep -rn 'no production consumer\|nothing in production reads\|not the source of truth' …` → 1 hit, the
+  quoted false sentence inside its correction.
+- `grep -n 'introduction\|build-your-first-profile\|faq' docs/docs.json` → `25`, `80`, `91`: all three edited
+  pages are already published, so **no navigation line was changed and none was needed**.
+- `grep -rn 'available' packages/wiki/src/viewer/assets/*.js` → no client asset reads a graph availability
+  flag (`viewer-access-detail.js` and `viewer-connections.js` hits are their own unrelated strings), and
+  `grep -n 'panel-caption' packages/wiki/src/viewer/assets/viewer-dashboard.js` → the
+  `${plural(nodeCount,"node")} · ${plural(edgeCount,"edge")}` caption, which is what prints `0 nodes ·
+  0 edges` on a Stack-less run.
+- `git status --short` → exactly the seven granted paths: `M docs/README.md`, `M docs/graph-event-store.md`,
+  `M docs/guides/clp/build-your-first-profile.mdx`, `M docs/introduction.mdx`, `M
+  docs/troubleshooting/faq.mdx`, `M docs/wiki-event-sourced-topology.md`, `M
+  odd/tasks/wiki-topology-flip.md`. No source, no test, no gate, no cache and no scratch path.
+
+**NO TEST RUN, and that is the correct scope rather than an omission.** These are documentation files; the
+directory contract makes them consult-only, and `AGENTS.md` and `docs/README.md` both forbid a gate, a content
+pin or a CI check that fails because a record drifted — so there is no runnable check for this task and none
+was invented. Nothing in this task can change a verdict, because no code path reads these files: the record
+and the pages are read by humans and agents. The behaviour they describe was measured by T3, T6b, T7, T11 and
+T12 and is cited from their entries rather than re-measured here; this entry claims no new number of its own,
+and the two numbers it repeats (zero divergence; 1 and 4 ghosts, 1 and 2 residual nodes) are theirs.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed window),
+and any docs preview (`cd docs && npx mint dev` is a network-and-browser step the task did not authorize).
+
+Reversibility (S11 context): documentation only, so the restore is `git checkout fd13f104 --
+docs/wiki-event-sourced-topology.md docs/graph-event-store.md docs/README.md docs/introduction.mdx
+docs/guides/clp/build-your-first-profile.mdx docs/troubleshooting/faq.mdx` (`fd13f104` is this branch's tip
+before this task — the last commits to touch those paths are `b070ceb1` (the record) and `0688b1ec` (the
+five others), both ancestors of it — so that checkout returns all six byte-exactly), and no stored row,
+counter or derived table is touched by it.
+
+The T9 row is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed.
