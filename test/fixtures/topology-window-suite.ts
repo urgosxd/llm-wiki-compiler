@@ -58,6 +58,7 @@ import {
   type WikiTopologyProjection,
 } from "../../packages/wiki/src/dimensions/wiki/topology-projection.js";
 import { WIKI_PAGE_DIRECTORY, wikiPageId } from "../../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
+import { resolvedTargets } from "../../packages/wiki/src/compiler/resolved-targets.js";
 import { buildFrontmatter } from "../../packages/wiki/src/utils/markdown.js";
 
 /** One edge of a topology, as `[fromPageId, toPageId]`. */
@@ -88,20 +89,22 @@ export const CANONICAL = "vector-database";
  * These are the resolver's own semantics, not a fixture convenience.
  */
 export const POST_MERGE_INDEX: readonly PageTopologyIndexEntry[] = [
-  { slug: KEEPER, created: false, links: [CANONICAL] },
-  { slug: CANONICAL, created: false, links: [] },
+  { slug: KEEPER, created: false, body: "Embedding Index cites [[vector-database]]." },
+  { slug: CANONICAL, created: false, body: "" },
 ];
 
 /**
  * The index of the corpus as {@link stageCorpus} states it, before any merge.
  *
- * It is the same shape the resolver hands reconciliation: every page it can see, with the links its
- * current body resolves to. Nothing here is derived from the log.
+ * It is the same shape the resolver hands reconciliation: every page it can see, with the BODY its
+ * current bytes hold. Which of those bodies' mentions are EDGES is not stated here and cannot be
+ * (`PageTopologyIndexEntry` has no `links` field): the port derives it with the rule the index itself
+ * is built with, over the slugs this list holds.
  */
 export const STAGED_INDEX: readonly PageTopologyIndexEntry[] = [
-  { slug: ALIAS, created: false, links: [KEEPER] },
-  { slug: KEEPER, created: false, links: [ALIAS, CANONICAL] },
-  { slug: CANONICAL, created: false, links: [] },
+  { slug: ALIAS, created: false, body: "Vector DB cites [[embedding-index]]." },
+  { slug: KEEPER, created: false, body: "Embedding Index cites [[vector-db]] and [[vector-database]]." },
+  { slug: CANONICAL, created: false, body: "" },
 ];
 
 /** The F10 corpus: SIX pages in a chain, one link each, in the form the gate keeps. */
@@ -141,9 +144,21 @@ export function currentOf(projection: WikiTopologyProjection): Edge[] {
     .map((row) => [row.fromPageId, row.toPageId] as const);
 }
 
-/** The edges an index's resolved links state, as qualified page-id pairs. */
+/**
+ * The edges an index's bodies state, as qualified page-id pairs.
+ *
+ * The expectation is DERIVED with the producer's own rule (`resolvedTargets`, narrowed by the slugs
+ * the index itself holds) rather than read off a declared set, because a declared set is the shape
+ * `PageTopologyIndexEntry` no longer carries. It is the same function the port applies, which is what
+ * keeps the expectation and the behaviour from being two implementations of one question.
+ *
+ * @param index - The index, as the resolver would hand it to reconciliation.
+ * @returns One qualified pair per edge the index's bodies state.
+ */
 export function indexEdges(index: readonly PageTopologyIndexEntry[]): Edge[] {
-  return index.flatMap((page) => page.links.map((to) => [wikiPageId(page.slug), wikiPageId(to)] as const));
+  const known = new Set(index.map((page) => page.slug));
+  return index.flatMap((page) => [...resolvedTargets(page.body, known)]
+    .map((to) => [wikiPageId(page.slug), wikiPageId(to)] as const));
 }
 
 /**
@@ -334,9 +349,13 @@ function corpusSteps(
   async function stageCorpus(): Promise<void> {
     await inScope(async () => {
       const port = createPageTopologyEmitter(db, stackId);
-      await port({ slug: ALIAS, created: true, links: [KEEPER] });
-      await port({ slug: KEEPER, created: true, links: [ALIAS, CANONICAL] });
-      await port({ slug: CANONICAL, created: true, links: [] });
+      // A DECLARED DELTA, because these three pages have no markdown anywhere in this corpus: the
+      // fixture knows which edges the merge is about and holds no body to derive them from, so it
+      // states what it established rather than inventing bytes (S4). Each page is new here, so the
+      // log holds nothing for it and `held` contributes no edge of its own.
+      await port({ slug: ALIAS, created: true, established: [KEEPER], withdrawn: [] });
+      await port({ slug: KEEPER, created: true, established: [ALIAS, CANONICAL], withdrawn: [] });
+      await port({ slug: CANONICAL, created: true, established: [], withdrawn: [] });
     });
   }
   /** State the merge that supersedes the alias, in a SECOND emission scope. */
@@ -468,9 +487,14 @@ function retirementSteps(
     }
     await inScope(async () => {
       const port = createPageTopologyEmitter(db, stackId);
-      await port({ slug: RETIRED.source, created: true, links: [RETIRED.member, RETIRED.stale] });
-      await port({ slug: RETIRED.member, created: true, links: [] });
-      await port({ slug: RETIRED.stale, created: true, links: [] });
+      // A DECLARED DELTA for the source, and the reason is this corpus's whole subject: the log must
+      // state the two identities that are ABOUT to retire and NOT the phantom, while the page's own
+      // bytes name all three. Handing the body would state the phantom too, because it is still an
+      // index member at this instant — so what this fixture established is declared, and the edges it
+      // says the log already holds supply the rest (S4).
+      await port({ slug: RETIRED.source, created: true, established: [RETIRED.member, RETIRED.stale], withdrawn: [] });
+      await port({ slug: RETIRED.member, created: true, established: [], withdrawn: [] });
+      await port({ slug: RETIRED.stale, created: true, established: [], withdrawn: [] });
     });
     for (const [slug, title] of [targets[1], targets[2]]) {
       await stageStoredPage(harness, { slug, title, body: `${title} stands alone.\n`, orphaned: true });

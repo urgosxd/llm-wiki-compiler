@@ -51,8 +51,7 @@ import { applyCuratedOverlay } from "./curated-links-apply.js";
 import type { CuratedLinkStorePort } from "./curated-links.js";
 import type { ContextualLinkCounts, KnownPageIdentity, LinkPageSet } from "./link-anchoring.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
-import { indexMembershipOf, isIndexMember } from "./index-membership.js";
-import { resolvedTargets } from "./resolved-targets.js";
+import { isIndexMember } from "./index-membership.js";
 import * as output from "../utils/output.js";
 
 /**
@@ -387,17 +386,18 @@ export async function resolveLinks(
 }
 
 /**
- * Compute this run's rewrites, and — when the run emits topology — what each one's final body says.
+ * Compute this run's rewrites, and — when the run emits topology — what each one's final body IS.
  *
- * WHAT THIS PHASE ANSWERS, and what it deliberately does not: the link set the gate-approved body
- * resolves to. The other half of a topology fact — what the LOG already holds — belongs to the
- * emitter, which is the only side that can read the log, so the difference is taken there. That
- * split is T11: comparing the approved body against the PREVIOUS body cannot see a link generation
- * typed or dropped, because generation has already stored the new body by the time this reads it.
+ * WHAT THIS PHASE ANSWERS, and what it deliberately does not: the FINAL, gate-approved body of every
+ * page it handed the gate. Which edges those bytes state, and what the LOG already holds, both belong
+ * to the emitter — the only side that can read the log — so the difference is taken there. That split
+ * is T11: comparing the approved body against the PREVIOUS body cannot see a link generation typed or
+ * dropped, because generation has already stored the new body by the time this reads it.
  *
- * The extraction is `resolvedTargets` (`./resolved-targets.ts`), the very function `buildPage`
- * populates `pages.links` with, so the fact is about what the row writer WOULD record rather than
- * a rival reading of the markdown, and it needs no log scan and no read of `wiki.page_links`.
+ * NO LINK SET LEAVES THIS PHASE (S4). The resolution rule is not re-implemented here: the port applies
+ * `resolvedTargets` (`./resolved-targets.ts`), the very function `buildPage` populates `pages.links`
+ * with, over the membership of the index this phase hands it. That is why the port needs no log scan
+ * and no read of `wiki.page_links` either.
  *
  * @param root - Absolute project root the reads are confined under.
  * @param env - Environment naming the Stack this resolution reads candidates from.
@@ -407,7 +407,7 @@ export async function resolveLinks(
  * @param gate - What the final gate judges against, and where its counts go.
  * @param curatedStore - The run's curated-link store, or undefined for the file one.
  * @param topology - The emission scope, when this run emits; absent means collect nothing.
- * @returns The rewrites, what each rewritten page's approved body links to, and — when `topology`
+ * @returns The rewrites, what each handed page's approved body is, and — when `topology`
  *   was supplied — the whole index as reconciliation receives it.
  */
 async function resolveLinkWrites(
@@ -424,12 +424,11 @@ async function resolveLinkWrites(
   if (titleIndex.length === 0) return { writes: [], facts: new Map(), pages: [] };
   await restoreCuratedLinks(root, scopedPages(titleIndex, changedSlugs, newSlugs), curatedStore);
   const bodies = collectFinalBodies(titleIndex, changedSlugs, newSlugs);
-  // The INDEX inside `known`, and not the gate's wider page set: an edge joins two pages this
-  // resolver can read and rewrite, because those are the pages whose bodies this phase is about.
-  // Derived through the SAME rule the index was built with, so the two cannot disagree.
+  // The INDEX this phase reconciles against carries the membership, and neither this phase nor the
+  // port needs a second answer: every page's entry states its BODY, and which of those bytes'
+  // mentions is an edge is the port's rule (S4). So this phase states no link set anywhere.
   const emission = topology === undefined ? undefined : {
     created: topology.created, facts: new Map<string, PageLinkFacts>(),
-    known: indexMembershipOf(titleIndex),
   };
   const writes = await gateFinalBodies(
     root, env, titleIndex, bodies, gate, source !== undefined, emission,
@@ -441,22 +440,24 @@ async function resolveLinkWrites(
 }
 
 /**
- * The whole index, as reconciliation receives it: each page and the links its FINAL body resolves to.
+ * The whole index, as reconciliation receives it: each page and the body its FINAL bytes hold.
  *
  * This is the SECOND read of the read model the feature permits (T9's genesis was the first, and the
  * Manager's ruling in the feature document governs both: ALLOWED as a backstop, FORBIDDEN as the
- * mechanism that keeps the log true), and it lives here because the resolver owns the rule it
- * applies: the source of every target is {@link resolvedTargets}, the same extraction and the same
- * index filter the deltas use. The emitter is therefore never asked a second time how a mention
- * resolves, and reconciliation cannot disagree with the deltas about what an edge is.
+ * mechanism that keeps the log true), and it lives here because the resolver owns the CORPUS it is
+ * taken over (`buildTitleIndex`) while the port owns what a body's mentions MEAN.
  *
- * TWO POPULATIONS, ONE RULE. A page this run HANDS the gate carries the link set its final,
- * gate-approved body resolves, and is marked {@link PageTopologyIndexEntry.sourced}: the source states
- * its edges and the backstop must not restate them. Every other page carries the baseline body the
- * rows hold, and is the backstop's domain. Both sides of the comparison are therefore the SAME
- * resolved link set against the SAME log state — that is the one comparison rule — and the only
- * difference between the two mechanisms is which of them owns a page. A run that emits nothing reads
- * nothing: no emission, no index snapshot.
+ * TWO POPULATIONS, ONE RULE. A page this run HANDS the gate carries the body its FINAL, gate-approved
+ * bytes hold, and is marked {@link PageTopologyIndexEntry.sourced}: the source states its edges and
+ * the backstop must not restate them. Every other page carries the baseline body the rows hold, and
+ * is the backstop's domain. Both sides of the comparison are therefore the SAME body against the SAME
+ * log state — that is the one comparison rule — and the only difference between the two mechanisms is
+ * which of them owns a page. A run that emits nothing reads nothing: no emission, no index snapshot.
+ *
+ * A BODY AND NEVER A LINK SET: which of a body's mentions is an EDGE is the port's question, answered
+ * with the membership of the index it reconciles against (`topology-emission.ts`), so this phase
+ * cannot describe one thing while the port states another (S4). What it does own is the rule that
+ * builds the INDEX itself (`isIndexMember`), which is why the two cannot describe different wikis.
  *
  * THE HANDED POPULATION IS WIDER THAN THE REWRITTEN ONE (F10), and the flag says so. A page whose
  * generated body already carries the link set the resolver composes resolves to the same bytes and is
@@ -465,18 +466,18 @@ async function resolveLinkWrites(
  * backstop, which is the one thing the criterion must not depend on.
  *
  * @param titleIndex - Every page the resolver can see.
- * @param emission - The run's created set, the handed pages' approved link sets, and the index's slugs.
+ * @param emission - The run's created set and the handed pages' approved bodies.
  * @returns One entry per page; empty when the run emits nothing.
  */
-function indexTopology(titleIndex: readonly PageInfo[], emission?: { readonly created: ReadonlySet<string>; readonly facts: ReadonlyMap<string, PageLinkFacts>; readonly known: ReadonlySet<string> }): PageTopologyIndexEntry[] {
+function indexTopology(titleIndex: readonly PageInfo[], emission?: { readonly created: ReadonlySet<string>; readonly facts: ReadonlyMap<string, PageLinkFacts> }): PageTopologyIndexEntry[] {
   if (emission === undefined) return [];
   return titleIndex.map((page) => {
     const handed = emission.facts.get(page.slug);
-    // A HANDED page's OWN entry: the link set its approved body resolves, and the flag that keeps the
-    // backstop off its edges. It is the same set its facts are stated from, so reconciliation and the
-    // delta answer the log with one voice.
-    if (handed !== undefined) return { slug: page.slug, created: handed.created, links: [...(handed.links ?? [])], sourced: true };
-    return { slug: page.slug, created: emission.created.has(page.slug), links: [...resolvedTargets(page.originalBody ?? page.body, emission.known)] };
+    // A HANDED page's OWN entry: the body its gate approved, and the flag that keeps the backstop off
+    // its edges. It is the same body its facts are stated from, so reconciliation and the delta answer
+    // the log with one voice.
+    if (handed !== undefined) return { slug: page.slug, created: handed.created, body: handed.body, sourced: true };
+    return { slug: page.slug, created: emission.created.has(page.slug), body: page.originalBody ?? page.body };
   });
 }
 
@@ -639,58 +640,58 @@ function linkBody(
 /**
  * What one HANDED page's body makes true, AS THE PORT RECEIVES IT.
  *
- * The page, whether this run created it, and the WHOLE link set its final, gate-approved body
- * resolves to. One shape, not two: the port's request is the only place a fact can be added to, and
- * a delta here beside a set there would let this phase describe one thing while the port was told
- * another.
+ * The page, whether this run created it, and the FINAL, gate-approved body. One shape, not two: the
+ * port's request is the only place a fact can be added to, and a delta here beside a body there would
+ * let this phase describe one thing while the port was told another.
+ *
+ * A BODY AND NEVER THE LINKS IT RESOLVES TO (S4). Which of a body's mentions is an EDGE is the port's
+ * question, answered with the membership of the index it reconciled against — the same index this
+ * phase hands it — so a stage can no longer state a membership the port would have to take on faith.
+ * The precedent is `PageTopologyRewrite` losing its `known` field, and this is the same removal one
+ * level up: the field is GONE, not validated, not defaulted and not kept as a legacy form.
  *
  * EVERY PAGE THIS PHASE HANDS THE GATE CARRIES ONE OF THESE, whether or not it is written (F10). The
  * port decides the difference against the LOG, so an unchanged page and a rewritten one are the same
- * question asked of the same two sets; what separates them is only which pages the run READ, and this
- * phase reads every page it hands over.
+ * question asked of the same two things — the approved bytes and the log — and what separates them is
+ * only which pages the run READ, and this phase reads every page it hands over.
  *
- * THE LINK SET IS NOT A DELTA AGAINST THE PREVIOUS BODY, and that is what T11 changed. Generation
- * stores a page's new body before this phase reads it, so a link generation typed into — or dropped
- * from — a page sits on BOTH sides of a before/after comparison: the difference is empty and the
- * source would state nothing about it, leaving the reconciliation backstop to say it a run late. The
- * other side of the comparison is the LOG, which only the emitter holds, so this phase answers "what
- * does the approved body link to" and the port answers "what does the log already hold". The previous
- * body keeps its one remaining job: it is the baseline {@link rewritePage} decides the WRITE against.
+ * THE BODY IS THE WHOLE BODY, never a delta against the previous one, and that is what T11 changed.
+ * Generation stores a page's new body before this phase reads it, so a link generation typed into —
+ * or dropped from — a page sits on BOTH sides of a before/after comparison: the difference is empty
+ * and the source would state nothing about it, leaving the reconciliation backstop to say it a run
+ * late. The other side of the comparison is the LOG, which only the emitter holds, so this phase
+ * answers "what are the approved bytes" and the port answers "which edges do they state, and what
+ * does the log already hold". The previous body keeps its one remaining job: it is the baseline
+ * {@link rewritePage} decides the WRITE against.
  *
  * `created` is the caller's declaration and not something this module can see: every page the
  * resolver reads was already written by the run's generation stage, so a page that did not exist
  * before this compile is indistinguishable from one that did -- except by the run's own record of
  * what it created.
  */
-type PageLinkFacts = Parameters<PageTopologyEmitter>[0];
+type PageLinkFacts = { readonly slug: string; readonly created: boolean; readonly body: string };
 
 /** Everything one link-resolution pass answers: the rewrites, the handed pages' facts, and the index. */
 type LinkResolution = { readonly writes: CompilePageWrite[]; readonly facts: ReadonlyMap<string, PageLinkFacts>; readonly pages: readonly PageTopologyIndexEntry[] };
 
 /**
- * The facts one rewrite makes true: the link set its AFTER body resolves, as the log's comparison
- * input.
+ * The facts one rewrite makes true: the FINAL, gate-approved body, as the log's comparison input.
  *
- * THE AFTER BODY IS THE GATE-APPROVED ONE, and it is the whole set — never a difference against the
- * before body, which is T11's defect (see {@link PageLinkFacts}). There is NO created-page
+ * THE APPROVED BODY IS THE GATE-CHECKED ONE, and it is the whole body — never a difference against
+ * the before body, which is T11's defect (see {@link PageLinkFacts}). There is NO created-page
  * exception: a created page's generated body is already in `page.body` because generation wrote it
  * before this phase ran, and treating it as empty re-states every link of a page the run reports as
- * created on every run. The resolver's index filter still decides which targets are edges at all
- * (S6): a target that names no page of this wiki is dropped here, not in the emitter.
+ * created on every run. Which of its mentions are EDGES is not decided here (S4): the port applies
+ * `resolvedTargets` with the membership of the index it reconciled against, so the target filter is
+ * applied once, in one place, on the same corpus the index was built from.
  *
  * @param page - The page being rewritten.
  * @param linked - The AFTER body the gate approved.
- * @param known - The slugs the resolver's index holds.
  * @param created - Whether this run created the page.
- * @returns The request the port receives, once per rewritten page.
+ * @returns The request the port receives, once per page this phase handed the gate.
  */
-function linkFactsOf(
-  page: PageInfo,
-  linked: string,
-  known: ReadonlySet<string>,
-  created: boolean,
-): PageLinkFacts {
-  return { slug: page.slug, created, links: [...resolvedTargets(linked, known)] };
+function linkFactsOf(page: PageInfo, linked: string, created: boolean): PageLinkFacts {
+  return { slug: page.slug, created, body: linked };
 }
 
 /**
@@ -713,7 +714,7 @@ async function gateFinalBodies(
   bodies: ReadonlyMap<string, FinalBody>,
   gate: LinkGateOptions | undefined,
   rowBacked: boolean,
-  emission?: { readonly created: ReadonlySet<string>; readonly facts: Map<string, PageLinkFacts>; readonly known: ReadonlySet<string> },
+  emission?: { readonly created: ReadonlySet<string>; readonly facts: Map<string, PageLinkFacts> },
 ): Promise<CompilePageWrite[]> {
   if (bodies.size === 0) return [];
   const pages = await linkPageSetFor(root, env, titleIndex, gate?.pageContent, rowBacked);
@@ -725,7 +726,7 @@ async function gateFinalBodies(
     // THE FACTS ARE EVERY HANDED PAGE'S, not only the write's. The fact decision compares the approved
     // link set against the LOG, so it is as answerable for a page this phase hands back unchanged as
     // for one it rewrites — and it is the only stage of the run that read this page's body (F10).
-    emission?.facts.set(page.slug, linkFactsOf(page, validated.body, emission.known, emission.created.has(page.slug)));
+    emission?.facts.set(page.slug, linkFactsOf(page, validated.body, emission.created.has(page.slug)));
     const write = rewritePage(page, validated.body);
     if (write === null) continue;
     writes.push(write);
@@ -916,11 +917,11 @@ export async function resolveAndApplyLinks(
  * Used ONLY on the path that resolves a port without a batch transaction, where the port's own
  * contract refuses to append (facts reached outside a batch would commit alone). It stays here so
  * that shape keeps the same behaviour it always had: the wrapper hands the port the page's APPROVED
- * link set, and the emitter decides the difference against the log.
+ * BODY, and the emitter derives what those bytes state and decides the difference against the log.
  *
  * @param sink - The row writer the batch already called.
  * @param emitter - The topology port this run resolved.
- * @param facts - One entry per page this phase handed the gate, carrying its final resolved link set.
+ * @param facts - One entry per page this phase handed the gate, carrying its final approved body.
  * @returns A sink with the same contract and the same bytes.
  */
 function emittingSink(

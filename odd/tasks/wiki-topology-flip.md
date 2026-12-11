@@ -214,7 +214,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T2 | S3, S5 | worker | done | pending close-out |
 | T3 | S2, S15 | worker | done | pending close-out |
 | T4 (T4a) | S3 | worker | done | pending close-out |
-| T4b | S4 | worker | pending | pending close-out |
+| T4b | S4 | worker | done | pending close-out |
 | T5 | S7 | worker | pending | pending close-out |
 | T6 | S1, S6, S8 | worker | pending | pending close-out |
 | T7 | S10 | worker | pending | pending close-out |
@@ -745,3 +745,262 @@ for the absence's RED, they are not T7's evidence), the `tsconfig.test.json` typ
 `docs/wiki-event-sourced-topology.md` does not yet describe the sole-writer pin).
 
 Nothing was committed; every task row above keeps `pending close-out`.
+
+**L6** (T4b, worker; surfaces extended by the Manager's ruling during the task): NO STAGE SUPPLIES A
+MEMBERSHIP, and the wrong shape is UNREPRESENTABLE rather than validated. Serves S4.
+
+THE SHAPE REMOVED, verbatim from the interfaces before this change:
+
+- `PageTopologyPageFacts.links?: readonly string[]` (`trust/page-apply.ts:141`), whose only reader was
+  `approvedLinks`'s first branch `if (request.links !== undefined) return new Set(request.links);`
+  (`topology-emission.ts:843`) — a stage's ABSOLUTE edge set, returned VERBATIM and bypassing the
+  port's own rule and the log's `held`.
+- `PageTopologyIndexEntry.links: readonly string[]` (`page-apply.ts:233`), the same absolute set on the
+  reconcile path, filled verbatim at `resolver.ts:478-479` and consumed at `topology-emission.ts:675`
+  (`edgesResolvedBy`) and `:741` (`pageFacts`).
+
+Neither survives in ANY form: no validation, no default, no legacy branch, no `links` key left in
+`packages/wiki/src/trust/page-apply.ts` at all. What replaced them, verbatim as the interfaces now
+read (doc blocks abridged; the fields are the claim):
+
+```
+export interface PageTopologyPageFacts {
+  readonly slug: string;
+  readonly created: boolean;
+  readonly body?: string;        // FINAL, gate-approved body, frontmatter stripped
+  readonly rewrite?: PageTopologyRewrite;
+  readonly established?: readonly string[];
+  readonly withdrawn?: readonly string[];
+}
+
+export interface PageTopologyIndexEntry {
+  readonly slug: string;
+  readonly created: boolean;
+  readonly body: string;         // the body the page's CURRENT bytes hold
+  readonly sourced?: boolean;
+}
+```
+
+THE PRODUCERS THAT MOVED, and to what. Only ONE production producer ever set `links`:
+
+- `resolver.ts` `linkFactsOf` (`:693`) — the resolution seam. It holds the gate-approved body at
+  `:687` (`validated.body`), so it now hands `{ slug, created, body: linked }`. Nothing is fabricated:
+  the bytes it hands are the bytes the write will store.
+- `resolver.ts` `indexTopology` (`:478-479`) — reconciliation's index. A HANDED page's entry now carries
+  the approved body (`handed.body`) and every other page's entry the body the rows hold
+  (`page.originalBody ?? page.body`).
+
+The remaining producers are UNCHANGED because they never carried a membership:
+`link-repair.ts:511` and `link-review.ts:601` state `rewrite: { before, after }` (the two bodies), and
+`established`/`withdrawn` stays as the declared-delta residual exactly where no body exists — the
+T4b paragraph's own sentence. NOTE for the record: the assignment's surface named
+`packages/wiki/src/dimensions/wiki/link-repair.ts`, which does not exist; the real producer is
+`packages/wiki/src/compiler/link-repair.ts` and it needed no edit.
+
+HOW THE PORT DERIVES THE SET, and why no extra statement is charged. `approvedLinks` resolves the body
+with `resolvedTargets` narrowed by the membership IN FORCE for the emission scope: the slugs of the
+index the scope reconciled against, or — before any reconcile, i.e. for a post-seam `rewrite` — the
+port's own rows (`createIndexMembershipSource`), which is the rule `PageTopologyRewrite` already
+stated. This is a DELIBERATE DEVIATION from the Manager's wording (`await scope.known()` on the
+index side), recorded rather than absorbed, and the DECISIVE reason is MEASURED, not argued: repoint
+`known` at the rows source and the cost-bound corpus states **200 declarations instead of 399** and
+two reconcile cases fail (`test/topology-reconcile.test.ts`'s F10 volume case, and the reconcile half
+of `test/genesis-emission.test.ts`). The cost-bound corpus is written through the emitter alone — it
+has no `wiki.pages` row at all — so a rows-derived membership is EMPTY there, and probe A below is
+the witness that this is the corpus's own property rather than an accident of the measurement.
+
+The reason I first gave is MECHANICALLY TRUE BUT INERT, and the independent verifier measured that:
+the emitter's connection cannot see rows the ambient transaction has not committed, but that state has
+NO OCCASION IN PRODUCTION — generation's page rows are committed before `finalizeWiki` runs the
+resolution seam, and `withTenant` opens its OWN transaction, under which BOTH reads are blind if
+anything were uncommitted. So the uncommitted-row argument decides nothing and is not the argument;
+it is recorded here as inert so a later reader does not inherit it as the justification.
+
+THE EQUIVALENCE, established by the verifier rather than assumed: the reconciled index IS
+`buildTitleIndex` over the same `concepts` rows, narrowed by the same `isIndexMember` predicate — and
+NO PAGE-ROW WRITE SEPARATES THE TWO READS, so the derived set and the port's own rows source agree by
+construction as well as in practice. `indexTopology` maps a title index that is already
+`isIndexMember`-filtered, so `new Set(pages.map(p => p.slug))` IS `indexMembershipOf(titleIndex)`; the
+derivation is therefore not a weaker answer, it is the same answer reached without a statement.
+
+TWO RESIDUES THE VERIFIER NAMED, recorded rather than defended away:
+
+(i) THE DECLARED DELTA IS APPLIED TO `held` WITH NO NARROWING, so for a page the log holds nothing for
+it is EFFECTIVELY AN ABSOLUTE SET — a caller can state `established: [anySlug]` and get the edge. That
+is sanctioned by S4's own sentence and by the T4b ruling (`The declared established/withdrawn delta
+stays only where no body exists to derive from`), and it has NO PRODUCTION CALLER: `link-repair.ts:508`
+and `link-review.ts:599` pass `rewrite` (bytes), the resolver passes `body`, and only fixtures state a
+delta. The residual is in the fixtures' hands, and a future production caller of it would be the
+regression this residual exists to be watched for.
+
+(ii) A CALLER SUPPLIES BYTES, so a LYING CALLER CAN FABRICATE A BODY — a body that does not match the
+bytes the write stores. That is not a membership (S4 is met: the port still decides which mentions are
+edges, over which pages) but it is a trust boundary that moved rather than closed: the port trusts the
+caller's prose, where it used to distrust the caller's edge set. Recorded as the boundary's true shape,
+not as a hole this task fixed.
+
+WHAT THE STOP CONDITION NEARLY CAUGHT, and where. The STOP was taken BEFORE any write, and it was
+right: removing the two fields required edits OUTSIDE the granted surfaces —
+`test/fixtures/topology-window-suite.ts:337-339` (`stageCorpus`), `:90-105` (`POST_MERGE_INDEX`,
+`STAGED_INDEX`), `:145` (`indexEdges`), `:490-492` (`stageRetirementCorpus` — MISSED by my first
+sweep and found by a failing case), `test/topology-projection.test.ts:83`, and
+`test/topology-cost-bound.test.ts:222/238/267`. The Manager granted all four paths and ruled the
+split that governs them: A DELTA IS NOT A MEMBERSHIP, so a fixture that holds ONLY a target set
+states `established`/`withdrawn`, and one that holds bodies states the body. Applied exactly:
+`stageCorpus` (no markdown anywhere) → delta; `stageRetirementCorpus` → delta, because its PAGE
+bytes name the phantom the log must NOT state (handing the body would state it);
+`topology-projection.test.ts:83` → delta; `POST_MERGE_INDEX`/`STAGED_INDEX`/`bigIndex`/`indexOf` →
+bodies, each chosen so the derived set EQUALS the links it declared before.
+
+`POST_MERGE_INDEX` was the sharp one, as the Manager said: it keeps the alias ABSENT so nothing
+resolves into it. Its bodies avoid naming the alias (`\"Embedding Index cites [[vector-database]].\"`,
+`\"\"`) and the entry list is unchanged, so the derived set is the one edge `KEEPER -> CANONICAL`
+and the alias stays out of the population. `indexEdges` now derives its expectation from the bodies
+with `resolvedTargets` — the SAME function the port applies, imported rather than re-implemented — so
+the asserted edge sets are byte-identical to before.
+
+CHECKS ACTUALLY RUN, exact commands and observed results.
+
+- RED, at the pre-change code WITH the new cases present (scratch copy of the worktree in
+  `mktemp -d /tmp/t4b-red-XXXXXX`, `node_modules` symlinked, the three production files written back
+  from `git show HEAD:<path>`, run there so the real tree was never touched; copy removed, no path
+  left under `/tmp/t4b-red-*`):
+  `node node_modules/vitest/vitest.mjs run test/genesis-emission.test.ts` → exit 1,
+  `Test Files 1 failed (1)`, `Tests 4 failed | 10 passed (14)`, and the three new cases fail with
+  `TypeError: page.links is not iterable` at `edgesResolvedBy (topology-emission.ts:675)` — the
+  deleted shape, named by the failure. (The fourth red is the pre-existing race case, whose fixture
+  now states a body: the same TypeError, so that fixture edit is not vacuous.)
+- GREEN, same file, on the real tree: exit 0, `Test Files 1 passed (1)`, `Tests 14 passed (14)`.
+- `node node_modules/vitest/vitest.mjs run test/resolver-emission.test.ts test/topology-reconcile.test.ts
+  test/topology-projection-diff.test.ts test/genesis-emission.test.ts test/index-membership-f12.test.ts
+  test/topology-node-diff.test.ts test/topology-comparison-coverage.test.ts` → exit 0,
+  `Test Files 7 passed (7)`, `Tests 53 passed (53)`.
+- `node node_modules/vitest/vitest.mjs run test/topology-cost-bound.test.ts` → exit 0,
+  `Tests 1 passed (1)`, and the numbers are the ones the record already holds, verbatim:
+  `emitting run: 399 fact(s)`, `in-sync pass: 1 statement(s), 0 fact(s)`,
+  `generation-typed pass: 1 statement(s), 1 fact(s)` (`gen-p001 -> gen-p003`),
+  `generation-dropped pass: 1 statement(s), 1 fact(s)` (`gen-p000 -> gen-p001`), `settled 0`,
+  `200 pages, log 399 rows`. NO statement was added by the membership derivation.
+- `node node_modules/vitest/vitest.mjs run test/viewer-graph.test.ts
+  test/viewer-graph-unavailable.test.ts test/dimensions/wiki-topology-rows.test.ts
+  test/dimensions/wiki-projection-sole-writer.test.ts` → exit 0, `Test Files 4 passed (4)`,
+  `Tests 32 passed (32)` (the flip's own suites).
+- COVERAGE OF THE ONES THE NAMED LIST MISSES — every suite that calls the resolver seam or a
+  post-seam producer, run because the resolver's request shape moved:
+  `node node_modules/vitest/vitest.mjs run test/resolver-dollar-patterns.test.ts
+  test/compile-marker-ordering.test.ts test/embeddings-v3-flip.test.ts test/okf-run-import.test.ts
+  test/okf-refresh-drains-pending.test.ts test/post-seam-emission.test.ts
+  test/compile-fault-injection.test.ts test/compiler/link-review-candidates.test.ts
+  test/compiler/wiki-stability.test.ts test/compiler/link-gate.test.ts
+  test/compiler/link-review.test.ts` → exit 0, `Test Files 11 passed (11)`, `Tests 53 passed (53)`.
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics (scope note unchanged: the
+  root project EXCLUDES `**/*.test.ts`, so the test files are not covered by this run).
+- `./node_modules/.bin/fallow --root . audit --gate new-only` → exit 0, `✓ No issues in 32 changed
+  files`. It first reported `warn — 1 duplication introduced` (a 9-line clone between my two new
+  cases' arrange blocks, `test/genesis-emission.test.ts:326-334` vs `:355-363`), which under
+  `scripts/fallow-ci.sh` REFUSES a commit; cleared by extracting the shared arrange into
+  `scopeOverTwoPages`, with every assertion kept verbatim.
+- `grep -rn "request.links\|links?" packages/wiki/src/trust/page-apply.ts
+  packages/wiki/src/dimensions/wiki/topology-emission.ts` → NO OUTPUT, exit 1.
+- `grep -rn "links:" packages/wiki/src/trust/page-apply.ts` → NO OUTPUT, exit 1 (neither interface
+  declares a membership).
+- `git status --short` → exactly the 8 paths this task touched, every one inside the granted set:
+  `M packages/wiki/src/compiler/resolver.ts`, `M packages/wiki/src/dimensions/wiki/topology-emission.ts`,
+  `M packages/wiki/src/trust/page-apply.ts`, `M test/fixtures/topology-window-suite.ts`,
+  `M test/genesis-emission.test.ts`, `M test/topology-cost-bound.test.ts`,
+  `M test/topology-node-diff.test.ts`, `M test/topology-projection.test.ts` (plus this document).
+
+PRESERVE, one assertion per touched behaviour that had one: the declared-delta form is unchanged and
+still pinned by `test/topology-projection-diff.test.ts:488-489` (establish, then withdraw) and
+`test/genesis-emission.test.ts:298` (an OBSERVING run declares a node); the `rewrite` form is
+unchanged and still pinned by `test/index-membership-f12.test.ts` R1/R2 (an orphaned target states NO
+edge; the membership stays the port's); every reconcile/projection edge set is asserted unchanged
+(`currentOf`, `indexEdges`, `diffOf`, the F13 narrowed-vs-unnarrowed sets), and `POST_MERGE_INDEX`'s
+alias-absent property is still pinned by `test/topology-reconcile.test.ts`'s first case.
+
+Diffstat (`git diff --stat`, this task's 8 files): 376 insertions, 198 deletions — `resolver.ts` 141,
+`topology-emission.ts` 141, `page-apply.ts` 109, `topology-window-suite.ts` 54,
+`genesis-emission.test.ts` 89, `topology-cost-bound.test.ts` 25, `topology-node-diff.test.ts` 9,
+`topology-projection.test.ts` 6. Most of the volume is doc blocks that stated the DELETED rule
+(\"the link set is the whole set\", \"the resolver always does\") and would otherwise have described
+behaviour the code no longer has.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window), the mutation pin (T7's; this task's rules are not comparisons), the reversibility record
+(T8's), `tsconfig.test.json`'s typecheck of the moved test files (reported in L3/L4 as carrying a
+pre-existing baseline), and `pnpm run lint` (red at the base with ten inherited excesses; the
+`max-lines` ceiling was not re-measured for the moved test files).
+
+**L6 addendum (T4b, after independent verification: PASS — S4 met).** Two durable probes added and the
+causal emphasis corrected; nothing else changed.
+
+PROBE A — `test/topology-cost-bound.test.ts`, inside `measureCost` immediately after
+`const inSync = await measurePass(index);` (lines 263-266), verbatim:
+
+```ts
+  expect(
+    await db.execute(sql`select 1 from wiki.pages where stack_id = ${stackId}::uuid and slug like 'gen-p%'`),
+    "S4: the corpus holds no wiki.pages row, so the reconciled index is the only membership in force",
+  ).toHaveLength(0);
+```
+
+It pins the FACT the deviation rests on: the 200-page measured corpus has no `wiki.pages` row, so on
+that population the reconciled index is the ONLY membership that could be in force — the measurement
+above cannot be passing because a rows read quietly supplied the same answer.
+
+PROBE B — `test/genesis-emission.test.ts`, a new case `states NO edge for an INDEX body's mention that
+names no page the index holds (S4)`, using that file's own `indexEntry`/`inBatch`/`counts`/`rows`
+helpers with the supplied assertions unchanged: reconciliation of an index whose `alpha` body names
+`[[gamma|Gamma Concept]]` states TWO declarations and ZERO `LinkEstablished`. It is the INDEX-side
+counterpart of the handed-page narrowing — the residual (ii) boundary's other half — and it fails if
+the entry-body narrowing is dropped.
+
+THE DIFFERENTIAL the verifier ran, recorded: `17d00558` vs this tree — all six `[topology-diff]` lines
+and all three `[reconcile]` lines BYTE-IDENTICAL, with three asserted cases ADDED and zero removed or
+renamed. So the change is behaviour-preserving on every printed population and strictly additive on
+the assertions.
+
+THE INSTRUMENT'S DEFECT, advisory and NOT REPAIRED HERE: the in-sync STATEMENT COUNTER IS BLIND TO
+READS ISSUED INSIDE `db.transaction` — `timeSelection` wraps only `handle.execute`
+(`test/topology-cost-bound.test.ts:402-409`), so a read that reaches the database through a transaction
+handle is not counted. `reconciliation adds no statement of its own` is therefore TRUE IN THE CODE and
+NOT PROVEN BY THAT COUNT; probe A narrows the gap for this population by showing there is no page row
+to read, and it does NOT close it. The counter is a limitation of the measuring instrument, and
+repairing the instrument is not this task's and not this feature's — it is recorded so the next reader
+of `1 statement(s)` reads it as a count of what the handle saw, not as a bound.
+
+Checks actually run for the addendum, exact commands and observed results:
+
+- `node node_modules/vitest/vitest.mjs run test/genesis-emission.test.ts
+  test/topology-cost-bound.test.ts test/topology-reconcile.test.ts test/topology-projection.test.ts
+  test/resolver-emission.test.ts test/index-membership-f12.test.ts test/topology-node-diff.test.ts
+  test/topology-comparison-coverage.test.ts` → exit 0, `Test Files 8 passed (8)`, `Tests 52 passed
+  (52)`. Per file: `genesis-emission` 15 (was 14), `topology-cost-bound` 1, `topology-reconcile` 5,
+  `topology-projection` 5, `resolver-emission` 11, `index-membership-f12` 6, `topology-node-diff` 6,
+  `topology-comparison-coverage` 3. The assignment PREDICTED 53 (51 + 2); the measured baseline for
+  these eight files is 50, so the two probes land at 52 — the arithmetic, not the probes, was off, and
+  no case is missing: 50 + 2 = 52 checks out against the per-file counts above.
+- `node node_modules/vitest/vitest.mjs run test/viewer-graph.test.ts
+  test/viewer-graph-unavailable.test.ts test/dimensions/wiki-topology-rows.test.ts
+  test/dimensions/wiki-projection-sole-writer.test.ts` → exit 0, `Test Files 4 passed (4)`,
+  `Tests 32 passed (32)`.
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics.
+- `./node_modules/.bin/fallow --root . audit --gate new-only` → exit 0, `✓ No issues in 32 changed
+  files` (no clone: probe A is four statements and probe B is a case, neither duplicating an existing
+  block).
+- `wc -l` → `651 test/genesis-emission.test.ts`, `482 test/topology-cost-bound.test.ts`; the house
+  `max-lines` rule skips comments and blank lines, and on that measure they are 380 and 242, both under
+  399. Case sizes: probe B is 16 lines (5 of them comment), probe A is 4 statements — both far under
+  40. NO other case was compressed to make room.
+- `git status --short` → the same NINE paths as before this addendum (the eight of L6 plus this
+document); nothing outside the granted set.
+
+T4b stays `done` on the evidence above; `Commit: pending close-out`, and nothing was committed.
+
+Nothing was committed. Reversibility (S11 context): no stored data, row or counter was touched — the
+change is two interfaces, their consumers and their fixtures — so the restore is `git checkout <base>
+-- packages/wiki/src/trust/page-apply.ts packages/wiki/src/dimensions/wiki/topology-emission.ts
+packages/wiki/src/compiler/resolver.ts` plus the five test paths, and the log and tables are
+untouched by construction.
+
+T4b is marked done on the evidence above; `Commit: pending close-out`.

@@ -80,7 +80,11 @@ it.skipIf(!reachable)(
     // claim the edge is gone while the projection still holds it — a disagreement in the direction
     // this task must not introduce, and the reason the rule is conditional rather than absolute.
     await suite.inScope(async () => {
-      await suite.port()({ slug: ALIAS, created: false, links: [KEEPER] });
+      // A DECLARED DELTA, because this page has no markdown anywhere in this corpus: the fixture knows
+      // the edge the merge is about and holds no body to derive it from, so it states what it
+      // established rather than inventing bytes (S4). The log holds nothing for the page yet, so
+      // `held` contributes no edge of its own.
+      await suite.port()({ slug: ALIAS, created: false, established: [KEEPER], withdrawn: [] });
     });
     await suite.mergeAlias();
 
