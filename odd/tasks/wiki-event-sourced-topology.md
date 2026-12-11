@@ -3550,7 +3550,11 @@ Cached:    0 cached, 1 total
 and `GATE_EXIT=0` from `exit.txt` — the exit the gate reports for itself, not an inference from silence.
 The test database was a real, per-run one — the log's line begins `started pgvector/pgvector:pg16 container laughing_mirzakhani`
 on database `test`. **THE LINE IS TRUNCATED AT THE CONTAINER NAME ON PURPOSE**: the rest of it carries a
-connection URL, and this document quotes no credential-bearing URL from anywhere.
+connection URL, and this document quotes no credential-bearing URL from anywhere. **AND THESE TWO COUNTS ARE
+UNSUPPORTED BY ARTIFACT — `/tmp/gate-f14.vO0fOm` was distilled to a 36-line summary and REMOVED, which is this
+record's own retention failure (L29(g)):** they are reproducible only by re-running the full suite, and **the
+next full-suite gate's log is the artifact that supersedes them**, written to the committed summary path
+`docs/wiki-event-sourced-topology.md` §"What the gate of record certified" defines and cited there.
 
 **ZERO FAILED TESTS IS THE RESULT OF A CHECK, NOT OF SILENCE:** `grep -c "FAIL " gate.log` returns **0**,
 and `grep -c "Failed Tests" gate.log` returns **0**. So the green is not a summary whose failures were
@@ -3712,7 +3716,12 @@ From `/tmp/f14-related.log`:
 ```
 
 **THE FILE COUNT IS `332` — A FILE COUNT, NOT A VERDICT.** The verdict was already had on the full run (L27),
-and this section does not re-claim it. Zero failed, zero skipped, exit `0` (reported by the verifier; the log
+and this section does not re-claim it. **BOTH COUNTS ARE UNSUPPORTED BY ARTIFACT:** they were read from
+`/tmp/f14-related.log`, an ephemeral path that is nobody's evidence a session later, and they are reproducible
+only by re-running that selection — a suite run, not a cheap command. **The qualifier is kept rather than
+traded for the label, and THE NEXT FULL-SUITE GATE'S LOG IS THE ARTIFACT THAT WILL SUPERSEDE THEM, written to
+the committed summary path `docs/wiki-event-sourced-topology.md` §"What the gate of record certified" defines
+and cited there.** Zero failed, zero skipped, exit `0` (reported by the verifier; the log
 states the two zeroes in its summary lines and prints no exit line of its own, so the exit is stated and not
 quoted).
 
@@ -3869,7 +3878,35 @@ it was written for.
 - **the widened-population S7 obstruction test at the RUN BOUNDARY**, including **the mutant that disconnects
   reconcile and must go RED**;
 - **the reduced close-out** — T15's `Commit` cell, and the `docs/README.md` row;
-- **the independent fresh verifier**, with a verdict per `S#` and the **two named F14 probes**.
+- **the independent fresh verifier**, with a verdict per `S#` and **the two named F14 probes** — a reference
+  that was a PLACEHOLDER when this ledger was written and is corrected immediately below.
+
+**THE LEDGER'S LAST OBLIGATION WAS A REFERENCE WITH NO REFERENT, and the defect is the LEDGER'S rather than
+the probes'.** "The two named F14 probes" reads as an obligation and was, at the moment it was written, a
+PLACEHOLDER — **and a placeholder is discharged by whoever reads it most charitably.** The ledger's sentence is
+rewritten here to say what it MEANS, in its own list shape:
+
+- **THE PIN — the held-advance case.** `test/index-membership-f12.test.ts`'s sixth case, *"advances the scope's
+  held state on a SAME-SCOPE merge, so the run states ONE fact (F14)"*, whose MUTANT reverts only the held
+  advance and goes **RED on the held-advance assertion** — *"one state change advances the log STATE once: the
+  merge, and NO redundant withdrawal"* — with the other twenty-seven tests of the three files still green, so
+  the red is attributable to F14 rather than to noise. **Carried by `L25(b)`–`L25(d)`** (this document), whose
+  `L25(d)` quotes the mutant diff and the failure block; the pin's focused GREEN — 6/6, with the evidence line
+  accounted for — is **`L26(a)`**.
+- **THE REVERT — byte-exact, proved by DIGEST rather than by a green.** The mutated file restored and checked
+  with `sha256sum -c` (**`d05aebb9…` OK**) and `diff -q` identical, so what a later reader re-checks is a
+  digest and not a suite result. **Carried by `L25(d)`.**
+
+**AND THIS DEFINITION IS A CROSS-REFERENCE WRITTEN AFTER THE FACT — NOT a specification that existed when the
+ledger was written.** The label stays attached to it, because the next reader has to know the ledger was vague
+before it was specific: a definition quietly inserted would make the original defect invisible.
+
+**THE RULE THAT CAME OUT OF IT: EVERY OBLIGATION NAMES ITS REFERENT OR SAYS IT IS UNSPECIFIED.** An obligation
+whose referent does not exist is not an obligation; it is a statement waiting to be read generously. **And the
+reason this one was not discharged by fabrication is a single act of restraint:** the independent verifier
+REFUSED TO INVENT the two probes and reported that the ledger never defined them. **A different verifier would
+have invented two plausible probes, marked them satisfied, and left a ledger that LOOKED complete** — the same
+class as a green over a population nothing measured, arriving through a document instead of through a tool.
 
 **DEFERRED, AND IT IS A USER CONSTRAINT RATHER THAN A CHOICE: THE WIKI FLIP** — moving the readers onto
 `wiki.page_links` and leaving `wiki.pages.links` as the compiler's artefact. **The delivery is phases 1-2 only,
@@ -4453,16 +4490,30 @@ state the SAME edges, so a mapping that dropped or reshaped a link moves one sid
 reddened CASES 2 and 3 with it — 3 failed of 3.** So the cross-check bites, and its mutation is **not isolated
 to CASE 1.**
 
-**THE SOURCE-NARROWING MUTATION FIRES BUT IS MISATTRIBUTED.** On
+**THE SOURCE-NARROWING MUTATION FIRED AND WAS MISATTRIBUTED — a deficit of the REPORT and not of the pin,
+recorded as the state AT `89190a2a`, BEFORE THE SPLIT.** On the then-single
 `test/topology-reconcile-vs-projection.test.ts` it produced **1 failed / 6 passed**, and the failing assertion
 was `unnarrowed.differences` at **:694** — evaluated BEFORE `narrowed.differences` (**:699**) and `narrowed.log`
-(**:701**) — so vitest aborts there and **NEVER REACHES the two named pins.** **The pin is real even though it
-cannot report, measured through the suite's own print:** under the mutation `narrowed.log` was ONE edge and
-`rows=[]`; after the byte-exact revert `log` was TWO edges and `rows` one `log_not_in_pages` row. **The revert is
+(**:701**) — so vitest aborted there and **NEVER REACHED the two named pins.** **The pin was real even though
+it could not report, measured through the suite's own print:** under the mutation `narrowed.log` was ONE edge
+and `rows=[]`; after the byte-exact revert `log` was TWO edges and `rows` one `log_not_in_pages` row.
+
+**THE SPLIT HAS LANDED AND THE SHADOWING IS STRUCTURALLY GONE — `9e8aff4774b79060cb96a31ae1311ade2c97c7bf`,
+tree `ee514a5cbd900c5703573db04677b9d5a67baa0f`.** The three assertions now live in DIFFERENT FILES, verified
+by opening them at that tree: `unnarrowed.differences` at **`test/topology-projection.test.ts:218`**,
+`narrowed.log` at **`test/topology-reconcile.test.ts:231`** and `narrowed.differences` at
+**`test/topology-reconcile.test.ts:249`**. **And the split is proved by the MUTATION rather than by the file
+move:** under the exact same log-narrowing mutation the reconcile file gave **2 failed / 3 passed** and the
+projection file **1 failed / 4 passed** — the two named pins failing in their OWN cases with their OWN
+messages, and `unnarrowed.differences` a THIRD, INDEPENDENT failure instead of the shadow that swallowed them.
+**The revert is
 proved as a DIGEST rather than as a green:** `sha256sum test/fixtures/wiki-topology-diff.ts` =
 `e4910e622ab7a3236ef583eea7d60d07211b6706b4b237192804ac5fb53d3ae3`, `git status --porcelain` empty and
 `git diff --stat` empty; post-revert `test/index-membership-f12.test.ts` is 6/6 and
-`test/topology-reconcile-vs-projection.test.ts` is 7/7. **And ONE MEASUREMENT OF NOTHING, named as the class it
+`test/topology-reconcile-vs-projection.test.ts` is 7/7 — **THE STATE AT `ee16794e`, in a file DELETED at
+`9e8aff47` whose two halves now hold 5 cases each (`test/topology-projection.test.ts`,
+`test/topology-reconcile.test.ts`); kept as a record of a past state.** **And ONE MEASUREMENT OF NOTHING,
+named as the class it
 is:** `test/index-membership-f12.test.ts` was 6/6 GREEN UNDER the mutation **because it does not import
 `comparePagesTopology` at all** — so the suite assignment, and not the tool, produced a green about nothing.
 
@@ -4520,10 +4571,13 @@ outside it.
 
 **What therefore CANNOT be asserted, stated as four separations rather than as one hedge:**
 
-1. **NOT that the rule the mutation names was OBSERVED to fail.** The instrument has run and its cross-check
-   bites (subsection 2 above), so the old shape of this objection is dead — but the SOURCE-NARROWING mutation's
-   red named `unnarrowed.differences` at `:694`, **the assertion that does not name the rule**, so the two pins
-   never reported. **The measurement of nothing still stands as the standard:** `test/index-membership-f12.test.ts`
+1. **NOT that the rule the mutation names was OBSERVED to fail — until `9e8aff47`, and it is observed now.**
+   The instrument ran and its cross-check bites (subsection 2 above), and at `89190a2a` the SOURCE-NARROWING
+   mutation's red named `unnarrowed.differences` at `:694`, **the assertion that does not name the rule**, so
+   the two pins never reported. **The split landed at `9e8aff47` (tree `ee514a5c`) and the same mutation now
+   reddens each pin inside its own file — reconcile 2 failed / 3 passed, projection 1 failed / 4 passed — so
+   THIS separation no longer holds and is kept as the state it described.** **The measurement of nothing still
+   stands as the standard:** `test/index-membership-f12.test.ts`
    was 6/6 GREEN UNDER the mutation **and does not import `comparePagesTopology` at all** — *"6/6 green UNDER
    THE MUTATION WAS A MEASUREMENT OF NOTHING"* (`docs/wiki-event-sourced-topology.md` §"The window's evidence
    dies with the worktree, and the rules it earned"). **A green from a suite that cannot see the change is not
@@ -4545,60 +4599,71 @@ that implements the comparison runs over a corpus, and its instrument is the sam
 *The rule is proven* — that comparison was observed, on a named population, **to be able to fail**: the
 mutation that breaks it goes RED on the case that names the rule, the state is restored byte-exactly, and the
 provenance or population assertion is what moved rather than a total. **S7 at instrumentation scope may claim
-the first. The second is short by ONE CLAUSE of the definition now, not by a missing run** — and the record
+the first. Since `9e8aff47` the second's refusal has moved: every clause of it is met at instrumentation scope,
+and what remains is the one state no run can produce — the equivalence observed through the path production
+reads** — and the record
 already knows why a total cannot stand in for it: *"A count cannot fail for a fact that was never considered"*
 (`L22(i)`, this document).
 
 **APPLIED TO THE WINDOW'S OWN RESULT, the definition yields a precise verdict rather than a mood.** The
 source-narrowing mutation **DID fire**, the population is **named** (the corpus the suite stages), and the
-restore was **byte-exact** (the digest above) — and **THE THIRD CLAUSE FAILS**: the red named `:694`, **THE
-ASSERTION THAT DOES NOT NAME THE RULE.** **So S7 is EXERCISED AND NOT PROVEN, and the reason is now precisely one
-clause of the definition rather than a missing run.**
+restore was **byte-exact** (the digest above); **THE THIRD CLAUSE FAILED AT `89190a2a`** — the red named
+`:694`, the assertion that does not name the rule — **AND IT IS SATISFIED AT `9e8aff47`**, where each pin fails
+on its own message in its own file. **So S7 is EXERCISED AND NOT PROVEN, and what is still missing is neither a
+clause of the definition nor a run: it is the PRODUCTION READER the equivalence would have to be observed
+through.**
 
-**TWO REASONS S7 IS UNPROVEN, separated because only the first is fixable in this feature.**
+**ONE REASON S7 IS UNPROVEN, and it is a SCOPE LIMIT rather than a defect.**
 
-1. **THE SHADOWING.** `unnarrowed.differences` at `:694` is evaluated before `narrowed.differences` (`:699`) and
-   `narrowed.log` (`:701`), so vitest aborts and the case that names the rule never reports. **FIXABLE**, by the
-   split by concern already named at 391 of 399 non-comment lines (`L31(f)`).
-2. **THE ABSENT PRODUCTION CONSUMER.** `buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) still reads
+1. **THE ABSENT PRODUCTION CONSUMER.** `buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) still reads
    `wiki.pages.links` and the flip is out of scope, so nothing READS the reconstruction at instrumentation
-   scope. **NO RUN CLOSES IT**; it is the honest scope limit.
+   scope. **NO RUN CLOSES IT**; it is the honest scope limit, and the flip removes it in a later feature.
 
-**AND WHAT THE SPLIT IS WORTH, in those terms: THE SPLIT CONVERTS A TWO-REASON DEBT INTO A ONE-REASON DEBT,
-leaving only the scope limit** — which is why it is now on the path to S7's proof rather than a quality nicety.
+**THE SHADOWING IS NO LONGER ONE OF THEM, and that is the good news of `9e8aff47` (tree `ee514a5c`):** the
+split by concern landed, the three assertions now live in different files — `unnarrowed.differences` at
+`test/topology-projection.test.ts:218`, `narrowed.log` at `test/topology-reconcile.test.ts:231`,
+`narrowed.differences` at `test/topology-reconcile.test.ts:249` — and **the mutation PROVED the independence
+rather than assuming it:** reconcile **2 failed / 3 passed**, projection **1 failed / 4 passed**, each pin
+failing on its own message and `unnarrowed.differences` a third, independent failure instead of a shadow.
+**So the definition's third clause is satisfied at instrumentation scope, and what is left is the state no run
+can produce.**
 
 ### 4. WHAT WOULD UNBLOCK IT
 
-**EXECUTING THE THREE RUNS IS DONE.** RED, GREEN and the source-narrowing mutation all ran, their numbers are
-in subsection 2, and the revert is proved by digest. **The smallest remaining step is therefore the SPLIT BY
-CONCERN already named at 391 of 399 non-comment lines (`L31(f)`)** — projection out of the reconcile suite, so
-that each pin is its own case and no neighbouring assertion can abort it. It is one case move and the rig that
-travels with it: no new case, no new requirement, no production change, no schema, no event type, and no edit to
-the comparison — the digest above is what a later reader checks to prove nothing in it moved.
+**EXECUTING THE THREE RUNS IS DONE, AND SO IS THE SPLIT.** RED, GREEN and the source-narrowing mutation all
+ran, their numbers are in subsection 2, and the revert is proved by digest; **the SPLIT BY CONCERN named at 391
+of 399 non-comment lines (`L31(f)`) LANDED at `9e8aff47` (tree `ee514a5c`)** — projection out of the reconcile
+suite, so each pin is its own case and no neighbouring assertion can abort it: one case move and the rig that
+travels with it, no new requirement, no production change, no schema, no event type. **THE SMALLEST REMAINING
+STEP IS NOT A WORKER'S, because nothing left inside this feature closes the last reason** — the reason is a
+missing READER, and a reader is the flip.
 
-**It belongs to THIS feature, and to no other.** It is the last of the debts `L32(e)` names, and the residual
-the `Risk: item 6` on `bc764650` carries — *"what discharges it is the commit that lands the window's evidence,
-so UNTIL THAT COMMIT EXISTS THE RISK LINE STANDS UNRESOLVED"* (`docs/wiki-event-sourced-topology.md` §"What is
-certified and what is NOT"): the evidence now exists and is quoted, the commit that lands it with the record is
-the owner's, and the two pins unreported above are what remains inside it. **It is NOT the KG landing's:**
+**The split belonged to THIS feature and it was delivered here.** It was the last of the debts `L32(e)` names,
+and the residual the `Risk: item 6` on `bc764650` carries — *"what discharges it is the commit that lands the
+window's evidence, so UNTIL THAT COMMIT EXISTS THE RISK LINE STANDS UNRESOLVED"*
+(`docs/wiki-event-sourced-topology.md` §"What is certified and what is NOT"): the evidence exists and is
+quoted, the two pins that were unreported above are OBSERVED, and **what remains inside it is the commit
+itself**, which is the owner's. **It is NOT the KG landing's:**
 nothing in this obstruction is KG's. The only KG contact in this feature is `public.graph_events`, consumed
 and never modified (feature header, D1), and the KG branch's own contract move — the retirement write walking
 into the projector — is a different tree's obligation, stated as such in
 `docs/wiki-event-sourced-topology.md` §"What the failing test encodes, and whose change it is".
 
-**The second lock is NOT discharged by that step, and it is not this feature's.** The strongest reading of S7
-— identical *through the path production reads*, with the render reading the reconstruction — needs the flip,
-which is *"the first obligation of the next wiki feature"*
+**The second lock is the ONLY lock left, and it is not this feature's.** The strongest reading of S7 —
+identical *through the path production reads*, with the render reading the reconstruction — needs the flip, which is
+*"the first obligation of the next wiki feature"*
 (`docs/wiki-event-sourced-topology.md` §"What is deferred, and why: the flip"), together with the four
 things that section names a flip would need: F13's remaining debt closed and its narrowing accepted as the rule,
 F11's population measured, F7's provenance-and-cadence question answered, and the viewer moved off
-`pages.links` (F1). **So the honest split is: the split by concern moves S7's topology clause from a TWO-REASON
-debt to a ONE-REASON debt inside this feature, and the clause's strongest reading stays obstructed until the
-flip, in a later feature.**
+`pages.links` (F1). **So the honest split is: the split by concern HAS moved S7's topology clause from a
+TWO-REASON debt to a ONE-REASON debt inside this feature, the one reason left is the absent production reader,
+and the clause's strongest reading stays obstructed until the flip, in a later feature.**
 
 ### 5. Status
 
-**Status: S7 stands OBSTRUCTED — instrumentation scope, not feature scope: TWO of the three debts `L31(b)`
-named are DISCHARGED (RED and GREEN observed, with the revert proved by digest), and the THIRD — the
-source-narrowing mutation's red naming the rule it tests — REMAINS, owed to the shadowing at `:694` that the
-split by concern removes; the scope limit behind it no run can close.**
+**Status: S7 stands OBSTRUCTED — instrumentation scope, not feature scope: ALL THREE of the debts `L31(b)`
+named are DISCHARGED (RED and GREEN observed, with the revert proved by digest; and the source-narrowing
+mutation's red now NAMES THE RULE it tests, because the split by concern landed at `9e8aff47`, tree
+`ee514a5c`). EXACTLY ONE reason is left, and it is a SCOPE LIMIT rather than a fixable defect: THE ABSENT
+PRODUCTION READER — `buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) still reads `wiki.pages.links`,
+and no run of this feature closes that.**
