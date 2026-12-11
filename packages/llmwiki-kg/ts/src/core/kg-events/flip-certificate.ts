@@ -86,6 +86,12 @@ export interface ClassTally {
   readonly conflicts: number;
 }
 
+/** One conflict the artifact EXCUSES, with the reason it recorded for doing so. */
+export interface ExcusedConflict {
+  readonly conflict: CellConflict;
+  readonly reason: string;
+}
+
 /** What one comparison observed, class by class. */
 export interface CertificateReport {
   /** The commit the expectations came from. */
@@ -93,8 +99,12 @@ export interface CertificateReport {
   /** The commit the observed rows came from. */
   readonly comparedTo: string;
   readonly classes: readonly ClassTally[];
+  /** The real disagreements: everything the artifact did NOT excuse. */
   readonly conflicts: readonly CellConflict[];
+  /** The conflicts the frozen artifact excuses, each with the reason it recorded. */
+  readonly excused: readonly ExcusedConflict[];
   readonly rowConflicts: readonly RowConflict[];
+  /** Disagreements plus row conflicts. An excused conflict is not a disagreement. */
   readonly total: number;
 }
 
@@ -432,6 +442,35 @@ function rowConflictsOf(
 }
 
 /**
+ * The reason the frozen artifact records for excusing this conflict, or `undefined` when it excuses none.
+ *
+ * The exemption is READ FROM THE ARTIFACT's own `exemptions` block — never from a list in this file —
+ * and it FAILS CLOSED on three conditions, because an artifact must never outvote the policy:
+ *
+ * 1. the fixture declares `(table, column)` exempt;
+ * 2. the class the declaration was frozen under still EQUALS the class `column-policy.ts` states today,
+ *    and equals the class of this conflict (a moved class makes the declaration stale, not wrong);
+ * 3. a reason is recorded, because an exemption nobody justified is a disagreement.
+ *
+ * Anything else returns `undefined` and the conflict stays a disagreement.
+ *
+ * @param expected - The frozen artifact, whose declarations are the only source of exemptions.
+ * @param conflict - The conflict being considered.
+ * @returns The recorded reason, or `undefined` when nothing excuses it.
+ */
+function excuseReason(expected: FlipCapture, conflict: CellConflict): string | undefined {
+  const declared = (expected.exemptions ?? []).find(
+    (entry) => entry.table === conflict.table && entry.column === conflict.column,
+  );
+  if (declared === undefined) return undefined;
+  const today = columnsFor(conflict.table).find((column) => column.column === conflict.column)?.label;
+  if (today === undefined || declared.policyClass !== today) return undefined;
+  if (declared.policyClass !== conflict.policyClass) return undefined;
+  const reason = declared.reason.trim();
+  return reason === "" ? undefined : reason;
+}
+
+/**
  * Compare an observed capture against a frozen one, class by class.
  *
  * @param expected - The frozen capture (or the first of a double capture).
@@ -477,12 +516,23 @@ export function compareCaptures(expected: FlipCapture, observed: FlipCapture): C
   cells.set("folded-state", (cells.get("folded-state") ?? 0) + (byRule.get("folded-state") ?? 0));
   conflicts.push(...clockConflicts, ...idConflicts);
 
+  // The artifact's own declaration decides, and only after the policy has been consulted: a column it
+  // excuses with a class the policy no longer states is NOT excused. `conflicts` becomes the real
+  // disagreements, so `total` can no longer be read as agreement the instrument did not measure.
+  const excused: ExcusedConflict[] = [];
+  const disagreements: CellConflict[] = [];
+  for (const conflict of conflicts) {
+    const reason = excuseReason(expected, conflict);
+    if (reason === undefined) disagreements.push(conflict);
+    else excused.push({ conflict, reason });
+  }
+
   const classes = LABELS.map((label) => ({
     label,
     columns: declaredCount(label),
     cells: cells.get(label) ?? 0,
     byRule: byRule.get(label) ?? 0,
-    conflicts: conflicts.filter((conflict) => conflict.policyClass === label).length,
+    conflicts: disagreements.filter((conflict) => conflict.policyClass === label).length,
   }));
 
   assertPopulated([...tableCells.entries()], classes);
@@ -491,9 +541,10 @@ export function compareCaptures(expected: FlipCapture, observed: FlipCapture): C
     producedBy: expected.producedBy,
     comparedTo: observed.producedBy,
     classes,
-    conflicts,
+    conflicts: disagreements,
+    excused,
     rowConflicts,
-    total: conflicts.length + rowConflicts.length,
+    total: disagreements.length + rowConflicts.length,
   };
 }
 
@@ -545,7 +596,7 @@ function quoteConflict(conflict: CellConflict): string {
 export function describeReport(report: CertificateReport): string {
   const header =
     `certificate: produced_by=${report.producedBy} compared_to=${report.comparedTo} ` +
-    `total=${String(report.total)}`;
+    `total=${String(report.total)} excused=${String(report.excused.length)}`;
   const classes = report.classes.map(
     (tally) =>
       `  ${tally.label}: columns=${String(tally.columns)} cells=${String(tally.cells)} ` +
