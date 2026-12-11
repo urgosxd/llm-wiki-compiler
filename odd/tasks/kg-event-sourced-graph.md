@@ -819,21 +819,21 @@ its members and WITH the measurement that establishes which class each member is
 | T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | 06f3095b (done: `EXCEPT` 0/0 on all four B2 surfaces and replay-twice byte-identical over a 48-event corpus in `pg_temp`, with the comparator proven able to fail per surface and no production file touched — L12) |
 | T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | superseded by T12 (S20 ruling, L16) — blocked state closed; the work is T12 |
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
-| T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
+| T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | `0638d341` (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 | T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | 4bbfce02 (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17; the spec half of this task is 8ece6443) |
 | T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | `52dbce93` (graph half) + `45eeef99` (attribution half) — done, both halves. The graph half marks instead of deleting and states `NodeRetired`/`EdgeRetired` with the four-claim evidence (L19). The attribution half was blocked at L24 on the `stack_documents` delete decision and closed by S21's ruling and option (a) (L25-L27): a `DocumentDetached` is stated per closed attribution, the rows keep `contributed_at` and gain `detached_at`, the two `document_id` keys are `restrict`, and the document row is marked (`forgotten_at`) instead of deleted, so no layer of a forget is an erasure. `entityAttribution 2 → 2 (2 closed)`, `edgeAttribution 1 → 1 (1 closed)`, `documents 1 → 1 (1 closed)`, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it |
 | T12 | S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | Commit: `d9401cc8` (A1, the writer/projection) + `7f9f260c` (A2, the comparison surface and its pins) + `3a1c95a5` (the L64 record) — CLOSED (L64); the PARTIAL of L38 is history, not the current state. Slice 2 step 1 is done: R7's revival rule is one function used by every fold arm that states a subject, so an APPROVAL of a retired node re-opens it on both sides (the L28 item 1 divergence is closed and the boundary now sees agreement), and both revival limits are decided rather than inherited — S24a (a revival is not a new contribution: `declared=0.7 table=0.7 fold=0.7`, the write path's bump removed) and S24b (the document-level return is a fact, `DocumentRestored`, recorded as the rule and pinned by a measurement of the gap it closes). Slice 2 step 2 is done: `identity_key` is derived at the command layer for the backfeed INSERT too, `fill_identity_key` stays INSERT-only and `identity_key_is_fixed` is untouched. Step 3 (the deletion) did NOT run: the projection has no production writer and the log cannot rebuild `extracted_by_model` — the blockers are measured in L38. **Not the flip; the row stays open.** UNIT 1 (L39) proves the log is SUFFICIENT: `extractedByModel` is minted onto the two BIRTH declarations and is a compared column (S25-S25d), the replay writer rebuilds from the log ALONE into a scratch schema and diffs it against the live tables per column (`nodes: extracted_by_model=7`, `edges: 4`, `total=11` before → `total=0` after), the writer's only targets are `pg_temp` and a schema it creates and drops, and the two counters the write path read off `returning ontology_verdict` now have a fold arm that agrees with them on every pass that states a fact (the one arm that looked unstateable — a REPLAYED pass's disagreement — RECOMPUTES from the run's input × the projection and is run telemetry, deliberately not minted: L40). UNIT 2 is NOT done (L41): `DocumentRestored` is ruled out as ALREADY STATED AT ANOTHER GRAIN (DocumentAttached clears the mark, S21e), (b) is measured `total=0` per column, and (a)/(c) are one indivisible change whose specification is tabulated in L41 and now DECLARED as data in L42: `kg-events/column-policy.ts` covers all **78** live columns (32+36+5+5, derived from `information_schema` by `column-policy.test.ts`) with six labels — `folded-state=46 resolved-by-lookup=8 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` — every clock naming its dating fact, and the clocks proven by TWO replays (`clocks replayed twice: rows=74 identical=true`). **The flip still did not happen**; the row stays open, and two tests were red on a pinned naming index, now CLOSED by declaring the eighth naming source (L42), so the policy artifact is DONE; (a)+(c) remain — L42. L43 answered the eight `resolved-by-lookup` keys: SIX read the target table (both row ids and the four FKs that point at them — the log must not state a uuid, B2), TWO are fold state (the document ids, which the events name), the FOLD is proven order-free (`order-free: events=71 source-clocks=74 reordered-clocks=74`, identical surface and clocks under `streamKey`-then-version), and the one thing to price before (a) is a subset replay of an edge whose endpoint the subset never declared. **CLOSED against L64:** `(c)` ran as one window, so every "the row stays open" and "the flip still did not happen" above is the state BEFORE `(c)`, not after it. `core/graph-support.ts` is types only, the SQL write path is deleted, `writer-scan.ts` names all four tables and its population is exactly `["core/kg-events/live-projection.ts"]`, no production file writes `retired_at` or `detached_at`, and the frozen certificate is reproduced from a SCRATCH REPLAY of the log — `certificate: produced_by=bc5920ff compared_to=working-tree total=0 excused=6` with the six excused cells enumerated as the four declared instant columns on the six rows the frozen estate closed (`closedInstantCells(frozen) = 6`). The surface widened to BY VALUE (`ComparatorKind` per cell, one `mark` cell, `compared-surface-kinds.test.ts` 6 cases), the identity `12 + 5 − 1 = 16` is asserted with `both = 1` and reds `expected 17 to be 16` when the `− both` term is dropped (restored byte-for-byte), and one removed exemption reds `total=2` on exactly the column it excused. Gates of record (L64 §6): `kg-events/` 32 files / 256 tests / 0 failed; `core/` 210 / 1579 / 0; `routes/` `104 passed | 3 skipped` files, `622 passed | 4 skipped` tests; `wiki/dimensions/ + api/host/` 65 / 351 / 0; `tsc --noEmit` exit 0; `typecheck:foundation` exit 0; `typecheck:kg` 774 files, 0 diagnostics; `fallow:kg` `0 dead-code, 0 complexity, 0 duplication` at base `eae319db`. Residual, named and NOT absorbed: the full suite was cut twice and reassigned by the Manager to the ONE final gate on the combined tree (L64 §7.4), `typecheck:tests` is S17's pre-existing wiki diagnostic, and `lint` carries ten pre-existing violations outside this changeset. The `trigger-owned` label's removal is `S36`, the number the Manager assigned at landing — it was NOT carried from the original ledger, and it is minted there rather than here (L64 §7.1, L65). Specs covered: S6, S7, S9, S13, S24a, S24b, S25, S25a-S25d. |
 | T13 | S21, S21a-S21d | Writer | A document delete becomes a FACT: a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with a validity mark and PRESERVED, the two `document_id` FK actions stop cascading, and the projection and the reads that serve attribution stop presenting a closed attachment. Evidence is S21c's inverted pair (`2` present and closed, `1` present and closed), a replay that reproduces the closed state, and an as-of read before the delete that still sees the attachment | `45eeef99` (done — option (a), S21e; L24-L27): a `DocumentDetached` is minted and stated for every attribution the leaving document supported, those attribution rows are CLOSED with `detached_at` and preserved, the two `document_id` FK actions are `restrict`, the DOCUMENT row is CLOSED with `forgotten_at` instead of deleted, the projection and the reads stop presenting a closed attribution or a closed document, and every evidence assertion holds: `2` present/closed entity attributions, `1` present/closed edge attribution, `2` closed graph nodes and `1` closed edge, `1` present/closed document row, a replay that reproduces the closed state, an as-of read before the forget that still sees the attachment open, and an empty four-surface diff after it. Correction round (L26) closed the verifier's four defects — both remaining delete paths through `forgetDocumentRow`, three read leaks (`sourcesOf` reclassified as a SERVED read), the retirement predicate ignoring closed attribution, the record repaired — plus two the same measurements exposed (`documentRowById`/`countDocuments` counting closed rows, and `graph-support.ts` reviving a returning document's contribution). Final round (L27): the last served leak — `GET /aks/v1/link-candidates` publishing a forgotten source's verbatim `evidence_text` — closed under S21f, `core/lint/missing-relation.ts` filtered for the same reason (restoring the baseline's answer), the wiki-side literal converted to `openSupportClause`, and the verifier's `docs` report verified as a false positive and left alone. Gates on the final tree: `core/` 193 files / 1497 tests, `routes/` 104+3 skipped / 619, `api/src/host/` 48/217, `wiki/src/dimensions/` 17/134, `tsc --noEmit` 0, `typecheck:kg` 738 files 0 diagnostics, `lint` no regression, `fallow:ci` pass (L27) |
-| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows** (9/12/4/8 per surface, grouping convention stated) plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
-| T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: pending close-out — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
+| T14 | S22, S22a-S22c, S23-S23f | Writer | Widen the shadow diff's compared surface with the five validity columns as booleans on B2's identity surface, and measure both scopes — with and without the new columns — printing both directions per surface, plus a case that reds the widening on a scratch copy of the tables. NO SQL is deleted: the flip is slice 2's step 2 | Commit: `acac8877` — done, both halves (L29 + L30): the five columns are compared on B2's identity surface, both scopes printed per surface (`71-event` corpus, `0/0` in both), and ALL FIVE are mutation-pinned per column with `narrow` at `0/0`. The fifth (`stack_documents.forgotten_at`) was not derivable from the log, so S23 minted `DocumentForgotten` (stated by the same writer that marks the row), `document-detach.test.ts`'s `measured.empty` assertion went green un-touched (its bytes are unchanged; one comment line above it moved the line from 272 to 273, L30), and `## Compared-column inventory` enumerates all **33 compared cells in 24 grouped rows AS THE SURFACE STOOD AT `acac8877`** (9/12/4/8 per surface, key cells included, grouping convention stated) — S25's `extracted_by_model` and S31's catalog family landed after that commit, so the same inventory reads **54/28** today and L66(a) carries the command that derives it plus every excluded column with the event or the deliberate-exclusion mutation that answers for it. Slice hygiene (L33): this slice's own `fallow:kg` contribution is ZERO — `0 dead-code, 0 complexity, 0 duplication` at base `13d1480d` (verdict pass) — while the same gate at base `9a6630d6` (main) reads `111/1/20`, which is this FEATURE's debt and blocks slice 2 as a separate task, not this one; the gate pairing that hid it (`fallow:ci` = `--root .`, `fallow:kg` = `--root packages/llmwiki-kg/ts`) is recorded in `docs/fallow-gates.md`. Root-tier verdict (L34): the three `//#test` forget-as-erasure failures were decided per assertion by measurement — no served path returned a closed row, so all three expectations now assert CLOSURE (`forgotten_at`/`detached_at` set, row present) and every test name states what it measures; the gate of record is `1347 passed | 4 skipped (1351)` files and `9520 passed | 5 skipped (9525)` tests, `1 successful`. Watchdogs (L35): the two read paths L34 called unmeasurable are measured — the documents list route end-to-end (`documents-read.test.ts`: forgotten via `DELETE`, excluded from the list, row present and closed) and chunk retrieval with a seeded vector (`aks-context.test.ts`: served before the forget, not served after, chunk row survives). Both predicates already filtered; each new case was mutation-pinned by removing its clause (`list.ts` `and forgotten_at is null`, `retrieval.ts` `and sd.forgotten_at is null`) and both reds were observed, then restored byte-for-byte (`sha256` identical). Gate of record `1347 passed | 4 skipped (1351)` files, `9522 passed | 5 skipped (9527)` tests, `1 successful`. Endpoint pin (L35): `POST /aks/v1/context` serves nothing for a forgotten document — case in `aks-context.test.ts` with the real retrieval and only the provider seam stubbed; the endpoint answers its no-chunks form after the forget while the chunk row survives, and removing `and sd.forgotten_at is null` reds that assertion (restored byte-for-byte, `sha256 daf83df5…`). Debt triage (L36): the 111 unused exports/types inherited by main are triaged in `odd/tasks/kg-fallow-debt-triage.md` — A 92 / B 0 / C 19, B-without-test 0, so none of them is a published-but-untested name; deletions and the gate proof are a separate later commit |
+| T15 | S26, S26a-S26e | Writer | The row `id` as a STATED FACT: the command layer mints it (`declaredRowId()`), binds the same value into the row and names it on `NodeDeclared` / `EdgeDeclared`; the FKs resolve from the fold's name→id map (`kg-events/declared-ids.ts`) and an endpoint the log never declared is REFUSED BY NAME in the write path and in a subset replay; B2's "the log never names a uuid" is revised with its reasons in both directions; the column policy is re-derived. No live projector writer, no SQL deleted — (a)+(c) stay out | Commit: `032b7fc8` — DONE, measured: `id` is on both declaration payloads and both fold records (birth-only, absence stays absent per S25c), the four writer-owned reads are gone (`insert … (id, …)` and `returning ontology_verdict` only) and the two endpoint keys come from the fold, including the backfeed's (its `findEntityIdByName` and `identityKeysOf` reads are deleted). `declared-row-id.test.ts` 4 cases: row id = event id = folded id on nodes and edges; a SUBSET replay of the edge stream alone fails naming `"alpha"` while the full log still reads `total=0`; a declaration that states no id is refused naming `"alpha"`; the write path refuses an endpoint row that exists but is never declared. Policy re-derived: `folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` over 78 live columns, `resolved-by-lookup` 8 → 0 and the label removed. (a)+(c) remain — L44 |
 
-| T16 | S27-S27d, S28-S28a, S29-S29a | Writer | The genesis backfill (`kg-events/genesis.ts`): one declaration per existing row dated at a recorded T0, idempotent by reading coverage from the log; the refusal messages name the repair (the document to re-ingest, or that the row is outside coverage); the pass's cost PRINTED at three stated log sizes with a named ceiling; and the id race settled by folding both stream orders and by measuring the store's refusal. No (a)+(c), no live writer, no SQL deleted | Commit: pending close-out — DONE, measured. Production condition reproduced: rows written by raw SQL make the shipped ingest ABORT with the document-naming repair text asserted verbatim, and the SAME call SUCCEEDS after `backfillGenesis`, writing `from_entity_id`/`to_entity_id` equal to the seeded ids and replaying `total=0`. Idempotence: a second run appends nothing (`declaredNodes 2 -> 0`, `coveredNodes 2`, log length unchanged). Race: fold order decides in both directions, the store refuses two version-1 declarations for one stream (0 events landed), and a real corpus log has no stream whose versions fall with `seq`. Cost: `106 -> 67.0 ms`, `406 -> 720.0 ms`, `1_006 -> 4_535 ms` (quadratic), ceiling named in S29a/L45 |
+| T16 | S27-S27d, S28-S28a, S29-S29a | Writer | The genesis backfill (`kg-events/genesis.ts`): one declaration per existing row dated at a recorded T0, idempotent by reading coverage from the log; the refusal messages name the repair (the document to re-ingest, or that the row is outside coverage); the pass's cost PRINTED at three stated log sizes with a named ceiling; and the id race settled by folding both stream orders and by measuring the store's refusal. No (a)+(c), no live writer, no SQL deleted | Commit: `8ef4c512` — DONE, measured. Production condition reproduced: rows written by raw SQL make the shipped ingest ABORT with the document-naming repair text asserted verbatim, and the SAME call SUCCEEDS after `backfillGenesis`, writing `from_entity_id`/`to_entity_id` equal to the seeded ids and replaying `total=0`. Idempotence: a second run appends nothing (`declaredNodes 2 -> 0`, `coveredNodes 2`, log length unchanged). Race: fold order decides in both directions, the store refuses two version-1 declarations for one stream (0 events landed), and a real corpus log has no stream whose versions fall with `seq`. Cost: `106 -> 67.0 ms`, `406 -> 720.0 ms`, `1_006 -> 4_535 ms` (quadratic), ceiling named in S29a/L45 |
 
-| T17 | S30-S30c, S31-S31c | Writer | The fold's quadratic copy removed (in-place mutation over the pass's own state, `cloneKgState` for snapshots, the clock stamping's scan replaced by a payload-derived subject) with replay-twice determinism and order-freedom re-measured; the cost re-run at the same four sizes; the catalog family declared by genesis and COMPARED by B2 under a new `catalog` vintage, pinned by a fold corruption | Commit: pending close-out — DONE, measured. Cost: `106 -> 4.1 ms` (was 67.0), `406 -> 5.1` (was 720.0), `1_006 -> 9.7` (was 4_534.8), `10_006 -> 115.1` (new size) — LINEAR, so the checkpoint is NOT a precondition and S6 phase 4 is future work (S30c/L46). Determinism kept and re-measured (`clocks replayed twice: rows=74 identical=true`, `order-free: events=71 source-clocks=74 reordered-clocks=74`) plus a new pin that the store the stamping dates is the record the event NAMES. Catalog: 52 compared cells in 26 grouped rows (was 33/24), genesis states both kinds, `oneForgedCatalog` reds nodes and edges `1/1` with narrow `0/0`, and the per-column report names all 9 + 10 family columns |
+| T17 | S30-S30c, S31-S31c | Writer | The fold's quadratic copy removed (in-place mutation over the pass's own state, `cloneKgState` for snapshots, the clock stamping's scan replaced by a payload-derived subject) with replay-twice determinism and order-freedom re-measured; the cost re-run at the same four sizes; the catalog family declared by genesis and COMPARED by B2 under a new `catalog` vintage, pinned by a fold corruption | Commit: `bc5920ff` — DONE, measured. Cost: `106 -> 4.1 ms` (was 67.0), `406 -> 5.1` (was 720.0), `1_006 -> 9.7` (was 4_534.8), `10_006 -> 115.1` (new size) — LINEAR, so the checkpoint is NOT a precondition and S6 phase 4 is future work (S30c/L46). Determinism kept and re-measured (`clocks replayed twice: rows=74 identical=true`, `order-free: events=71 source-clocks=74 reordered-clocks=74`) plus a new pin that the store the stamping dates is the record the event NAMES. Catalog: **54 compared cells in 28 grouped rows** (was 33/24 at `acac8877`; the `52/26` written here was S31's delta applied to a stale baseline — L66(a) derives both figures from `compared-columns.ts` and from this file's own inventory table, which has had 28 rows since this commit and contradicted the number beside it), genesis states both kinds, `oneForgedCatalog` reds nodes and edges `1/1` with narrow `0/0`, and the per-column report names all 9 + 10 family columns |
 
-| T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L51 |
+| T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: `9c00a3af` — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L51 |
 | T19 | — (no `S#`: this is a debt about the EVIDENCE, not a requirement of the feature) | Doc | **The unclassified scratch artifacts**: the `/tmp/kg-*` inventory left by earlier windows — **fifteen paths as measured — against the EIGHTEEN the Manager's ruling in this exchange reported, repeating a count reported from the worktree and NEVER MEASURED.** The eighteen is named here WITH its address and for that reason only: **a false number with an address can be traced and corrected, and a false number with no address is just the number.** The measured inventory is (twelve files: `kg-events-run.txt`, `kg-evidence.json`, `kg-forced.log`, `kg-full.json`, `kg-suite.log`, `kg-suite2.log`, `kg-suite2.json`, `kg-triage.json`, `kg-unused.json`, `kg-wiki-run{1,2,3}.log`; three directories: `kg-probes` — two probe test files from T11's verification — plus `kg-verify-base-OQNUF9` and `kg-verify-U69ZuL`, verifier sandbox trees) — is deliberately NOT deleted, because **deleting something nobody classified is how evidence becomes garbage without anyone deciding it should**, and the count is re-derived at the pass rather than inherited from either number. **The remaining gap of ONE is UNEXPLAINED, and it is recorded as a FACT rather than inferred away:** fifteen present plus the two directories deleted last round is seventeen, against eighteen claimed, so **one path is unaccounted for and the deletions do not explain it** — the row does NOT resolve the count to seventeen by preferring arithmetic to re-measurement, because arithmetic over two different counts is not a measurement: the classification pass re-derives the inventory, and the number it produces is the number. The CRITERION, two questions per path: **(a) does any committed record cite it** (`git log -S`, by name), and **(b) are its contents reproducible from a NAMED commit** (a digest recomputed from that commit's blob, or a command that regenerates them). The DISPOSITIONS: **deletable when no-and-yes** — nobody cites it and a named commit regenerates it, so the file is a memory and the memory is durable elsewhere; **promotable when cited-and-not-reproducible** — it is evidence, and it is COMMITTED rather than quoted, because a citation to a path that dies is a citation to nothing. Neither answer is guessable at a glance, which is why this is a classification pass and not an `rm`. Scope: **the whole inventory, one pass**, not a per-file decision smuggled into another task. **NOT on the critical path**: it waits for a window and does not compete with one — it is never a reason to hold a commit, a gate, or a landing. **House rule, and its PROVENANCE rather than a confession:** this rule entered through a manager's ruling that repeated an unmeasured count — so what a reader has to watch for is the SENTENCE, not the office, and the answer to "could this happen to me?" is the mechanism rather than the person: *when you repeat a number you did not measure, the sentence must say so or it is a new claim* — "the eighteen you reported" is a QUOTATION, "eighteen paths" is an ASSERTION, and the second is what everyone downstream treats as measured; and a bare competing number **launders an error into an authority**, which is why both numbers are named here instead of the smaller one being quietly adopted. **The INVERSE of the rule that met this record as an obligation naming "the probes" — an OBLIGATION with an undefined referent is a placeholder that will be discharged by whoever reads it most charitably, and a referent that resolves UNIQUELY is defined even when it is not individualized.** That case's question was *which probes?*; this one is *which manager?* — and in scope the second has exactly ONE answer, so role plus mechanism resolves it as completely as a proper noun would: **attribution needs to be RESOLVABLE, not INDIVIDUAL.** | pending — recorded here as a debt; no window spent, no path classified yet |
-| T20 | — (no `S#`: a debt about the EVIDENCE, not a requirement of the feature, the same reason `T19` gives) | Doc | **PAID by option (b), replace inline.** The two labels of another feature's findings ledger that this document cited and never defined — four occurrences: two in `S35c-iii` at line 763, two inside one sentence of `T19`'s inverse-of-the-rule paragraph — now carry their CONTENT and no longer exist here as tokens. Each replacement STATES THE FINDING IN WORDS, because a label swapped for "an earlier finding" trades a dangling address for a vague sentence, which is WORSE: a label at least announces that something specific is missing. So the two `S35c-iii`/`S35g` sites read "the lesson of the `resolvedTargets` extraction" — two implementations that agree today are the defect class — and `T19` opens on "the rule that met this record as an obligation naming 'the probes'". **RESIDUAL, in two clauses, because they are different properties: the citation RESOLVES — `packages/wiki/src/compiler/resolver.ts:687` is a real construct in a real file — and it SUPPORTS the sentence only if THAT incident happened there, which nobody has asked. Resolution is a property of the POINTER; support is a property of the CLAIM.** "The name and the lesson exist in the repository" is not "this is where it happened", and the gap between them is the third output of the citation classifier — the one that survives a green, because a suite passes over a citation that resolves and does not support what it is attached to. The labels' own identities are named in the parent revision `e35428de` (`git show e35428de`), and **the tombstone is that commit rather than a token left in the prose**: a label removed from the sentence and re-cited in its own tombstone would have kept the exact defect this row exists to remove. **WHY (b) and not (a), by measurement rather than taste:** (a) requires the whole ledger, which runs to fourteen items, and **this file does not have them** — importing them would make this document the home of another feature's findings; (b) is three sentence-level edits covering all four occurrences, and it leaves ZERO unresolvable references where (a) would leave two labels resolved against a ledger this file does not own. **The disposition is RETROACTIVE application of a rule this file had already violated: every obligation names its referent or says it is unspecified** — so `T20` arrives as a CROSS-REFERENCE from that rule rather than as an instruction from its author. The scope greps that opened this debt now return 0 occurrences; the quoted commands and their output are in this commit's message and in the report that landed it. | `e35428de` recorded the debt; PAID in this commit — replace inline at all four occurrences, zero bare labels left |
+| T20 | — (no `S#`: a debt about the EVIDENCE, not a requirement of the feature, the same reason `T19` gives) | Doc | **PAID by option (b), replace inline.** The two labels of another feature's findings ledger that this document cited and never defined — four occurrences: two in `S35c-iii` at line 763, two inside one sentence of `T19`'s inverse-of-the-rule paragraph — now carry their CONTENT and no longer exist here as tokens. Each replacement STATES THE FINDING IN WORDS, because a label swapped for "an earlier finding" trades a dangling address for a vague sentence, which is WORSE: a label at least announces that something specific is missing. So the two `S35c-iii`/`S35g` sites read "the lesson of the `resolvedTargets` extraction" — two implementations that agree today are the defect class — and `T19` opens on "the rule that met this record as an obligation naming 'the probes'". **RESIDUAL, in two clauses, because they are different properties: the citation RESOLVES — `packages/wiki/src/compiler/resolver.ts:687` is a real construct in a real file — and it SUPPORTS the sentence only if THAT incident happened there, which nobody has asked. Resolution is a property of the POINTER; support is a property of the CLAIM.** "The name and the lesson exist in the repository" is not "this is where it happened", and the gap between them is the third output of the citation classifier — the one that survives a green, because a suite passes over a citation that resolves and does not support what it is attached to. The labels' own identities are named in the parent revision `e35428de` (`git show e35428de`), and **the tombstone is that commit rather than a token left in the prose**: a label removed from the sentence and re-cited in its own tombstone would have kept the exact defect this row exists to remove. **WHY (b) and not (a), by measurement rather than taste:** (a) requires the whole ledger, which runs to fourteen items, and **this file does not have them** — importing them would make this document the home of another feature's findings; (b) is three sentence-level edits covering all four occurrences, and it leaves ZERO unresolvable references where (a) would leave two labels resolved against a ledger this file does not own. **The disposition is RETROACTIVE application of a rule this file had already violated: every obligation names its referent or says it is unspecified** — so `T20` arrives as a CROSS-REFERENCE from that rule rather than as an instruction from its author. The scope greps that opened this debt now return 0 occurrences; the quoted commands and their output are in this commit's message and in the report that landed it. **THE RULE'S EVIDENCE IS NOT THE RULE, AND AN ADDRESS BELONGS WHERE THE REASONING IS** — so it is HERE, beside this row, and not in a bibliography at the end: `odd/tasks/wiki-event-sourced-topology.md` **`L25(b)`-`L25(d)`** (the pin at `:2904`, the fix at `:2936`, the mutant at `:2950`, whose `:2978` quotes the revert and its digest) and **`L29(f)`** at `:3871`, where "the two named F14 probes" are DEFINED as the held-advance PIN and the byte-exact REVERT. The pin case is `test/index-membership-f12.test.ts:323` with its held-advance assertion at `:333-336`, and the revert's digest is re-derivable, not inherited: `sha256sum packages/wiki/src/dimensions/wiki/topology-emission.ts` = `d05aebb9…`. **The label I was handed for the second address was `L28(f)`, which is `:3757` "WHAT CONTENTION WOULD AND WOULD NOT INVALIDATE HERE" — the host bracket, NOT a probe; the correct address is `L29(f)`, and the correction is recorded because an address that resolves to something ELSE is this row's own defect one level up.** | `e35428de` recorded the debt; PAID in this commit — replace inline at all four occurrences, zero bare labels left |
 
 
 ## Boundaries
@@ -991,16 +991,91 @@ boundary compares.
 
 ### Compared columns, and the event that rebuilds each
 
-**52 compared cells, carried by 26 grouped rows** — nodes 18 cells, edges 22, entity-attribution 4,
-edge-attribution 8, which is exactly the conjunction of the four select lists in
-`shadow-surfaces.ts`. S31 added the catalog family: nine cells on each graph table (one grouped row each)
-plus the edge's `compatibility`, which is the difference between 33/24 and 52/26. **The grouping convention, stated so the two numbers do not read as an error:**
-a row groups the cells ONE KIND rebuilds together, not one cell per row. Nodes are one cell per row (9
-rows); an edge's two endpoint keys share a row (2 cells), its three identity components `type` /
-`polarity` / `modality` share one (3 cells), and its three verdict columns share one (3 cells), which
-is 12 cells in 7 rows; each attribution surface has one row per cell. A grouped row still names every
-cell it carries, and the grouping is the kind's own — the verdict trio moves together under R5, and no
-rule rebuilds one of the three without the others.
+**54 compared cells, carried by 28 grouped rows** — nodes 19 cells in 11 rows, edges 23 in 9,
+entity-attribution 4 in 4, edge-attribution 8 in 4 — and the arithmetic is the ARTIFACT's, not this
+paragraph's: **14 key cells + 40 compared columns**, per surface `key.length + columns.length` in
+`kg-events/compared-columns.ts`, which is the same list both measurements read. S31 added the catalog
+family — nine cells on each graph table (one grouped row each) plus the edge's `compatibility`, ten on
+an edge row — and S25 added `extracted_by_model` to both graph tables: `33 + 2 + 19 = 54` cells and
+`24 + 2 + 2 = 28` rows over the `33/24` this Log recorded at `acac8877`.
+
+**This line used to read `52 in 26`, and the number was DRIFT rather than invention** — correct as
+`33/24` at `acac8877`, then superseded by two vintages and re-stated by applying ONE delta to a
+REMEMBERED baseline: `52 = 33 + 19` counts S31's cells and not S25's two, and `26 = 24 + 2` cannot tell
+which vintage's two rows it counted. **The witness was inside this file and nobody had to go looking for
+it: the table below has had 28 rows since S31 while the sentence above it said 26, and nothing compared
+the two.** L66(a) records the repair, the derivation, and the sentence that would have expired the claim.
+
+**The derivation, RE-RUNNABLE, because a count nobody re-derives is a claim wearing a number's clothes.**
+From the repository root:
+
+```bash
+node --experimental-strip-types --input-type=module -e '
+import { readFileSync } from "node:fs";
+import { COMPARED_SURFACES } from "./packages/llmwiki-kg/ts/src/core/kg-events/compared-columns.ts";
+const cellsOf = (s) => s.key.length + s.columns.length;
+const names = (s) => [...s.key, ...s.columns.map((c) => c.name)];
+let total = 0;
+let keyCells = 0;
+for (const s of COMPARED_SURFACES) {
+  total += cellsOf(s);
+  keyCells += s.key.length;
+  console.log(`${s.name} cells=${cellsOf(s)} (keys=${s.key.length} cols=${s.columns.length}) names=${names(s).length}`);
+}
+console.log(`TOTAL cells=${total} keys=${keyCells} comparedColumns=${total - keyCells}`);
+const lines = readFileSync("odd/tasks/kg-event-sourced-graph.md", "utf8").split("\n");
+const start = lines.findIndex((l) => l.startsWith("| Surface | Column | Event that rebuilds it"));
+const rows = [];
+for (const line of lines.slice(start + 2)) {
+  if (!line.startsWith("|")) break;
+  rows.push(line);
+}
+const flat = (n) => n.replace(/-/g, " ");
+const tableRows = (surface) => rows.filter((r) => flat(r.split("|")[1].trim()) === flat(surface)).length;
+for (const s of COMPARED_SURFACES) console.log(`table ${s.name} rows=${tableRows(s.name)}`);
+console.log(`TABLE rows=${rows.length}`);
+const documented = new Set();
+for (const row of rows) {
+  const field = row.split("|");
+  for (const m of field[2].matchAll(/`([^`]+)`/g)) documented.add(`${flat(field[1].trim())}:${m[1]}`);
+}
+const artifact = new Set();
+for (const s of COMPARED_SURFACES) for (const n of names(s)) artifact.add(`${flat(s.name)}:${n}`);
+console.log(`ARTIFACT NOT IN TABLE ${[...artifact].filter((k) => !documented.has(k)).join(" ") || "(none)"}`);
+console.log(`TABLE NOT IN ARTIFACT ${[...documented].filter((k) => !artifact.has(k)).join(" ") || "(none)"}`);
+'
+```
+
+Its output on tree `8d9f0148`, quoted rather than summarised — **and the last two lines are the check the
+old figure would have failed: the table and the artifact name the SAME 54 cells**:
+
+```text
+nodes cells=19 (keys=1 cols=18) names=19
+edges cells=23 (keys=5 cols=18) names=23
+entity-attribution cells=4 (keys=2 cols=2) names=4
+edge-attribution cells=8 (keys=6 cols=2) names=8
+TOTAL cells=54 keys=14 comparedColumns=40
+table nodes rows=11
+table edges rows=9
+table entity-attribution rows=4
+table edge-attribution rows=4
+TABLE rows=28
+ARTIFACT NOT IN TABLE (none)
+TABLE NOT IN ARTIFACT (none)
+```
+
+**The grouping convention, stated so the two numbers do not read as an error:**
+a row groups the cells ONE KIND rebuilds together, not one cell per row. On `nodes` every cell is its own
+row EXCEPT the catalog family, which is one row of nine — `identity_key`, `name`, `type`, `description`,
+`confidence`, the three verdict columns, `retired_at` and `extracted_by_model` are the other ten rows. On
+`edges` an endpoint pair shares a row (2 cells), the three identity components `type` / `polarity` /
+`modality` share one (3 cells), the three verdict columns share one (3 cells), and the catalog family is
+one row of TEN because an edge's decision also carries `compatibility`; with `predicate`, `description`,
+`confidence`, `retired_at` and `extracted_by_model` on their own rows that is 23 cells in 9 rows. Each
+attribution surface is one row per cell, its keys included. A grouped row names every cell it carries:
+the edge catalog row used to say "the same nine cells, plus `compatibility`", which made it the ONE row a
+reader could not check against the artifact, and it now spells all ten. And the grouping is the kind's
+own — the verdict trio moves together under R5, and no rule rebuilds one of the three without the others.
 
 "Fold arm" is the function in `kg-events/folds.ts` / `folds-writers.ts` that applies the event, and a
 rule named in parentheses is `merges.ts`'s — a column rebuilt by a MERGE RULE rather than by a field is
@@ -1027,7 +1102,7 @@ said so, because that is what a rebuild has to reproduce.
 | edges | `ontology_verdict`, `ontology_rejection_reason`, `ontology_offending_type` | `EdgeDeclared.class`; `EdgeCorroborated.class` — the edge side has no verdict kind because no writer states an edge verdict on its own (L17's measurement) | `declareEdge`; `corroborateEdge` with R5's `mergedClass` |
 | edges | `retired_at` (INSTANT, by value since S35c) | `EdgeRetired.occurredAt` dates it; `EdgeDeclared` / `EdgeCorroborated` re-open it and write NULL | `retireEdge`; `revivedEdge` |
 | edges | `extracted_by_model` | `EdgeDeclared.extractedByModel` — birth-only for the same reason and with the same absence rule (S25, S25a) | `declareEdge` (birth-only) |
-| edges | the same nine cells, plus `compatibility` (10 cells) | `EdgeClassificationRecorded.classification` — the edge table's column set is the node's plus the endpoint-compatibility verdict, which is why it is 10 and not 9 (S31) | `recordEdgeClassification` |
+| edges | `classification_state`, `canonical_type`, `support_state`, `jev_choice`, `jev_confidence`, `jev_top_probability`, `jev_model`, `catalog_version`, `classifier_version`, plus `compatibility` (10 cells) | `EdgeClassificationRecorded.classification` — the edge table's column set is the node's plus the endpoint-compatibility verdict, which is why it is 10 and not 9 (S31) | `recordEdgeClassification` |
 | entity attribution | `identity_key` (key) | the documenting payloads' `documentId` (`NodeDeclared`, `NodeCorroborated`) and `DocumentAttached` / `DocumentDetached` with a node subject | `declaredAttribution` / `assertedAttribution`; `attachDocument`; `detachDocument` |
 | entity attribution | `document_hash` (key) | **not a value the log states**: the events name the document by ID, and the surface resolves the ID to `stack_documents.source_hash` by join. Stated as a finding below | materialization's `left join stack_documents` |
 | entity attribution | `detached_at` (INSTANT, by value since S35c) | `DocumentDetached.occurredAt` (node subject) dates it; `DocumentAttached` re-opens it and writes NULL (S21e's revival) | `detachDocument`; `attachDocument` |
@@ -1405,7 +1480,10 @@ hid them. `main` at `a75a7ae0` is GREEN on that gate (`693 files checked; 0 diag
 across 0 entries; no regression`, exit 0); the fix is upstream on `fix/foundation-typecheck-kg`, which
 also adds a strict check so the class cannot recur; and `git diff a75a7ae0 --stat --
 packages/foundation/` is EMPTY, so S15 keeps that package out of bounds and they are reported here
-rather than fixed. They are real, correctly located, and a defect in the shared contract's compile
+rather than fixed. **CORRECTED by L66(c): that measurement carried no DATE and has EXPIRED — at tree
+`8d9f0148` the same command prints `3 files changed, 75 insertions(+), 3 deletions(-)`, landed by main's
+`8044ca5c` "fix(foundation): spell absent optional members instead of undefined". The sentence is dated,
+not the conclusion: S15 kept the package out of bounds for THIS branch, and still does.** They are real, correctly located, and a defect in the shared contract's compile
 coverage, not in this feature's work. The third was OURS TOUCHING T2's FILE rather than this task's:
 `packages/llmwiki-kg/ts/src/core/kg-merge-rule-cases.ts:411 TS2375 … ontologyOffendingType: string |
 undefined … not assignable to 'OntologyClassification' with 'exactOptionalPropertyTypes: true'`,
@@ -1440,7 +1518,10 @@ L9. **T5 implemented: the writes keep their SQL and state their facts beside it 
 is red for a reason outside this task's surfaces** (S2, S3, S6, S12). No read path changed, nothing
 was committed, and `packages/foundation/src/graph-events/`, `graph_events` DDL, `schema.sql`, both
 baselines and every other task's row are byte-untouched (`git status --short` lists exactly the
-surfaces below).
+surfaces below). **[CORRECTED by L66(c): that status is a claim about THIS unit's writes and it still
+holds; what it never said is what `packages/foundation/` would look like against `a75a7ae0` LATER — at
+tree `8d9f0148`, `git diff a75a7ae0 -- packages/foundation/` reads `3 files changed, 75 insertions(+),
+3 deletions(-)`, from main's `8044ca5c`.]**
 
 **What the write path now does.** Every statement below is unchanged; each write additionally appends
 its events on the caller's `tx`, so a rolled-back ingest leaves neither rows nor log (S8). The
@@ -1686,7 +1767,10 @@ L12. **T6 done: the log reproduces the tables — `EXCEPT` empty in both directi
 byte-identical** (S7, S14, S16). Nothing was relaxed to reach green and no production file was
 touched: `git diff` over `kg-events/emitter.ts`, `folds.ts`, `merges.ts`, `projector.ts`, `state.ts`,
 `core/document-consolidation.ts`, `db/schema.sql` and `packages/foundation/` is EMPTY, so the corpus
-exposed no emitter defect and no projector defect to fix. The tracked diff is ONE file — four dead
+exposed no emitter defect and no projector defect to fix. **[CORRECTED by L66(c): this `git diff` names
+no base, so it measures UNCOMMITTED change and not an `a75a7ae0`-relative one; read as the latter it
+EXPIRED — at tree `8d9f0148`, `git diff a75a7ae0 -- packages/foundation/` reads `3 files changed, 75
+insertions(+), 3 deletions(-)`, from main's `8044ca5c`.]** The tracked diff is ONE file — four dead
 identifiers removed from `emitter-versions.test.ts` (see the T5 leftover below) — plus two new files
 in `kg-events/`.
 
@@ -1805,7 +1889,9 @@ L13. **T9 done: the engineering record, the citation repairs T10 handed over, an
 what L9 measured** (S1, S18, S19). No behaviour changed: the diff is one new `.md` file, four files
 whose ONLY changed bytes are citation digits, and this document. `docs/README.md`, every source under
 `packages/foundation/`, `db/schema.sql`, both baselines and every other task's row are byte-untouched
-(`git status --short` below). Nothing pushed, nothing merged, no branch deleted (S18), and every gate
+(`git status --short` below). **[CORRECTED by L66(c): true of this unit's writes, expired as an
+`a75a7ae0`-relative comparison — at tree `8d9f0148` that diff reads `3 files changed, 75 insertions(+),
+3 deletions(-)`, landed by main's `8044ca5c`.]** Nothing pushed, nothing merged, no branch deleted (S18), and every gate
 below was run on this tree and quoted (S19).
 
 **The record: `docs/kg-event-sourced-graph.md` (new; 252 lines after L15's follow-up-5 clause, 244
@@ -2019,7 +2105,9 @@ imports value symbols from `@repo/foundation/graph-events`, which brings foundat
 kg program for the first time, and that program sets `exactOptionalPropertyTypes` where the root one
 does not — the root pass is what hid them. `main` at `a75a7ae0` is GREEN on that gate (`693 files
 checked; 0 diagnostics baselined across 0 entries; no regression`, exit 0), `git diff a75a7ae0 --
-packages/foundation/` is empty and S15 keeps that package out of bounds, and the fix is upstream on
+packages/foundation/` is empty **[CORRECTED by L66(c): at tree `8d9f0148` that command prints `3 files
+changed, 75 insertions(+), 3 deletions(-)`, from main's `8044ca5c` — the parenthesis is dated, and the
+attribution it supports is not: the two diagnostics are still this branch's]** and S15 keeps that package out of bounds, and the fix is upstream on
 `fix/foundation-typecheck-kg`, which also adds a strict check so the class cannot recur; L18 records
 the correction and the measurement. **That gate must therefore be read as a diagnostic LIST, never as
 an exit code**: green means "exactly those two branch-local diagnostics, and zero from our files",
@@ -2230,7 +2318,11 @@ follow-up 1. Nothing committed — the head stays `4bbfce02` — and this task o
 Commit cell changed and T11's row stays `pending` because its work has not happened.
 
 **What was wrong.** This document called the two diagnostics `main`'s — pre-existing, and therefore
-not this branch's to fix — on the evidence that `git diff a75a7ae0 -- packages/foundation/` is empty.
+not this branch's to fix — on the evidence that `git diff a75a7ae0 -- packages/foundation/` is empty
+**[CORRECTED by L66(c): that evidence EXPIRED at tree `8d9f0148`, where the same command prints `3 files
+changed, 75 insertions(+), 3 deletions(-)`, from main's `8044ca5c`. The entry's conclusion is untouched —
+the two diagnostics ARE branch-local, `main` at `a75a7ae0` WAS green, and L64 §6's `0 diagnostics` stays
+consistent, because a foundation fix landing on main LATER cannot contradict a per-branch count]**.
 The Manager measured the opposite and the measurement governs: on `main` at `a75a7ae0`, `node
 scripts/kg-typecheck.ts` prints `693 files checked; 0 diagnostics baselined across 0 entries; no
 regression` and exits 0. `main` is not red on this gate and never was.
@@ -3742,7 +3834,9 @@ correctly instead of one it cannot describe.
 
 **`## Compared-column inventory` is the deliverable, and it is in this document.** Built from
 `shadow-surfaces.ts`'s relations, the `pg_temp` DDL and the tables' own columns: **33 compared cells in
-24 grouped rows** (9 / 12 / 4 / 8 per surface; the grouping convention is stated in the inventory),
+24 grouped rows AT `acac8877`** (9 / 12 / 4 / 8 per surface; the grouping convention is stated in the
+inventory — and this figure is the one S25 and S31 superseded, so the inventory reads `54/28` today,
+L66(a)),
 each with the event that rebuilds it and the fold arm that applies it (a column rebuilt by a MERGE RULE
 says so — `confidence` by R1/R3/`+0.1`, `description` by R2/R4/the unconditional replacement), and every
 excluded column with its reason and the mutation that shows the exclusion is deliberate. What the
@@ -3832,8 +3926,10 @@ DDL, no kind, no fold arm was touched in this round. Nothing committed, pushed o
 stays `13d1480d`.
 
 **A1, the count.** "25 compared cells" was wrong wherever it appeared and is now **33 compared cells in
-24 grouped rows** — nodes 9, edges 12, entity-attribution 4, edge-attribution 8, which is the
-conjunction of the four select lists in `shadow-surfaces.ts`. The grouping convention is stated beside
+24 grouped rows AT `acac8877`** — nodes 9, edges 12, entity-attribution 4, edge-attribution 8, which is
+the conjunction of the four select lists in `shadow-surfaces.ts`. **The figure is dated because it was
+the SURFACE's, not the document's: S25's `extracted_by_model` and S31's catalog family moved the same
+inventory to `54/28`, and the successor to this sentence is L66(a).** The grouping convention is stated beside
 the table so the two numbers do not read as an error: a row groups the cells ONE KIND rebuilds together
 (nodes are one cell per row; an edge's two endpoint keys share a row, its three identity components
 share one, its three verdict columns share one — the verdict trio moves together under R5, so no rule
@@ -3916,12 +4012,15 @@ extension and the inventory as **one** reviewable slice, and this is that slice.
 pushed, merged or deleted.
 
 The independent verifier returned **no blocker** and audited the inventory against the surface
-rather than against itself: 33 compared cells across 24 grouped rows, and no cell that fails to
+rather than against itself: 33 compared cells across 24 grouped rows **as the surface stood in that
+window** (`acac8877`; `54/28` after S25 and S31, L66(a)), and no cell that fails to
 hold. `document_hash` is genuinely a join, the classification family is genuinely absent from
 every compared relation. Its four advisories are closed in the same commit, and three of them
 were false statements rather than style:
 
-- The document said "25 compared cells". The surface says 33 cells in 24 rows. A count nobody
+- The document said "25 compared cells". The surface says 33 cells in 24 rows **at `acac8877`** — and the
+  rule this bullet states is the one that then failed TWICE MORE, in the `52/26` that superseded it,
+  because it was applied to the sentence and not to the DERIVATION (L66(a)). A count nobody
   re-derived is a claim wearing a number's clothes.
 - `attribution-detach.ts` claimed `forgotten_at` is "written here and nowhere else". The **mark**
   is; the **clearing** is not — `registerDocumentRow`'s upsert unsets it with no event, and it is
@@ -5229,8 +5328,9 @@ placed right after the birth; a `classification_state` of NULL states no event, 
 "no decision was recorded" and the surface then holds NULL on both sides. `catalogUnstated` counts the one
 shape genesis cannot cover (family columns without a state) rather than dropping it.
 
-The boundary gains a `catalog` VINTAGE with 10 cells per graph table — **52 compared cells in 26 grouped rows,
-was 33/24** — and the pin corrupts the FOLD, not the tables:
+The boundary gains a `catalog` VINTAGE with 10 cells per graph table — **54 compared cells in 28 grouped rows,
+was 33/24 at `acac8877`** (the `52/26` this sentence first carried was S31's delta added to the PRE-S25
+baseline; L66(a) derives both figures) — and the pin corrupts the FOLD, not the tables:
 
 ```text
 catalog pin: nodes 1/1, edges 1/1 on the widened surface; every other surface 0/0
@@ -6720,3 +6820,218 @@ mutants were reverted, `git status` is clean, and this entry's commit touches th
 it was `0ede9a9b` (`docs(kg): close T12 against L64 with its commits`, the T12 row's own close-out, not this
 round's), and this round adds no source change, no suite run, no `(c)` reopening; the certificate is
 untouched at `sha256 fc76f3884246c7d8af6206b932ace4fc2daa518f42df6af8e4e4eeb0fd4b3e67`.
+
+### L66 — four repairs, each CLASSIFIED before it was made: DRIFT, MISATTRIBUTION, EXPIRY, and the addresses a rule was missing
+
+Docs only: `odd/tasks/kg-event-sourced-graph.md`, **one commit, and nothing else**. **No suite, no build
+and no gate ran for this entry, and none backs it** — there is no source change, no schema change, no
+baseline change and no new test file, so every number below is a repository measurement quoted with the
+command that produced it, and the doc-only diff cannot regress a test it does not touch. Base
+`4d88bcef` (tree `8d9f0148`), reached by `git merge --ff-only 4d88bcef` from `253061bc`: two `.md`-only
+hops, and `git diff --name-only 253061bc 4d88bcef -- odd/tasks/kg-event-sourced-graph.md` prints
+nothing, so this document was untouched on both sides of the fast-forward and no conflict was possible.
+Nothing pushed, nothing merged, no branch deleted (S18).
+
+**One commit for four repairs, and the REVISION of the order is why it is one and not four.** The first
+order was "one commit per repair unit"; the revised order is "markdown only, one commit". The second
+governing order is obeyed, and this sentence is the record of which one was.
+
+**A CLASSIFICATION FIRST, because the four are one SYMPTOM class and four DIFFERENT defects.** A figure
+that was true when written and expired is DRIFT; a sha that was never true is MISATTRIBUTION; a
+measurement true once and falsified by an event is an EXPIRED NEGATIVE; a rule with no address is an
+UNCHECKABLE CLAIM. Each needs a different repair — an expiry sentence, a real address, a date, and a
+path with a line and a digest — and "the number is wrong, fix the number" would have destroyed the one
+piece of information that makes each of them recoverable: DRIFT says the derivation was never re-run,
+MISATTRIBUTION says nobody verified a pointer, EXPIRY says the claim carried no boundary.
+
+#### (a) THE COUNT WAS DRIFT — and the witness was inside this file
+
+**The mechanism, stated as what happened rather than as an apology.** `33 compared cells in 24 grouped
+rows` was correct at `acac8877`, and it is still correct for that tree: it is the surface as S22's
+validity marks left it. S25 then minted `extracted_by_model` onto both graph tables and S31 added the
+classification family (nine cells per graph table, ten on the edge because an edge's decision also
+carries `compatibility`), and the prose kept a figure that only ONE delta reached: `52 = 33 + 19`
+counts S31's cells and not S25's two, and `26 = 24 + 2` cannot say which vintage's two rows it counted.
+**So `52/26` is S31's delta applied to the PRE-S25 baseline — a delta applied to a REMEMBERED number
+instead of re-derived from the artifact.**
+
+**THE WITNESS WAS IN THIS FILE AND NOBODY HAD TO GO LOOKING FOR IT.** The inventory table below has had
+28 rows since S31, and the sentence above it said 26 — the artifact contradicted the prose **inside one
+document**, and nothing compared them. A reader could have found this without a verifier, without a
+suite and without leaving the file.
+
+**The arithmetic, from the artifact and nowhere else** (`kg-events/compared-columns.ts`, per surface
+`key.length + columns.length`): keys `1 + 5 + 2 + 6 = 14`, compared columns `18 + 18 + 2 + 2 = 40`,
+`14 + 40 = 54` cells; per surface 19 / 23 / 4 / 8. Rows by the stated grouping convention: 11 / 9 / 4 /
+4 = **28**. The command that produces both figures — and that also diffs the TABLE's named cells against
+the artifact's, which is the check the old number failed — is recorded in `## Compared-column inventory`
+and is re-runnable from the repository root; its output on tree `8d9f0148` ends
+`TOTAL cells=54 keys=14 comparedColumns=40`, `TABLE rows=28`, `ARTIFACT NOT IN TABLE (none)`, `TABLE NOT
+IN ARTIFACT (none)`. **It agrees with the verifier's independent 54/28** — derived here rather than
+adopted, and it disagrees with the verifier's per-surface reading in one honest way: the boundary's key
+cells ARE compared cells (`identity_key`, the edge tuple, `document_hash`), so nodes are 19 and edges 23,
+not 18 and 18. The old prose's `nodes 18, edges 22` matches NO convention: 18 is the node count without
+its key, and no such subtraction yields 22 for edges.
+
+**Every site, and the FORM of its repair — which is not the same for all of them,** because three of the
+sites were true when written and two were not:
+
+| Site | Old figure | Repair |
+| --- | --- | --- |
+| `## Compared-column inventory` headline | `52 cells in 26 grouped rows` | RE-DERIVED to `54/28` with the per-surface split, the `33 + 2 + 19` arithmetic and the derivation command quoted inline |
+| inventory table, edges catalog row | "the same nine cells, plus `compatibility` (10 cells)" | the ten cells SPELLED, because the convention above already says a grouped row names every cell it carries and that row was the one a reader could not check |
+| `T14` row | `33 compared cells in 24 grouped rows`, present tense | DATED to `acac8877` and pointed at today's figure — that commit's own measurement was true |
+| `T17` row | `52 compared cells in 26 grouped rows (was 33/24)` | RE-DERIVED to `54/28`, with `52/26` named as S31's delta on a stale baseline |
+| `L30` (T12 slice 2, step 1b) | `33 compared cells in 24 grouped rows` | DATED to `acac8877` |
+| `L31` (A1, the count) | `33 compared cells in 24 grouped rows` | DATED, and the bullet that states the rule now records that the rule failed twice more after it |
+| `L32` (T14's close-out) | `33 compared cells across 24 grouped rows`, twice | DATED both times — the verifier's audit and the advisory under it |
+| `L46` (T17/S31) | `52 compared cells in 26 grouped rows, was 33/24` | RE-DERIVED to `54/28` |
+
+**THE RULE: A COUNT CARRIES ITS DERIVATION OR IT CARRIES NOTHING.** A delta applied to a remembered
+baseline is not a measurement — it is an arithmetic habit that cannot see the vintage it skipped, and it
+is how `52/26` came to sit beside a 28-row table. The derivation is ONE command because the surface is
+ONE list (`compared-columns.ts`), and the same command diffs the table against that list, so the next
+reader gets both the number and the check.
+
+#### (b) THE FIVE CELLS WERE MISATTRIBUTION, NOT OMISSION
+
+**`pending close-out` is an HONEST ABSENCE**: it says the address is not yet resolved, and it cannot
+mislead. A sha is a FALSE PRESENCE, and **nothing in a wrong sha looks wrong** — which is why an
+incomplete ledger is safe and a misattributed one is not. The five cells — `T15`, `T16`, `T17`, `T18`
+and `T9`'s "this commit" — are each resolved to the commit that HOLDS the row, found by subject and then
+CROSS-CHECKED against the row's own words and that commit's diff:
+
+| Row | Commit | What ties that commit to that row |
+| --- | --- | --- |
+| `T15` | `032b7fc8` "feat(kg): make the row id a stated fact, and refuse a subset it cannot rebuild" | the row names `declaredRowId()`, `declared-ids.ts` and the re-derived policy, and the commit CREATES `kg-events/declared-ids.ts` (197 lines) and `declared-row-id.test.ts` (205), deletes the four writer-owned reads across `consolidation.ts` / `document-consolidation.ts`, and rewrites `column-policy.ts` (46 changed lines) |
+| `T16` | `8ef4c512` "feat(kg): declare the existing estate at a recorded T0, and bound the cost it exposed" | one new file per deliverable the row names: `genesis.ts` (533), `genesis.test.ts` (256), `declared-id-race.test.ts` (165) for the race and `fold-cost.test.ts` (166) for the cost printed at three sizes |
+| `T17` | `bc5920ff` "perf(kg): remove the quadratic fold, and let the boundary compare the catalog family" | both halves in one diff: the in-place fold (`folds.ts`, `clock-projection.ts`) with the cost re-run at four sizes, and `catalog-compared.test.ts` (166) + `genesis-catalog.ts` (117) + the widened `compared-columns.ts` (57) |
+| `T18` | `9c00a3af` "feat(kg): restore the arm cross-check at O(1), as a witness instead of a render" | `arm-touch.test.ts` (102), the per-event witness in `state.ts` (55 changed), the assertion in `projector.ts` and the arm rewrite in `folds.ts` (72). Its Log entry was written as `L47` and renumbered to `L51` by `69678860`, so the row's "— L51" is the same entry today |
+| `T9` | `0638d341` "docs(kg): record the shadow phase, its evidence and the open flip" | ONE commit holds all three of the row's entries (L13, L14, L15): NEW `docs/kg-event-sourced-graph.md` (252 lines), this document (+255), four files whose only changed bytes are citation digits, and the two probe files the row calls its post-verifier probes (`shadow-diff-boundary.test.ts` 114, `verdict-writers.test.ts` 157) |
+
+**None needed the jointly-held form, and the check behind that sentence is written down because "found by
+subject" does not establish it:** a subject line is a DESCRIPTION; the row's own words plus the commit's
+diff are the evidence. T12's `d9401cc8` would have satisfied "a `feat(kg)` commit exists" for any of
+these five, and that is exactly the shape a misattribution takes.
+
+**`pending close-out` survives on no Commit cell now** — four cells carry a sha, and `T9`'s self-reference
+("this commit", which means only "the commit the reader happens to hold") is replaced by `0638d341`. The
+five remaining occurrences of the phrase in this file are Log prose describing the state AT THAT TIME, not
+addresses, and they are left exactly as written.
+
+#### (c) THE SIX NEGATIVE MEASUREMENTS, DATED — and the rule they earned
+
+**The measurement at this tree, quoted:**
+
+```text
+$ git diff --stat a75a7ae0 -- packages/foundation/
+ .../foundation/src/graph-events/event-store.ts     |  8 ++-
+ packages/foundation/src/graph-events/replay.ts     |  5 +-
+ .../test/graph-events/event-store.test.ts          | 65 ++++++++++++++++++++++
+ 3 files changed, 75 insertions(+), 3 deletions(-)
+```
+
+**And the commit that falsified the six sentences, named rather than inferred:**
+`git log --oneline a75a7ae0..main -- packages/foundation/` prints
+`8044ca5c fix(foundation): spell absent optional members instead of undefined`;
+`git merge-base --is-ancestor 8044ca5c main` exits `0`; and
+`git diff --shortstat 8044ca5c^ 8044ca5c -- packages/foundation/` prints the SAME
+`3 files changed, 75 insertions(+), 3 deletions(-)` — so `8044ca5c` IS the change, in the shape it has
+against this branch's base.
+
+**What each site's sentence actually measures — because two of the six are not the same claim as the
+other four, and repairing all six as "the number is wrong" would have mis-stated two of them:**
+
+| Entry | The sentence | What it measures | Repair |
+| --- | --- | --- | --- |
+| `L8` | `git diff a75a7ae0 --stat -- packages/foundation/` is EMPTY | a BASE-RELATIVE comparison — the falsified claim itself | DATED in place, naming `8044ca5c` and the three-file measurement |
+| `L9` | foundation "byte-untouched" beside `git status --short` | that unit's OWN writes — still true | CORRECTED in place: true of those writes, expired as a base-relative claim |
+| `L12` | `git diff` over seven paths "is EMPTY" | a base-less `git diff`, i.e. UNCOMMITTED change — still true | CORRECTED in place, with the distinction stated |
+| `L13` | foundation "byte-untouched" beside `git status --short` | that unit's own writes | same as `L9` |
+| `L15` | `git diff a75a7ae0 -- packages/foundation/` is empty | the base-relative comparison | DATED in place; the attribution it supports (the two diagnostics are branch-local) is untouched |
+| `L18` | "on the evidence that `git diff a75a7ae0 -- packages/foundation/` is empty" | the base-relative comparison, used as EVIDENCE for a conclusion | DATED in place, with `L64 §6`'s `0 diagnostics` explicitly left standing |
+
+**`L64 §6`'s conclusion is untouched and is consistent:** a per-branch diagnostic count cannot be
+contradicted by a fix that lands on `main` afterwards. What expired is the EVIDENCE SENTENCE, not the
+verdict it carried — and the distinction matters because the tempting repair, rewriting the conclusion,
+would have been a false correction of a true claim.
+
+**THE RULE THE SIX SENTENCES EARNED: A NEGATIVE MEASUREMENT NEEDS A DATE.** *"`git diff a75a7ae0 --
+packages/foundation/` is EMPTY"* is not a claim that can be WRONG — it is right until something happens.
+**A positive measurement is falsified by being INCORRECT; a negative one is falsified by the passage of
+EVENTS, and nothing in the sentence marks where its validity ended.** So the figure carries its tree:
+`git diff a75a7ae0 -- packages/foundation/ is empty AT TREE X`. That sentence is re-checkable, because a
+later reader knows which tree it was written against — and the six brackets above are that sentence,
+applied after the fact, rather than an erasure of what the writers measured.
+
+**And the rule is stated rather than counted, because six is not the population.** The phrase class recurs
+wherever this Log says a thing is unchanged or a diff is empty:
+`git show 4d88bcef:odd/tasks/kg-event-sourced-graph.md | grep -c 'byte-untouched\|is EMPTY\|is empty'`
+prints **41** on the base tree. The six are the ones that name `a75a7ae0 -- packages/foundation/`; the
+rest are the same habit under other paths, and the rule dates them too without this entry pretending to
+have re-measured them.
+
+#### (d) THE F14 RULE GETS ITS ADDRESSES — AT THE REASONING, NOT IN A BIBLIOGRAPHY
+
+**`F14` occurred ZERO times in this document.** `T20`'s replacement carries the RULE derived from the
+incident — every obligation names its referent or says it is unspecified — and not the probes themselves,
+so a reader following that rule had nowhere to go. **The pointer is placed in the `T20` row, beside the
+rule, because A CLAIM'S ADDRESS INCLUDES WHERE IT SITS AND NOT ONLY WHAT IT SAYS:** a correct sentence
+anchored far above its subject is a disclosure in the wrong unit, right wording in an inert position.
+Each address was re-checked on this tree before it was written:
+
+- `odd/tasks/wiki-event-sourced-topology.md` **`L25(b)`-`L25(d)`** — the pin at `:2904`, the fix at
+  `:2936`, the mutant at `:2950`, whose `:2978` quotes the revert and its digest.
+- `odd/tasks/wiki-event-sourced-topology.md` **`L29(f)`** at `:3871` — where "the two named F14 probes"
+  are DEFINED: the held-advance PIN, and the byte-exact REVERT proved by digest rather than by a green.
+- The pin case **`test/index-membership-f12.test.ts:323`**, whose held-advance assertion is at
+  **`:333-336`** — the merge states one fact, and the log and the projection are both empty after it.
+- The revert's digest, **re-derived here rather than inherited**:
+  `sha256sum packages/wiki/src/dimensions/wiki/topology-emission.ts` prints
+  `d05aebb914c849aee3e55603378eca7c34205b32feabeb5898931763975f8c2f`, i.e. `d05aebb9…` — the same prefix
+  `L25(d)` records for the restored mutant.
+
+**The label I was handed for the second address was `L28(f)`, and it does NOT resolve to a probe:**
+`L28(f)` is at `:3757`, "WHAT CONTENTION WOULD AND WOULD NOT INVALIDATE HERE" — the host bracket for the
+breadth count. The correct label is `L29(f)`, and the off-by-one is recorded inside the pointer rather
+than silently applied, because **an address that resolves to something ELSE is the very defect `T20`
+exists to remove, one level up**: resolution is a property of the pointer, and support is a property of
+the claim.
+
+#### (e) THE 1369 AGAINST THE 1368 — reconciled by the EXCLUDED-FILE rule, and it was that one
+
+- `git ls-files '*test.ts' '*test.tsx' | wc -l` prints **1369** on this tree.
+- The gate of record (`odd/tasks/gate-of-record-253061bc.md:24`) prints
+  `Test Files  1364 passed | 4 skipped (1368)`.
+- `vitest.config.ts:78-83` lists `test/sdk/packaging.test.ts` in `exclude`, beside `.claude/**` and
+  `.worktrees/**`; `package.json:49` runs that file under `test:pack`
+  (`vitest run --config test/sdk/vitest.packaging.config.ts`).
+
+**`1369 - 1 = 1368`, and the difference is the file the default config refuses to collect.** So the
+candidate explanation is the MEASURED one: the two counts were never in conflict, they count different
+populations, and the reconciliation is the excluded-file rule rather than somebody remembering a rule.
+
+#### (f) S# and what this entry does not claim
+
+**No `S#` is claimed and none changed**: no requirement text was touched, and the four repairs are about
+the RECORD's fidelity, not the feature's behaviour. What they sit beside: the inventory is `S23f`'s
+deliverable (T14's row) and the count sites belong to T14 and T17; the five commit cells are bookkeeping
+for `S26`-`S32`'s tasks; the six sentences are evidence recorded for `S15`/`S20e`; and `F14` is another
+feature's finding, which this document still does not own — it has an ADDRESS now, which is not the same
+as a row.
+
+**What is not claimed: a run.** No suite, gate, build or project script executed for these repairs. The
+only commands were `git` reads, `node` reading the two artifacts (`compared-columns.ts` and this
+file), `sha256sum`, `grep`, `awk` and `git ls-files`, and their output is quoted wherever it is used.
+
+**One FORM defect FOUND while repairing, RECORDED and NOT repaired — B5's bound applied to its own
+author:** two task rows carry `|` characters inside their cells, so each splits into more fields than the
+header has and renders as broken lines. **The check is one command and it is stated so the next reader can
+run it:** `awk -F'|' '/^\| ID \| Specs \| Route \| Work \| Commit \|/{h=NF} h && /^\| T[0-9]+ \|/ &&
+NF!=h {print NR": fields="NF}'` prints two rows — `T14` with **11** fields against the header's **7** (four
+pipes, from the quoted gate of record `1347 passed | 4 skipped (1351)` and `9520 passed | 5 skipped
+(9525)`) and `T12` with **9** (two pipes, from `104 passed | 3 skipped` and `622 passed | 4 skipped`).
+Every row this entry edited prints 7, so the repair introduced no pipe of its own. The fix is five
+characters in total, and B5 says a further form defect found after `T20` WAITS rather than being repaired
+on sight — so it is recorded here, and it is the same class as the `T20` draft B6 measured, arriving in
+the two rows whose cells quote a vitest summary.
