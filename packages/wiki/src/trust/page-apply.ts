@@ -312,6 +312,33 @@ export type PageTopologyReconcile = (request: {
 }) => Promise<void>;
 
 /**
+ * Rewrite the topology PROJECTION from the log, after this port's facts were appended.
+ *
+ * THE PROJECTION IS DERIVED FROM THE FACTS, so it is materialized AFTER they are appended and INSIDE
+ * the same transaction: the tables are rewritten in the unit of work that stated them, and there is
+ * therefore no window in which the log is ahead of what the read model shows.
+ *
+ * WHY IT IS REQUIRED RATHER THAN OPTIONAL. An optional capability is an implementation that silently
+ * omits the write side, which is the defect this capability exists to repair, one level up: a Stack
+ * whose log gained facts and whose tables stayed empty serves an EMPTY graph to every surface that
+ * reads the projection, and does it with `available: true`. So every implementer states what it does,
+ * including a double, which says in one line why doing nothing is legitimate there.
+ *
+ * IT TAKES NO ARGUMENTS, on purpose. The Stack, the handle and the transaction are the
+ * IMPLEMENTATION's, exactly as they are for {@link PageTopologyEmitter}'s append and for
+ * {@link PageTopologyReconcile}: a caller that had to hand a handle in would be a caller that knows
+ * what a database is, which is what this port exists to prevent.
+ *
+ * NO GUARD DECIDES WHETHER TO RUN. The rebuild is idempotent (delete-then-insert, folded from the
+ * log), so rebuilding on every compile is what makes a previously stale projection self-heal: a
+ * "nothing was emitted" condition would leave exactly the Stack this repairs unrepaired.
+ *
+ * @throws Error when no page batch transaction is ambient, because the projection would then be
+ * rebuilt outside the unit of work that stated the facts it is derived from.
+ */
+export type PageTopologyMaterialize = () => Promise<void>;
+
+/**
  * Append the wiki TOPOLOGY facts one HANDED page's final body makes true.
  *
  * Declared HERE beside {@link PageSink} and {@link PageBatchTransaction}, and for the same
@@ -369,6 +396,14 @@ export interface PageTopologyEmitter {
    * the handed pages' bodies are then judged with (`topology-emission.ts`), so it runs FIRST.
    */
   readonly reconcile: PageTopologyReconcile;
+  /**
+   * Materialize the projection this port's facts are derived from.
+   *
+   * Called AFTER the facts — reconciliation and every handed page — and INSIDE the same transaction,
+   * so the derived tables and the log facts are one unit of work. See
+   * {@link PageTopologyMaterialize} for why it is required and why no guard decides whether it runs.
+   */
+  readonly materialize: PageTopologyMaterialize;
 }
 
 /**

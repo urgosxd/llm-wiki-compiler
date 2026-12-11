@@ -225,6 +225,7 @@ import type {
 import { resolvedTargets } from "../../compiler/resolved-targets.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
 import { createIndexMembershipSource } from "./page-scan-source.js";
+import { rebuildWikiPageLinks } from "./topology-projection.js";
 import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
   appendWikiTopology,
@@ -499,8 +500,43 @@ export function createPageTopologyEmitter(
     {
       merge: async (request: PageTopologyMergeRequest) => await emitMergedFact(scope, request),
       reconcile: async (request: PageTopologyReconcileRequest) => await emitReconcile(scope, request),
+      materialize: async () => await materializeProjection(stackId),
     },
   );
+}
+
+/**
+ * Rewrite both projection tables from the log, on the batch transaction the facts were appended in.
+ *
+ * THE FOLD READS THE AMBIENT TRANSACTION, and that is the whole reason this function exists rather
+ * than a one-line call at the seam. `createEventStore(db)` — the store the scope appends through —
+ * reads on the POOLED connection, which cannot see rows this transaction has not committed yet, so a
+ * fold there would rebuild the projection from the log as it was BEFORE this run and write tables that
+ * lag by exactly one compile. `createEventStore(tx)` reads what this unit of work stated, committed or
+ * pending, which is what makes the tables describe the same instant as the facts.
+ *
+ * NO GUARD, NO FLAG, NO ENV VAR decides whether this runs. `rebuildWikiPageLinks` is delete-then-insert
+ * from the log, so it is idempotent, and rebuilding on EVERY compile is what makes a previously stale
+ * projection self-heal — a "facts were emitted" condition would leave the Stack this exists to repair
+ * exactly as it was.
+ *
+ * The projector is the SOLE writer of both tables (S3, pinned by
+ * `test/dimensions/wiki-projection-sole-writer.test.ts`); this call adds no statement to it, it is the
+ * production call site the pin's inventory needed.
+ *
+ * @param stackId - The Stack whose log is folded and whose rows are replaced.
+ * @throws Error when no page batch transaction is ambient, because the projection would be rebuilt
+ * outside the unit of work whose facts it is derived from.
+ */
+async function materializeProjection(stackId: string): Promise<void> {
+  const tx = activePageBatchTransaction();
+  if (tx === undefined) {
+    throw new Error(
+      "wiki topology materialization ran outside a page batch transaction — the projection would be " +
+        "rebuilt from a log this unit of work has not committed, beside the facts it derives from",
+    );
+  }
+  await rebuildWikiPageLinks(createEventStore(tx), tx, stackId);
 }
 
 /**

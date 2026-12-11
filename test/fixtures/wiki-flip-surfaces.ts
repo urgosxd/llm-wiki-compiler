@@ -64,7 +64,6 @@ import { createPageTopologyEmitter } from "../../packages/wiki/src/dimensions/wi
 import {
   isWikiPageId,
   projectWikiTopology,
-  rebuildWikiPageLinks,
 } from "../../packages/wiki/src/dimensions/wiki/topology-projection.js";
 import { WIKI_PAGE_DIRECTORY, wikiPageId } from "../../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
 import { collectViewerPages } from "../../packages/wiki/src/viewer/collect.js";
@@ -234,8 +233,7 @@ export interface StageInput {
 }
 
 /**
- * Stage the corpus and run the PRODUCTION seam over it, so the log and the rows are the compile's
- * own artefacts.
+ * Stage the corpus through the PRODUCTION sink and the PRODUCTION resolution seam, and nothing else.
  *
  * The corpus is written to disk FIRST, because in file mode the resolver's index is built from those
  * files (`buildTitleIndex` reads the markdown directory and drops a page whose frontmatter retires
@@ -243,18 +241,22 @@ export interface StageInput {
  * exactly that reason: a caller-supplied page list could not carry the retirement flag, and stating
  * the index a second way is the shape S4 deletes.
  *
- * The TABLES surface is materialized afterwards by the PROJECTOR — `rebuildWikiPageLinks`, the ONE
- * function S3 names as the writer of both tables — because a derived surface that nothing ever wrote
- * would make the agreement case compare a real fold against an empty table. It is the same call the
- * sibling fixture's `rebuild()` makes, on a tenant-bound transaction, and it inserts the fold it
- * computed and nothing else.
- *
  * EVERY PAGE'S ROW IS WRITTEN, before the seam runs, and that is production's own order: generation's
  * page rows are committed before the resolution seam runs (`resolver.ts`, the note on uncommitted
  * rows). It is also what a VIEWER read needs, which is why it is here rather than in each suite: the
  * seam writes a row only for a page whose bytes it CHANGED, so relying on it alone left the Stack
  * holding one page and every other corpus page reachable only as a ghost. The sink is the SAME
  * production writer (`createPageWriteSink`), fed the same markdown the file holds.
+ *
+ * NOTHING HERE MATERIALIZES THE PROJECTION, and that is now a statement about production rather than
+ * about this fixture: the SEAM does it — `topology.materialize()` on the compile seam, implemented by
+ * `createPageTopologyEmitter` as `rebuildWikiPageLinks` on the SAME transaction and AFTER the facts, so
+ * there is no window in which the log is ahead of the tables. This function used to call the projector
+ * by hand, after the seam had committed — which hid the fact that no production stage invoked it at
+ * all, and let every number taken through here look materialized while a real Stack's tables stayed
+ * empty. The hand rebuild is GONE, so every suite that stages through this function exercises the
+ * production materialization: if the seam stops rebuilding, these suites lose their projection and
+ * say so.
  *
  * @param input - The harness and the root to stage into.
  */
@@ -272,9 +274,6 @@ export async function stageFlipCorpus(input: StageInput): Promise<void> {
     root, {}, corpus.map((page) => page.slug), [], undefined, sink, undefined, batch, undefined,
     undefined, createPageTopologyEmitter(db, stackId),
   );
-  await inTenantScope(harness, async (tx) => {
-    await rebuildWikiPageLinks(createEventStore(db), tx, stackId);
-  });
 }
 
 /**

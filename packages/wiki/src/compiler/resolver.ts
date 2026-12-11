@@ -837,13 +837,20 @@ const pageIdOf = (page: PageInfo): string => `concepts/${page.slug}`;
  *
  * When the caller supplies a {@link PageTopologyEmitter}, a row sink AND a batch transaction, this
  * function opens the batch itself around BOTH stages and states, inside it: reconciliation first, then
- * EVERY PAGE THIS PHASE WAS HANDED, then the pages themselves. The reason the transaction moves here
- * is RECONCILIATION: a page nothing rewrote has no sink call, so no run has any write to hang the
- * repair of a page the log is wrong about off, and it must still ride the same transaction as the
- * writes (binding rule 5). One transaction is opened, the ambient scope carries it, the reconciliation
- * appends first and the handed pages' facts follow, so everything this phase states commits or rolls
- * back with the pages that phase writes. `pageStoreOptions` is given NO transaction in that branch:
- * the batch is already ambient, and passing it again would open a second transaction.
+ * EVERY PAGE THIS PHASE WAS HANDED, then the projection those facts are derived from, then the pages
+ * themselves. The reason the transaction moves here is RECONCILIATION: a page nothing rewrote has no
+ * sink call, so no run has any write to hang the repair of a page the log is wrong about off, and it
+ * must still ride the same transaction as the writes (binding rule 5). One transaction is opened, the
+ * ambient scope carries it, the reconciliation appends first, the handed pages' facts follow and the
+ * derived tables are rebuilt last, so everything this phase states and everything derived from it
+ * commits or rolls back with the pages that phase writes. `pageStoreOptions` is given NO transaction
+ * in that branch: the batch is already ambient, and passing it again would open a second transaction.
+ *
+ * THE MATERIALIZATION IS NOT OPTIONAL AND NOT CONDITIONAL. Without it a Stack's log gains facts while
+ * the two tables every graph surface reads stay empty, which is what the flip's read side was serving
+ * before T11: `buildViewerSnapshot` reported an AVAILABLE graph with no edges. The rebuild is
+ * idempotent, so it runs on every compile rather than behind a condition that would skip exactly the
+ * stale Stack it exists to repair.
  *
  * THE FACTS ARE NOT THE WRITES' (F10). A page can be handed to the gate and handed back with the
  * bytes it already had — which is the ordinary shape when GENERATION has already stored the body the
@@ -902,13 +909,38 @@ export async function resolveAndApplyLinks(
   await transaction(async () => {
     const { writes, facts, pages } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate,
       curatedStore, { created: new Set(newSlugs) });
-    // BEFORE the writes: reconciliation states where the pages ARE, and it leaves every page this
-    // phase was HANDED to that page's own facts — the same comparison, stated by the stage that owns
-    // the verdict. A page this run creates is still declared once rather than twice.
-    await topology.reconcile({ pages });
-    for (const handed of facts.values()) await topology(handed);
+    await stateFactsAndMaterialize(topology, pages, facts);
     await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover));
   });
+}
+
+/**
+ * State this run's facts, then materialize the projection they are derived from — ONE unit of work.
+ *
+ * THE ORDER IS THE CONTRACT, and it is why this is a named sequence rather than three statements at
+ * the call site. Reconciliation FIRST, because it states where the pages ARE and it leaves every page
+ * this phase was HANDED to that page's own facts (the same comparison, stated by the stage that owns
+ * the verdict; a page this run creates is declared once rather than twice). The handed pages' facts
+ * next. The PROJECTION LAST, because it is derived from those facts: materializing it after they are
+ * appended and inside the same transaction means there is no window in which the log is ahead of the
+ * tables, and no second transaction that could commit one without the other.
+ *
+ * NO FLAG, OPTION, ENV VAR OR "facts were emitted" GUARD decides whether it runs:
+ * {@link PageTopologyMaterialize} states why — the rebuild is idempotent (delete-then-insert from the
+ * log), and rebuilding on every compile is what makes a previously stale projection self-heal.
+ *
+ * @param topology - The run's topology port, resolved by the row owner.
+ * @param pages - The resolver's whole index, as reconciliation takes it.
+ * @param facts - One entry per page this phase handed the gate, carrying its approved body.
+ */
+async function stateFactsAndMaterialize(
+  topology: PageTopologyEmitter,
+  pages: readonly PageTopologyIndexEntry[],
+  facts: ReadonlyMap<string, PageLinkFacts>,
+): Promise<void> {
+  await topology.reconcile({ pages });
+  for (const handed of facts.values()) await topology(handed);
+  await topology.materialize();
 }
 
 /**
