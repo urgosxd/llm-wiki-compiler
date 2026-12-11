@@ -57,12 +57,19 @@ const BATCH = 500;
 /** The instant every filler event is dated at. Nothing reads it: the fold is order- and clock-blind. */
 const SEEDED_AT = new Date("2025-01-01T00:00:00.000Z");
 
-/** One filler declaration, on a stream of its own and naming a row that need not exist. */
-function filler(index: number): KgEventPayload {
+/**
+ * One filler declaration, on a stream of its own.
+ *
+ * The row id carries the STACK's first hex characters, because `ontology_entities.id` is a GLOBAL
+ * primary key while a Stack's log is not: under the flip the projection writes these rows, so two
+ * Stacks whose filler ids coincided would collide on the address rather than on the identity. No real
+ * writer can produce that log (`declaredRowId()` mints per row); this fixture could, and did.
+ */
+function filler(index: number, stackId: string): KgEventPayload {
   return {
     eventType: "NodeDeclared",
     identityKey: `filler-${String(index)}`,
-    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    id: `${stackId.slice(0, 8)}-0000-4000-8000-${String(index).padStart(12, "0")}`,
     name: `Filler ${String(index)}`,
     type: "concept",
     description: "",
@@ -80,11 +87,11 @@ function filler(index: number): KgEventPayload {
  * @param tx - Transaction carrying the appends, already bound to the Stack.
  * @param count - How many events to add.
  */
-async function seedLog(tx: DatabaseHandle, count: number): Promise<void> {
+async function seedLog(tx: DatabaseHandle, count: number, stackId: string): Promise<void> {
   const store = createEventStore(tx);
   for (let offset = 0; offset < count; offset += BATCH) {
     const batch = Array.from({ length: Math.min(BATCH, count - offset) }, (_, index) =>
-      kgEnvelope(filler(offset + index), 1, SEEDED_AT),
+      kgEnvelope(filler(offset + index, stackId), 1, SEEDED_AT),
     );
     await store.append(tx, batch);
   }
@@ -118,7 +125,7 @@ async function measurePass(extra: number): Promise<Cost> {
   await driver.writeDocument(stackId, write);
   return await inTransaction(context.url, async (tx) => {
     await bindCallerStack(tx, stackId, null);
-    await seedLog(tx, extra);
+    await seedLog(tx, extra, stackId);
     const events = await eventCount(tx, stackId);
     const foldStarted = performance.now();
     await foldedStack(tx, stackId);

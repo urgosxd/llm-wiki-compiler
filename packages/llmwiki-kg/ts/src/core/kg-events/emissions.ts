@@ -185,7 +185,8 @@ export function edgeDeclaration(
   asserted: AssertedEdgeFacts,
   claim: EdgeClaim,
   identityKey: string,
-  documentId: string,
+  /** The document that stated it, or `null` for a caller that holds none (a repair, a backfill). */
+  documentId: string | null,
   facts: DeclarationFacts,
 ): EdgeDeclaredPayload {
   return {

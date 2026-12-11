@@ -45,8 +45,11 @@ import type { DatabaseHandle } from "@repo/foundation";
 import type { EventStore } from "@repo/foundation/graph-events";
 
 import { kgEnvelope } from "./envelope.js";
+import { applyStatedFact } from "./projector.js";
+import type { StatedFact } from "./projector.js";
 import { streamOf } from "./streams.js";
 import type { KgStream } from "./streams.js";
+import type { KgGraphState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
 /** The one operation the write path needs: state this fact, in the caller's transaction. */
@@ -59,6 +62,21 @@ export interface KgEmitter {
    * @throws EventAppendError when the transaction is unbound or the version chain is broken.
    */
   emit(payload: KgEventPayload): Promise<void>;
+
+  /**
+   * Append one event AND fold it into the caller's projection.
+   *
+   * The flip's command sites decide the next fact from the projection (`S5`), and inside one transaction
+   * the events a pass has just appended are invisible to a fold that read the log once. This applies the
+   * fact the emitter REALLY appended — the same stream key, the same version, the same instant — through
+   * the same arms a replay uses, so the decision view and a rebuild cannot disagree.
+   *
+   * @param state - The projection the caller is deciding from, mutated in place (S30).
+   * @param payload - The event body.
+   * @returns The same state, with the fact applied.
+   * @throws ConcurrencyError when another transaction registered this version first.
+   */
+  emitAndApply(state: KgGraphState, payload: KgEventPayload): Promise<KgGraphState>;
 }
 
 /** What an emitter can be given, both members defaulted. */
@@ -87,13 +105,43 @@ export function createKgEmitter(
   const nextVersions = new Map<string, number>();
   return {
     async emit(payload) {
-      const stream = streamOf(payload);
-      const identity = streamIdentityOf(stream);
-      const version = nextVersions.get(identity) ?? (await seededVersion(tx, stackId, stream));
-      await store.append(tx, [kgEnvelope(payload, version, clock())]);
-      nextVersions.set(identity, version + 1);
+      await append(tx, stackId, store, clock, nextVersions, payload);
+    },
+    async emitAndApply(state, payload) {
+      return applyStatedFact(state, await append(tx, stackId, store, clock, nextVersions, payload));
     },
   };
+}
+
+/**
+ * Append one payload at its stream's next version, and report the fact it became.
+ *
+ * The four fields it returns are the ones the append really used, which is what makes folding it a
+ * faithful rehearsal of the replay rather than a second, hopeful derivation.
+ *
+ * @param tx - The caller's transaction.
+ * @param stackId - The Stack the events belong to.
+ * @param store - The store to append through.
+ * @param clock - When this event says the fact became true.
+ * @param nextVersions - The in-memory version map for this transaction.
+ * @param payload - The event body.
+ * @returns The fact, as the fold reads one.
+ */
+async function append(
+  tx: DatabaseHandle,
+  stackId: string,
+  store: EventStore,
+  clock: () => Date,
+  nextVersions: Map<string, number>,
+  payload: KgEventPayload,
+): Promise<StatedFact> {
+  const stream = streamOf(payload);
+  const identity = streamIdentityOf(stream);
+  const version = nextVersions.get(identity) ?? (await seededVersion(tx, stackId, stream));
+  const occurredAt = clock();
+  await store.append(tx, [kgEnvelope(payload, version, occurredAt)]);
+  nextVersions.set(identity, version + 1);
+  return { streamKey: stream.streamKey, streamVersion: version, payload, occurredAt };
 }
 
 /**

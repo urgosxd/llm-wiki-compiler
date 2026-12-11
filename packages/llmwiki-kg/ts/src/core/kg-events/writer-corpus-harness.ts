@@ -56,6 +56,7 @@ import {
   applyRelationDecision,
 } from "../../routes/ingest/persist-classification.js";
 import { writeSynthesizedDescription } from "../../routes/synthesize/description.js";
+import { projectStack } from "./live-projection.js";
 import type { Database } from "../../db.js";
 import type { EdgeClaim } from "./vocabulary.js";
 import { measureAndDescribe } from "./shadow-diff.js";
@@ -469,6 +470,10 @@ export async function writeClassifications(
       relationDecision(targets.edge.identityKey),
     );
     if (!matched) throw new Error("the corpus's edge decision matched no row");
+    // The production run makes ONE projection per transaction (`persistClassification`), so this
+    // mirror does the same: the two decisions above are facts on this transaction and the rows they
+    // describe are written once, at the end (S13).
+    await projectStack(tx, context.stackId);
   });
   return targets;
 }

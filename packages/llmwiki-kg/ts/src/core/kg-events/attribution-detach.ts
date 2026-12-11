@@ -51,6 +51,7 @@ import type { DatabaseHandle } from "@repo/foundation";
 
 import { bindCallerStack } from "../stack_resolver.js";
 import { createKgEmitter } from "./emitter.js";
+import { projectStack } from "./live-projection.js";
 import type { DocumentDetachedPayload } from "./vocabulary.js";
 
 /** One closed node attribution, read back from the statement that closed it. */
@@ -140,6 +141,11 @@ export async function detachDocumentAttributions(
       }),
     ),
   ]);
+  // ONE projector call, at the end of the command that stated the closures: `detached_at` is a column
+  // of the projection and the fact above is what states it (S13). A caller that reached this function
+  // directly gets the same rows a forget does, which is what makes the attribution half a command
+  // rather than a step somebody else has to remember to finish.
+  await projectStack(tx, stackId);
   return { entityAttributions: nodes.length, edgeAttributions: edges.length };
 }
 
@@ -211,21 +217,19 @@ async function closeNodeAttributions(
   stackId: string,
   target: DetachTarget,
 ): Promise<readonly ClosedNodeAttribution[]> {
+  // A SELECT, because the closure is now the FACT below and the projection is the writer (S13): the
+  // `update` this replaces decided which rows were open and closed them in one statement, which is
+  // the coupling the flip removes. The `detached_at is null` predicate is unchanged and keeps a
+  // repeated forget a no-op.
   return await tx.execute<ClosedNodeAttribution>(sql`
-    with closed as (
-      update entity_source_documents support
-      set detached_at = now()
-      from stack_documents document
-      where document.id = support.document_id
-        and support.stack_id = ${stackId}
-        and document.stack_id = ${stackId}
-        and ${documentsOf(target)}
-        and support.detached_at is null
-      returning support.entity_id, support.document_id
-    )
-    select entity.identity_key as "identityKey", closed.document_id as "documentId"
-    from closed
-    join ontology_entities entity on entity.id = closed.entity_id
+    select entity.identity_key as "identityKey", support.document_id as "documentId"
+    from entity_source_documents support
+    join stack_documents document on document.id = support.document_id
+    join ontology_entities entity on entity.id = support.entity_id
+    where support.stack_id = ${stackId}
+      and document.stack_id = ${stackId}
+      and ${documentsOf(target)}
+      and support.detached_at is null
   `);
 }
 
@@ -246,26 +250,21 @@ async function closeEdgeAttributions(
   stackId: string,
   target: DetachTarget,
 ): Promise<readonly ClosedEdgeAttribution[]> {
+  // The same SELECT-not-UPDATE shape as the node half, for the same reason (S13).
   return await tx.execute<ClosedEdgeAttribution>(sql`
-    with closed as (
-      update relationship_source_documents support
-      set detached_at = now()
-      from stack_documents document
-      where document.id = support.document_id
-        and support.stack_id = ${stackId}
-        and document.stack_id = ${stackId}
-        and ${documentsOf(target)}
-        and support.detached_at is null
-      returning support.relationship_id, support.document_id
-    )
     select source_entity.identity_key as "from",
            target_entity.identity_key as "to",
            edge.type, edge.polarity, edge.modality,
-           closed.document_id as "documentId"
-    from closed
-    join ontology_relationships edge on edge.id = closed.relationship_id
+           support.document_id as "documentId"
+    from relationship_source_documents support
+    join stack_documents document on document.id = support.document_id
+    join ontology_relationships edge on edge.id = support.relationship_id
     join ontology_entities source_entity on source_entity.id = edge.from_entity_id
     join ontology_entities target_entity on target_entity.id = edge.to_entity_id
+    where support.stack_id = ${stackId}
+      and document.stack_id = ${stackId}
+      and ${documentsOf(target)}
+      and support.detached_at is null
   `);
 }
 

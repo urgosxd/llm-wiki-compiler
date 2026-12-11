@@ -239,12 +239,14 @@ export async function retireGraphRowsOnlySupportedBy(
   stackId: string,
   source: string,
 ): Promise<void> {
+  // The DECISION is this read; the CLOSURE is the fact below and the projection that writes it (S13).
+  // The `update` this replaces decided and wrote in one statement, which is exactly what the flip
+  // separates: a row's validity is the log's to state, not a command's to author.
   const rows = await tx.execute<RetiredNode>(sql`
-    update ontology_entities entity
-    set retired_at = now()
+    select entity.identity_key as "identityKey"
+    from ontology_entities entity
     where ${entitySupportedOnlyBy(stackId, source)}
-      ${retirementClause()}
-    returning entity.identity_key as "identityKey"
+      ${retirementClause("entity")}
   `);
   await stateRetirements(
     tx,
@@ -270,20 +272,17 @@ export async function retireRelationshipsOnlySupportedBy(
   stackId: string,
   source: string,
 ): Promise<void> {
+  // The same split as the entity half: this SELECT decides which slots the source alone stated, the
+  // events below state the closure, and the projection writes the mark.
   const rows = await tx.execute<RetiredEdge>(sql`
-    with retired as (
-      update ontology_relationships edge
-      set retired_at = now()
-      where ${relationshipSupportedOnlyBy(stackId, source)}
-        ${retirementClause()}
-      returning edge.from_entity_id, edge.to_entity_id, edge.type, edge.polarity, edge.modality
-    )
     select source_entity.identity_key as "from",
            target_entity.identity_key as "to",
-           retired.type, retired.polarity, retired.modality
-    from retired
-    join ontology_entities source_entity on source_entity.id = retired.from_entity_id
-    join ontology_entities target_entity on target_entity.id = retired.to_entity_id
+           edge.type, edge.polarity, edge.modality
+    from ontology_relationships edge
+    join ontology_entities source_entity on source_entity.id = edge.from_entity_id
+    join ontology_entities target_entity on target_entity.id = edge.to_entity_id
+    where ${relationshipSupportedOnlyBy(stackId, source)}
+      ${retirementClause("edge")}
   `);
   await stateRetirements(
     tx,
@@ -328,7 +327,7 @@ export async function countRelationshipsRetiredBy(
     select count(*)::int as n
     from ontology_relationships edge
     where ${relationshipSupportedOnlyBy(stackId, source)}
-      ${retirementClause()}
+      ${retirementClause("edge")}
   `);
   return rows[0]?.n ?? 0;
 }

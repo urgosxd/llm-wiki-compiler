@@ -59,6 +59,7 @@ import type { Database } from "../../db.js";
 import { appendClassificationLog, decisionLogEntry } from "../ingest/classification-log.js";
 import type { ClassificationLogEntry, ClassificationWriteContext } from "../ingest/classification-log.js";
 import { applyEntityDecision, applyRelationDecision } from "../ingest/persist-classification.js";
+import { projectStack } from "../../core/kg-events/live-projection.js";
 import type { ReclassifyAction } from "./plan.js";
 import type { ReclassifyRow } from "./types.js";
 
@@ -253,6 +254,10 @@ export async function persistReclassification(
     });
   }
   const write = await appendClassificationLog(tx, context, history);
+  // ONE projector call for the whole sweep (S13): `writeDecision` states facts and writes no row, and
+  // a reclassification run decides many rows in one transaction — so the fold happens here, after the
+  // last fact, instead of once per decided row.
+  if (applied > 0) await projectStack(tx, context.stackId);
   // Only refusal entries are idempotent, so every deduplicated entry is a refusal this
   // run found already recorded under its versions.
   return {

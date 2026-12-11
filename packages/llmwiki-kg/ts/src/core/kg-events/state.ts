@@ -133,10 +133,20 @@ export interface KgNodeState {
    */
   readonly extractedByModel: string | null;
   readonly retired: boolean;
+  /**
+   * When validity closed, as the closing event dated it, or `undefined` while the node is open.
+   *
+   * `retired_at` is a live column (`column-policy.ts`: `folded-state`), so the projection must hold the
+   * value it writes; the boolean alone answers the boundary and cannot answer the column. A revival
+   * clears it, exactly as the write path's `retired_at = null` did.
+   */
+  readonly retiredAt?: string;
   /** The clocks `clock-projection.ts` stamps from `occurredAt`; absent until an event dates it. */
   readonly clocks?: RecordClocks;
   /** Document id → the instant its attribution was first stated (`contributed_at`). */
   readonly contributedAt?: ReadonlyMap<string, string>;
+  /** Document id → the instant its attribution was CLOSED (`detached_at`), for the closed ones only. */
+  readonly detachedAt?: ReadonlyMap<string, string>;
 }
 
 /** One edge, as the fold has it. Keyed by the composite stream key: the full identity tuple. */
@@ -165,10 +175,14 @@ export interface KgEdgeState {
   /** The model the DECLARING write asked for (S25); birth-only, see {@link KgNodeState}. */
   readonly extractedByModel: string | null;
   readonly retired: boolean;
+  /** When validity closed, as the closing event dated it; see {@link KgNodeState}. */
+  readonly retiredAt?: string;
   /** The clocks `clock-projection.ts` stamps; see {@link KgNodeState}. */
   readonly clocks?: RecordClocks;
   /** Document id → the instant its attribution was first stated (`contributed_at`). */
   readonly contributedAt?: ReadonlyMap<string, string>;
+  /** Document id → the instant its attribution was CLOSED (`detached_at`); see {@link KgNodeState}. */
+  readonly detachedAt?: ReadonlyMap<string, string>;
 }
 
 /** The whole projection: the graph, plus the per-stream watermark a resumed rebuild needs. */
@@ -318,6 +332,7 @@ export function cloneKgState(state: KgGraphState): KgGraphState {
       detached: new Set(node.detached),
       contributors: new Set(node.contributors),
       ...(node.contributedAt === undefined ? {} : { contributedAt: new Map(node.contributedAt) }),
+      ...(node.detachedAt === undefined ? {} : { detachedAt: new Map(node.detachedAt) }),
     });
   }
   const edges = new Map<string, KgEdgeState>();
@@ -327,6 +342,7 @@ export function cloneKgState(state: KgGraphState): KgGraphState {
       documents: new Set(edge.documents),
       detached: new Set(edge.detached),
       ...(edge.contributedAt === undefined ? {} : { contributedAt: new Map(edge.contributedAt) }),
+      ...(edge.detachedAt === undefined ? {} : { detachedAt: new Map(edge.detachedAt) }),
     });
   }
   return {

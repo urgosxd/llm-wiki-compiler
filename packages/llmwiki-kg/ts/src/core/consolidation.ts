@@ -1,5 +1,3 @@
-import { sql } from "drizzle-orm";
-
 import type { Database } from "../db.js";
 import { declaredIdentityKey } from "./kg-events/consolidation-emissions.js";
 import {
@@ -11,9 +9,10 @@ import {
 import type { DeclaredEndpoint } from "./kg-events/declared-ids.js";
 import { createKgEmitter } from "./kg-events/emitter.js";
 import type { KgEmitter } from "./kg-events/emitter.js";
-import type { KgNodeState } from "./kg-events/state.js";
+import { projectStack } from "./kg-events/live-projection.js";
+import type { KgGraphState, KgNodeState } from "./kg-events/state.js";
+import { edgeKeyOf } from "./kg-events/streams.js";
 import {
-  edgeSlotOccupied,
   nodeApproval,
   reviewProvenance,
   reviewedNodeDeclaration,
@@ -68,7 +67,14 @@ import type {
  * which `real` stores as `0.8`, exactly what the oracle shows.
  */
 
-/** Confidence bump applied when backfeed corroborates an existing entity. */
+/**
+ * Confidence bump a backfeed approval applies to an existing entity — the constant the FOLD applies.
+ *
+ * It is kept here as the writer's own record of what it means by "approved", and it is deliberately no
+ * longer arithmetic this module performs: `merges.ts`'s `approvedNodeConfidence` computes
+ * `min(1.0, stored + 0.1)` inside the fold, and a second computation here is the "rule that lives
+ * twice" S5 forbids. `folds-writers.test.ts` pins the value.
+ */
 const ENTITY_CONFIDENCE_BUMP = 0.1;
 
 /** `source_kind` written for every row absorbed from an approved proposal. */
@@ -86,45 +92,26 @@ export interface BackfeedConsolidationResult {
 }
 
 /**
- * `select id, confidence, description` row from `ontology_entities`.
+ * The Stack's existing entity with this name, case-insensitively, read from the PROJECTION.
  *
- * Deliberately not `readonly`: drizzle's `execute<T>` constrains `T` to
- * `Record<string, unknown>`, which a fully-readonly interface does not satisfy.
+ * `lower(name) = lower(%s)` was the Python lookup, so `Billing Service` and `billing service` are the
+ * same entity; the fold answers the same question from the log's declarations
+ * (`declaredNodesByName` lower-cases the name the declaration fixed), so the command stops reading a
+ * row back to decide what to state about it (S5).
+ *
+ * ## No retirement filter: a retired identity is still the identity
+ *
+ * The fold holds a retired record exactly as it held it before, because `NodeRetired` closes validity
+ * and keeps the subject, and `NodeApproved` re-opens it (`revives` in `folds.ts`). A lookup that
+ * treated a closed subject as absent would try to DECLARE it again, which the stream refuses: the
+ * identity is fixed (S4) and a second declaration cannot fix a different key.
+ *
+ * @param state - The folded projection this proposal is deciding from.
+ * @param name - The entity name as the proposal spelled it.
+ * @returns The record that identity occupies, or `undefined` when the log declares none.
  */
-type EntityLookupRow = {
-  id: string;
-  identity_key: string;
-  confidence: number;
-  description: string | null;
-};
-
-/**
-/**
- * The Stack's existing entity with this name, case-insensitively.
- *
- * `lower(name) = lower(%s)` is the Python lookup, so `Billing Service` and
- * `billing service` are the same entity.
- *
- * ## No `retirementClause()`: a retired identity is still the identity
- *
- * This lookup feeds a WRITE DECISION (update the row, or insert a new one), so filtering the closed
- * rows made a proposal naming a retired entity answer "absent": the INSERT it decided was then
- * refused by `unique_identity_per_stack`, which has no retirement filter — the same `23505` the
- * document path had, reached through the backfeed command. Measured at HEAD as `absorbed` and on
- * this branch as `duplicate key value violates unique constraint "unique_identity_per_stack"`. The
- * row the constraint sees is the row this lookup must see, and {@link updateEntity} re-opens it.
- */
-async function findExistingEntity(
-  tx: Database,
-  stackId: string,
-  name: string,
-): Promise<EntityLookupRow | undefined> {
-  const rows = await tx.execute<EntityLookupRow>(sql`
-    select id, identity_key, confidence, description
-    from ontology_entities
-    where stack_id = ${stackId} and lower(name) = lower(${name})
-  `);
-  return rows[0];
+function findExistingEntity(state: KgGraphState, name: string): KgNodeState | undefined {
+  return declaredNodesByName(state).get(name.toLowerCase());
 }
 
 /**
@@ -138,43 +125,21 @@ async function findExistingEntity(
  * serves.
  */
 async function updateEntity(
-  tx: Database,
+  state: KgGraphState,
   entity: BackfeedEntityProposalDto,
-  existing: EntityLookupRow,
+  existing: KgNodeState,
   emitter: KgEmitter,
   markers: ReviewMarkers,
-): Promise<string> {
-  const nextConfidence = Math.min(
-    1.0,
-    Number(existing.confidence) + ENTITY_CONFIDENCE_BUMP,
+): Promise<KgGraphState> {
+  // The fact the statement used to apply, stated on the same transaction: the proposal CONFIRMED a
+  // subject that already occupied this identity (S20a, `NodeApproved`). The `+0.1`, the cap, the
+  // longer-description rule and the revival are the FOLD's now — one rule, one place — so this arm
+  // states the assertion and nothing else. `ENTITY_CONFIDENCE_BUMP` documents the constant the fold
+  // applies; it is no longer arithmetic performed here.
+  return await emitter.emitAndApply(
+    state,
+    nodeApproval(existing.identityKey, entity, reviewProvenance(markers)),
   );
-
-  // "meaningfully longer" per the Python rule: `if ent.get("description")`
-  // rejects both `None` and `""`, then the length comparison decides. A rejected
-  // candidate keeps the stored description — including the empty string a NULL
-  // description was just coerced into (`row["description"] or ""`).
-  const existingDescription = existing.description ?? "";
-  const candidate = entity.description;
-  const nextDescription =
-    candidate !== null && candidate !== "" && candidate.length > existingDescription.length
-      ? candidate
-      : existingDescription;
-
-  await tx.execute(sql`
-    update ontology_entities
-    set confidence = ${nextConfidence},
-        description = ${nextDescription},
-        verified = true,
-        retired_at = null,
-        last_seen_at = now(),
-        updated_at = now()
-    where id = ${existing.id}
-  `);
-
-  // The fact the statement just applied, stated on the same transaction: the proposal CONFIRMED a
-  // row that already occupied this identity (S20a, `NodeApproved`).
-  await emitter.emit(nodeApproval(existing.identity_key, entity, reviewProvenance(markers)));
-  return existing.id;
 }
 
 /**
@@ -201,37 +166,25 @@ async function updateEntity(
  * writer never reads back what it decided. `returning id` is gone from this statement.
  */
 async function insertEntity(
-  tx: Database,
-  stackId: string,
+  state: KgGraphState,
   entity: BackfeedEntityProposalDto,
   emitter: KgEmitter,
   markers: ReviewMarkers,
-): Promise<string> {
+): Promise<KgGraphState> {
   // The identity this declaration FIXES: supplied by the caller when it resolved one, otherwise
   // `lower(btrim(name))` byte for byte (S4, `identity-key-parity.test.ts`).
   const identityKey = declaredIdentityKey({ name: entity.name });
-  // ONE derivation of the row's address (S26), bound and stated.
+  // ONE derivation of the row's address (S26), stated by the declaration and written by the projection.
   const id = declaredRowId();
-  await tx.execute(sql`
-    insert into ontology_entities (
-      id, stack_id, name, type, description, confidence,
-      verified, source_kind, pipeline, identity_key
-    )
-    values (${id}, ${stackId}, ${entity.name}, ${entity.type},
-            ${entity.description}, ${entity.confidence},
-            true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE}, ${identityKey})
-  `);
-
-  // The identity the statement FIXED, stated on the same transaction: one derivation, so the log's
-  // stream and the row's key are the same string by construction rather than by comparison. The id
-  // travels the same way, and the INSERT binds no model, so the fact states its absence (S25).
-  await emitter.emit(
+  // One derivation, so the log's stream and the row's key are the same string by construction rather
+  // than by comparison. The INSERT bound no model, so the fact states its absence (S25).
+  return await emitter.emitAndApply(
+    state,
     reviewedNodeDeclaration(entity, identityKey, reviewProvenance(markers), {
       id,
       extractedByModel: null,
     }),
   );
-  return id;
 }
 
 /**
@@ -255,87 +208,51 @@ function resolveEndpoint(
 }
 
 /**
- * The upsert one approved relationship runs: INSERT on a free slot, `greatest` on an occupied one.
- *
- * Split out of {@link absorbRelationship} so the statement (R1, R2 and the `retired_at` revival, all
- * of them in its `on conflict` clause) reads as one thing and the caller stays a sequence of steps.
- *
- * @param tx - Transaction carrying the write.
- * @param stackId - Stack the edge belongs to.
- * @param endpoints - The two resolved endpoint row ids.
- * @param relationship - The edge the proposal asserted.
- * @param edgeId - The id this row is created with, minted by the command layer (S26).
- */
-async function upsertApprovedEdge(
-  tx: Database,
-  stackId: string,
-  endpoints: { readonly fromId: string; readonly toId: string },
-  relationship: BackfeedRelationshipProposalDto,
-  edgeId: string,
-): Promise<void> {
-  await tx.execute(sql`
-    insert into ontology_relationships (
-      id, stack_id, from_entity_id, to_entity_id, type,
-      description, confidence, verified,
-      source_kind, pipeline
-    )
-    values (${edgeId}, ${stackId}, ${endpoints.fromId}, ${endpoints.toId}, ${relationship.type},
-            ${relationship.description}, ${relationship.confidence},
-            true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE})
-    on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
-    do update set
-      confidence = greatest(
-        ontology_relationships.confidence,
-        excluded.confidence
-      ),
-      verified = true,
-      retired_at = null,
-      description = case
-        when excluded.confidence > ontology_relationships.confidence
-        then excluded.description
-        else ontology_relationships.description
-      end
-  `);
-}
-
-/**
  * Upserts one relationship.
  *
  * @returns `false` when either endpoint cannot be resolved, in which case the
  *   relationship is skipped rather than inventing an entity for the name.
  */
 async function absorbRelationship(
-  tx: Database,
-  stackId: string,
+  state: KgGraphState,
   relationship: BackfeedRelationshipProposalDto,
   declared: ReadonlyMap<string, KgNodeState>,
   emitter: KgEmitter,
   markers: ReviewMarkers,
-): Promise<boolean> {
+): Promise<KgGraphState | undefined> {
   const from = resolveEndpoint(declared, relationship.from_entity);
   const to = resolveEndpoint(declared, relationship.to_entity);
 
   if (from === undefined || to === undefined) {
-    return false;
+    return undefined;
   }
 
-  const ids = { fromId: from.id, toId: to.id };
-  // Asked BEFORE the upsert: a free slot is a DECLARATION, an occupied one a CORROBORATION (R1, R2).
-  const occupied = await edgeSlotOccupied(tx, stackId, ids, relationship.type);
-  // ONE derivation of the row's address (S26): minted when the slot is free, where the INSERT binds
-  // it, and unused by the conflict arm — which keeps the row that was already there and its id.
-  const edgeId = declaredRowId();
-  await upsertApprovedEdge(tx, stackId, ids, relationship, edgeId);
-  await stateReviewedEdge(
+  // The slot the approved INSERT targets binds no force column, so its identity is the null-force
+  // tuple — the very tuple the `on conflict` used to name. A slot stored with a stated polarity or
+  // modality is a DIFFERENT subject (S3, S14), and the fold's stream key keeps them apart by
+  // construction rather than by `nulls not distinct` in a WHERE clause.
+  const claim = {
+    from: from.identityKey,
+    to: to.identityKey,
+    type: relationship.type,
+    polarity: null,
+    modality: null,
+  };
+  const slot = state.edges.get(edgeKeyOf(claim));
+  // A free slot is a DECLARATION, an occupied one a CORROBORATION (R1, R2) — asked of the projection,
+  // and asked BEFORE the fact, because afterwards every slot is occupied.
+  // ONE derivation of the row's address (S26): minted when the slot is free, the declared one when it
+  // is not, exactly as `unique_edge_per_stack` keeps the row that was already there.
+  const edgeId = slot?.id ?? declaredRowId();
+  return await stateReviewedEdge(
     emitter,
+    state,
     relationship,
-    { from: from.identityKey, to: to.identityKey, type: relationship.type, polarity: null, modality: null },
+    claim,
     reviewProvenance(markers),
-    !occupied,
+    slot === undefined,
     edgeId,
   );
-
-  return true;
 }
 
 /**
@@ -397,25 +314,35 @@ export async function consolidateBackfeedProposal(
     pipeline: HUMAN_REVIEW_PIPELINE,
   };
 
+  // The projection this proposal decides from, folded ONCE through the caller's transaction and kept
+  // current by every arm below (`emitAndApply`), so the second proposal of one name sees the first.
+  let state = await foldedStack(tx, stackId);
+
   for (const entity of entities) {
-    const existing = await findExistingEntity(tx, stackId, entity.name);
+    const existing = findExistingEntity(state, entity.name);
     // The id a row is created with is minted and stated inside these arms (S26); nothing else in the
     // proposal needs it now that the endpoints resolve from the LOG rather than from a name→id map.
-    if (existing === undefined) await insertEntity(tx, stackId, entity, emitter, markers);
-    else await updateEntity(tx, entity, existing, emitter, markers);
+    state =
+      existing === undefined
+        ? await insertEntity(state, entity, emitter, markers)
+        : await updateEntity(state, entity, existing, emitter, markers);
   }
 
   let relationshipsAbsorbed = 0;
   if (relationships.length > 0) {
-    // The log's own name→id map, folded ONCE for the proposal and AFTER the entity loop above: the
-    // declarations this proposal just made are visible to the same transaction (S26).
-    const declared = declaredNodesByName(await foldedStack(tx, stackId));
+    // The log's own name→id map, read AFTER the entity loop above: the declarations this proposal
+    // just made are in the state the loop handed on (S26).
+    const declared = declaredNodesByName(state);
     for (const relationship of relationships) {
-      if (await absorbRelationship(tx, stackId, relationship, declared, emitter, markers)) {
-        relationshipsAbsorbed += 1;
-      }
+      const next = await absorbRelationship(state, relationship, declared, emitter, markers);
+      if (next === undefined) continue;
+      state = next;
+      relationshipsAbsorbed += 1;
     }
   }
+
+  // ONE projector call: the log folded and stated as the tables (S13).
+  await projectStack(tx, stackId);
 
   return { entitiesAbsorbed: entities.length, relationshipsAbsorbed };
 }

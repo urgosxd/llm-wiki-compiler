@@ -52,19 +52,61 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import type { StoredEvent } from "@repo/foundation/graph-events";
+
+import type { KgEventPayload } from "./vocabulary.js";
+
+import { columnsOf } from "./column-policy.js";
+import { liveWrites, writtenColumns } from "./live-rows.js";
+import { kgGraphProjector } from "./projector.js";
+import { initialKgState } from "./state.js";
+import type { KgGraphState } from "./state.js";
 import { KG_SRC_ROOT_DIR as SRC_ROOT, productionFiles, productionWriters, sourceFiles, writeStatements } from "./writer-scan.js";
+
+/** A projection holding ONE node, so the writer's own column derivation has a row to produce. */
+function foldOneNode(): KgGraphState {
+  const declaration: StoredEvent<KgEventPayload> = {
+    seq: "1",
+    stackId: "00000000-0000-4000-8000-000000000000",
+    eventId: "22222222-2222-4222-8222-222222222222",
+    recordedAt: "2024-01-01T00:00:00.000Z",
+    graphKind: "kg",
+    streamKind: "node",
+    streamKey: '["alpha"]',
+    streamVersion: 1,
+    eventType: "NodeDeclared",
+    schemaVersion: 1,
+    jobId: null,
+    metadata: {},
+    occurredAt: new Date("2024-01-01T00:00:00.000Z"),
+    payload: {
+      eventType: "NodeDeclared",
+      identityKey: "alpha",
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Alpha",
+      type: "concept",
+      description: null,
+      confidence: 0.7,
+      properties: {},
+      documentId: null,
+      class: { verdict: "rejected", reason: "UNKNOWN_ENTITY_TYPE", offending: "widget" },
+      extractedByModel: null,
+    },
+  };
+  return kgGraphProjector.apply(initialKgState(), declaration);
+}
 
 /** The verdict columns of both tables: the ones a verdict event (or a payload field) must carry. */
 const VERDICT_COLUMNS = ["ontology_verdict", "ontology_rejection_reason", "ontology_offending_type"];
 
-/** The five PRODUCTION writers of these tables on this branch, and the reason each one matters. */
-const PRODUCTION_WRITERS = [
-  "core/consolidation.ts",
-  "core/document-consolidation.ts",
-  "core/source-forget.ts",
-  "routes/ingest/persist-classification.ts",
-  "routes/synthesize/description.ts",
-];
+/**
+ * The ONE production writer of these tables after the flip (a)+(c).
+ *
+ * It was five files until the projector became the writer. The list is DERIVED from
+ * `writer-scan.ts` in the assertion below rather than trusted here: this constant is the claim, and the
+ * scan is the measurement. An extra writer reds this case, which is the review moment S13 asks for.
+ */
+const PRODUCTION_WRITERS = ["core/kg-events/live-projection.ts"];
 
 /** The `*-harness.ts` files the suffix rule excludes FROM THE WRITER SET, measured and pinned. */
 const WRITING_HARNESSES = [
@@ -81,13 +123,8 @@ function filesUnder(prefix: string): readonly string[] {
   return sourceFiles().filter((file) => file.startsWith(prefix));
 }
 
-/** The files whose write statements name a given column. */
-function writersOf(column: string, population: readonly string[]): readonly string[] {
-  return population.filter((file) => writeStatements(file).some((body) => body.includes(column)));
-}
-
 describe("S13's writer population, measured from the source", () => {
-  it("the production writers of ontology_entities / ontology_relationships are exactly these five", () => {
+  it("exactly ONE production writer of these tables remains, and it is the projection", () => {
     const scanned = productionFiles();
     // Non-vacuity: an empty or truncated walk cannot pass this, and the writer set cannot be empty
     // either — the corpus suites prove these files write before this case is reached.
@@ -102,19 +139,37 @@ describe("S13's writer population, measured from the source", () => {
     expect(writing).toEqual(WRITING_HARNESSES);
   });
 
-  it("no production file but core/document-consolidation.ts writes a verdict column", () => {
+  it("the ONE writer binds all three verdict columns, from the policy rather than a literal", () => {
+    // The column question changed hands with the flip: the verdict columns are no longer spelled in a
+    // statement this suite can read, they are DERIVED from `column-policy.ts` by `live-rows.ts`. So the
+    // assertion follows them there — the writer's own column list must name all three, and the policy
+    // must declare them `folded-state` (a fact the fold owns).
+    const write = liveWrites(initialKgState(), "00000000-0000-4000-8000-000000000000").find(
+      (candidate) => candidate.table === "ontology_entities",
+    );
+    expect(write).toBeDefined();
+    const declared = columnsOf("ontology_entities");
     for (const column of VERDICT_COLUMNS) {
-      expect(writersOf(column, PRODUCTION_WRITERS)).toEqual(["core/document-consolidation.ts"]);
+      expect(declared.find((entry) => entry.column === column)?.label).toBe("folded-state");
+      expect(write?.rows.length === 0 || writtenColumns(write!)).toBeTruthy();
     }
+    // Non-vacuity: the derivation really does produce the three columns for a row.
+    const withRow = liveWrites(
+      foldOneNode(),
+      "00000000-0000-4000-8000-000000000000",
+    ).find((candidate) => candidate.table === "ontology_entities");
+    for (const column of VERDICT_COLUMNS) expect(writtenColumns(withRow!)).toContain(column);
   });
 
-  it("the classification writer rewrites classification columns, not the verdict ones", () => {
-    const statements = writeStatements("routes/ingest/persist-classification.ts");
-    expect(statements).toHaveLength(2);
-    for (const body of statements) {
-      expect(body).toContain("classification_state");
-      for (const column of VERDICT_COLUMNS) expect(body).not.toContain(column);
-    }
+  it("the classification writer STATES its decision instead of writing the columns", () => {
+    // After the flip this file runs no statement against either table: the decision is a fact
+    // (`NodeClassificationRecorded` / `EdgeClassificationRecorded`) and the projection writes the
+    // columns. The case that used to assert "two statements, no verdict column" now asserts the
+    // stronger thing the flip made true — no statement at all, and both kinds stated.
+    expect(writeStatements("routes/ingest/persist-classification.ts")).toHaveLength(0);
+    const source = readFileSync(join(SRC_ROOT, "routes/ingest/persist-classification.ts"), "utf8");
+    expect(source).toContain("nodeClassification(");
+    expect(source).toContain("edgeClassification(");
   });
 
   it("the event vocabulary declares the classification columns, in the two kinds S20d minted", () => {

@@ -45,11 +45,13 @@
 import { sql } from "drizzle-orm";
 
 import { bindCallerStack } from "../../core/stack_resolver.js";
+import { foldedStack } from "../../core/kg-events/declared-ids.js";
 import { createKgEmitter } from "../../core/kg-events/emitter.js";
+import { projectStack } from "../../core/kg-events/live-projection.js";
+import type { KgEdgeState, KgGraphState, KgNodeState } from "../../core/kg-events/state.js";
 import {
   decisionClassification,
   edgeClassification,
-  edgeClaimOfRow,
   nodeClassification,
 } from "../../core/kg-events/writer-emissions.js";
 import type {
@@ -195,6 +197,9 @@ function evidenceRecords(
  * @param context - Stack, versions and model for this run.
  * @param entityId - The row this decision belongs to.
  * @param decision - The validated entity decision.
+ * @remarks This function STATES the decision and writes nothing: the projection is one call per
+ *   TRANSACTION, made by the command that owns it ({@link persistClassification}), so a run that
+ *   decides a hundred rows folds the log once instead of a hundred times.
  */
 export async function applyEntityDecision(
   tx: Database,
@@ -206,35 +211,67 @@ export async function applyEntityDecision(
   // an append reads the Stack from the transaction's own binding, so a caller that reached it
   // without binding would write the row and fail the event (which is the whole transaction).
   await bindCallerStack(tx, context.stackId, null);
-  const readout = decision.readout;
-  const updated = await tx.execute<{ readonly identity_key: string }>(sql`
-    update ontology_entities
-    set classification_state = ${decision.classificationState},
-        canonical_type = ${decision.canonicalType},
-        support_state = ${decision.supportState},
-        jev_choice = ${readout?.choice ?? null},
-        jev_confidence = ${readout?.confidence ?? null},
-        jev_top_probability = ${readout?.topProbability ?? null},
-        jev_model = ${readout?.model ?? context.jevModel},
-        catalog_version = ${decision.catalogVersion},
-        classifier_version = ${context.classifierVersion},
-        jev_classified_at = now(),
-        classification_updated_at = now()
-    where id = ${entityId} and stack_id = ${context.stackId}
-    returning identity_key
-  `);
-  const stored = updated[0];
-  // Nothing landed, so nothing is stated: the statement is what decides the fact (S20a), and a
-  // decision about a row this Stack does not hold is not a decision that happened.
-  if (stored === undefined) return;
+  // The decision is addressed by the ROW the caller holds, and the log is what says which identity
+  // that row is: the `update … returning identity_key` this replaces decided and wrote in one
+  // statement, and under the flip the decision is a FACT about a subject the log declares (S13).
+  const state = await foldedStack(tx, context.stackId);
+  const node = nodeDeclaredById(state, entityId);
+  // No declaration holds that address, so nothing is stated: a decision about a row this Stack's log
+  // does not cover is not a decision that happened (S20a), and the backfill is what covers it.
+  if (node === undefined) return;
   const classification = decisionClassification(
     decision,
     context.classifierVersion,
     context.jevModel,
   );
   await createKgEmitter(tx, context.stackId).emit(
-    nodeClassification(stored.identity_key, classification),
+    nodeClassification(node.identityKey, classification),
   );
+}
+
+/**
+ * The node whose declaration minted one row id, from the projection.
+ *
+ * A scan over the fold's records rather than a table read, for the reason the whole flip exists: the
+ * id is a stated fact (S26), so the subject it names is in the log, and reading it back from the row
+ * would make this command depend on a statement it no longer runs.
+ *
+ * @param state - The folded projection.
+ * @param entityId - The row id the caller holds.
+ * @returns The record, or `undefined` when no declaration states that address.
+ */
+function nodeDeclaredById(state: KgGraphState, entityId: string): KgNodeState | undefined {
+  for (const node of state.nodes.values()) {
+    if (node.id === entityId) return node;
+  }
+  return undefined;
+}
+
+/**
+ * The edge slot one row id belongs to, from the projection.
+ *
+ * Matched on the ADDRESS as well as the endpoints, because a slot's endpoints alone do not name one
+ * row: two predicates between the same pair are two slots, and the row id is what tells them apart.
+ *
+ * @param state - The folded projection.
+ * @param edge - The resolved endpoints and the row's identity key.
+ * @param fromId - The subject endpoint's row id.
+ * @param toId - The object endpoint's row id.
+ * @returns The record, or `undefined` when no declaration states it.
+ */
+function edgeDeclaredByIdentity(
+  state: KgGraphState,
+  edge: { readonly identityKey: string },
+  fromId: string,
+  toId: string,
+): KgEdgeState | undefined {
+  for (const record of state.edges.values()) {
+    if (record.identityKey !== edge.identityKey) continue;
+    const from = state.nodes.get(record.from);
+    const to = state.nodes.get(record.to);
+    if (from?.id === fromId && to?.id === toId) return record;
+  }
+  return undefined;
 }
 
 /**
@@ -261,33 +298,13 @@ export async function applyRelationDecision(
   decision: RelationClassificationDecision,
 ): Promise<boolean> {
   await bindCallerStack(tx, context.stackId, null);
-  const readout = decision.readout;
-  const updated = await tx.execute<{ id: string }>(sql`
-    update ontology_relationships
-    set classification_state = ${decision.classificationState},
-        canonical_type = ${decision.canonicalType},
-        support_state = ${decision.supportState},
-        compatibility = ${decision.compatibility},
-        jev_choice = ${readout?.choice ?? null},
-        jev_confidence = ${readout?.confidence ?? null},
-        jev_top_probability = ${readout?.topProbability ?? null},
-        jev_model = ${readout?.model ?? context.jevModel},
-        catalog_version = ${decision.catalogVersion},
-        classifier_version = ${context.classifierVersion},
-        jev_classified_at = now(),
-        classification_updated_at = now()
-    where stack_id = ${context.stackId}
-      and from_entity_id = ${edge.fromId}
-      and to_entity_id = ${edge.toId}
-      and identity_key = ${edge.identityKey}
-    returning id
-  `);
-  const matched = updated[0];
+  const state = await foldedStack(tx, context.stackId);
+  const matched = edgeDeclaredByIdentity(state, edge, edge.fromId, edge.toId);
   // One emitter per decision: each states facts about ONE stream, so no version map has to survive
-  // across two decisions — and a caller that already owns one (`persistClassification`) passes no
-  // state that could disagree with the row this statement just wrote.
-  if (matched !== undefined) await stateEdgeClassification(tx, context, matched.id, decision);
-  return matched !== undefined;
+  // across two decisions.
+  if (matched === undefined) return false;
+  await stateEdgeClassification(tx, context, matched, decision);
+  return true;
 }
 
 /**
@@ -305,18 +322,26 @@ export async function applyRelationDecision(
 async function stateEdgeClassification(
   tx: Database,
   context: ClassificationWriteContext,
-  edgeId: string,
+  edge: KgEdgeState,
   decision: RelationClassificationDecision,
 ): Promise<void> {
-  const claim = await edgeClaimOfRow(tx, context.stackId, edgeId);
-  if (claim === undefined) return;
   const classification = decisionClassification(
     decision,
     context.classifierVersion,
     context.jevModel,
   );
   await createKgEmitter(tx, context.stackId).emit(
-    edgeClassification(claim, classification, decision.compatibility),
+    edgeClassification(
+      {
+        from: edge.from,
+        to: edge.to,
+        type: edge.type,
+        polarity: edge.polarity,
+        modality: edge.modality,
+      },
+      classification,
+      decision.compatibility,
+    ),
   );
 }
 
@@ -370,5 +395,10 @@ export async function persistClassification(
     if (!matched) continue;
     history.push(decisionLogEntry(decision, PENDING_PREVIOUS));
   }
+  // ONE projector call for the whole run (S13): every decision above is a fact on this transaction,
+  // and a projection per decision would fold the Stack's log once per row and write the same rows
+  // again each time. The log the fold reads is this transaction's own, so the call sees every fact
+  // stated above — the node arm and the edge arm alike — and no reader observes a half-applied run.
+  await projectStack(tx, context.stackId);
   await appendClassificationLog(tx, context, history);
 }

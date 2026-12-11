@@ -44,6 +44,7 @@ import type {
   SupportState,
 } from "../../schema-open-classification.js";
 import type { KgEmitter } from "./emitter.js";
+import type { KgGraphState } from "./state.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type {
   DeclarationFacts,
@@ -341,38 +342,6 @@ export function edgeClassification(
 }
 
 /**
- * Whether the edge slot an approved proposal will land on is already occupied.
- *
- * Asked BEFORE the upsert, because afterwards every slot is occupied. The backfeed INSERT binds no
- * force column, so the slot it targets is the null-force one — the very tuple its `on conflict`
- * names — and a slot stored with a stated polarity or modality is a DIFFERENT subject (S3, S14),
- * which is why `nulls not distinct` is what makes this read agree with the statement.
- *
- * @param tx - Transaction carrying the read.
- * @param stackId - The Stack both endpoints belong to.
- * @param endpoints - The two endpoint row ids.
- * @param type - The edge's label.
- * @returns `true` when the row already exists, i.e. the upsert's conflict arm will run.
- */
-export async function edgeSlotOccupied(
-  tx: DatabaseHandle,
-  stackId: string,
-  endpoints: { readonly fromId: string; readonly toId: string },
-  type: string,
-): Promise<boolean> {
-  const rows = await tx.execute<{ readonly id: string }>(sql`
-    select id from ontology_relationships
-    where stack_id = ${stackId}
-      and from_entity_id = ${endpoints.fromId}
-      and to_entity_id = ${endpoints.toId}
-      and type = ${type}
-      and polarity is null
-      and modality is null
-  `);
-  return rows.length > 0;
-}
-
-/**
  * One stored edge's identity tuple. A type alias, not an interface: `execute` binds its row type to
  * `Record<string, unknown>`, which an interface has no implicit index signature for.
  */
@@ -426,15 +395,17 @@ export async function edgeClaimOfRow(
  */
 export async function stateReviewedEdge(
   emitter: KgEmitter,
+  state: KgGraphState,
   relationship: ReviewedEdge,
   claim: EdgeClaim,
   provenance: KgProvenance,
   declared: boolean,
   edgeId: string,
-): Promise<void> {
+): Promise<KgGraphState> {
   // The backfeed binds no model on either statement, so the declaration states the absence (S25).
   const facts: DeclarationFacts = { id: edgeId, extractedByModel: null };
-  await emitter.emit(
+  return await emitter.emitAndApply(
+    state,
     declared
       ? reviewedEdgeDeclaration(claim, relationship, provenance, facts)
       : reviewedEdgeCorroboration(claim, relationship, provenance),

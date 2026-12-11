@@ -52,12 +52,8 @@ import type { DeclaredEndpoint, EndpointRepair } from "./declared-ids.js";
 import { edgeAttachment, edgeCorroboration, edgeDeclaration } from "./emissions.js";
 import { nodeAttachment, nodeCorroboration, nodeDeclaration, nodeVerdict } from "./emissions.js";
 import type { KgEmitter } from "./emitter.js";
+import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 import type { DeclarationFacts, EdgeClaim } from "./vocabulary.js";
-
-/** The row a mention already occupies, on the one column the events need: its stored identity. */
-export interface StoredIdentity {
-  readonly identity_key: string;
-}
 
 /**
  * The identity key an entity row is INSERTED with (S4).
@@ -100,60 +96,75 @@ export function incomingIdentityKey(relationship: ConsolidationRelationship): st
 }
 
 /**
- * State what one entity write decided.
+ * State what one entity write decided, folding each fact into the caller's projection as it goes.
  *
  * The three arms are the three write paths, and the ORDER inside each is the order the write path
  * decided them in: a declaration before the attribution it carries, and an attribution before the
- * corroboration it gated.
+ * corroboration it gated. Every emission goes through `emitAndApply`, so the pass's decision view is
+ * current for the next mention of the same identity — which is what makes two mentions in one
+ * extraction ONE row, exactly as they were when a statement decided it.
  *
- * - a NEW row is a `NodeDeclared` plus the class the INSERT bound plus a `DocumentAttached`;
- * - a NEW contribution to an existing row is a `DocumentAttached`, a `NodeCorroborated` and the
- *   class the UPDATE bound;
- * - a REPLAY (no statement ran at all) states nothing, because the write path decided nothing.
+ * - a NEW row is a `NodeDeclared` plus the class the assertion carried plus a `DocumentAttached`;
+ * - a NEW contribution to an existing row is a `DocumentAttached`, a `NodeCorroborated` and the class
+ *   the assertion carried;
+ * - a REPLAY (no fact at all) states nothing, because nothing was decided.
  *
  * @param emitter - The transaction's emitter.
+ * @param state - The projection this pass is deciding from, mutated in place (S30).
  * @param documentId - The document this pass is writing for.
  * @param entity - The entity as the document asserted it.
- * @param existing - The row the identity already occupied, or `undefined` for a new row.
- * @param contributed - Whether the contribution row was actually inserted.
- * @param facts - The row's id and the model the INSERT bound, read by the declaration arm only.
+ * @param existing - The record the identity already occupies, or `undefined` for a new row.
+ * @param contributed - Whether this mention is a new (or re-opened) contribution.
+ * @param facts - The row's id and the model the declaration states, read by the declaration arm only.
+ * @returns The projection, with every fact stated and folded.
  */
 export async function stateEntity(
   emitter: KgEmitter,
+  state: KgGraphState,
   documentId: string,
   entity: ConsolidationEntity,
-  existing: StoredIdentity | undefined,
+  existing: KgNodeState | undefined,
   contributed: boolean,
   facts: DeclarationFacts,
-): Promise<void> {
+): Promise<KgGraphState> {
   if (existing === undefined) {
     const identityKey = declaredIdentityKey(entity);
-    await emitter.emit(nodeDeclaration(entity, identityKey, documentId, facts));
-    await stateVerdict(emitter, entity, identityKey);
-    if (contributed) await emitter.emit(nodeAttachment(identityKey, documentId));
-    return;
+    const declared = await emitter.emitAndApply(
+      state,
+      nodeDeclaration(entity, identityKey, documentId, facts),
+    );
+    const classified = await stateVerdict(emitter, declared, entity, identityKey);
+    return contributed
+      ? await emitter.emitAndApply(classified, nodeAttachment(identityKey, documentId))
+      : classified;
   }
-  if (!contributed) return;
-  const identityKey = existing.identity_key;
-  await emitter.emit(nodeAttachment(identityKey, documentId));
-  await emitter.emit(nodeCorroboration(entity, identityKey, documentId));
-  await stateVerdict(emitter, entity, identityKey);
+  if (!contributed) return state;
+  const identityKey = existing.identityKey;
+  const attached = await emitter.emitAndApply(state, nodeAttachment(identityKey, documentId));
+  const corroborated = await emitter.emitAndApply(
+    attached,
+    nodeCorroboration(entity, identityKey, documentId),
+  );
+  return await stateVerdict(emitter, corroborated, entity, identityKey);
 }
 
 /**
- * The class the same statement bound, as its own event when the vocabulary has one for it.
+ * The class the same assertion carries, as its own event when the vocabulary has one for it.
  *
  * @param emitter - The transaction's emitter.
+ * @param state - The projection so far.
  * @param entity - The entity, with the class its caller decided.
  * @param identityKey - The identity both events land on.
+ * @returns The projection after the verdict, when one is stated at all.
  */
 async function stateVerdict(
   emitter: KgEmitter,
+  state: KgGraphState,
   entity: ConsolidationEntity,
   identityKey: string,
-): Promise<void> {
+): Promise<KgGraphState> {
   const verdict = nodeVerdict(entity, identityKey);
-  if (verdict !== undefined) await emitter.emit(verdict);
+  return verdict === undefined ? state : await emitter.emitAndApply(state, verdict);
 }
 
 /**
@@ -286,28 +297,43 @@ export function edgeClaimOf(
  * writes its rows and states nothing — a caller outside B1's compared population.
  *
  * @param emitter - The transaction's emitter.
- * @param relationship - The assertion the upsert wrote.
+ * @param state - The projection this pass is deciding from, mutated in place (S30).
+ * @param relationship - The assertion the write states.
  * @param claim - The five identity components the events state, resolved from the log.
- * @param stored - The row the slot already held, or `undefined` when the slot was free.
+ * @param stored - The record the slot already held, or `undefined` when the slot was free.
  * @param names - The entity pass's map, which carries the document id when there is one.
- * @param attributed - Whether the attribution insert actually inserted.
- * @param facts - The edge row's id and the model the INSERT bound, read by the declaration arm only.
+ * @param attributed - Whether this mention is a new (or re-opened) attribution.
+ * @param facts - The edge row's id and the model the declaration states, read by the declaration arm only.
+ * @returns The projection, with the fact stated and folded.
  */
 export async function stateEdge(
   emitter: KgEmitter,
+  state: KgGraphState,
   relationship: ConsolidationRelationship,
   claim: EdgeClaim,
-  stored: StoredIdentity | undefined,
+  stored: KgEdgeState | undefined,
   names: SupportBearingNames,
   attributed: boolean,
   facts: DeclarationFacts,
-): Promise<void> {
+): Promise<KgGraphState> {
   const documentId = names.documentId;
-  if (documentId === undefined) return;
+  // A caller that holds NO document (a repair, a consolidation, a backfill) can still DECLARE a slot:
+  // the declaration's `documentId` is nullable for exactly this writer, and the row it states is the
+  // row the projection writes. What it cannot state is a CORROBORATION — the vocabulary's form for
+  // "another source agrees" names the source — so a document-less re-statement of an occupied slot
+  // states nothing and the row keeps the declaration's values. That is the one gap this unit leaves,
+  // and it is named in the record rather than papered over with a document id nobody can produce.
+  if (documentId === undefined) {
+    if (stored !== undefined) return state;
+    return await emitter.emitAndApply(
+      state,
+      edgeDeclaration(relationship, claim, incomingIdentityKey(relationship), null, facts),
+    );
+  }
   const fact =
     stored === undefined
       ? edgeDeclaration(relationship, claim, incomingIdentityKey(relationship), documentId, facts)
       : edgeCorroboration(relationship, claim, documentId);
-  await emitter.emit(fact);
-  if (attributed) await emitter.emit(edgeAttachment(claim, documentId));
+  const stated = await emitter.emitAndApply(state, fact);
+  return attributed ? await emitter.emitAndApply(stated, edgeAttachment(claim, documentId)) : stated;
 }

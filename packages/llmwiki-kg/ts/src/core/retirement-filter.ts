@@ -93,11 +93,13 @@ import { sql } from "drizzle-orm";
  * - `"ef"` / `"et"` — the two inner endpoint joins in `routes/reclassify/select.ts`, which reads the
  *   relationship table as `r` and resolves each endpoint beside it.
  *
- * `edge` is deliberately absent: its only statement is one of the two in `core/source-forget.ts`,
- * which this task must not touch.
+ * `edge` is here because `core/source-forget.ts` SELECTS the slots a source alone stated (the flip
+ * moved its closure out of the `update` that used to join nothing), so that statement declares the
+ * alias and must qualify the column like every other.
  */
 export type RetirementAlias =
   | "entity"
+  | "edge"
   | "relationship"
   | "r"
   | "e"

@@ -27,8 +27,7 @@
  * date, and a later fact for the same pair must not move it — exactly what `contributed_at` means in the
  * table, where the row keeps its value forever.
  */
-import type { StoredEvent } from "@repo/foundation/graph-events";
-
+import type { StatedFact } from "./projector.js";
 import { edgeKeyOf } from "./streams.js";
 import { touchedIdentity, withEdge, withNode } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState, RecordClocks } from "./state.js";
@@ -104,6 +103,8 @@ function withoutClocks(record: KgNodeState | KgEdgeState): string {
   const held: Record<string, unknown> = { ...record };
   delete held["clocks"];
   delete held["contributedAt"];
+  delete held["detachedAt"];
+  delete held["retiredAt"];
   return stable(held);
 }
 
@@ -144,13 +145,76 @@ function nextContributions(
   return next;
 }
 
+/**
+ * The closure dates after this event: `detached_at` is dated by the event that closed it (S21).
+ *
+ * A `DocumentDetached` names one (subject, document) pair and closes it; a `DocumentAttached` for the
+ * same pair RE-OPENS it (S21e), so the member goes rather than keeping a date the row no longer holds.
+ * Nothing else moves this map, which is the same discipline `contributed_at` follows one rule over.
+ *
+ * @param previous - The closure dates so far, only for the pairs that are closed.
+ * @param payload - The event body.
+ * @param occurredAt - The instant it became true.
+ * @returns The closure dates after this event.
+ */
+function nextDetachments(
+  previous: ReadonlyMap<string, string>,
+  payload: KgEventPayload,
+  occurredAt: string,
+): ReadonlyMap<string, string> {
+  if (payload.eventType === "DocumentAttached") {
+    if (!previous.has(payload.documentId)) return previous;
+    const reopened = new Map(previous);
+    reopened.delete(payload.documentId);
+    return reopened;
+  }
+  if (payload.eventType !== "DocumentDetached") return previous;
+  const next = new Map(previous);
+  next.set(payload.documentId, occurredAt);
+  return next;
+}
+
+/** The events that CLOSE validity, and so date `retired_at`. */
+const RETIREMENT_EVENTS: ReadonlySet<KgEventPayload["eventType"]> = new Set([
+  "NodeRetired",
+  "EdgeRetired",
+]);
+
+/**
+ * When validity closed, as one fact dated it.
+ *
+ * `retired_at` is a live column the projection writes, and it is the SAME fact the `retired` boolean
+ * states: a record that is open writes NULL, a record a retirement closed is dated by that event, and a
+ * revival clears the value because the row it describes is open again.
+ *
+ * @param previous - The date the record held before this event, if any.
+ * @param record - The record after the arm.
+ * @param payload - The event body.
+ * @param occurredAt - The instant it became true.
+ * @returns The instant validity closed, or `undefined` while the record is open.
+ */
+function retiredInstantOf(
+  previous: string | undefined,
+  record: { readonly retired: boolean },
+  payload: KgEventPayload,
+  occurredAt: string,
+): string | undefined {
+  if (!record.retired) return undefined;
+  if (RETIREMENT_EVENTS.has(payload.eventType)) return occurredAt;
+  return previous ?? occurredAt;
+}
+
 /** One record's clocks and pair dates after this event. */
 function stamped(
-  previous: { readonly clocks?: RecordClocks; readonly contributedAt?: ReadonlyMap<string, string> } | undefined,
+  previous: { readonly clocks?: RecordClocks; readonly contributedAt?: ReadonlyMap<string, string>; readonly detachedAt?: ReadonlyMap<string, string> } | undefined,
   occurredAt: string,
   payload: KgEventPayload,
   changed: boolean,
-): { readonly clocks: RecordClocks; readonly contributedAt: ReadonlyMap<string, string> } {
+): {
+  readonly clocks: RecordClocks;
+  readonly contributedAt: ReadonlyMap<string, string>;
+  readonly detachedAt: ReadonlyMap<string, string>;
+} {
   return {
     clocks: nextClocks(previous?.clocks, occurredAt, payload, changed),
     contributedAt: nextContributions(
@@ -158,6 +222,7 @@ function stamped(
       payload,
       occurredAt,
     ),
+    detachedAt: nextDetachments(previous?.detachedAt ?? new Map<string, string>(), payload, occurredAt),
   };
 }
 
@@ -313,20 +378,50 @@ export function stampClocks(
   state: KgGraphState,
   subject: ChangedSubject,
   previous: PreviousRecord,
-  event: StoredEvent<KgEventPayload>,
+  event: StatedFact,
 ): KgGraphState {
   if (subject.kind === "document") return state;
   const occurredAt = event.occurredAt.toISOString();
   if (subject.kind === "node") {
     const node = state.nodes.get(subject.key);
     if (node === undefined || unchanged(previous, node)) return state;
-    withNode(state, { ...node, ...stamped(previous.record, occurredAt, event.payload, true) });
+    withNode(state, {
+      ...node,
+      ...stamped(previous.record, occurredAt, event.payload, true),
+      ...retiredField(previous.record?.retiredAt, node, event.payload, occurredAt),
+    });
     return state;
   }
   const edge = state.edges.get(subject.key);
   if (edge === undefined || unchanged(previous, edge)) return state;
-  withEdge(state, { ...edge, ...stamped(previous.record, occurredAt, event.payload, true) });
+  withEdge(state, {
+    ...edge,
+    ...stamped(previous.record, occurredAt, event.payload, true),
+    ...retiredField(previous.record?.retiredAt, edge, event.payload, occurredAt),
+  });
   return state;
+}
+
+/**
+ * The `retiredAt` member as a spreadable field, so an open record carries the property ABSENT.
+ *
+ * Absence and `undefined` are the same value here, but they are not the same in the canonical form the
+ * replay is compared on, so the field is written only when there is an instant to write.
+ *
+ * @param previous - The instant the record held before this event.
+ * @param record - The record after the arm.
+ * @param payload - The event body.
+ * @param occurredAt - The instant it became true.
+ * @returns `{ retiredAt }` or an empty object.
+ */
+function retiredField(
+  previous: string | undefined,
+  record: KgNodeState | KgEdgeState,
+  payload: KgEventPayload,
+  occurredAt: string,
+): { readonly retiredAt?: string } {
+  const retiredAt = retiredInstantOf(previous, record, payload, occurredAt);
+  return retiredAt === undefined ? {} : { retiredAt };
 }
 
 /**

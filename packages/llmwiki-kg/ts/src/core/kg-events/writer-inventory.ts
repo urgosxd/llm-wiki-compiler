@@ -85,122 +85,120 @@ const DOCUMENT_FACT: readonly InventoryKind[] = [
   },
 ];
 
-/** The approved proposal's marker set, reused by two of its three facts. */
-const REVIEW_REUSE =
-  "the approved proposal's arm: no source document, and the review markers this event carries.";
-
 /**
- * The five writers of the two tables on this branch, in the order the scan sorts them.
+ * The ONE writer of the four projection tables, which is what the flip leaves.
  *
- * A sixth writer is a red test in `verdict-writers.test.ts` and here, which is the review moment
- * S20a asks for.
+ * Before (a)+(c) this list had five rows and every one of them ran SQL against
+ * `ontology_entities` / `ontology_relationships`. The flip deleted those statements and made the
+ * command paths EMIT, so the population `writer-scan.ts` measures is one file, and the five former
+ * rows are {@link FORMER_WRITERS} — readers and emitters now.
+ *
+ * The kinds are the whole produced vocabulary, because one writer now states every column the log can
+ * state: the fold decides the value and this mapping names the fact that carries it. `NodeRenamed`
+ * stays in {@link UNPRODUCED_KINDS} because no writer renames a node — a measurement the flip does not
+ * change, and repeating it here would claim a producer that does not exist.
  */
 export const WRITER_INVENTORY: readonly WriterInventoryRow[] = [
   {
-    writer: "core/consolidation.ts",
+    writer: "core/kg-events/live-projection.ts",
     fact:
-      "An approved backfeed proposal declares a node or an edge with no source document, or absorbs " +
-      "a reviewed confirmation into a row that already exists, marking it verified.",
+      "The projection: every record the Stack's log holds is stated as the row it is — all four " +
+      "tables, every column `column-policy.ts` lets a writer produce, from the fold and nothing else.",
     kinds: [
-      { kind: "NodeDeclared", source: "existing", why: REVIEW_REUSE },
-      { kind: "EdgeDeclared", source: "existing", why: REVIEW_REUSE },
-      { kind: "EdgeCorroborated", source: "existing", why: REVIEW_REUSE },
+      ...DOCUMENT_FACT,
       {
         kind: "NodeApproved",
         source: "minted",
         why:
-          "the node arm bumps by min(1.0, stored + 0.1) on EVERY approval, while R3 bumps by 0.05 " +
-          "and only for a document that has not contributed: a different constant and a different " +
-          "gate is a different fact, and S5 forbids two rules inside one kind.",
+          "the reviewed proposal's arm: min(1.0, stored + 0.1) on EVERY approval, where R3 bumps by " +
+          "0.05 for a document that has not contributed — a different constant and gate, one kind.",
       },
-    ],
-  },
-  {
-    writer: "core/document-consolidation.ts",
-    fact:
-      "One document asserts a node, an edge and their ontology class, and is recorded as a source " +
-      "of both — and, when a document leaves the Stack, that its attribution to both is closed.",
-    kinds: [
-      ...DOCUMENT_FACT,
+      {
+        kind: "NodeRetired",
+        source: "existing",
+        why: "validity closed: `retired_at` is written from this fact and cleared by any revival.",
+      },
+      {
+        kind: "EdgeRetired",
+        source: "existing",
+        why: "the same closure about one edge slot; the row and its attribution stay.",
+      },
+      {
+        kind: "NodeDescriptionSynthesized",
+        source: "minted",
+        why:
+          "a compiled description REPLACED the stored one: no source, no confidence, no length rule.",
+      },
+      {
+        kind: "NodeClassificationRecorded",
+        source: "minted",
+        why: "the catalog's decision about a node — the nine family columns, on their own axis.",
+      },
+      {
+        kind: "EdgeClassificationRecorded",
+        source: "minted",
+        why: "the same decision about an edge slot, plus the endpoint-compatibility verdict.",
+      },
       {
         kind: "DocumentDetached",
         source: "minted",
-        why:
-          "S21's ruling: a document leaving a Stack is a FACT, so an attribution must be closable " +
-          "without being erased. DocumentAttached states the opposite fact and NodeRetired / " +
-          "EdgeRetired close the SUBJECT's validity, not one document's attribution, so no existing " +
-          "kind states it (S20d applied in both directions).",
+        why: "one attribution CLOSED: `detached_at` is written from this fact and from no other.",
       },
       {
         kind: "DocumentForgotten",
         source: "minted",
         why:
-          "S23's ruling: stack_documents.forgotten_at is a COMPARED column of the boundary and no " +
-          "kind rebuilt it. DocumentDetached states that one attribution closed while the document " +
-          "may still be in the Stack (and it fires without a mark at all in the half-call), and a " +
-          "forget that supported nothing closes no attribution — measured (L29, L30), not argued — " +
-          "so a per-attribution kind cannot state the document's own fact.",
+          "the document row's own validity. The mark itself is `stack_documents`, which is not one of " +
+          "the four projection tables; the fact is listed because the boundary compares it.",
       },
     ],
+  },
+];
+
+/** One former writer, and what it does now that it no longer writes these two tables. */
+export interface FormerWriter {
+  /** The file, exactly as the scan used to spell it. */
+  readonly writer: string;
+  /** What it does now: the fact it STATES, or the decision it READS. */
+  readonly role: string;
+}
+
+/**
+ * The five rows this mapping used to carry, and their new role — the census of the migration.
+ *
+ * A migration that silently dropped five names would leave a reader unable to tell whether they were
+ * deleted, folded into one writer, or forgotten. Each row says which, and `writer-inventory.test.ts`
+ * asserts that every one of them is still a production file and no longer a writer: the rows became
+ * readers and emitters, and they did not disappear.
+ */
+export const FORMER_WRITERS: readonly FormerWriter[] = [
+  {
+    writer: "core/consolidation.ts",
+    role:
+      "emitter — an approved proposal states `NodeDeclared` / `NodeApproved` / `EdgeDeclared` / " +
+      "`EdgeCorroborated`, and decides from the fold what the row it states already holds.",
+  },
+  {
+    writer: "core/document-consolidation.ts",
+    role:
+      "emitter and reader — the document's assertion states its declaration, corroboration, verdict " +
+      "and attachment, and every decision (exists, contribution, class) is read from the projection.",
   },
   {
     writer: "core/source-forget.ts",
-    fact:
-      "The source that alone supported these subjects is gone, so their validity closes while the " +
-      "rows, their attribution and their history stay.",
-    kinds: [
-      {
-        kind: "NodeRetired",
-        source: "existing",
-        why:
-          "closing validity IS the fact; db/migration_kg_retirement.sql has no retired_reason " +
-          "column because the cause is the retraction's own record, so a Forgotten kind would " +
-          "restate this one.",
-      },
-      {
-        kind: "EdgeRetired",
-        source: "existing",
-        why: "the same fact about one edge slot, with the row and its support kept.",
-      },
-    ],
+    role:
+      "emitter and reader — which subjects a source alone supported is a SELECT over the attribution; " +
+      "the closure they state is `NodeRetired` / `EdgeRetired`.",
   },
   {
     writer: "routes/ingest/persist-classification.ts",
-    fact:
-      "The catalog recorded its decision about a node and about an edge — state, canonical type, " +
-      "support, compatibility, readout and versions — without touching the ontology verdict.",
-    kinds: [
-      {
-        kind: "NodeClassificationRecorded",
-        source: "minted",
-        why:
-          "classification_state is a different axis from ontology_verdict, and no kind carries any " +
-          "of its columns; the edge's decision additionally carries compatibility, which is why the " +
-          "two are separate kinds rather than one carrying a subject kind.",
-      },
-      {
-        kind: "EdgeClassificationRecorded",
-        source: "minted",
-        why:
-          "the edge's column set is the node's plus the endpoint-compatibility verdict, and the two " +
-          "statements address different records.",
-      },
-    ],
+    role:
+      "emitter — the catalog's decision states `NodeClassificationRecorded` / " +
+      "`EdgeClassificationRecorded`, addressed through the projection instead of an `update`.",
   },
   {
     writer: "routes/synthesize/description.ts",
-    fact:
-      "A compiled description replaced the one the row held, with no source document, no confidence " +
-      "and no length comparison.",
-    kinds: [
-      {
-        kind: "NodeDescriptionSynthesized",
-        source: "minted",
-        why:
-          "set description = $1 replaces the column whatever its length; R4's candidate competes by " +
-          "length and NodeCorroborated carries a contributing document, so neither can state this.",
-      },
-    ],
+    role: "emitter — the replacement states `NodeDescriptionSynthesized`, named by the declaration.",
   },
 ];
 

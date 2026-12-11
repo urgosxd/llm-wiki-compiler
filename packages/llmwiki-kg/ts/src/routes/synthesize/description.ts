@@ -21,7 +21,10 @@
 import { sql } from "drizzle-orm";
 
 import { complete } from "../../core/llm_clients.js";
+import { foldedStack } from "../../core/kg-events/declared-ids.js";
 import { createKgEmitter } from "../../core/kg-events/emitter.js";
+import { projectStack } from "../../core/kg-events/live-projection.js";
+import type { KgGraphState } from "../../core/kg-events/state.js";
 import { synthesizedDescription } from "../../core/kg-events/writer-emissions.js";
 import { compareCodePoints } from "../../core/page_generator.js";
 import { retirementClause } from "../../core/retirement-filter.js";
@@ -218,19 +221,34 @@ export async function writeSynthesizedDescription(
   entityId: string,
   description: string,
 ): Promise<void> {
-  const rows = await tx.execute<{ readonly identity_key: string }>(sql`
-    update ontology_entities
-    set description = ${description},
-        updated_at = now()
-    where id = ${entityId}
-    returning identity_key
-  `);
-  const stored = rows[0];
-  // A row that did not move states nothing: emitting here would record a replacement that never
-  // happened, which is the class of fabrication every fold in `kg-events/` refuses.
-  if (stored === undefined) return;
   await bindCallerStack(tx, stackId, null);
-  await createKgEmitter(tx, stackId).emit(synthesizedDescription(stored.identity_key, description));
+  // The row's identity comes from the LOG's declaration (S26), not from a `returning` clause: the id
+  // is a stated fact, and the `update` this replaces both decided it and wrote it in one statement —
+  // the coupling the flip removes (S13).
+  const state = await foldedStack(tx, stackId);
+  const node = nodeDeclaredById(state, entityId);
+  // A subject the log does not declare states nothing: emitting here would record a replacement that
+  // never happened, which is the class of fabrication every fold in `kg-events/` refuses.
+  if (node === undefined) return;
+  await createKgEmitter(tx, stackId).emit(synthesizedDescription(node.identityKey, description));
+  await projectStack(tx, stackId);
+}
+
+/**
+ * The node whose declaration minted one row id, from the projection.
+ *
+ * The same lookup `persist-classification.ts` makes, and for the same reason: the id is a stated fact
+ * (S26), so the subject it names is in the log rather than in a row this command reads back.
+ *
+ * @param state - The folded projection.
+ * @param entityId - The row id the caller holds.
+ * @returns The record, or `undefined` when no declaration states that address.
+ */
+function nodeDeclaredById(state: KgGraphState, entityId: string) {
+  for (const node of state.nodes.values()) {
+    if (node.id === entityId) return node;
+  }
+  return undefined;
 }
 
 /**

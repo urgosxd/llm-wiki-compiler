@@ -52,6 +52,9 @@ export interface ProjectionTarget {
 /** `pg_temp` is the shadow diff's own schema: session-local, dropped with the transaction. */
 const PG_TEMP = "pg_temp";
 
+/** The one live schema, named here so no caller spells it. */
+const PUBLIC_SCHEMA = "public";
+
 /** The shape a scratch replay schema must have, so nothing can pass a live schema through it. */
 const REPLAY_SCHEMA = /^kg_replay_[0-9a-z]{12}$/;
 
@@ -83,6 +86,22 @@ export function projectionTarget(schema: string): ProjectionTarget {
     );
   }
   return { schema, prefix: "", temporary: false };
+}
+
+/**
+ * The ONE live target: the tables the graph is served from (S13, the flip).
+ *
+ * Its only caller is the projection writer (`live-projection.ts`), and it exists as a constructor here
+ * rather than as a string at the call site so the live schema is named in exactly one place. The scratch
+ * guard above is untouched: {@link projectionTarget} still refuses everything `pg_temp` and
+ * `kg_replay_` do not cover, which is what keeps a REPLAY unable to aim a materialized row at a live
+ * schema. The two constructors are the whole of the target space, and neither can produce the other's
+ * shape.
+ *
+ * @returns The target the live projection writes.
+ */
+export function liveProjectionTarget(): ProjectionTarget {
+  return { schema: PUBLIC_SCHEMA, prefix: "", temporary: false };
 }
 
 /**

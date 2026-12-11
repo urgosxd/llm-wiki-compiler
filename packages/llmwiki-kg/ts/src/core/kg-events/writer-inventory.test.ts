@@ -35,6 +35,7 @@ import { KG_EVENT_SAMPLES } from "./fixtures.js";
 import { streamOf } from "./index.js";
 import type { KgEventType } from "./index.js";
 import {
+  FORMER_WRITERS,
   INVENTORIED_KINDS,
   MINTED_KINDS,
   UNPRODUCED_KINDS,
@@ -67,6 +68,20 @@ describe("S20a — every writer of the two tables is in the inventory", () => {
     const mapped = WRITER_INVENTORY.map((row) => row.writer);
     expect(mapped.length).toBeGreaterThan(0);
     expect(mapped).toEqual(productionWriters());
+  });
+
+  it("the population is ONE writer, and every former writer is still here and no longer writes", () => {
+    // The flip's census, derived from the same scan: five files used to write these tables and the
+    // projection is now the only one. Each former writer must still BE a production file — a migration
+    // that deleted them would be a different change — and must no longer appear in the writer set.
+    expect(productionWriters()).toEqual(["core/kg-events/live-projection.ts"]);
+    expect(FORMER_WRITERS).toHaveLength(5);
+    const files = productionFiles();
+    for (const former of FORMER_WRITERS) {
+      expect(files).toContain(former.writer);
+      expect(productionWriters()).not.toContain(former.writer);
+      expect(former.role.length).toBeGreaterThan(20);
+    }
   });
 
   it("every writer states at least one fact, and every fact names a kind", () => {

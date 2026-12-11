@@ -37,7 +37,6 @@
  * replay reaches it — the shared package's upcast chain owns that refusal — so that a payload this
  * module cannot name never arrives here with a stream key already derived from it.
  */
-import type { StoredEvent } from "@repo/foundation/graph-events";
 import type { Projector } from "@repo/foundation/graph-events";
 
 import {
@@ -79,16 +78,29 @@ import type { KgEventPayload } from "./vocabulary.js";
 const KG_PROJECTOR_NAME = "kg-graph";
 
 /**
+ * The four fields the fold reads from an event.
+ *
+ * A `StoredEvent` satisfies it, and so does the value the emitter builds for a fact it has JUST appended
+ * **to the caller's own transaction**: the fold needs the stream, the version, the body and the instant,
+ * and those are exactly the values the append used. Nothing else about a stored row (its `seq`, its
+ * `eventId`, the moment it was recorded) is a fact of the projection, so requiring a stored row would
+ * force a caller to invent the three it does not have.
+ */
+export interface StatedFact {
+  readonly streamKey: string;
+  readonly streamVersion: number;
+  readonly payload: KgEventPayload;
+  readonly occurredAt: Date;
+}
+
+/**
  * Fold one event into the projection.
  *
  * @param state - The state every earlier event produced.
  * @param event - One event, at the schema version this build reads.
  * @returns The next state, or the SAME state when the event was already applied.
  */
-function applyKgEvent(
-  state: KgGraphState,
-  event: StoredEvent<KgEventPayload>,
-): KgGraphState {
+function foldOne(state: KgGraphState, event: StatedFact): KgGraphState {
   if (alreadyApplied(state, event)) return state;
   // The record this event can change, and its content BEFORE the arm: the fold mutates in place (S30), so
   // "did it change" has to be witnessed first — one record, never the whole projection.
@@ -111,6 +123,23 @@ function applyKgEvent(
 }
 
 /**
+ * Fold one fact the caller's transaction has just stated.
+ *
+ * The flip's command sites decide the NEXT fact from the projection (`S5`: the command reads the
+ * projection to decide what to emit), and within one transaction the events a pass just appended are
+ * invisible to a fold that read the log once. This is how the pass keeps its decision view current
+ * without a second read of the log and without a second fold implementation: the same arms, over the
+ * same `StatedFact` shape the replay consumes.
+ *
+ * @param state - The projection the pass is deciding from, mutated in place (S30's ownership rule).
+ * @param fact - The event the transaction just appended.
+ * @returns The same state, with the fact applied.
+ */
+export function applyStatedFact(state: KgGraphState, fact: StatedFact): KgGraphState {
+  return foldOne(state, fact);
+}
+
+/**
  * The KG graph projection, as the replay harness consumes it.
  *
  * `initialState` is the `initialKgState` factory, not a shared instance: a rebuild must start from a
@@ -119,7 +148,7 @@ function applyKgEvent(
 export const kgGraphProjector: Projector<KgGraphState, KgEventPayload> = {
   name: KG_PROJECTOR_NAME,
   initialState: initialKgState,
-  apply: applyKgEvent,
+  apply: foldOne,
 };
 
 /** The node events, as one union, so each family's switch can narrow. */
@@ -359,7 +388,7 @@ function foldDocument(state: KgGraphState, payload: DocumentPayload): KgGraphSta
  * @param event - The event about to be folded.
  * @returns True when the event must not be applied again.
  */
-function alreadyApplied(state: KgGraphState, event: StoredEvent<KgEventPayload>): boolean {
+function alreadyApplied(state: KgGraphState, event: StatedFact): boolean {
   const applied = state.appliedVersions.get(event.streamKey);
   return applied !== undefined && event.streamVersion <= applied;
 }

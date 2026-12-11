@@ -56,6 +56,8 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { createKgEmitter } from "./kg-events/emitter.js";
+import { bindCallerStack } from "./stack_resolver.js";
 import { createDatabase } from "../db.js";
 import type { Database } from "../db.js";
 import { FixtureStacks } from "../routes/fixture-tenant.js";
@@ -385,6 +387,12 @@ async function seedPreMigrationStack(
       insert into relationship_source_documents (relationship_id, document_id, stack_id)
       values (${idAt(edges, 1)}, ${documentId}, ${stackId})
     `);
+    await declareSeededRows(
+      tx,
+      stackId,
+      ids.map((row) => row.id),
+      edges.map((row) => row.id),
+    );
     return { unattributed: idAt(edges, 0), attributed: idAt(edges, 1) };
   });
 }
@@ -404,25 +412,111 @@ type UnsupportedEdges = {
   readonly onBystanders: string;
 };
 
+
+/**
+ * Declare raw-seeded rows in the Stack's log, so the projection can reach them (the flip).
+ *
+ * The fixtures below write rows with raw SQL on purpose — they model an estate stored before the
+ * attribution table existed — and after the flip a row the log does not declare is outside the
+ * projection's reach: the projection writes what the fold holds, so an undeclared row could be neither
+ * rebuilt nor retired and every assertion about closing it would pass vacuously. This states the
+ * declaration a genesis backfill states for such a row (S27): the same id the INSERT gave it, the
+ * identity key the trigger derived, and no document.
+ *
+ * @param tx - Transaction that inserted the rows.
+ * @param stackId - Stack the rows belong to.
+ * @param entityIds - The entity rows to declare.
+ * @param edgeIds - The relationship rows to declare.
+ */
+async function declareSeededRows(
+  tx: Database,
+  stackId: string,
+  entityIds: readonly string[],
+  edgeIds: readonly string[],
+): Promise<void> {
+  // The append reads the tenant from the transaction's own binding, so the fixture binds it here for
+  // the same reason every production emitter's caller does.
+  await bindCallerStack(tx, stackId, null);
+  const emitter = createKgEmitter(tx, stackId);
+  const entities = await tx.execute<{ id: string; name: string; type: string; identity_key: string }>(sql`
+    select id, name, type, identity_key from ontology_entities
+    where stack_id = ${stackId} and id = any(${sql.raw(`array[${entityIds.map((id) => `'${id}'::uuid`).join(",")}]`)})
+  `);
+  for (const entity of entities) {
+    await emitter.emit({
+      eventType: "NodeDeclared",
+      identityKey: entity.identity_key,
+      id: entity.id,
+      name: entity.name,
+      type: entity.type,
+      description: null,
+      confidence: 0.7,
+      properties: {},
+      documentId: null,
+      class: { verdict: "accepted", reason: null, offending: null },
+      extractedByModel: null,
+    });
+  }
+  const edges = await tx.execute<{
+    id: string;
+    from_key: string;
+    to_key: string;
+    type: string;
+  }>(sql`
+    select edge.id, source_entity.identity_key as from_key, target_entity.identity_key as to_key, edge.type
+    from ontology_relationships edge
+    join ontology_entities source_entity on source_entity.id = edge.from_entity_id
+    join ontology_entities target_entity on target_entity.id = edge.to_entity_id
+    where edge.stack_id = ${stackId} and edge.id = any(${sql.raw(`array[${edgeIds.map((id) => `'${id}'::uuid`).join(",")}]`)})
+  `);
+  for (const edge of edges) {
+    await emitter.emit({
+      eventType: "EdgeDeclared",
+      from: edge.from_key,
+      to: edge.to_key,
+      type: edge.type,
+      polarity: null,
+      modality: null,
+      id: edge.id,
+      predicate: edge.type,
+      identityKey: edge.type.toLowerCase(),
+      description: null,
+      confidence: 0.7,
+      documentId: null,
+      class: { verdict: "accepted", reason: null, offending: null },
+      extractedByModel: null,
+    });
+  }
+}
+
 /**
  * Writes `Survivor` and `Bystander` with no support row, plus two edges carrying none either: one
  * from the already-seeded `Victim`, one between the two bystanders.
  *
- * Written with raw SQL because no shipped writer produces an edge without a
+ * Written with raw SQL because no shipped writer produces a row without a
  * `relationship_source_documents` row — the shape every edge stored before that table existed has.
+ *
+ * ## Why the raw rows are DECLARED as well (the flip)
+ *
+ * A row the log does not declare is outside the projection's reach: the projection writes what the
+ * fold holds, so a row with no declaration can be neither rebuilt nor retired, and the retirement
+ * this file measures would silently do nothing. So the fixture states the declaration for every row
+ * it inserted raw — the same id, the identity key the trigger derived, and no document — which is
+ * exactly what the genesis backfill states for a pre-existing estate (S27). The property under test
+ * is unchanged and still the interesting one: these subjects have NO attribution row at all.
  *
  * @param stackId - Stack to write into; its `Victim` entity must already exist.
  * @returns The id of each edge, so a case can name the one the cascade must take.
  */
 async function seedUnsupportedEdges(stackId: string): Promise<UnsupportedEdges> {
   return inTransaction(async (tx) => {
-    const bystanders = await tx.execute<{ id: string }>(sql`
+    const bystanders = await tx.execute<{ id: string; name: string; identity_key: string }>(sql`
       insert into ontology_entities (stack_id, name, type)
       values (${stackId}, 'Survivor', 'concept'), (${stackId}, 'Bystander', 'concept')
-      returning id
+      returning id, name, identity_key
     `);
-    const victim = await tx.execute<{ id: string }>(sql`
-      select id from ontology_entities where stack_id = ${stackId} and name = 'Victim'
+    const victim = await tx.execute<{ id: string; identity_key: string }>(sql`
+      select id, identity_key from ontology_entities where stack_id = ${stackId} and name = 'Victim'
     `);
     const edges = await tx.execute<{ id: string }>(sql`
       insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
@@ -430,6 +524,12 @@ async function seedUnsupportedEdges(stackId: string): Promise<UnsupportedEdges> 
              (${stackId}, ${idAt(bystanders, 1)}, ${idAt(bystanders, 0)}, 'RELATES_TO')
       returning id
     `);
+    await declareSeededRows(
+      tx,
+      stackId,
+      bystanders.map((row) => row.id),
+      edges.map((row) => row.id),
+    );
     return { onVictim: idAt(edges, 0), onBystanders: idAt(edges, 1) };
   });
 }
