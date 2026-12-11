@@ -3513,3 +3513,156 @@ whoever owns that fixture; this feature did not touch it.**
 **S# covered: none new, and claimed for none.** This entry changes no behaviour, no event type and no
 criterion; it EXECUTES the evidence L25 claims for **S6** and **S7**, and the pins it runs are the ones
 L25(b) and L25(f) already name.
+
+### L27 — THE GATE OF RECORD IS GREEN: the certificate, its population, and the worker count it settles (S6, S7)
+
+This entry records the gate of record's result and the identity it certifies. It is written AFTER the
+certified tree — the commit below is `aae2521b`, and this entry is not part of what was measured; the next
+commit's change is this entry alone.
+
+#### (a) THE CERTIFICATE — a sha and a tree, never a branch
+
+- **certified commit** `aae2521b7be782132984bed36fa3dbcf48ad7195`, **tree**
+  `c2afc7e4a2a56ef0322228eae086fb69c3f3b6cd`;
+- **frozen main** `32b23e7418d98f741efc3c7581c8f0ff604a2c0e`, with **CONTAINMENT PROVEN**:
+  `git merge-base <frozen main> <certified commit>` prints frozen main's own sha, so main is an ancestor
+  of what was measured. **THE RULE THIS PROVES: the landing is a FAST-FORWARD BECAUSE CONTAINMENT WAS
+  PROVEN, not because it was hoped** — and **a certificate NAMES A SHA AND A TREE, never a branch**,
+  because a branch is a movable pointer and a sha is not;
+- **the measured range is exactly FOUR paths**, and no fifth: `odd/tasks/wiki-event-sourced-topology.md`,
+  `packages/wiki/src/dimensions/wiki/topology-emission.ts`,
+  `packages/wiki/src/dimensions/wiki/topology-events.ts`, `test/index-membership-f12.test.ts` —
+  **809 insertions, 21 deletions**, which this session's `git diff --stat` between the two shas reports as
+  four files.
+
+#### (b) THE GATE RESULT, from `/tmp/gate-f14.vO0fOm/gate.log`
+
+```
+ Test Files  1358 passed | 4 skipped (1362)
+      Tests  9567 passed | 5 skipped (9572)
+   Duration  1479.58s (transform 17.66s, setup 16.02s, collect 1367.49s, tests 1136.77s, environment 335ms, prepare 121.51s)
+
+ Tasks:    1 successful, 1 total
+Cached:    0 cached, 1 total
+  Time:    24m42.655s
+```
+
+and `GATE_EXIT=0` from `exit.txt` — the exit the gate reports for itself, not an inference from silence.
+The test database was a real, per-run one — the log's line begins `started pgvector/pgvector:pg16 container laughing_mirzakhani`
+on database `test`. **THE LINE IS TRUNCATED AT THE CONTAINER NAME ON PURPOSE**: the rest of it carries a
+connection URL, and this document quotes no credential-bearing URL from anywhere.
+
+**ZERO FAILED TESTS IS THE RESULT OF A CHECK, NOT OF SILENCE:** `grep -c "FAIL " gate.log` returns **0**,
+and `grep -c "Failed Tests" gate.log` returns **0**. So the green is not a summary whose failures were
+scrolled past; there are none to scroll to.
+
+#### (c) THE POPULATION AGAINST THE REFERENCE — checked, not waved through
+
+**FILES MATCH EXACTLY:** `1362` in total, of which `1358 passed | 4 skipped`, identical to the reference
+run's shape. **TESTS EXCEED BY EXACTLY ONE:** `9572` against the reference's `9571`. **AND THE EXCESS IS
+ACCOUNTED FOR RATHER THAN TOLERATED:** the certified diff adds the F14 case to
+`test/index-membership-f12.test.ts`, which now runs **6** tests instead of **5** — one added case, one
+added test, `9572 - 9571 = 1`. **A SHORTFALL WOULD HAVE BEEN THE SIGNAL TO INVESTIGATE; an excess is the
+opposite direction and it is CHECKED rather than assumed**, because "we gained one" is only good news if
+somebody can name the one.
+
+#### (d) THE WORKER-COUNT VERDICT — the cap of two BINDS, and the spike explained with its limit
+
+From `/tmp/gate-f14.vO0fOm/samples.txt`, 291 sampled lines (the file's 292nd line is the marker
+`SAMPLER_TIMEOUT elapsed=1453s`), the distribution of live vitest processes per sample is n=0: 1,
+n=1: 4, n=2: 25, **n=3: 258**, n=4: 1, n=8: 2. **THE DOMINANT SHAPE IS n=3** —
+`node (vitest)|node (vitest 1)|node (vitest 2)`, one main process plus exactly two workers — **in 258 of
+291 samples, 88.7%** (88.4% if the timeout marker is counted in the denominator; the same measurement
+against two denominators, stated so neither number is laundered).
+
+**VERDICT: THE CAP OF TWO BINDS THROUGH TURBO'S PASSTHROUGH ON A 1362-FILE RUN.** That is the question
+L26(d) said could not be answered by a one-file run, answered here by a run with 1362 files to distribute:
+with more than one file available, vitest still never runs three workers.
+
+**THE DENSEST SAMPLE IS n=8 at `2026-12-10T23:25:01-05:00`** (and again one sample later at
+`23:25:06`), whose titles read
+`count=8 titles=[node (vitest)|node (vitest 2)|node (vitest)|node (vitest 1)|node (vitest 2)|node (vitest 3)|node (vitest 4)|node (vitest 1)|]`
+— two consecutive samples 5 s apart (`elapsed=366s`, `elapsed=371s`), so the spike is bounded by ~10 s of
+sampled time and sits inside the ≤25 s bound the ruling states. **ITS EXPLANATION, WITH THE EVIDENCE
+THAT SUPPORTS IT RATHER THAN WITH A STORY:** `gate.log` holds exactly ONE `RUN  v3.2.7` banner and exactly
+ONE `Test Files` summary, so no second suite ran beside this gate; and the only NESTED spawns are the
+suite's own file listings — `execFileSync("corepack", ["pnpm", "exec", "vitest", "list", "--filesOnly", "--json"]`
+at `test/package-selection-union.test.ts:210` and the same form with `--json=${report}` at
+`test/module-graph-crawl.test.ts:202` — which appear in the log as
+`test/package-selection-union.test.ts (12 tests) 18220ms` and
+`test/module-graph-crawl.test.ts (7 tests) 17045ms`, matching that window.
+
+**AND THE HONEST LIMIT: a sibling worktree's agent was live at the time and cannot be excluded post-hoc**,
+so the explanation above is CONSISTENT WITH the evidence and is **not offered as proof**. What the verdict
+of this section rests on is the distribution (258 of 291), not the spike's explanation.
+
+#### (e) THE HOST BRACKET, under the revised rule
+
+Bracket **23:18:28 → 23:44:15**, every reading window-reported. The rule it applied: **CPU idle ≥ 50%
+taken from the `id` column of the same 10 s `vmstat` sample** (minimum **71** before, **69** after); **swap
+ACTIVITY near zero on both sides** (`si` sums **28** and **116**, `so` sums **0** and **0**); **zero
+vitest, turbo or tsup processes on both sides**; and memory and swap reported, **not thresholded** —
+available memory **4149 → 4305 MB**, swap occupancy **4022/4095 → 4068/4095**.
+
+One process deliberately NOT counted as contention: **PID `3704`**, the `dist/api` process — a container
+member and a long-lived service, not a suite, and never a suite.
+
+#### (f) THE WINDOW-RULE REVISION — a durable decision, produced by two refusals
+
+The earlier thresholds were written on **PROXIES**, and they were structurally red on this host: first swap
+OCCUPANCY (`4092/4095` while the host was perfectly idle), then `loadavg` (the idle baseline here is ~4.5
+against a 4.00 ceiling). Both refused a window the host was actually capable of serving.
+
+**THE RULE NOW:** CPU idle ≥ 50% (the direct measurement `loadavg` stood in for), `si`/`so` near zero, zero
+suites, memory reported and not thresholded, bracketed reads with the gap declared, and — the fallback —
+**a measured 60 s idle baseline with a +1.0 delta if the `id` column is ever unreadable**.
+
+**THE LESSON, IN THESE WORDS: BEFORE ADOPTING A THRESHOLD, MEASURE THE HEALTHY BASELINE** — inventing
+`4.00` and `4000 MB` from a general sense of "quiet" is the same defect as a green whose scope excludes its
+claim, committed against a NUMBER instead of against a suite.
+
+**AND SAID PLAINLY, because a reader will otherwise count this as a third refusal: under the thresholds as
+previously written, this gate was UNRUNNABLE on this host at any hour.** That was a defect in the
+INSTRUMENT, not a refusal by the host.
+
+#### (g) THE FIVE SKIPS — named, with the opt-in condition each is gated on
+
+Matching the reference's skip COUNT is not matching its REASONS, and a skip list that agrees in number and
+disagrees in reason would still look green. So the identities are named, and the arithmetic is reconciled:
+**four skip SITES account for FIVE skipped tests.**
+
+The log names the four files and their skipped counts — quoted byte-exactly from `gate.log`:
+
+- `packages/llmwiki-kg/ts/src/routes/pages-gateway.test.ts (2 tests | 2 skipped)` — **this is the site that
+  contributes TWO**: `generates a real page, caches it, and archives it` and
+  `synthesizes a real description and writes it back`, both inside a `describe` gated on
+  `state.skipReason !== false || process.env["AKS_TEST_GATEWAY"] !== "1"` (`pages-gateway.test.ts:65`);
+- `packages/llmwiki-kg/ts/src/routes/ingest-gateway.test.ts (1 test | 1 skipped)` — one test,
+  `ingests a document and re-ingests it without duplicating rows`, gated on the SAME condition
+  (`ingest-gateway.test.ts:27`);
+- `packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts (1 test | 1 skipped)` — one test,
+  `returns a structurally valid subgraph for a natural-language query`, gated on the SAME condition
+  (`aks-gateway.test.ts:32`);
+- `test/fixtures/hatch-worker-env-probe.test.ts (1 test | 1 skipped)` — one test, `reports its environment`,
+  gated on `it.skipIf(expectation === "")` (`hatch-worker-env-probe.test.ts:59`), where `expectation` is
+  that file's `LLMWIKI_TEST_HATCH_PROBE` variable, empty in an ordinary run.
+
+**`2 + 1 + 1 + 1 = 5`, and the five matches the counted five** — so the skip list agrees in NUMBER and in
+REASON, and every condition above was READ from the source rather than copied from a report. **The claim is
+not that five skips were counted; the claim is these five identities with these opt-in conditions.**
+
+#### (h) WHAT IS STILL OWED
+
+**The breadth `vitest related` population over the two changed sources remains OWED against `226e170e`.**
+With the gate green, that is the LAST item of that unit's debt: the helper execution and the `lint`/`fallow`
+runs are PAID (L26).
+
+#### (i) ONE OPERATIONAL FACT WORTH KEEPING
+
+The run spent **1367.49 s of 1479.58 s COLLECTING** and **1136.77 s testing** — about **92%** of the wall
+clock is collection, which is why this suite is sensitive to a busy host and why the bracket (e) exists at
+all.
+
+**S# covered: none new, and claimed for none.** This entry changes no behaviour and no criterion; it records
+the gate that EXECUTES the evidence L25 and L26 claim for **S6** and **S7**, over a population of
+`1362` files and `9572` tests.
