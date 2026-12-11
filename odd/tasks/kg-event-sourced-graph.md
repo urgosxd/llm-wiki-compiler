@@ -524,6 +524,55 @@ attributable, and requires the per-column report to name `classification_state` 
 (`catalog-compared.test.ts`, two cases). It is written and it compiles; **its RED is OWED to the suite
 window** — this round was run with suites dark by host arbitration.
 
+S34. **The flip certificate freezes what the PRE-flip code WROTE, per policy class, and the capture is
+OWED** — ruled by the Manager, recorded here per the standing spec-change discipline. S1-S33 are not
+rewritten by this. The ruling, verbatim:
+> SHARPENING 1 - A FROZEN FIXTURE CANNOT FREEZE A CLOCK, AND IF IT TRIES YOU WILL EITHER FAIL ON THE 12
+> event-clock COLUMNS OR QUIETLY EXCLUDE THEM, WHICH IS THE NARROWING WE HAVE REFUSED ALL DAY. Two
+> captures of bc5920ff differ in wall time, so per-column byte-exact expectations are impossible for the
+> clock class. So the certificate freezes DIFFERENT THINGS PER POLICY CLASS, and says so:
+> - folded-state (46): exact value equality against the frozen capture.
+> - event-clock (12): freeze the RULE, not the value - each clock must equal the occurred_at of the fact
+>   that dates it, checked against the replayed log's own timestamps.
+> - writer-constant (8) and trigger-owned (1): exact, since both are deterministic under replay.
+> - ceases-to-be-stored (3): NULL, expected NULL.
+> AND REPORT EVERY CONFLICT BY POLICY CLASS, so a failure is diagnostic on sight instead of a number
+> that says something disagrees somewhere.
+>
+> SHARPENING 2 - CAPTURE TWICE AND COMPARE THE TWO CAPTURES TO EACH OTHER FIRST. Cheap: one extra run on
+> the same scratch container. If the two pre-flip captures disagree, then the expectations are not
+> stable, the non-determinism is a finding in itself, and freezing them would encode it as truth.
+>
+> AND RECORD THE PRODUCING COMMIT IN THE FIXTURE as you said, with its meaning spelled out: these are
+> what bc5920ff WROTE, not a spec.
+
+S34a. **The freeze is class-wise, and the class is READ, never restated.** `flip-capture.ts` captures
+two artifacts of one Stack — `graph_events` in `seq` order and the four graph tables **per column** —
+and its only column list is `COLUMN_POLICY`; the class comes from `PolicyColumn.label`, and the cells
+are rendered by that class (`to_char(… at time zone 'UTC')` for an `event-clock`, text for every other).
+The counts are the policy's own, printed by `flip-certificate.ts` from `COLUMN_POLICY`:
+`folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` (78 live
+columns; the ruling's 46 for `folded-state` is that class BEFORE S26 moved eight resolved-by-lookup keys
+into fold state, and the certificate takes the number from the declaration rather than from the ruling).
+
+S34b. **A clock is frozen as its RULE.** `auditClocks` folds the capture's OWN log and reads each clock
+column's instant through the policy's `ClockFact` (`birth`/`last-change`/`latest-mention`/
+`latest-classification`/`attribution` → the record field that fact dates), then compares instants — not
+renderings — against the captured cell. Twelve clock columns are therefore MEASURED, not excluded, and a
+rule class that cannot be compared cell by cell is a class the report still counts.
+
+S34c. **Two captures are compared to each other BEFORE either is frozen.** `captureStackTwice` takes
+both in one transaction and `describeNonDeterminism` frames any disagreement as *non-determinism of the
+producing commit*, naming that the fixture is then NOT frozen. It is the replay-twice discipline applied
+to the fixture instead of to the projection.
+
+S34d. **Provenance travels with the data.** The fixture records `produced_by: bc5920ff` and the sentence,
+in the fixture and in this record: *these are what `bc5920ff` wrote, not a spec; when the projection is
+the only writer, every change to a write rule must update the certificate deliberately.*
+
+S34e. **The capture has NOT been taken.** The harness and the comparator are written and compile; the
+frozen fixture does not exist yet, so `flip-certificate.test.ts` FAILS (it does not skip) naming the owed
+capture. The capture is the FIRST thing owed to the suite window, ahead of (c).
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5191,6 +5240,79 @@ falsifier fired.* The falsifier was "if the column is not compared, you built th
 check"; the column WAS compared and the defect still passed the boundary, so the falsifier fired in the
 direction nobody priced — comparison proves agreement, never sufficiency.
 
+### L52 — the flip certificate's harness: what a frozen fixture can and cannot freeze, and why the capture is OWED rather than claimed
+
+**Written and compiled, NOT taken.** Two new modules and a suite: `flip-capture.ts` (the capture),
+`flip-certificate.ts` (the comparator) and `flip-certificate.test.ts` (the cases the suite window will
+run). No capture has been produced, so nothing here measures the pre-flip estate; `typecheck:kg` reads
+**772 files, 0 diagnostics, no regression** and that is the whole of the evidence this round.
+
+**Artifact 1 — the log.** `captureStack` dumps `graph_events` in `seq` order: `seq`, `stream_key`,
+`stream_version`, `occurred_at` as ISO-8601 UTC, and the payload. The log is not decoration: it is what
+the RULE half of the freeze reads, so the twelve clock columns are checked against the instants of the
+facts that dated them rather than against a wall clock.
+
+**Artifact 2 — the four tables, per column.** One statement per policy table, selecting
+`KEY_EXPRESSIONS[table] as key` plus every column `COLUMN_POLICY` declares, each rendered by its own
+policy class (`to_char(… at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` for an `event-clock`,
+`::text` for the rest), ordered by the key so two captures of one estate are comparable. The row key is
+the DOMAIN identity (node `identity_key`; the edge tuple; the attribution pair with the document's
+`source_hash`), not a row id — the pre-flip log states no id (`S26` postdates `bc5920ff`), so an
+id-keyed freeze could not be joined onto anything a rebuild produces. Keys are declared per table; the
+COLUMNS are never a list of ours, and `S34a` says so.
+
+**The comparator, class by class, with the counts read from the policy.** `compareCaptures` prints
+`folded-state=54 event-clock=12 writer-constant=8 trigger-owned=1 ceases-to-be-stored=3` — 78 live
+columns, computed by `declaredCount` from `COLUMN_POLICY` on every run, so a column that leaves the
+declaration leaves the report too. Per class: `folded-state`, `writer-constant` and `trigger-owned` are
+compared by exact text against the frozen capture; `ceases-to-be-stored` expects NULL and a frozen
+non-NULL is itself the conflict; `event-clock` is counted under `by_rule` and audited by `auditClocks`,
+which folds the capture's OWN log and reads each instant through the policy's `ClockFact`
+(`birth` → `bornAt`, `last-change` → `changedAt`, `latest-mention` → `mentionedAt`,
+`latest-classification` → `classifiedAt`, `attribution` → the `contributedAt` pair value) — the policy
+says which fact dates the column and the fold records that fact's instant, so nothing restates it. Every
+conflict carries `{table, column, policyClass, key, expected, observed}` and the report prints one line
+per class with `conflicts`, plus a bounded quote of the conflicts themselves: a failure is diagnostic on
+sight, not a single number.
+
+**Why the two sharpenings are the difference between a measurement and a gesture.** Without the first, a
+byte-exact fixture either fails on all twelve clocks (a harness nobody can keep green, which is how a
+gate gets bypassed) or quietly drops them — and dropping them is the narrowing this feature has refused
+at every step, because the excluded column is exactly where the next invisible loss hides. Without the
+second, the freeze would record whatever one run happened to produce and every later comparison would be
+against an accident: comparing the two captures FIRST is what makes the expectations trustworthy BEFORE
+anything is measured against them.
+
+**The double capture, as the code reports it.** `captureStackTwice` takes both in one transaction;
+`describeNonDeterminism` prints *non-determinism of the producing commit `<sha>`: two captures of one
+estate disagree, so the expectations are not stable and the fixture is NOT frozen*, then both capture
+summaries and the class-wise report. `flip-certificate.test.ts` runs it FIRST, before the flip
+comparison, so an unstable fixture can never be frozen by this suite.
+
+**Provenance, in the fixture and here:** `produced_by: bc5920ff`, with the sentence *these are what
+`bc5920ff` wrote, not a spec; when the projection is the only writer, every change to a write rule must
+update the certificate deliberately.* The test asserts the commit and the sentence, so a fixture frozen
+from the wrong checkout fails by name instead of passing quietly.
+
+**The capture is OWED, and the suite fails rather than skipping.** `flip-certificate.test.ts`'s first
+case throws when `src/core/kg-events/fixtures/flip-certificate.json` is absent, naming the procedure
+(scratch worktree at `bc5920ff`, scratch container, the five-writer corpus) and the sentence that it is
+the first thing owed to the suite window, ahead of (c). A skip would print the certificate as green while
+asserting nothing — the same false-green the package's database gate exists to refuse. Procedure, for the
+window: run the capture twice in that worktree, compare the two captures with `compareCaptures`, and only
+if `total=0` write the fixture with `serializeCapture`; then the third case re-runs the corpus on THIS
+tree and requires `total=0` per class.
+
+**A prediction, labelled as one and not as a result.** `detached_at` is declared `folded-state` by the
+policy, and the pre-flip writer stamped it with `now()`. If that is so, the first capture will put a
+`folded-state` TIMESTAMP to the test in exactly the way `S22b` refused for the boundary — and the
+class-wise report will name `detached_at` as the first conflict rather than as a number. Whether the
+first conflict is that column or another is for the measurement to say; it is written here so the
+prediction can be lost honestly.
+
+**Owed to the suite window, in order:** the capture itself (twice, in the pre-flip worktree); the
+double-capture comparison and the fixture freeze; then the per-class comparison on this tree. After that,
+and only after that, (c).
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
 1. **(a) wire the projector as the writer.** `projectionTarget` gains exactly one live target whose
