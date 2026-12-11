@@ -177,6 +177,28 @@ instead. **The rule, in these words: A GATE LOG IS RETAINED UNTIL THE CLAIM IT S
 DISTILLED WITH PER-FILE LINES PRESERVED.** A summary that answers the question you had is not the same
 artifact as the one that answers the question you get.
 
+**The same rule was exercised a second time within the hour, and the nail is sharper: THE FILE THAT WOULD
+HAVE NAMED A COPY'S TREE TRAVELLED WITH THE COPY BY CONSTRUCTION, AND IT WAS SCRATCH.** The build stamp's
+hash covers `src`, `packages` and `scripts` (`scripts/build-stamp.ts:52`/`:55`), so **`packages/wiki` IS
+INSIDE IT**: a copy taken from the kg worktree carries **THAT worktree's stamp** (`edd857cb…`), whose hash
+**cannot** match `81bcfec6`'s. So the one artifact that would have answered "which tree is this" was copied
+along with the tree it described, and then deleted with it in tidy-up. **RULE: AN ARTIFACT A CLAIM DEPENDS
+ON IS EVIDENCE, NOT SCRATCH** — and today **it was destroyed twice, the distilled gate log and the deleted
+copies, both by tidy-up**, both while a live question depended on them.
+
+**The attribution that closes it, recorded as two facts because they answer two questions.** **THE MANAGER
+NAMED THE KG WORKTREE AND THE RETIREMENT-PATH FILES, AND BOTH WERE CONFIRMED.** Separately, the
+`chore/merge-kg-slice-3` worktree at `81bcfec6` has **all eight retirement-path blobs BYTE-IDENTICAL to
+`58d47638`**, which settles a **DIFFERENT** question — whether the tree the gate measured could explain the
+failure — **and it could not.** **Two facts, two questions, not one sentence:** the first names WHERE the
+failures ran, the second clears WHERE the gate ran.
+
+**Beside that rule, and not merged with it, sits the second lesson: KEEP YOUR ARTIFACTS, AND PREFER A
+FINDING THAT DOES NOT DEPEND ON THEM.** The mechanism recorded below was established by **the diff being the
+retirement write itself**, so it holds **even where the copy's identity could not have been recovered at
+all**: the retention rule bit — the stamp that named the tree was destroyed with the copy — and the finding
+survived anyway.
+
 ## What is certified and what is NOT
 
 **NOT certified: the wiki dimension has no production pages-side comparison, and will not have one
@@ -309,55 +331,279 @@ PIDS OBSERVED, THE OWNER SESSION AND PANE THAT IS ALIVE, and THE EVIDENCE USED f
 reason in one sentence: a reading whose validity depends on an unrecorded liveness check is a reading
 nobody can audit — the same defect as a count whose population is unstated.
 
+## The branch lands atomically, or not at all
+
+**THE BRANCH LANDS ATOMICALLY OR NOT AT ALL.** Its own commits change its own tests and its own fixtures,
+so a **PARTIAL** landing — a cherry-pick of one commit, a merge of some but not all of them — can leave a
+tree in which files that passed on the full branch are **red**. **The landing is ONE fast-forward of the
+whole branch, verified by a bracketed host reading, with main's sha read AT THAT MOMENT.** No partial
+merges, no cherry-picks, no "just the feature commit".
+
+**This is a correctness constraint rather than a convenience**, and the reason is one sentence long:
+**the branch's tests and the fixtures those tests read move together.** A tree assembled from part of the
+branch is a tree **no run in this record ever measured**, so its greens would be borrowed from a measurement
+of a different set of paths — the same asymmetry the certificate section already states for trees, applied
+to landings: **a claim is valid for the tree it was read at, so a landing that produces a THIRD tree inherits
+no claim at all.**
+
+**AND WHY THE LANDING IS INDEPENDENT OF THAT FAILURE, which is a stronger statement than "probably fine".**
+**`81bcfec6` IS AN ANCESTOR OF `58d47638`**, the gate of record measured **`aae2521b`, INSIDE that
+ancestry**, and **`main` IS that ancestry** — so a **sibling-provenance error** of the kind recorded in this
+file, whose four failing runs measured a tree outside all three, **CANNOT REACH any of them.** That is why the landing is
+**unaffected** rather than merely unalarming: no run cited for the landing read the tree those failures read,
+and the certificate's own invalidation test — the tree diff — never sees it.
+
 ## A repetition is read by which world it landed in, not by the count of greens
 
 **A repeated run answers a narrower question than it looks like it does: THREE PASSES ARE A FAILURE TO
 REPRODUCE, NOT A PROOF OF DETERMINISM** — a test that fails one run in ten passes three of three most of
 the time, so "all three green" means "not reproduced in three runs", never "the file is fine". A
 reconciliation must therefore **NAME WHICH OF THREE WORLDS** it landed in, because the consequences
-differ: **(a) DETERMINISTIC-PASS**, where the contrary observation was contention or environment;
-**(b) DETERMINISTIC-FAIL**, where the gate of record's zero-failure line is contradicted; and
-**(c) NON-DETERMINISTIC**, where **BOTH runs were true** and the suite carries a test whose verdict moves
-while the code does not.
+differ: **(a) DETERMINISTIC-PASS**, where the contrary observation was an environment that has since
+changed and the failure does not reproduce; **(b) DETERMINISTIC-FAIL**, where the gate of record's
+zero-failure line is contradicted; and **(c) NON-DETERMINISTIC**, where **BOTH runs were true** and the
+suite carries a test whose verdict moves while the code does not.
 
-Two refinements make those distinguishable. **(i) IF THE REPETITION COMES BACK GREEN, THE NEXT STEP IS A
-READ AND NOT MORE RUNS** — look at that test for wall-clock dependence, ordering dependence, and
-dependence on shared database state left behind by another file, because a flake that will not reproduce
-under repetition is usually one that needs a resource somebody else was holding. **(ii) EVERY RUN IN A
-REPETITION MUST CARRY ITS OWN BRACKETED HOST READING**, because that is what separates a flaky test from
-a contended one: if the repetitions pass on a bracketed quiet host while the failing observation came
-from an unbracketed run, **CONTENTION IS THE LEADING HYPOTHESIS over a defect**, and the two have
-completely different consequences for what happens next.
+**All three worlds rest on ONE PRECONDITION that this investigation examined LAST and should have examined
+FIRST: that the runs being compared measured THE SAME TREE.** It was false for the length of the hour — the
+passing run executed here and the four failing runs executed a copy of another worktree's content, recorded
+in §"The mechanism: the copy's tree, established by reflog and by the diff itself" — so **the rule is
+stated as a rule: BEFORE NAMING A WORLD, ESTABLISH THAT THE RUNS SHARED A TREE, by sha AND by what each run
+actually resolved**, because a repetition across two trees is not a repetition at all. It contradicts
+nothing and confirms nothing: neither run was the other's contrary observation.
+
+Two refinements make the worlds usable. **(i) IF THE REPETITION COMES BACK GREEN, THE NEXT STEP IS A READ
+AND NOT MORE RUNS** — look at that test for wall-clock dependence, ordering dependence, and dependence on
+state left behind by another file, **and read the assertion's own sentence first**, since that sentence
+ended this investigation rather than opening it. **(ii) EVERY RUN IN A REPETITION MUST CARRY ITS OWN
+BRACKETED HOST READING**, and that instrument earned its place by being what let the alarms be killed: the
+readings existed, they bracketed every run, and they are what made a load story **testable instead of
+merely tellable**. **A bracketed reading does not license a contention explanation; it is the input to one,
+and here it was measured AGAINST the failure rather than assumed in its favour.**
 
 **The operative consequence: IF A GATE-OF-RECORD LINE IS EVER CONTRADICTED OR FOUND UNSTABLE, THE CAVEAT
 GOES ON THAT LINE ITSELF — THE SUITE CONTAINS A TEST WHOSE VERDICT IS NOT STABLE ACROSS RUNS ON THE SAME
 CODE — and it is a finding about the repository rather than about the feature that happened to measure
-it.** It does not get absorbed into a skip, a footnote, or a rerun.
+it.** It does not get absorbed into a skip, a footnote, or a rerun. **The condition inside that sentence is
+load-bearing and this investigation is the case that exercises it: the caveat is owed for a contradiction ON
+THE SAME CODE, so a contradiction later shown to have been measured on TWO TREES puts no caveat on any
+line.**
 
-**One file's verdict, from another branch, is recorded here as measurements first and a hypothesis
+## The database-provenance hypothesis is refuted by the other branch's own logs
+
+**One file's verdict, from another branch, is recorded here as measurements first and a REFUTATION
 second.** The same file, **byte-identical at `81bcfec6`, `aae2521b` and commit
 `58d47638e17eda03a734df0dd9aee55987c440c0` with an identical selector config**, PASSES ALONE **3/3 (exit
 0, 6.17 s)** against a database **the harness STARTED and whose SCHEMA IT REPLAYED**; the full-suite gate
 of 1362 files passed over it; and another branch's run fails it
 **3/3 deterministically with a database attached**. **Two candidate explanations were REFUTED BY MEASUREMENT
 rather than left unsupported:** a genuinely unstable verdict (it passes alone, cleanly), and dependence
-on state left by other test files (it passes alone at all). **The leading hypothesis, in one sentence:
-THE VERDICT DEPENDS ON THE PROVENANCE OF THE DATABASE THE RUN ASSERTED AGAINST — STARTED AND
-SCHEMA-REPLAYED VERSUS ADOPTED — and not on which other files ran.** The precedent sits inside the
-harness: `test/fixtures/testcontainers-postgres.ts:74` states that **the reuse path skips
-`org.testcontainers.session-id`**, while the reusable container `pensive_lalande` **CARRIES that label**
-(`session-id=c6d2122f…`) — and **an adoption path disagreeing with its own documentation is exactly the
-shape this hypothesis describes.** Status: **UNCONFIRMED**, and the read that would settle it is the
-other run's `[test-database]` line — **started, adopted, or unavailable, and if adopted, whether the
-schema was replayed.** It is not a conclusion and is not to be read as one.
+on state left by other test files (it passes alone at all).
 
-**IF the provenance line lands as ADOPTED WITHOUT REPLAY, THEN THE BLAST RADIUS IS NOT ONE FILE:** a
-suite that is only green against a started-and-replayed database means **EVERY GREEN OBTAINED ON AN
-ADOPTED CONTAINER ACROSS THE REPOSITORY IS UNVERIFIED** — so the caveat belongs on the gate-of-record
-line as a statement about the **HARNESS** rather than as a note about one test, and it becomes **its own
-fix branch**. The boundary travels with it: **neither this feature nor the other waits for that fix once
-the attribution is settled.** The `if` and the `then` are load-bearing: none of this is established until
-that line is read.
+**The hypothesis that survived those two is kept, because a reader deserves to know it was TESTED rather
+than forgotten: THE VERDICT DEPENDS ON THE PROVENANCE OF THE DATABASE THE RUN ASSERTED AGAINST — STARTED
+AND SCHEMA-REPLAYED VERSUS ADOPTED — and not on which other files ran.** It was a serious hypothesis and its
+precedent sits inside the harness: `test/fixtures/testcontainers-postgres.ts:74` states that **the reuse path
+skips `org.testcontainers.session-id`**, while the reusable container `pensive_lalande` **CARRIES that
+label** (`session-id=c6d2122f…`) — and **an adoption path disagreeing with its own documentation is exactly
+the shape that hypothesis described.**
+
+**IT IS REFUTED BY THE OTHER BRANCH'S OWN LOGS, and by five of them.** All **FIVE** runs of the same file
+print the SAME line at line 4: `[test-database] started pgvector/pgvector:pg16 container <name> on
+postgres://…; schema replayed`. **FIVE DISTINCT CONTAINERS AND PORTS** — `pedantic_bose`/34034,
+`goofy_heisenberg`/34028, `quirky_heyrovsky`/34029, `ecstatic_goldberg`/34030, `jolly_gates`/34032 — **and
+NOT ONE of the seven logs contains the words `adopt` or `reuse`.** The harness's own declared semantics say
+the same thing independently: `test/fixtures/testcontainers-postgres.ts:84` states that an UNSET reuse
+switch means a run **"starts a container of its own and replays the schema on it"**, so five containers is
+exactly what an uninstructed run of that harness does.
+
+**RULE: THE DATABASE-PROVENANCE HYPOTHESIS IS REFUTED BY THE OTHER BRANCH'S OWN LOGS. Every run started its
+own container and replayed its own schema, so the ADOPTED-WITHOUT-REPLAY conditional HAS NO ANTECEDENT, and
+no green on an adopted container was ever at stake in this file.**
+
+**The blast radius, kept as a conditional whose antecedent was MEASURED AND FOUND FALSE** — kept, in its own
+words, because the next reader deserves to know it was tested rather than forgotten: **IF the provenance
+line had landed as ADOPTED WITHOUT REPLAY, THEN the blast radius is not one file** — a suite that is only
+green against a started-and-replayed database would mean **EVERY GREEN OBTAINED ON AN ADOPTED CONTAINER
+ACROSS THE REPOSITORY IS UNVERIFIED**, the caveat would belong on the gate-of-record line as a statement
+about the **HARNESS** rather than as a note about one test, and it would become **its own fix branch**.
+**The antecedent is false on the measured evidence, so no green cited in this record rests on an adopted
+container and no fix branch is owed for it** — a refuted conditional is retained precisely so the next
+investigation does not have to re-derive its refutation.
+
+## The determinism alarms, in the order they died
+
+**The error that made these refutations necessary: A FAILURE THAT REPRODUCES IS NOT A FAILURE WHOSE CAUSE IS
+INDEPENDENT OF THE CONDITIONS IT REPRODUCED IN.** Four runs — three plus a fourth identical — **all shared
+ONE environment**, and **determinism across runs in the same conditions is fully consistent with a stable
+ENVIRONMENTAL cause, and says nothing about independence from those conditions.**
+
+**THE RULE: REPRODUCIBILITY IS EVIDENCE ABOUT A RESULT'S STABILITY, NOT ABOUT ITS INDEPENDENCE FROM THE
+CONDITIONS IT WAS REPRODUCED IN.** A reproduction rules out flakiness; **it does not rule out the environment
+the reproductions shared.** What follows is the order in which the alarms raised under that rule died.
+
+**1. CONTENTION: REFUTED BY WALL TIME THAT MOVED WHILE THE FAILURE DID NOT.** Two runs fail at **16.64 s**,
+two fail at **6.20 s and 6.69 s** — and **all four with the IDENTICAL `AssertionError` at `:322`, `:338` and
+`:356` of the test file.** **WALL TIME MOVED 2.7x AND THE FAILURE NEVER MOVED**, which is the one outcome a
+load hypothesis cannot produce. And the 16.64 s is not test time at all: **the tests bucket is 266-274 ms,
+and roughly 11 s sits OUTSIDE the printed buckets, in container and `globalSetup` cost** — so the number that
+looked like a starved assertion was the price of starting a database.
+
+**2. TIMEOUT: EXCLUDED BY DECLARATION, NOT BY ARGUMENT.** `vitest.config.ts:4-5` declare
+`TEST_TIMEOUT_MS = 30_000` and `HOOK_TIMEOUT_MS = 60_000`, applied at `:45`/`:46`. **The worst single case is
+107 ms and the worst run 16.64 s**, against a 30 s case budget and a 60 s hook budget. **RULE: A RECITED
+DEFAULT LOST TO A DECLARED VALUE** — vitest's 5 s default was quoted from memory while the project declares
+30 s **in the file that configures the very run being explained** — **and this time the recitation produced a
+hypothesis instead of a note, which is worse.**
+
+**3. REBUILD: EXCLUDED BY ARITHMETIC.** `tsup` costs **~42 s**, and three of the four failing runs were
+**16.64 s, 6.20 s and 6.69 s IN TOTAL** — **A SIX-SECOND RUN CANNOT CONTAIN A FORTY-SECOND BUILD.**
+
+**4. THE READ LIST CAME BACK EMPTY OF SUSPECTS, AND THAT IS A RESULT rather than a failure to find.**
+`test/setup/test-database-url.ts` sets exactly **two env vars** (`:139`, `:140`) and **no pool, connection,
+statement or idle timeout**; the test has **NO `beforeAll` and NO `beforeEach`**; there is **NO retry
+construct** — `:354` is a second straight-line call after a **SYNTHETIC throw at `:307`**, so **THE TEST
+CONSTRUCTS ITS OWN FAILURE MODE** and there is nothing for contention to amplify; **no advisory lock, no
+`FOR UPDATE`, no `lock_timeout`, no `sleep`** anywhere in the path; and **pool arithmetic is irrelevant
+because the three cases are sequential on one harness.** A read that returns no suspects is evidence about
+the CLASS, and it is what moved the investigation off the harness and onto the code.
+
+## Every alarm died by reading, and the run still queued was cancelled as redundant
+
+**EVERY ONE OF THE FIVE ALARMS DIED BY READING AND NONE BY A RUN** — database provenance, rebuild,
+contention, timeout, tree difference. That is the strongest statement this investigation can make, and it is
+a statement about METHOD rather than about luck: each alarm had a command that could have tested it, and each
+was killed by a document, a log line, a blob hash or a config value that already existed. **And the one run
+still queued — the file executed ALONE at `81bcfec6` on a bracketed clean host — WAS CANCELLED AS REDUNDANT
+once the reflog and the diff established the mechanism. A RUN THAT WOULD RE-MEASURE AN ANSWERED QUESTION IS
+NOT DILIGENCE.**
+
+## The mechanism: the copy's tree, established by reflog and by the diff itself
+
+**The four failing runs executed from `/tmp` COPIES** — `/tmp/gpcqihnG/kg-wiki3-hYOFFw` and
+`/tmp/gpsDmRq2/kg-forced-BYWUYb`, **both since deleted** — **and the passing run executed from this worktree
+at `58d47638`.**
+
+**The copy's tree is established by REFLOG, not by inference.** The kg worktree's HEAD was `338665c7` from
+**01:12:31 until 01:29:20**, and `git diff --stat 338665c7 b4041d44` is
+`odd/tasks/kg-event-sourced-graph.md | 12 +++++` — **a DOCS FILE ONLY, every code, fixture and test blob
+identical.** HEAD was on that content **BEFORE the first copy at 01:28**, so this is **DECISIVE, not
+suggestive.**
+
+**THE DIFF THAT MATTERS IS THE RETIREMENT WRITE ITSELF.**
+`packages/llmwiki-kg/ts/src/core/source-forget.ts` is `5361752e` in that tree against `036d9e43` here,
+landing at `9c8ed978` on **2026-12-10 22:51:15** (`feat(kg): make the projector the writer of the graph
+tables`) — **TWO HOURS AND THIRTY-SEVEN MINUTES BEFORE THE FIRST FAILING COPY.** The
+`update ontology_entities set retired_at = now() … returning identity_key` is **REPLACED by a plain
+`select` plus `stateRetirements(...)`**, with the same split on the edge half, so **THE MARK IS WRITTEN ONLY
+BY THE PROJECTION: a removal batch whose projection is not materialized leaves `retired_at` NULL AND THE
+ENTITY SERVED. THAT IS VERBATIM THE FAILING ASSERTION'S SENTENCE.**
+
+**Also different there:** `topology-emission.ts` `9d9e853f` against `e1004c38`, `topology-events.ts`
+`b8323f08` against `a0b6a47e` — and `git merge-base --is-ancestor 226e170e b4041d44` **EXITS 1**, so **THE
+F14 FIX IS ABSENT FROM THAT HISTORY.**
+
+**And ONE TREE ACCOUNTS FOR THE WHOLE RUN.** At that tree the test file is `a133887f` and `stack-harness.ts`
+`2837fe23`, `kg-postgres.ts` `c5bfacc9`, `test-database.ts` `7fee34fb`, `vitest.config.ts` `b510d144`,
+`page-source-seam.ts` `9afaa575`, `orphan.ts` `996a9a64` — **ALL byte-identical to the blobs this branch runs
+with.** The harness, the database fixture, the config, the seams and the page-removal path were therefore the
+SAME CODE in the passing and the failing runs, and the member that differs is the module that decides who
+writes `retired_at`.
+
+**CONCLUSION: THE FOUR FAILURES MEASURED A TREE THAT IS NOT `81bcfec6`, AND NEITHER THE GATE OF RECORD NOR
+`main` WAS EVER RED.**
+
+**And the assertion was the evidence, and it was the last thing anyone read.** "still served, `retired_at` is
+null" is a statement about **WHICH CODE RAN**, not about timing, load or provenance. **Every hypothesis
+chased for an hour was an attempt to explain ENVIRONMENTALLY a sentence that described a CODE STATE. RULE:
+THE ASSERTION TEXT IS THE FIRST LINE OF A DIAGNOSIS, NOT THE LAST LINE OF A FAILURE.**
+
+## What the failing test encodes, and whose change it is
+
+**`packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts` ENCODES THE PRE-FLIP CONTRACT — it
+asserts that THE REMOVAL PATH writes `retired_at`** — while **the kg slice deliberately moves that writer into
+the projector.** Its three cases read the result back through `observed()`, which serves entities and parent
+links through the predicate every graph reader splices (`retired_at is null`, `:241`/`:247`), and assert the
+retired shape at `:322`, `:338` and `:356`. **So what the four failing runs exposed is NOT A REGRESSION IN
+THAT BRANCH but THE CONTRACT CHANGE BECOMING VISIBLE**, and **THE TEST UPDATE BELONGS TO THE KG LANDING, IN
+THE SAME CHANGE as that move** — with the record saying **THE CONTRACT CHANGED rather than that a test was
+fixed.**
+
+**And the boundary for this branch, stated so nobody crosses it: WIKI'S BRANCH DOES NOT CARRY THE FLIP AND
+MUST NOT BE ASKED TO RECONCILE IT.** Reconciling another slice's contract here would put two landings'
+semantics in one change and make neither readable. **ANY PROPOSAL TO TOUCH THAT TEST ON THIS BRANCH IS THE
+WRONG BRANCH.**
+
+## The input set includes what the module resolver does, not only what the import graph names
+
+**The first audit compared the IMPORTS, and AN IMPORT CLOSURE IS NOT THE SET OF INPUTS THAT DETERMINE A
+TEST'S BEHAVIOUR.** That first comparison measured the test file plus its **ten direct imports**, **two
+fixture children**, and the `@repo/kg` package entry resolved through
+`packages/llmwiki-kg/ts/package.json` — **14 blobs, ALL IDENTICAL at `58d47638`, `81bcfec6` and
+`aae2521b`.** It is a real measurement of a real set, and it is the wrong set: files **no import statement
+names** can change behaviour — `setupFiles` and `globalSetup` from the config, the fixtures tree,
+`tsconfig`, and the build/stamp logic.
+
+**So the wider set was measured at all three trees, and every member was IDENTICAL.** The members are
+`vitest.config.ts`'s own path-naming keys, quoted from the file — `setupFiles`
+`./test/setup/test-database-url.ts` (`:44`), `globalSetup` `./test/global-setup.ts` (`:87`), the
+`resolve.alias` target `packages/wiki/src/index.ts` (`:31-34`), and the excluded-but-named
+`test/sdk/packaging.test.ts` (`:78-84`) — plus every tsconfig and vitest config (root, test,
+foundation-strict, kg, engine-e2e, vendor, vendor-e2e, and the kg package's own), `package.json`,
+`pnpm-workspace.yaml`, `test/fixtures/test-database.ts`, and the alias target itself.
+
+**THE FIXTURE TREE DOES DIFFER, and it was the one member expected to.** `58d47638` holds **218 files** and
+`81bcfec6` holds **217**; **215 are identical**; the two that differ are
+`test/fixtures/wiki-topology-diff.ts` (**ADDED** on the branch) and `test/fixtures/wiki-case.ts` (the branch
+adds `RefusalOutcome` and `captureRefusal`). **The rule: A BRANCH THAT ADDS OR HOISTS A FIXTURE IS A BRANCH
+WHOSE FIXTURE TREE DIFFERS, SO THE FIXTURE TREE IS AN INPUT SET A COMPARISON MUST MEASURE** — and here it
+differs in exactly the two files whose own importing tests also differ, **so it names a set that the import
+graph already named.**
+
+**The build/stamp logic was read rather than assumed.** `scripts/build-stamp.ts:52` hashes `INPUT_DIRS`
+`['src','packages','scripts']` and `:55` `INPUT_FILES` `['tsup.config.ts','tsconfig.json','package.json']`,
+and **`TEST/` IS NOT HASHED**, so a fixture change never moves the hash — and that whole input set is
+byte-identical between the two trees (**1642 entries, empty diff**), so **no rebuild could have differed
+between the runs.**
+
+**THE DECISIVE STRUCTURAL FACT: `81bcfec6` IS AN ANCESTOR OF `58d47638`**, so between those two the failing
+tree is an **EARLIER** tree, not a sibling — the passing tree contains the failing tree's code, its test file
+and every input that test names, byte for byte, plus additions elsewhere. **AND THE FOUR FAILING RUNS DID NOT
+EXECUTE EITHER OF THOSE TREES**, which is what that fact — true, and decisive about the pair — could not
+decide: their tree shares the test file, the harness, the database fixture, the seams, the config and the
+page-removal path with this branch byte for byte, and differs in the one module that decides who writes the
+mark. **A COMPARISON OF THE RIGHT MEMBERS OF THE WRONG TREE IS STILL THE WRONG TREE.**
+
+**What that narrows and what it does not.** It excludes the two trees' own files as the explanation for the
+verdict difference — and the verdict difference turned out to be a THIRD tree rather than either of them, so
+this audit's value is the boundary it draws rather than the answer it was taken for. **The provenance
+question it left open is not open: it was settled by five log lines rather than by this audit, in §"The
+database-provenance hypothesis is refuted by the other branch's own logs".**
+
+**RULE: THE INPUT SET OF A TEST INCLUDES WHAT THE MODULE RESOLVER DOES, NOT ONLY WHAT THE IMPORT GRAPH
+NAMES.** The blob audit was **CORRECT AND INSUFFICIENT** — fourteen identical blobs, every config identical,
+and **the module that actually got loaded came from another tree.** This is the same error in its **THIRD
+form**: **first FILE for TREE** (one file's verdict read as a verdict about a tree), **then IMPORTS for INPUT
+SET** (an import closure read as the set of inputs), **and now PATHS-INSIDE-A-TREE for
+RESOLUTION-ACROSS-TREES** (a directory tree read as the set of modules that can be loaded). **Each is an
+audit of the right KIND carried one level too narrowly, and each was believed because it was measurable.**
+
+## Two traps for the next investigation
+
+**A COPY'S GIT IDENTITY IS MISLEADING, AND THE MISTAKE LOOKS LIKE EVIDENCE.** `.git` travels as a FILE —
+`gitdir: /home/urgosxd/Desktop/ofk/llm-wiki-compiler/.git/worktrees/<name>` — so **inside a copy `git`
+reports the SOURCE worktree's branch, commit and timestamps.** **A forensic pass run there would name a
+commit it never executed, with an authoritative-looking date, and it would do so exactly when somebody is
+already confused** — which is the moment an authoritative-looking wrong answer costs the most. A copy's
+content is not what `git` in the copy answers; the tree has to be placed from the source worktree's own
+records, which is what the reflog recorded below did.
+
+**`dist/` AND THE BUILD STAMP TRAVEL TOGETHER, AND A MATCHED STAMP SERVES THE SOURCE WORKTREE'S COMPILED
+OUTPUT.** **Harmless in THIS file**, because `vitest.config.ts:32` aliases `llm-wiki-compiler` to
+`packages/wiki/src/index.ts`, so the suite under investigation never reads the travelled `dist/` — **and it
+is precisely the mechanism that would explain a stale-output failure in any CLI-SUBPROCESS suite that reads
+`dist/`.** A stamp that matches inside a copy is not evidence of a fresh build; it is evidence that the copy
+explained itself with the tree it came from.
 
 ## What is deferred, and why: the flip
 
