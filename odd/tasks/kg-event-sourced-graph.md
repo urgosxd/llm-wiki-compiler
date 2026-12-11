@@ -573,6 +573,31 @@ the only writer, every change to a write rule must update the certificate delibe
 S34e. **The capture has NOT been taken.** The harness and the comparator are written and compile; the
 frozen fixture does not exist yet, so `flip-certificate.test.ts` FAILS (it does not skip) naming the owed
 capture. The capture is the FIRST thing owed to the suite window, ahead of (c).
+
+S34f. **`detached_at`, if the certificate names it, is a MEANING CHANGE and not a bug — pre-decided, with
+its consumer found by reading.** The prediction was registered in L52 before any capture: *`detached_at`
+is declared `folded-state` by the policy, and the pre-flip writer stamped it with `now()`. If that is so,
+the first capture will put a `folded-state` TIMESTAMP to the test in exactly the way `S22b` refused for the
+boundary — and the class-wise report will name `detached_at` as the first conflict rather than as a
+number.* The interpretation is decided NOW rather than when the number appears: if the certificate names
+that column, the flip CHANGES ITS MEANING — from wall-time-of-write (`now()`) to event-time
+(`DocumentDetached.occurredAt`) — which is the same semantic change S22b ruled for the clocks. It is
+**not** a bug, it must **not** be resolved by making the values agree (that would be the flip's own
+version of editing the count to match), and **the policy stands**: the column is a fact's instant, and the
+fact is the event. **The consumers, found by reading and not by guessing:** nothing in `dto.ts`, `packages/api/`
+or `packages/wiki/` serves the instant — there is no `detached_at` / `detachedAt` field outside this
+package. What reads the column is four predicates and one boolean projection, and every one of them reads
+the MARK, never the instant: `routes/synthesize/description.ts:189` (`and esd.detached_at is null` — a
+closed attribution does not ground a synthesized description), `core/health/attribution.ts:291` and `:296`
+(`from_source.detached_at is null` / `to_source.detached_at is null` — a closed attribution does not cover
+an endpoint), `core/kg-events/genesis.ts:318` (`detached_at is not null as detached`, which states the
+`DocumentDetached` at genesis), and the boundary itself at `core/kg-events/shadow-surfaces.ts:161` / `:172`
+(`(esd.detached_at is not null) as detached` — a BOOLEAN, per S22b, which is why the boundary has never
+compared this timestamp and never will). The writer of the instant is the projection
+(`live-projection.ts:201`, from the fold), and `core/graph-support.ts:134` / `:182` CLEAR it on a revival.
+So the meaning change is invisible to every consumer that exists, and the capture entry states the outcome
+either way: prediction confirmed, or prediction wrong and what the mapping actually does.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5313,6 +5338,27 @@ prediction can be lost honestly.
 **Owed to the suite window, in order:** the capture itself (twice, in the pre-flip worktree); the
 double-capture comparison and the fixture freeze; then the per-class comparison on this tree. After that,
 and only after that, (c).
+
+**The `detached_at` prediction, pre-decided — because a prediction whose outcome is only mentioned when
+it comes true is an anecdote.** If the certificate names `detached_at`, the class-wise report is telling
+the truth and the column's MEANING changed across the flip: the pre-flip writer stamped wall time of write
+(`now()`), the flip writes event time (`DocumentDetached.occurredAt`), which is the same semantic change
+S22b ruled for the twelve clocks. It is therefore NOT a bug and it is NOT to be resolved by making the two
+sides agree — that would be this flip's own version of editing the count to match — and **the policy
+stands**: the column carries a fact's instant, and the fact is the event. The consumers were found by
+READING, and the answer is that none of them reads the instant: no `detached_at` / `detachedAt` field
+exists in `dto.ts`, `packages/api/` or `packages/wiki/`, and the four readers of the column are predicates
+over the MARK — `routes/synthesize/description.ts:189` (a closed attribution does not ground a synthesized
+description), `core/health/attribution.ts:291` and `:296` (a closed attribution does not cover an
+endpoint), `core/kg-events/genesis.ts:318` (states the `DocumentDetached` at genesis) and
+`core/kg-events/shadow-surfaces.ts:161` / `:172` (a BOOLEAN, per S22b, which is exactly why the boundary
+never compared this timestamp). The instant's writer is the projection (`live-projection.ts:201`), and
+`core/graph-support.ts:134` / `:182` clear it on a revival. **Whatever the capture says, its entry states
+the outcome either way — prediction confirmed, or prediction wrong and this is what the mapping actually
+does** — and the failure message names the missing fixture by path
+(`src/core/kg-events/fixtures/flip-certificate.json`) rather than only that one is absent, so an owed
+capture is actionable on sight.
+
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
 1. **(a) wire the projector as the writer.** `projectionTarget` gains exactly one live target whose

@@ -19,7 +19,11 @@ import { readFileSync } from "node:fs";
 
 import { afterAll, expect, it } from "vitest";
 
-import { captureStackTwice, CERTIFICATE_PROVENANCE } from "./flip-capture.js";
+import {
+  captureStackTwice,
+  CERTIFICATE_PROVENANCE,
+  FROZEN_CERTIFICATE_PATH,
+} from "./flip-capture.js";
 import type { FlipCapture } from "./flip-capture.js";
 import {
   compareCaptures,
@@ -63,10 +67,10 @@ it.skipIf(skipped)(
     // Deliberately a failure and not a skip: the capture is OWED, and an owed artifact must be visible.
     if (text === undefined) {
       throw new Error(
-        "the flip certificate has not been captured: run the capture harness in a scratch worktree at " +
-          "bc5920ff (scratch container, the five-writer corpus) and write " +
-          "src/core/kg-events/fixtures/flip-certificate.json — it is the first thing owed to the suite " +
-          "window, ahead of (c)",
+        `the flip certificate is missing: ${FROZEN_CERTIFICATE_PATH} does not exist. Run the capture ` +
+          "harness in a scratch worktree at bc5920ff (scratch container, the five-writer corpus, twice) " +
+          `and freeze the result at ${FROZEN_CERTIFICATE_PATH} — the capture is the first thing owed to ` +
+          "the suite window, ahead of (c)",
       );
     }
     const frozen = readCertificate(text);
@@ -101,8 +105,8 @@ it.skipIf(skipped)(
     const text = frozenText();
     if (text === undefined) {
       throw new Error(
-        "the flip certificate has not been captured: the per-class comparison has nothing to compare " +
-          "against, so this case is OWED rather than green",
+        `the flip certificate is missing: ${FROZEN_CERTIFICATE_PATH} does not exist, so the per-class ` +
+          "comparison has nothing to compare against and this case is OWED rather than green",
       );
     }
     const frozen = readCertificate(text);
