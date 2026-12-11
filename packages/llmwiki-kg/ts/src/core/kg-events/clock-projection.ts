@@ -49,11 +49,24 @@ const MENTION_EVENTS: ReadonlySet<KgEventPayload["eventType"]> = new Set([
   "DocumentAttached",
 ]);
 
-/** The facts that can state a (subject, document) pair, and so date `contributed_at`. */
+/**
+ * The facts that can state a (subject, document) pair, and so date `contributed_at`.
+ *
+ * The EDGE declarations are in this set for the same reason the node ones are, and their absence was a
+ * measured hole rather than an omission nobody had time for: an edge whose attribution arrived with
+ * `EdgeDeclared` / `EdgeCorroborated` carried no `contributedAt` at all, so `live-rows.ts` fell back to
+ * the record's `bornAt` for every document — and the certificate's clock audit, which reads
+ * `contributedAt` through the policy's `attribution` fact, resolved `null` and reported all six edge
+ * attribution cells as conflicts the artifact then EXCUSED. Two consequences, both wrong: the rebuild
+ * could not date `relationship_source_documents.contributed_at`, and a second document's contribution
+ * to one edge was dated at the edge's declaration instead of at the event that stated it.
+ */
 const ATTRIBUTION_EVENTS: ReadonlySet<KgEventPayload["eventType"]> = new Set([
   "DocumentAttached",
   "NodeDeclared",
   "NodeCorroborated",
+  "EdgeDeclared",
+  "EdgeCorroborated",
 ]);
 
 /**
@@ -66,6 +79,8 @@ function documentOf(payload: KgEventPayload): string | null {
   switch (payload.eventType) {
     case "NodeDeclared":
     case "NodeCorroborated":
+    case "EdgeDeclared":
+    case "EdgeCorroborated":
     case "DocumentAttached":
       return payload.documentId;
     default:

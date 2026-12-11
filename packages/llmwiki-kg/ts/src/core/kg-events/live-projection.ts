@@ -43,7 +43,7 @@ import type { DatabaseHandle } from "@repo/foundation";
 
 import { bindCallerStack } from "../stack_resolver.js";
 import { assertEndpointsDeclared, foldedStack } from "./declared-ids.js";
-import { liveProjectionTarget } from "./projection-materialization.js";
+import { liveProjectionTarget, projectionTarget } from "./projection-materialization.js";
 import type { PolicyTable } from "./column-policy.js";
 import { liveWrites, writtenColumns } from "./live-rows.js";
 import type { LiveCell, LiveRow, LiveWrite } from "./live-rows.js";
@@ -82,16 +82,28 @@ function boundTuple(row: LiveRow, columns: readonly string[], jsonColumns: reado
   )})`;
 }
 
+/** The `do update set` arm: every written column but the immutable ones follows the fold. */
+function updateArm(columns: readonly string[], immutable: readonly string[]): SQL {
+  const assigned = columns
+    .filter((column) => !immutable.includes(column))
+    .map((column) => sql`${sql.identifier(column)} = excluded.${sql.identifier(column)}`);
+  return sql`do update set ${sql.join(assigned, sql`, `)}`;
+}
+
 /**
- * The `insert into <table>` head of one statement, spelled PER TABLE.
+ * The `insert into <table>` head of one statement, spelled PER TABLE and NEVER schema-qualified.
  *
  * The table comes from the policy, so a variable would be enough for the statement — and it is what the
- * instrument cannot see. `writer-scan.ts` recognises a writer by a statement that NAMES one of
- * `ontology_entities` / `ontology_relationships`, which is the pattern every earlier writer was found
- * by; a statement built from a bound identifier would make the ONE writer of the flip invisible to the
- * scan that proves there is only one. So the head is written out per table: the literal in the
- * statement is the literal the scan reads, and the four arms are exhaustive over {@link PolicyTable},
- * which the compiler checks.
+ * instrument cannot see. `writer-scan.ts` recognises a writer by a statement that NAMES one of the four
+ * tables, which is the pattern every earlier writer was found by; a head built only from a bound
+ * identifier would make the ONE writer of the flip invisible to the scan that proves there is only one.
+ * So each head is written out with its table name, and the four arms are exhaustive over
+ * {@link PolicyTable}, which the compiler checks.
+ *
+ * The name is left UNQUALIFIED so that ONE set of write statements serves both jobs: the live write
+ * resolves it to `public`, and {@link projectIntoScratchSchema} resolves it to the scratch schema by
+ * setting `search_path` for its own transaction. Parameterizing the schema here instead would have
+ * meant either a second spelling of every statement or a head the scan cannot read.
  *
  * @param table - Which of the four policy tables this statement writes.
  * @returns The `insert into <table>` fragment.
@@ -107,14 +119,6 @@ function insertHead(table: PolicyTable): SQL {
     case "relationship_source_documents":
       return sql`insert into relationship_source_documents`;
   }
-}
-
-/** The `do update set` arm: every written column but the immutable ones follows the fold. */
-function updateArm(columns: readonly string[], immutable: readonly string[]): SQL {
-  const assigned = columns
-    .filter((column) => !immutable.includes(column))
-    .map((column) => sql`${sql.identifier(column)} = excluded.${sql.identifier(column)}`);
-  return sql`do update set ${sql.join(assigned, sql`, `)}`;
 }
 
 /**
@@ -180,9 +184,13 @@ function closedClaims(
 /**
  * Apply the closures the fold holds, one statement per pair.
  *
- * `detached_at` is only moved while it is NULL, so a second projection cannot re-date a closure: the
- * fact states WHICH attribution closed and WHEN, and a rebuild that restamped it would disagree with the
- * first pass about a value it also writes.
+ * The instant is written UNCONDITIONALLY, and `(c)` removed the `where detached_at is null` guard that
+ * used to be here. The guard was a first-writer-wins rule, which is the shape `S13` refuses on the
+ * WRITER and refuses just as hard on a COLUMN: the value is the fact's instant (`S35c`), so a second
+ * projection writes the SAME value (S7's replay-twice pins that) and the guard bought nothing except
+ * the one case it harmed — an attribution closed before the log existed kept its pre-log wall clock
+ * forever, so the tables could never be reconciled to the `DocumentDetached` that now states the
+ * closure. Measured on `genesis.test.ts`'s pre-log estate: `replay: total=1`, `detached_at` short.
  *
  * @param tx - The caller's transaction.
  * @param relation - The attribution table.
@@ -200,30 +208,26 @@ async function applyClosures(
       update ${sql.identifier(relation)}
       set detached_at = ${claim.closedAt}
       where ${sql.identifier(subjectColumn)} = ${claim.subject}
-        and document_id = ${claim.documentId}
-        and detached_at is null`);
+        and document_id = ${claim.documentId}`);
   }
 }
 
 /**
- * Project one Stack's log into the live tables: the flip's only write of them.
+ * Fold one Stack's log and state every record it holds as the row it is, wherever the schema resolution
+ * points.
  *
- * One fold, four tables, in the policy's own order, then the closures. The caller's transaction is the
- * unit: the events it just appended are visible here, so a command may emit and project in one
- * transaction and no reader can observe the moment between them.
+ * This is the projection itself, and it is the SAME statements for both jobs: the live write, and the
+ * certificate's scratch replay. That is deliberately not two code paths — the certificate measures
+ * whether the projection of the log reproduces the frozen estate, and a second implementation of "what a
+ * row is" would measure the second implementation instead.
  *
  * @param tx - The caller's transaction.
  * @param stackId - The Stack to project; the tenant is bound here for the writes.
  * @returns What the projection wrote, as counts rather than as a claim.
  * @throws {Error} Naming an edge endpoint whose declaration states no row id (S26b).
  */
-export async function projectStack(tx: DatabaseHandle, stackId: string): Promise<ProjectionStamp> {
+async function projectFolded(tx: DatabaseHandle, stackId: string): Promise<ProjectionStamp> {
   await bindCallerStack(tx, stackId, null);
-  // The target is built here and NOWHERE else: `liveProjectionTarget` has one caller, and this is it.
-  const target = liveProjectionTarget();
-  if (target.schema !== "public") {
-    throw new Error(`the live projection target must be public, not "${target.schema}"`);
-  }
   const state = await foldedStack(tx, stackId);
   assertEndpointsDeclared(state);
   const writes = liveWrites(state, stackId);
@@ -241,4 +245,55 @@ export async function projectStack(tx: DatabaseHandle, stackId: string): Promise
     closedEntityAttribution: entityClosed.length,
     closedEdgeAttribution: edgeClosed.length,
   };
+}
+
+/**
+ * Project one Stack's log into the LIVE tables: the flip's only write of them.
+ *
+ * One fold, four tables, in the policy's own order, then the closures. The caller's transaction is the
+ * unit: the events it just appended are visible here, so a command may emit and project in one
+ * transaction and no reader can observe the moment between them.
+ *
+ * The statements name their tables unqualified, so this reaches `public` because no caller sets a
+ * `search_path` — and {@link projectIntoScratchSchema} is the one function that does, for its own
+ * transaction only.
+ *
+ * @param tx - The caller's transaction.
+ * @param stackId - The Stack to project.
+ * @returns What the projection wrote.
+ */
+export async function projectStack(tx: DatabaseHandle, stackId: string): Promise<ProjectionStamp> {
+  // The live target is built here and NOWHERE else: `liveProjectionTarget` has one caller, and this is
+  // it. It is read (not merely documented) so that the live schema is still named in exactly one place.
+  const target = liveProjectionTarget();
+  if (target.schema !== "public") {
+    throw new Error(`the live projection target must be public, not "${target.schema}"`);
+  }
+  return projectFolded(tx, stackId);
+}
+
+/**
+ * Project one Stack's log into a SCRATCH schema, for a measurement that must not read the live rows.
+ *
+ * The SAME statements run as the live write; the only difference is the transaction's `search_path`, set
+ * to the scratch schema FIRST and `public` second. That is what makes the replay unable to write a live
+ * row: the four table names resolve inside the scratch schema, and the schema name is refused unless it
+ * is the shape this package generates (`projectionTarget`). `public` stays on the path for the log
+ * itself (`graph_events`), which is the fact this projection folds.
+ *
+ * @param tx - The caller's transaction.
+ * @param stackId - The Stack to project.
+ * @param schema - A `kg_replay_<12 hex>` schema this package created.
+ * @returns What the projection wrote.
+ * @throws {Error} When the schema name is not one this package generates, or the projection refuses an
+ *   endpoint the log never declared (S26b).
+ */
+export async function projectIntoScratchSchema(
+  tx: DatabaseHandle,
+  stackId: string,
+  schema: string,
+): Promise<ProjectionStamp> {
+  projectionTarget(schema);
+  await tx.execute(sql.raw(`set local search_path to ${schema}, public`));
+  return projectFolded(tx, stackId);
 }

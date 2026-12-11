@@ -34,8 +34,6 @@
  * zero because it stopped being counted is visible as a column that disappeared from the report
  * ({@link COMPARED_SURFACES} is the only source of that list).
  */
-import { randomUUID } from "node:crypto";
-
 import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
@@ -54,6 +52,7 @@ import {
   dropProjectionTables,
   materializeProjection,
   projectionTarget,
+  scratchSchemaName,
 } from "./projection-materialization.js";
 import type { ProjectionTarget } from "./projection-materialization.js";
 import { liveRelation } from "./shadow-surfaces.js";
@@ -267,16 +266,6 @@ interface StackReplay {
  * them, which is the criterion's own population.
  */
 export type EventSubset = (event: StoredEvent<KgEventPayload>) => boolean;
-
-/**
- * A fresh schema name this package generates, so no caller can aim the writer at a live schema.
- *
- * @returns `kg_replay_` plus twelve hex characters, which is the only shape
- *   {@link projectionTarget} accepts besides `pg_temp`.
- */
-function scratchSchemaName(): string {
-  return `kg_replay_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-}
 
 /**
  * Replay one Stack's committed log into an empty schema and diff it against the live tables.

@@ -36,9 +36,13 @@
  *   (`clock-determinism.test.ts`).
  * - `writer-constant` — deterministic constants: `source_kind`/`pipeline` are the writer's own names, and
  *   `stack_id` is the caller's binding. Same value on every replay, so the projection may state them.
- * - `trigger-owned` — `proposed_type`, filled by `kg_entity_identity_key`/`kg_relationship_identity_key`
- *   from `type` when the writer states none. The trigger stays (S4 left it INSERT-only for exactly the
- *   callers that list their columns).
+ * - `trigger-owned` — **REMOVED from this vocabulary by `(c)`, and kept in this legend only as the
+ *   record of a label that no longer exists.** It held `proposed_type`, filled by
+ *   `kg_entity_identity_key`/`kg_relationship_identity_key` from `type` when the writer stated none.
+ *   Measurement falsified the class: the column holds the DECLARED type (9 of 9 rows of the frozen
+ *   estate), so the log states it and the column is `folded-state`. The label left the TYPE rather than
+ *   sitting at zero, because an empty class is a hiding place — the next column labelled it would be
+ *   exempt from comparison by default and nobody would have to argue for that.
  * - `ceases-to-be-stored` — nothing states it today and nothing will: `superseded_at`/`by`/`reason` have no
  *   writer in the census, so under projection they keep their NULL default. The column is NOT dropped here
  *   (that is a contract others consume, item 3, and it comes with its consumers named).
@@ -52,12 +56,11 @@ export type PolicyTable =
   | "entity_source_documents"
   | "relationship_source_documents";
 
-/** The five labels, and the whole of the policy: nothing else may produce a column. */
+/** The four labels, and the whole of the policy: nothing else may produce a column. */
 export type ColumnLabel =
   | "folded-state"
   | "event-clock"
   | "writer-constant"
-  | "trigger-owned"
   | "ceases-to-be-stored";
 
 /** The rule that dates one clock column. Only `event-clock` entries carry one. */
@@ -151,7 +154,9 @@ const ENTITIES: readonly PolicyColumn[] = [
   plain("pipeline", "writer-constant"),
   plain("extracted_by_model", "folded-state"),
   plain("identity_key", "folded-state"),
-  plain("proposed_type", "trigger-owned"),
+  // The DECLARED type, kept birth-only: `proposed_type` is what the extractor proposed, and a later
+  // class event may move `type` without moving this (see `KgNodeState.proposedType`).
+  plain("proposed_type", "folded-state"),
   plain("retired_at", "folded-state"),
   ...ENTITY_CLASS.map((column) => plain(column, "folded-state")),
   ...CLASSIFICATION.map((column) => plain(column, "folded-state")),
@@ -296,7 +301,6 @@ export function policyCounts(): readonly LabelCount[] {
     "folded-state",
     "event-clock",
     "writer-constant",
-    "trigger-owned",
     "ceases-to-be-stored",
   ];
   return labels.flatMap((label) => {

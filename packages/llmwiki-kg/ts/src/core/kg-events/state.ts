@@ -132,6 +132,20 @@ export interface KgNodeState {
    * environment.
    */
   readonly extractedByModel: string | null;
+  /**
+   * The type the DECLARING event stated, kept apart from the type the row ends with.
+   *
+   * `proposed_type` is the extractor's proposal, and the pre-flip writer bound it on the INSERT and
+   * never on the UPDATE (`document-consolidation.ts` @ `bc5920ff`: `${entity.proposedType ?? null}`,
+   * whose fallback the trigger supplied as `type`). So for a row whose type later moved — the
+   * `ACCEPTED_WINS_SET` case, where `ALIEN` became `COMPANY` — the column holds the BIRTH type, and a
+   * fold that kept only `type` would state the accepted value as if it had been proposed. Measured on
+   * the frozen estate: `proposed_type` equals the `NodeDeclared` type on all 9 rows.
+   *
+   * Birth-only, absence stays absent (S25c): a declaration always states a type, so this is never NULL
+   * for a node a declaration created.
+   */
+  readonly proposedType: string | null;
   readonly retired: boolean;
   /**
    * When validity closed, as the closing event dated it, or `undefined` while the node is open.

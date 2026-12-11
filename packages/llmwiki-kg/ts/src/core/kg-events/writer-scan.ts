@@ -35,9 +35,19 @@ const SRC_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** The same root, published for a suite that has to open one file of it by name. */
 export const KG_SRC_ROOT_DIR = SRC_ROOT;
 
-/** A write statement over the two KG graph tables, whatever its line breaks. */
+/**
+ * A write statement over ANY of the four graph tables, whatever its line breaks.
+ *
+ * The attribution tables are in the pattern because leaving them out made the census narrower than the
+ * claim it supports: `writer-scan.ts` named `ontology_(entities|relationships)` only, so a file that
+ * wrote `entity_source_documents` / `relationship_source_documents` and nothing else was invisible to
+ * the scan that proves there is ONE writer (`S13`), and such a file existed (`L49`: `core/graph-support.ts`
+ * still held attribution inserts with no production caller). `(c)` deleted those statements AND widened
+ * this pattern in the same change, so "one writer" is now measured over the four tables the flip owns
+ * instead of over two of them.
+ */
 const WRITE =
-  /(insert|update|delete)[ \t\n]+(into[ \t\n]+|from[ \t\n]+)?ontology_(entities|relationships)/g;
+  /(insert|update|delete)[ \t\n]+(into[ \t\n]+|from[ \t\n]+)?(ontology_(entities|relationships)|(entity|relationship)_source_documents)/g;
 
 /** How much of a statement an unterminated template is allowed to swallow. */
 const FALLBACK_LENGTH = 400;

@@ -27,7 +27,10 @@ import type { SQL } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 
+import { randomUUID } from "node:crypto";
+
 import { COMPARED_SURFACES, selectList, tableBody } from "./compared-columns.js";
+import { POLICY_TABLES } from "./column-policy.js";
 import type { ComparedSurface } from "./compared-columns.js";
 import { closedDocuments, openDocuments } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
@@ -102,6 +105,62 @@ export function projectionTarget(schema: string): ProjectionTarget {
  */
 export function liveProjectionTarget(): ProjectionTarget {
   return { schema: PUBLIC_SCHEMA, prefix: "", temporary: false };
+}
+
+/**
+ * A fresh scratch schema name this package generates, so no caller can aim a writer at a live schema.
+ *
+ * One generator for every scratch consumer (the replay writer and the certificate's replay): two
+ * generators of the same shape are two definitions of "a schema I may write", which is the defect class
+ * F11 names.
+ *
+ * @returns `kg_replay_` plus twelve hex characters, which is the only shape {@link projectionTarget}
+ *   accepts besides `pg_temp`.
+ */
+export function scratchSchemaName(): string {
+  return `kg_replay_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+}
+
+/**
+ * Create the four POLICY tables in a scratch schema, in the shape the live tables have.
+ *
+ * `like public.<table> including all` is what makes the replay able to state what the live writer
+ * states: the same 78 columns, the same types, the same column defaults, and — the part the upsert
+ * needs — the same unique constraints, because `on conflict (…)` requires a matching index. Foreign keys
+ * and row policies are NOT copied by `like`, which is right here: the scratch rows must not depend on a
+ * live row, and the projection binds the tenant itself.
+ *
+ * The two `fill_identity_key` triggers ARE installed, and that is not ceremony: they are part of the
+ * live SHAPE (`db/schema.sql`), and a scratch table without them would not be the table the projection
+ * writes into — a caller that lists fewer columns than the projection does would derive nothing where
+ * the live table derives something. This instrument's first run needed them for a stronger reason:
+ * `proposed_type` was then `trigger-owned`, and a scratch table without the trigger answered
+ * `ontology_entities[…] proposed_type: expected "ALPHA", observed null` on every node. `(c)` made that
+ * column `folded-state` (the log states it) and removed the label, so shape fidelity is what the two
+ * triggers are for now.
+ *
+ * The guard is the same one every scratch target passes through, so this function cannot create
+ * anything in `public`.
+ *
+ * @param tx - The caller's transaction; the tables live and die with it.
+ * @param schema - A `kg_replay_<12 hex>` schema this package created.
+ * @throws {Error} When the schema name is not one this package generates.
+ */
+export async function createLiveShapeTables(tx: DatabaseHandle, schema: string): Promise<void> {
+  projectionTarget(schema);
+  for (const table of POLICY_TABLES) {
+    await tx.execute(sql.raw(`create table ${schema}.${table} (like public.${table} including all)`));
+  }
+  // The live tables derive their identity key here on INSERT (see this file's comment above): the
+  // scratch shape installs the same triggers rather than imitating what they would have derived.
+  await tx.execute(sql.raw(
+    `create trigger fill_identity_key before insert on ${schema}.ontology_entities ` +
+      "for each row execute function public.kg_entity_identity_key()",
+  ));
+  await tx.execute(sql.raw(
+    `create trigger fill_identity_key before insert on ${schema}.ontology_relationships ` +
+      "for each row execute function public.kg_relationship_identity_key()",
+  ));
 }
 
 /**
@@ -206,7 +265,8 @@ function nodeRows(nodes: readonly KgNodeState[]): readonly (readonly Cell[])[] {
     node.verdict,
     node.reason,
     node.offending,
-    node.retired,
+    // The INSTANT, not the boolean (S35c): the fold holds the instant the closing event dated.
+    node.retired ? node.retiredAt ?? null : null,
     extractedModelOf(node),
     ...catalogCells(node.classification),
   ]);
@@ -226,7 +286,7 @@ function edgeRows(edges: readonly KgEdgeState[]): readonly (readonly Cell[])[] {
     edge.verdict,
     edge.reason,
     edge.offending,
-    edge.retired,
+    edge.retired ? edge.retiredAt ?? null : null,
     extractedModelOf(edge),
     ...catalogCells(edge.classification),
     edge.classification === null ? null : edge.classification.compatibility,
@@ -234,22 +294,26 @@ function edgeRows(edges: readonly KgEdgeState[]): readonly (readonly Cell[])[] {
 }
 
 /**
- * An attribution claim: the subject's identity components, the document, and the two marks.
+ * An attribution claim: the subject's identity components, the document, the closure INSTANT and the
+ * document mark.
  *
  * The document travels as an ID because that is what the events state; the hash is the TABLE's key,
  * so the insert resolves it by join and an id that names no row becomes a visible
  * `unknown-document:<id>` key rather than a silently dropped attribution.
  *
- * @param claim - The identity components plus the document and the marks.
+ * `detachedAt` is the instant the closing fact dated (S35c), not a boolean: the boundary compares the
+ * value, and the fold records it exactly as the event stated it.
+ *
+ * @param claim - The identity components plus the document, the closure instant and the mark.
  * @returns One row, in claim order.
  */
 function claimRow(claim: {
   readonly keys: readonly Cell[];
   readonly documentId: string;
-  readonly detached: boolean;
+  readonly detachedAt: string | null;
   readonly forgotten: boolean;
 }): readonly Cell[] {
-  return [...claim.keys, claim.documentId, claim.detached, claim.forgotten];
+  return [...claim.keys, claim.documentId, claim.detachedAt, claim.forgotten];
 }
 
 /** The node attributions, including the CLOSED ones: the closure is a column, not a row filter. */
@@ -262,7 +326,7 @@ function entityClaimRows(
       claimRow({
         keys: [node.identityKey],
         documentId,
-        detached: node.detached.has(documentId),
+        detachedAt: node.detachedAt?.get(documentId) ?? null,
         forgotten: forgottenDocuments.has(documentId),
       }),
     ),
@@ -279,7 +343,7 @@ function edgeClaimRows(
       claimRow({
         keys: [edge.from, edge.to, edge.type, edge.polarity, edge.modality],
         documentId,
-        detached: edge.detached.has(documentId),
+        detachedAt: edge.detachedAt?.get(documentId) ?? null,
         forgotten: forgottenDocuments.has(documentId),
       }),
     ),

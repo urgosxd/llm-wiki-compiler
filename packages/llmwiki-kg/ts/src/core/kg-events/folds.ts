@@ -171,6 +171,9 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     classification: statedClassification(payload.classificationState),
     // S25: the birth-only model, absent when the declaration states none or the event predates it.
     extractedByModel: payload.extractedByModel ?? null,
+    // Birth-only, like the model: the DECLARED type is the extractor's proposal, and a later class
+    // event may move `type` without moving it.
+    proposedType: payload.type,
     retired: false,
   };
   return withNode(state, node);

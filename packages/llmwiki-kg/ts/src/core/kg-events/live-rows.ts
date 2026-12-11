@@ -11,8 +11,8 @@
  * second answer to the same question, and the drift would show up as a column that silently stops
  * being written — which is indistinguishable, in the tables, from a column nobody ever stated. So the
  * rows here are BUILT from `COLUMN_POLICY`: a column labelled `folded-state`, `event-clock` or
- * `writer-constant` is written, and the two labels that forbid a writer (`trigger-owned`,
- * `ceases-to-be-stored`) are LEFT OUT of the statement entirely so the database keeps its own default.
+ * `writer-constant` is written, and the label that forbids a writer (`ceases-to-be-stored`) is LEFT OUT
+ * of the statement entirely so the database keeps its own default.
  *
  * ## Why `id` is inserted and never updated
  *
@@ -168,6 +168,10 @@ function nodeRow(node: KgNodeState, stackId: string, index: ReadonlyMap<string, 
     pipeline: provenance?.pipeline ?? DEFAULT_PIPELINE,
     extracted_by_model: node.extractedByModel,
     identity_key: node.identityKey,
+    // Birth-only, and stated by the declaration's own `type` (see `KgNodeState.proposedType`): the
+    // pre-flip writer bound this on the INSERT and never on the UPDATE, which is why the write's
+    // `immutable` list carries it.
+    proposed_type: node.proposedType,
     // The mark and the boolean are ONE fact: a record a revival re-opened writes NULL, whatever
     // instant an earlier retirement dated, because the row it describes is open again.
     retired_at: node.retired ? node.retiredAt ?? null : null,
@@ -258,17 +262,28 @@ function nodeIdsOf(state: KgGraphState): ReadonlyMap<string, string> {
 }
 
 /**
- * The attribution rows of one subject: every document that stated it, OPEN ones only.
+ * The attribution rows of one subject: EVERY document that stated it, closed ones included.
  *
- * A closed attribution is not re-inserted, and that is the point rather than a filter: the closure is a
- * stated fact (`DocumentDetached`) that must survive a rebuild, so this module writes the attribution at
- * its birth and the WRITER applies the closure in a second statement built from the same fold. Stating a
- * closed pair as open here would reopen it on every projection, which is the corruption S8 names.
+ * A closed attribution is a ROW, not a filter (S21a): the fold keeps the member in `documents` and marks
+ * it in `detached`, so this module writes the row with its closure instant and the reader's
+ * {@link openDocuments} decides what is presented. Writing only the open ones was measured as a LOSS
+ * and not as a harmless omission: on an estate the log built from scratch — which is exactly what a
+ * replay into an empty schema produces — the closed rows were never inserted, because the statement
+ * that applies a closure is an `UPDATE` and there was no row for it to reach. The certificate's scratch
+ * replay reported it as `relationship_source_documents[…]: expected-only`, one row of the frozen estate
+ * the rebuild could not produce. Before the flip the pre-flip writer had inserted those rows itself, so
+ * the omission could not show; under the flip it is silent attrition of exactly the rows a forget is
+ * supposed to PRESERVE.
+ *
+ * `detached_at` therefore comes from the fold's own instant (S35c) instead of being left NULL for a
+ * second statement to fill. The writer still applies the closure afterwards
+ * (`live-projection.ts`'s `applyClosures`), which is what re-dates a row that a pre-log estate closed
+ * at a wall clock the log cannot state.
  *
  * @param keys - The subject's key columns, already resolved to ids.
  * @param record - The folded node or edge.
  * @param stackId - The caller's Stack.
- * @returns One row per open attribution.
+ * @returns One row per attribution, closed or open.
  */
 function attributionRows(
   keys: LiveRow,
@@ -276,11 +291,11 @@ function attributionRows(
   stackId: string,
 ): LiveRow[] {
   const born = record.clocks?.bornAt ?? null;
-  return openDocuments(record).map((documentId) => ({
+  return [...record.documents].map((documentId) => ({
     ...keys,
     document_id: documentId,
     stack_id: stackId,
-    detached_at: null,
+    detached_at: record.detached.has(documentId) ? record.detachedAt?.get(documentId) ?? null : null,
     contributed_at: record.contributedAt?.get(documentId) ?? born,
   }));
 }
@@ -306,7 +321,7 @@ export function liveWrites(state: KgGraphState, stackId: string): readonly LiveW
       table: "ontology_entities",
       conflict: ["stack_id", "identity_key"],
       jsonColumns: ["properties"],
-      immutable: ["id", "stack_id"],
+      immutable: ["id", "stack_id", "proposed_type"],
       rows: nodes.map((node) => nodeRow(node, stackId, index)),
     },
     {

@@ -58,6 +58,7 @@ import type { OntologyVerdict } from "../../schema.js";
 import type { CompatibilityState } from "../../schema-open-classification.js";
 import type { RejectionReason } from "../ontology.js";
 import { bindCallerStack } from "../stack_resolver.js";
+import { projectStack } from "./live-projection.js";
 import { declaredNodesByName, foldedStack } from "./declared-ids.js";
 import { catalogUnstated, edgeCatalog, nodeCatalog } from "./genesis-catalog.js";
 import type { CatalogColumns } from "./genesis-catalog.js";
@@ -536,8 +537,14 @@ async function declareEdges(
  *
  * Run it ONCE at cutover (and again after any out-of-band import). It is idempotent by reading
  * coverage from the log: a subject the fold already holds is left alone, so a second run appends
- * nothing. It never writes a table — its only output is events — which keeps the one-writer rule
- * (S13) untouched: this is a command that states facts, not a second projector.
+ * nothing. It writes no table ITSELF: it ends with the SAME `projectStack` call every other command
+ * makes (`S13`), which is what keeps the one-writer rule a property of the code rather than of this
+ * function's restraint. That call was ADDED by `(c)`, and the reason is measured rather than tidy: with
+ * the validity marks compared BY VALUE (`S35c`) a genesis that only stated facts left the live rows
+ * holding the pre-log instant while the log stated T0, so `replayAgainstLive` reported exactly those
+ * two cells — the estate was covered but not reconciled. Projecting closes that gap, and it re-states
+ * the covered rows' clocks at T0, which is the consequence this file already documents below (the
+ * genesis knows when it surveyed, not when each row was first seen).
  *
  * @param tx - Transaction carrying the reads and the appends; the caller owns the commit.
  * @param stackId - The Stack being surveyed.
@@ -575,5 +582,8 @@ export async function backfillGenesis(
     await emitter.emit({ eventType: "DocumentForgotten", documentId });
     tally.forgottenDocuments += 1;
   }
+  // The one writer, once, at the end of the command: the rows this run covered are stated as the log
+  // now holds them, so the estate is RECONCILED and not merely covered.
+  await projectStack(tx, stackId);
   return { t0: t0.toISOString(), ...tally };
 }
