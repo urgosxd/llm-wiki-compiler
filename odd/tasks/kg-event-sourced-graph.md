@@ -880,6 +880,30 @@ and reports instead of adding DDL.
 B4. **Phase order is a gate, not a preference (S9).** T7 does not start until T6's `EXCEPT`
 (both directions empty) and replay-twice evidence are recorded in this document's Log.
 
+B5. **The document-quality cascade is BOUNDED: after `T20`, no more document-quality rows until the gate
+has run.** `T18` (a task row sitting inside `## Specs`), `T19` (the unclassified scratch artifacts) and
+`T20` (labels cited and never defined) each revealed the NEXT one, and each was cheap — but a cascade of
+cheap repairs is still a cascade, and the discipline is not "stop when it stops being cheap". It is **ask
+what the cascade is BLOCKING.** Here: nothing — and that answer is only true while the repairs stay cheap.
+So the bound is stated in advance, in terms a later round can check: **after `T20`, anything further found
+about this document's form becomes a recorded debt with its criterion and its cost, and WAITS** — it is not
+repaired on sight, it does not get a row that pays it, and it does not compete with the gate. The gate on
+the combined tree is what buys the next window for this class of work.
+
+B6. **The pipe-collision rule: an artifact must be produced by a method whose output format CANNOT collide
+with the artifact's own syntax — or the artifact lies about its own structure and NOTHING IN IT CONTRADICTS
+ANYTHING.** Two measured instances on this branch, the same defect at two layers. (1) `T20`'s own first
+draft carried a `grep` alternation inside a markdown table cell, and the two `|` characters split that row
+into extra fields: it measured 8 separators against the header's 6 and rendered as three broken lines —
+while every word in it was still true. (2) `flip-capture.ts:271-273` records the SQL shape of the same
+thing: a `to_char(…)` with no alias is named `to_char` by Postgres, so `row[column.column]` reads back
+`undefined` and a whole `event-clock` class silently became `null` — "made a whole class unreadable while
+its count looked like a result". The check is ONE command, and it is CHECKED rather than assumed: **a
+generated row's field count against its header's, with the neighbouring rows as the reference** —
+`awk -F` counting separators on the new row and on the rows above it on the document side, and the
+equivalent key guard (`captureTable`'s named failure for a column that did not come back) on the SQL side —
+because an artifact whose structure is inferred from its own content cannot be trusted to describe itself.
+
 ## Writer inventory
 
 S20a's mapping, re-derived at the flip's **(a)** and again after **(c)**, and describing the tree as it
