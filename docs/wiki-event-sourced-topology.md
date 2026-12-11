@@ -1018,6 +1018,30 @@ accounts for it, and the honest form is the flag — **a delta whose parts do no
 it, and +6 of +7 stated as +7 would be a total no file supports.** The counts on both sides are **READS OF THE FILES
 (case declarations), not per-file runs**, so the arithmetic is structural and is named as structural.
 
+**THE +7 REGISTER, EVERY TERM TIED TO ITS TREE — and the term that was missing was never a count, it was a BASE.**
+At `aae2521b` — tree `c2afc7e4` — the certificate of record read **1362 files / 9572 tests**; at tree `7686e37b` this
+run reads **1364 / 9579**, a delta of **+2 files and +7 tests**. The seven are TWO units and no residue:
+
+- **+3 — a wholly new file.** `test/topology-comparison-coverage.test.ts`, three cases (`:114`, `:140`, `:173`), added
+  at `7760d6bd`. No earlier tree held it, so no base question arises and none can be got wrong.
+- **+4 — the split family, measured FROM THE CERTIFICATE'S TREE.** `aae2521b` held **SIX** `it.skipIf(!reachable)(`
+  declarations in `test/topology-reconcile-vs-projection.test.ts`; the pair that replaced it holds **5 + 5 = 10**
+  (`test/topology-projection.test.ts:56`, `:75`, `:111`, `:176`, `:206` and `test/topology-reconcile.test.ts:65`,
+  `:116`, `:172`, `:217`, `:237`), so **10 − 6 = +4**. The four are `bc764650`'s F13 case — the commit that took that
+  file from six declarations to seven — plus the split's own +3 at `9e8aff47`; `aae2521b` is an ancestor of
+  `bc764650`, which is an ancestor of `ee16794e`, which is the split's parent.
+- **3 + 4 = 7, zero residue.**
+
+**AND THE SENTENCE THAT MATTERS: MEASURED AGAINST THE SPLIT'S OWN PARENT (`ee16794e`, SEVEN declarations, because
+`bc764650` added the F13 case one commit earlier) THAT SAME FAMILY IS +3.** **Both numbers are true of their own
+base, and the one that produced the phantom was the one nobody named.** The paragraph above reads *+6 of +7* for
+exactly that reason: it took its family term from `ee16794e` — the tree the deleted file was last seen in — so
+`bc764650`'s case fell out of every unit and reappeared as an unexplained `+1`. **Nothing was missing from the tree;
+a base was missing from the sentence**, and an unnamed base is indistinguishable, to a reader who was not present,
+from no base at all. **The flag was the right instrument and the base was the missing fact** — so the paragraph
+stands as the reading of its own base rather than being rewritten, and the residue it could not close is closed here
+by the term it did not name.
+
 **WHAT THIS GATE LICENCES, AND THE ONE THING IT DOES NOT: THE BASELINE, NOT AN ATTRIBUTION.** **This run licences
 one sentence — "these failures are not explained by this commit"** — **and it does NOT licence "a later gate's
 failures belong to another branch".** Attribution is a **THREE-PART ARGUMENT**: this tree green on a clean interval,
@@ -1027,6 +1051,59 @@ produced at all**, and no sentence in this record may be read as if the other tw
 
 **AND NONE OF THIS MOVES S7.** A full-suite population is not a production consumer, so **S7 stays OBSTRUCTED with
 ONE reason**, the absent production reader, which no run closes.
+
+## The delta has three clauses, and the third one is the base
+
+**A DELTA IS THREE QUESTIONS AND NOT ONE, and they are asked in this order because the third can void the first two.**
+Stated as rules, in the imperative, because each one is a check a person runs rather than an observation about
+arithmetic:
+
+1. **IS THE BIAS CONSTANT ACROSS THE TWO ENDS?** Two measurements that share one instrument's constant error are
+   comparable and their difference is real; two that do not are two numbers. Here the bias is the gap between what a
+   static read of the files counts and what the run collects, and it is **763 at both ends**: **8809** declarations
+   statically at tree `c2afc7e4` against **9572** collected (`9572 − 8809 = 763`), and **8816** at tree `7686e37b`
+   against **9579** (`9579 − 8816 = 763`). The same gap twice is what makes the subtraction a measurement.
+2. **ARE THERE TWO ENDS NAMED AT ALL?** A difference between one number and another number is a measurement; a
+   difference between a number and a recollection of a number is a sentence about whoever is remembering. **An end
+   that is not named in the sentence cannot be checked from the sentence.**
+3. **IS THE BASE THE BASE I SAY IT IS?** **This is not a refinement of the first two — it is the clause without which
+   they are unsound, because A CONSTANT BIAS OVER THE WRONG PAIR OF TREES IS A PERFECTLY CLEAN MEASUREMENT OF THE
+   WRONG DISTANCE.** Clauses 1 and 2 are satisfied, every number in the sentence is real and reproducible, and the
+   answer is an accurate statement about two trees the claim is not about.
+
+**THE WORKED INSTANCE, AND BOTH HALVES OF IT ARE IN THIS SECTION'S OWN HISTORY.** **The identical `763` static-versus-
+runtime gap at both trees is what LICENSED the delta** — clause 1, discharged by measurement. **The unnamed base is
+what CREATED the phantom** — clause 3, failed silently, while clause 2 was satisfied because both ends of the
+subtraction were in fact named. **The `+6 of +7` reading had two ends, a constant bias, and the wrong base**, which is
+why it looked like a hole in the population instead of a mistake about a tree: the arithmetic was executed correctly
+over `ee16794e` and the sentence was about `aae2521b`. **A delta is only as sound as its third clause, and nothing in
+the first two would ever report the third.**
+
+## For a split, the unit of preservation is the assertion, not the test name
+
+**THE UNIT OF PRESERVATION FOR A SPLIT IS THE ASSERTION, NOT THE TEST NAME.** A split exists to make assertions
+independently reachable, so **A SPLIT THAT CHANGES EVERY NAME AND CARRIES EVERY CHECK HAS DONE ITS JOB, AND ONE THAT
+KEEPS EVERY NAME WHILE A SHADOWED ASSERTION STAYS UNREACHABLE HAS DONE NOTHING.** Names are for readers; assertions
+are for failures. A rule that counts surviving names therefore measures the wrong thing in both directions — it
+convicts the honest split that renamed and praises the cosmetic one that did not.
+
+**THE WORKED EXAMPLE, and it is the split this record is about.** The old seventh test's **name does not survive:** at
+`ee16794e` its case read *"narrows the TARGET set only, and never the population the projection is checked against
+(F13)"*, and no case at the tip carries that sentence. **All SEVEN of its `expect(` calls do survive, and they survive
+with their subjects intact: 7 = 4 + 1 + 1 + 1** — across `test/topology-projection.test.ts:176` (the four:
+`unnarrowed.pages.edges`, `narrowed.pages.edges`, `narrowed.pages.excluded`, `narrowed.pages.membership`), `:206`
+(`unnarrowed.differences`), `test/topology-reconcile.test.ts:217` (`narrowed.log`) and `:237`
+(`narrowed.differences`). **And the assertion count is 35 before and 35 after** — **17 + 18 = 35** across the pair at
+the tip, against **35** in the deleted file at `ee16794e`: the split moved assertions and created none.
+
+**AND THE DETAIL THAT CLOSES IT: THE THREE PREVIOUSLY UNREACHABLE ASSERTIONS ARE EXACTLY THE THREE NET-NEW NAMES.**
+`unnarrowed.differences`, `narrowed.log` and `narrowed.differences` are the three whose verdicts the old single case
+could not deliver — under the log-narrowing mutation it aborted on the first of them and **never reached** the other
+two — and at the tip each sits alone in a case whose name did not exist before it (`:206`, `:217`, `:237`), each
+reporting its own failure with its own message. **So THE SPLIT DID NOT ADD COVERAGE — IT RELEASED COVERAGE THAT WAS
+ALREADY THERE AND COULD NOT FAIL.** **That is a better account of the split than "+3"**, because +3 counts names and
+this counts the thing names exist for: three assertions that were previously unable to speak now each have a case to
+speak in. **A split is judged by what could not fail before and can fail now, and by nothing else.**
 
 ## `main` moved, and its tree's label is MEASURED MODULO AN `.md`-ONLY DELTA — not "gated"
 

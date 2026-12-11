@@ -7229,3 +7229,74 @@ which is why the check is re-run rather than trusted.
 section — exactly as no run backs the rest of the entry: the commands were `git show`/`git log` reads at
 named vintages, `grep`, `wc -l`, `awk` and `sha256sum`, and no suite, build or gate executed for either
 commit.
+
+### L68 — THE OWED ENTRY, AS RULES: a list is its own verdict, a path count is a set, and a recollection is not a reading
+
+Docs only: `odd/tasks/kg-event-sourced-graph.md`, one entry, nothing else. **No suite, no build and no gate ran for this
+entry, and none backs it** — the commands were `git` reads at named trees, `grep`, `wc -l` and `ls`, quoted wherever
+they decide something. **No `S#` changed and no requirement text was rewritten:** what is owed here is three rules,
+stated as rules, because each one was taught by a failure that a rule would have stopped.
+
+**THREE RULES, EACH WITH THE ONE-LINE REASON THAT MAKES IT A RULE RATHER THAN A PREFERENCE, AND EACH WITH THE
+INSTANCE THAT EARNED IT.** The instances are kept because a rule without its instance is advice.
+
+#### R1 — THE CORRECTED LICENSING FORM: PRINT THE UNFILTERED PATH LIST AND ASSERT THAT EVERY LINE ENDS `.md`
+
+**The rule:** licensing a tree claim means PRINTING the full path list — not a count — and asserting of every printed
+line that it ends `.md`. **THE COUNT IS SUBORDINATE TO THE LIST**, and it is subordinate for a reason sharper than
+"prefer an artifact over an exit code": **a count is an artifact too**, and the defect it carries is not that it is
+immaterial, it is that **it is DERIVED FROM A LIST THE READER CANNOT SEE — A ZERO IS A VERDICT ABOUT A LIST THE READER
+MUST TRUST EXISTS.** The unfiltered list is verdict and evidence at once, so **there is no gap for a wrong reason to
+stand in**; the filtered-to-nothing form leaves a reader with nothing to check but the conclusion.
+
+**The reason, in one line: THE EVIDENCE AND THE VERDICT MUST BE THE SAME OBJECT.**
+
+**The form that failed** was `git diff --name-only <measured-tree> <other-tree> | grep -v '\.md$' | wc -l`
+(`odd/tasks/gate-of-record-253061bc.md:86`) printing `0`. The zero may be true, and a reader cannot distinguish it from
+a `grep` that had nothing to exclude, from a `grep` handed nothing to read, or from a `diff` that resolved no paths at
+all. **The replacement prints the paths and asserts the suffix on every one**, so a wrong zero has nowhere to hide: it
+would have to be a list of lines that are not `.md`, which is the thing being denied.
+
+**AND `grep -v` EXITING `1` IS A NORMAL NO-MATCH AND IS NEVER EVIDENCE BY ITSELF.** It is the same defect from the
+other side: `grep -v` reports `1` when every line matched — **which is the SUCCESS this check is looking for** — and a
+`wc` downstream of it reads the empty output and prints `0` regardless, so the status never reaches the caller. One
+form **fails on the answer the check wants**; the other **cannot report a failure at all**. **A PIPELINE WHOSE FAILURE
+IS INDISTINGUISHABLE FROM ITS SUCCESS IS NOT A TEST**, and `wc` masking `grep`'s exit status and `grep -v` exiting `1`
+on a normal no-match are that one sentence from its two ends.
+
+#### R2 — A DIFF'S PATH COUNT IS A SET CARDINALITY, NOT AN EVENT COUNT
+
+**The rule:** a diff reports PATHS. **A path touched twice is ONE path; three commits touching one file are ONE path,
+not three.** **The reason, in one line: A DIFF IS A SET, AND A SET DOES NOT REMEMBER HOW MANY EVENTS PRODUCED IT** — so
+numbering the commits of a range and calling the total "the changed paths" compares a cardinality against a history and
+reports the difference as a defect or, worse, as a delta that reconciles.
+
+**The instance: THE FOUR PATHS THAT WERE THREE.** The merge's added test files read as three; the printed list returned
+four lines, and the corrected reading is `+4, all four ADDED, zero deleted and zero renamed`
+(`odd/tasks/gate-of-record-253061bc.md:97`). **Nothing in the tree changed between the two readings — only the
+instrument did**, which is what puts this rule in the same family as R1 and R3: the artifact was always there, and the
+number in front of it was standing where the artifact belonged.
+
+#### R3 — A RECOLLECTION OF A REPORT IS NOT A READING
+
+**The rule, as a distance: A MEASUREMENT IS ZERO REMOVED FROM THE ARTIFACT; A REPORT IS ONE; A RECOLLECTION OF A REPORT
+IS TWO.** Only distance zero is evidence. **The reason, in one line: EACH HANDOFF IS UNDETECTABLE FROM INSIDE THE
+SENTENCE IT PRODUCES**, because a recollection is written in exactly the tense a measurement uses and carries no mark
+saying which it is.
+
+**EVERY ERROR IN THIS CHAIN WAS A CLAIM AT DISTANCE ONE OR TWO PRESENTED AS DISTANCE ZERO**, and the pattern is only
+credible with its instances named:
+
+- **the `7 tests | 1 failed` that `grep` cannot find** — a run summary reaching a report through another report, and the
+  log files, searched, never carried the line. **A summary that cannot be found in any artifact is a recollection
+  wearing a run's clothes.**
+- **the four paths that were three** — R2's instance, which arrived as a recollection of a print rather than as the
+  print.
+- **the number that was 6 because nobody named its tree** — the split family's base, taken from the tree the deleted
+  file was last seen in instead of the tree the certificate names, which is R1's failure promoted to a whole
+  measurement: **a correct count of the wrong tree is a claim at distance one about a tree nobody chose.**
+
+**AND THE REMEDY IS THE SAME ONE FOR ALL THREE: GO TO THE ARTIFACT AND QUOTE IT.** The list, not the count; the path,
+not the commit tally; the log line, not the summary of the run that produced it — and where the artifact does not carry
+the sentence, **the sentence is retracted rather than dated.**
+
