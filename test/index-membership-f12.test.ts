@@ -32,6 +32,7 @@
  * the index would prove the diff and not the mechanism. Each case reads the stored body, and the
  * byte-identity assertion is the reason a coercion into "maybe the page was rewritten" is visible.
  */
+import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 
 import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
@@ -106,6 +107,36 @@ async function stagePage(slug: string, title: string, body: string, orphaned = f
 /** Every EDGE fact this Stack's log holds, oldest first. */
 async function edgeFacts(): ReturnType<typeof edgeFactsOfStack> {
   return await edgeFactsOfStack(harness);
+}
+
+/**
+ * EVERY fact this Stack's wiki log holds, oldest first, as `eventType subject`, provenance marked.
+ *
+ * The whole sequence and not a per-type tally, because the claim F14 states is about ORDER and
+ * ABOUT WHAT IS ABSENT: a redundant withdrawal is a fact that exists at a position where nothing
+ * happened, and a count of `LinkWithdrawn` rows would also pass if one were traded for another.
+ * `(backfilled)` marks a fact the reconciliation net stated from the tables rather than observed.
+ */
+async function factSequence(): Promise<readonly string[]> {
+  const rows = (await harness.db.execute(sql`
+    select event_type as "eventType", stream_kind as "streamKind",
+           payload->>'pageId' as "pageId", payload->>'aliasPageId' as "aliasPageId",
+           payload->>'fromPageId' as "fromPageId", payload->>'toPageId' as "toPageId",
+           coalesce((metadata->>'genesis')::boolean, false) as "genesis"
+    from public.graph_events
+    where stack_id = ${harness.stackId}::uuid and graph_kind = 'wiki'
+    order by seq
+  `)) as unknown as readonly {
+    readonly eventType: string; readonly streamKind: string; readonly pageId: string | null;
+    readonly aliasPageId: string | null; readonly fromPageId: string | null;
+    readonly toPageId: string | null; readonly genesis: boolean;
+  }[];
+  return rows.map((row) => {
+    const subject = row.streamKind === "edge"
+      ? `${row.fromPageId} -> ${row.toPageId}`
+      : `${row.pageId ?? row.aliasPageId}`;
+    return `${row.eventType} ${subject}${row.genesis ? " (backfilled)" : ""}`;
+  });
 }
 
 /** The batch seam a resolution joins, in the shape `createPageBatchTransaction` builds. */
@@ -218,6 +249,25 @@ async function expectBytesUnmoved(slug: string, before: string): Promise<void> {
 /** The body a page is staged with, so the case can hold the exact bytes it must still read. */
 const bodyOf = (slug: string): string => `\n\n${CORPUS.find((entry) => entry.slug === slug)?.body ?? ""}\n`;
 
+/**
+ * The SAME-SCOPE merge setup the F12-merge and F14 cases share: corpus stated and edge established, the
+ * alias merged through a port the run AFTER it still uses (ONE emission scope), the merged-away row
+ * ORPHANED, and the source resolved against the index that lost it. It ASSERTS NOTHING: the establishing
+ * run's facts and both runs' write counts come back, so each case asserts its own claim in its own words.
+ */
+async function stageSameScopeMerge() {
+  await stageCorpus();
+  const establishingWrites = await resolveRun([SOURCE, TARGET, CANONICAL], [SOURCE, TARGET, CANONICAL]);
+  const setup = await factSequence();
+  const port = createPageTopologyEmitter(db, stackId);
+  await inTenantScope(harness, async () => {
+    await port.merge({ aliasSlug: TARGET, canonicalSlug: CANONICAL });
+  });
+  await stagePage(TARGET, "Beta Topic", bodyOf(TARGET), true);
+  const untouchedWrites = await resolveRun([SOURCE, CANONICAL], [CANONICAL], port);
+  return { setup, establishingWrites, untouchedWrites };
+}
+
 it.skipIf(!reachable)(
   "withdraws an UNTOUCHED page's edge when its TARGET is ORPHANED by the run (F12)",
   async () => {
@@ -248,29 +298,42 @@ it.skipIf(!reachable)(
 it.skipIf(!reachable)(
   "CLOSES an UNTOUCHED page's edge when its TARGET is MERGED away, without retargeting it (F12)",
   async () => {
-    await stageCorpus();
-    expect(await resolveRun([SOURCE, TARGET, CANONICAL], [SOURCE, TARGET, CANONICAL]), "nothing to rewrite").toBe(0);
-    // THE MERGE, in the run's OWN emission scope: the alias ends, its successor does not inherit its edges.
-    const port = createPageTopologyEmitter(db, stackId);
-    await inTenantScope(harness, async () => {
-      await port.merge({ aliasSlug: TARGET, canonicalSlug: CANONICAL });
-    });
-    // THE ROW the merge retired, which is HALF of what the orphan pass does in production: the
-    // resolver's index drops orphaned pages, so a case that only stated the fact would still resolve
-    // B and prove nothing.
-    await stagePage(TARGET, "Beta Topic", bodyOf(TARGET), true);
-    // THE CASE: the run that sees the orphaned alias, with the source untouched.
-    expect(await resolveRun([SOURCE, CANONICAL], [CANONICAL], port), "the untouched page is never written").toBe(0);
-    const newest = await newestFactOf(SOURCE, TARGET);
+    // THE SETUP is shared with the F14 case and ASSERTS NOTHING (see `stageSameScopeMerge`).
+    const { establishingWrites, untouchedWrites } = await stageSameScopeMerge();
+    expect(establishingWrites, "nothing to rewrite").toBe(0);
+    expect(untouchedWrites, "the untouched page is never written").toBe(0);
+    // THE LOG'S OWN STATE, not the newest EDGE fact: L25(h) records why this measurement moved.
+    const held = await logEdges();
     const projected = await projectedEdges();
     const index = await indexEdges();
-    console.log(`[f12-merge] A→B newest fact: ${JSON.stringify(newest)} | projection=${projected.length} | index=${index.length} | rows=${JSON.stringify(differenceOf(projected, index))}`);
-    expect(newest?.type, "the log no longer holds A's edge to the merged-away B").not.toBe("LinkEstablished");
+    console.log(`[f12-merge] A→B newest edge fact: ${JSON.stringify(await newestFactOf(SOURCE, TARGET))} | log=${JSON.stringify(held)} | projection=${projected.length} | index=${index.length} | rows=${JSON.stringify(differenceOf(projected, index))}`);
+    expect(held, "the log no longer holds A's edge to the merged-away B").not.toContainEqual(
+      [wikiPageId(SOURCE), wikiPageId(TARGET)],
+    );
     expect(differenceOf(projected, index), "A's projected set equals the resolver's index, BOTH directions").toEqual([]);
     expect(projected, "A is NOT silently retargeted onto the page that absorbed B").not.toContainEqual(
       [wikiPageId(SOURCE), wikiPageId(CANONICAL)],
     );
     await expectBytesUnmoved(SOURCE, bodyOf(SOURCE));
+  },
+  180_000,
+);
+
+it.skipIf(!reachable)(
+  "advances the scope's held state on a SAME-SCOPE merge, so the run states ONE fact (F14)",
+  async () => {
+    // THE MERGE and the run that follows it share ONE emission scope, which is the whole case.
+    const { setup, untouchedWrites } = await stageSameScopeMerge();
+    expect(untouchedWrites, "the untouched page is never written").toBe(0);
+    const stated = (await factSequence()).slice(setup.length);
+    const log = await logEdges();
+    const projected = await projectedEdges();
+    console.log(`[f14-merge] the establishing run's facts: ${JSON.stringify(setup)}`);
+    console.log(`[f14-merge] the run's facts, in order: ${JSON.stringify(stated)} | log=${JSON.stringify(log)} | projection=${JSON.stringify(projected)}`);
+    expect(stated, "one state change advances the log STATE once: the merge, and NO redundant withdrawal")
+      .toEqual(["ConceptMerged concepts/beta-topic"]);
+    expect(log, "the merge closed A's edge in the log's own state, so nothing is left to withdraw").toEqual([]);
+    expect(projected, "and the projection closed the same interval in the same state change").toEqual([]);
   },
   180_000,
 );

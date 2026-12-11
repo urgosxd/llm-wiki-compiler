@@ -227,6 +227,7 @@ import { createIndexMembershipSource } from "./page-scan-source.js";
 import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
   appendWikiTopology,
+  closeIncidentEdges,
   loadWikiStreamVersions,
   wikiTopologyFact,
   type WikiEdgeStreamState,
@@ -363,6 +364,10 @@ function holdEdge(held: Map<string, Set<string>>, from: string, to: string): voi
  * delta of a page it also rewrote asks "has this been stated" a moment later, and a state that only
  * knew about committed rows would declare it twice.
  *
+ * AND A RETIREMENT ADVANCES BOTH HALVES, which is F14: the state change is the node fact, the edge
+ * closure it implies is the fold's own rule ({@link markNodeState}), and a scope that advanced only
+ * the node half would state a withdrawal the projection never needed.
+ *
  * @param folded - The scope's fold.
  * @param inputs - The facts, in domain terms, that were just appended.
  */
@@ -386,6 +391,38 @@ function stateAppended(folded: FoldedLog, inputs: readonly WikiTopologyInput[]):
  * facts that are about an edge, and nothing is recorded for `SourceAttached`: it states provenance
  * about a page, not whether the page exists.
  *
+ * A RETIREMENT ALSO ENDS THE EDGES INCIDENT TO THE PAGE, and that half is the difference F14
+ * measured: `loadWikiStreamVersions` already closes them (`foldNodeState`, through the same
+ * {@link closeIncidentEdges}), so a scope that recorded only the node half disagreed with its OWN
+ * fold the moment a merge landed in it — the projection closed the interval, the table was right,
+ * and the next reconcile in the SAME scope appended a `LinkWithdrawn` for an edge the merge had
+ * already closed. ONE STATE CHANGE ADVANCES THE STATE ONCE: the closure and the `held` update are
+ * derived from the one call, never re-derived here, so the two cannot drift.
+ *
+ * THE GUARD IS THE FOLD'S, not a convenience: a retirement ends the edges of a node the log
+ * CURRENTLY declares, and the projector's `retireNode` refuses one that has no interval to end. A
+ * close that ran unconditionally would report an edge gone while the projection still holds it, and
+ * the next reconciliation would never withdraw it because the state it compares against had stopped
+ * holding it first.
+ *
+ * ## Why a MERGE closes the incident edges here and a DEPRECATION does not
+ *
+ * The asymmetry is about WHEN the retirement reaches the log, and it is the reason this is not a
+ * blanket rule. A `ConceptMerged` is stated by the compile's orphan pass, BEFORE the resolution seam
+ * of the same run, so by the time this run's reconciliation and its per-page deltas decide an edge,
+ * the fold they are reading has already applied the merge — that is what the loaded fold does
+ * (`foldNodeState`), and closing it here is the scope catching up to the state it claims to hold.
+ *
+ * A `ConceptDeprecated` is stated BY reconciliation, in the same pass that decides the edges of the
+ * pages it is deprecating, and the edges are decided from the state as it stood BEFORE that
+ * deprecation (`reconcileFacts` computes every fact before anything is appended). Its incident edges
+ * are closed by their own `LinkWithdrawn` facts — the sweep's for a page no stage hands, the source's
+ * for a page a stage does (the two-fact rule T12 pins in `test/genesis-emission.test.ts` and
+ * `test/resolver-emission.test.ts`) — so closing them HERE would erase the statement the pass is
+ * about to make, and a vanished page's edge would go unstated. That is not a preference: it was
+ * measured as the regression this narrowing fixes (the same-scope merge turned
+ * `emits no edge for a target the resolver's index does not hold` red, with the withdrawal gone).
+ *
  * @param folded - The scope's fold.
  * @param input - One fact this scope just appended.
  */
@@ -393,7 +430,14 @@ function markNodeState(folded: FoldedLog, input: WikiTopologyInput): void {
   const retired = input.type === "ConceptDeprecated" || input.type === "ConceptMerged";
   if (!retired && input.type !== "ConceptDeclared") return;
   const slug = input.type === "ConceptMerged" ? input.aliasSlug : input.slug;
-  folded.nodes.set(wikiNodeStreamKey(slug), { slug, current: input.type === "ConceptDeclared" });
+  const key = wikiNodeStreamKey(slug);
+  const current = folded.nodes.get(key)?.current === true;
+  folded.nodes.set(key, { slug, current: !retired });
+  if (input.type !== "ConceptMerged" || !current) return;
+  // The derived per-page index is advanced from WHAT WAS CLOSED, never by a second scan of its own.
+  for (const edge of closeIncidentEdges(folded.edges, slug)) {
+    folded.held.get(edge.fromSlug)?.delete(edge.toSlug);
+  }
 }
 
 /**
