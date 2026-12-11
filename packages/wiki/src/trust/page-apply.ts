@@ -133,16 +133,60 @@ export interface PageTopologyPageFacts {
    * Every page slug the page's final, gate-approved body resolves a link to.
    *
    * Supplied by the resolver, which owns the resolution rule (S6). When present it is the ONLY
-   * input to the edge decision; `established`/`withdrawn` are then not read. It is supplied for
-   * EVERY page the resolver HANDS the gate, not only for the pages it writes (F10): the port decides
-   * the difference against the log, so a page in sync states nothing and a page whose link set moved
-   * states exactly what moved.
+   * input to the edge decision; `rewrite` and `established`/`withdrawn` are then not read. It is
+   * supplied for EVERY page the resolver HANDS the gate, not only for the pages it writes (F10):
+   * the port decides the difference against the log, so a page in sync states nothing and a page
+   * whose link set moved states exactly what moved.
    */
   readonly links?: readonly string[];
-  /** Slugs a caller DECLARED this page's rewrite established, for the delta form of this request. */
+  /**
+   * The two bodies a POST-SEAM stage changed, so the emitter derives the delta ITSELF.
+   *
+   * THIS IS THE FORM THE POST-SEAM STAGES USE, and the reason is the defect a declared delta
+   * carries: a caller saying "this rewrite established X" is a SECOND statement of what a body
+   * means, and the emitter already owns the first (it compares a page's link set against the log).
+   * `link-repair` and the reference review both hold the before body when they write, so they hand
+   * over the two bodies and the derivation stays in one place. No production caller declares a
+   * delta; see {@link PageTopologyRewrite}.
+   */
+  readonly rewrite?: PageTopologyRewrite;
+  /**
+   * Slugs a caller DECLARED this page's rewrite established, for the delta form of this request.
+   *
+   * RESIDUAL, and kept because fixtures drive the port through it directly. A production site that
+   * used it would be re-stating what a body means, so {@link rewrite} is the form a stage that
+   * holds both bodies must supply instead.
+   */
   readonly established?: readonly string[];
   /** Slugs a caller DECLARED this page's rewrite withdrew, for the delta form of this request. */
   readonly withdrawn?: readonly string[];
+}
+
+/**
+ * The two bodies one POST-SEAM rewrite changed, plus the corpus that decides what a mention MEANS.
+ *
+ * WHY BOTH BODIES AND NOT THE EDGES BETWEEN THEM. The delta is derived here (`topology-emission.ts`)
+ * with the SAME rule the resolver resolves with, so a stage cannot describe one thing while the
+ * port states another. `repairBody` turns `[[written target]]` into `[[slug|written target]]` and
+ * `wrapMention` turns plain prose into `[[slug|text]]`: both are visible in the after body, and
+ * neither is trusted here on the caller's word.
+ *
+ * BOTH BODIES ARE FRONTMATTER-STRIPPED, because `pages.links` is `extractWikilinkSlugs(body)` and a
+ * frontmatter block is not prose. A caller that passed full content would make a fact about bytes a
+ * reader never sees.
+ *
+ * `known` is the page set the STAGE could see — the resolver's own filter, restated per call site
+ * because these stages do not run inside the resolution seam. It is a fact about the corpus, never
+ * a claim about the delta: a mention naming no page is not an edge (S6), so the derived set must be
+ * narrowed exactly as the resolver narrows it.
+ */
+export interface PageTopologyRewrite {
+  /** The body the stage found, frontmatter stripped. */
+  readonly before: string;
+  /** The body the stage is writing, frontmatter stripped. */
+  readonly after: string;
+  /** Every page slug the stage's page set holds. */
+  readonly known: readonly string[];
 }
 
 /**

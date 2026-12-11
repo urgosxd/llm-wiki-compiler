@@ -33,6 +33,7 @@ import {
   type PageBatchTransaction,
   type PageRemover,
   type PageSink,
+  type PageTopologyEmitter,
 } from "../trust/page-apply.js";
 import { CONCEPTS_DIR } from "../utils/constants.js";
 import * as output from "../utils/output.js";
@@ -352,34 +353,80 @@ export async function repairLinks(
   source?: PageContentSource,
   scan?: PageScanSource,
 ): Promise<CompilePageWrite[]> {
+  const { rewrites } = await computeRepairs(root, env, source, scan);
+  return rewrites.map((rewrite) => rewrite.write);
+}
+
+/** One repair this pass computed: the write, and the two bodies behind it. */
+interface RepairRewrite {
+  readonly write: CompilePageWrite;
+  /** The body as the pass found it, frontmatter stripped. */
+  readonly before: string;
+  /** The body the pass is writing, frontmatter stripped. */
+  readonly after: string;
+}
+
+/** Everything one repair pass computed: what to write, and the corpus it read. */
+interface RepairRun {
+  readonly rewrites: readonly RepairRewrite[];
+  /** Every page slug the pass could see, which is what decides whether a link names a page. */
+  readonly known: readonly string[];
+}
+
+/**
+ * COMPUTE the repairs for every page, keeping the two bodies each one changed.
+ *
+ * The bodies are kept because this pass runs AFTER the resolution seam, so nothing has resolved its
+ * pages for the topology port: the emitter derives what a repair established from the before and
+ * after bodies themselves (`PageTopologyRewrite`), never from a number this stage counted. A
+ * repaired link named no page before the rewrite and names this page after it, so a repair can only
+ * ADD an edge — but that is a consequence of the rule, stated once in the emitter, rather than an
+ * assumption this pass asserts on the emitter's behalf.
+ *
+ * @param root - Absolute project root the reads and writes are confined under.
+ * @param env - Environment naming the Stack the pending candidates are read from.
+ * @param source - Row-backed page reader, or undefined to read `wiki/`.
+ * @param scan - Row-backed listing, or undefined to list `wiki/`.
+ * @returns The rewrites, and the slugs of the pages the pass read.
+ */
+async function computeRepairs(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  source?: PageContentSource,
+  scan?: PageScanSource,
+): Promise<RepairRun> {
   const pages = await collectRepairPages(root, source, scan);
-  if (pages.length === 0) return [];
+  if (pages.length === 0) return { rewrites: [], known: [] };
 
   const slugs = pages.map((page) => page.slug.toLowerCase());
   const pending = await listLinkResolvablePendingSlugs(root, env);
   const resolve = createRepairResolver(slugs, pending);
 
-  const writes: CompilePageWrite[] = [];
+  const rewrites: RepairRewrite[] = [];
   let repairedLinks = 0;
   for (const page of pages) {
     const { body } = parseFrontmatter(page.content);
     const result = repairBody(body, resolve);
     if (result.repaired === 0) continue;
     repairedLinks += result.repaired;
-    writes.push({
-      namespace: page.namespace,
-      slug: page.slug,
-      body: page.content.replace(body, () => result.body),
+    rewrites.push({
+      before: body,
+      after: result.body,
+      write: {
+        namespace: page.namespace,
+        slug: page.slug,
+        body: page.content.replace(body, () => result.body),
+      },
     });
   }
 
   if (repairedLinks > 0) {
     output.status(
       "🔗",
-      output.dim(`Repaired ${repairedLinks} wikilink(s) in ${writes.length} page(s)`),
+      output.dim(`Repaired ${repairedLinks} wikilink(s) in ${rewrites.length} page(s)`),
     );
   }
-  return writes;
+  return { rewrites, known: pages.map((page) => page.slug) };
 }
 
 /**
@@ -391,11 +438,29 @@ export async function repairLinks(
  * through the LOCK-FREE {@link applyCompilePageWritesLocked}, matching how
  * interlink resolution is applied from the same place in the pipeline.
  *
+ * ## Where this stage's topology facts ride, and why AFTER the batch
+ *
+ * A repaired page is one NO stage of the run handed the resolver — this pass runs after that seam
+ * — so its edges were previously stated by the NEXT run's backstop, or by nothing at all. With a
+ * {@link PageTopologyEmitter} supplied, this call opens the run's batch transaction itself (there
+ * is none ambient here: resolution closed its own), applies the writes inside it, and states each
+ * rewritten page's facts from the two bodies the repair changed.
+ *
+ * THE FACTS ARE STATED AFTER THE WRITES, and the reason is truth rather than ordering taste. A
+ * page the trust floor SKIPS is never written, so a fact stated before the batch would claim an
+ * edge no body holds; stating afterwards lets a skipped page state nothing, in the same
+ * transaction, with the same all-or-nothing guarantee. `resolveAndApplyLinks` states before its
+ * writes because the resolver's facts are about a verdict it already has; this stage's are about
+ * the bytes it just stored.
+ *
  * @param root - Absolute project root the writes are confined under.
  * @param env - Environment naming the Stack the pending candidates are read from.
  * @param source - Row-backed page reader, or undefined to read `wiki/`.
  * @param scan - Row-backed listing, or undefined to list `wiki/`.
  * @param sink - Row writer, or undefined to write files.
+ * @param remover - Row remover, or undefined to delete files.
+ * @param transaction - Open batch the writes join, when the caller has one.
+ * @param topology - The topology port, or undefined when this run emits no shadow facts.
  */
 export async function repairAndApplyLinks(
   root: string,
@@ -405,7 +470,42 @@ export async function repairAndApplyLinks(
   sink?: PageSink,
   remover?: PageRemover,
   transaction?: PageBatchTransaction,
+  topology?: PageTopologyEmitter,
 ): Promise<void> {
-  await applyCompilePageWritesLocked(
-    root, await repairLinks(root, env, source, scan), pageStoreOptions(sink, remover, transaction));
+  const run = await computeRepairs(root, env, source, scan);
+  const writes = run.rewrites.map((rewrite) => rewrite.write);
+  if (topology === undefined || transaction === undefined) {
+    await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover, transaction));
+    return;
+  }
+  await transaction(async () => {
+    // The batch is ambient now, so the sink joins it and the facts do too. Passing the transaction
+    // again would open a SECOND one, which is the split this feature forbids.
+    const { skipped } = await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover));
+    // ONE line of work, not one per page of the corpus: a repair pass that changed nothing states
+    // nothing, because there is no rewrite to state it from.
+    await stateRepairs(run, new Set(skipped.map((item) => item.item.slug)), topology);
+  });
+}
+
+/**
+ * State what each COMMITTED repair established, one fact decision per rewritten page.
+ *
+ * @param run - The repairs this pass computed.
+ * @param skipped - The slugs the trust floor refused, which state nothing because nothing was written.
+ * @param topology - The topology port.
+ */
+async function stateRepairs(
+  run: RepairRun,
+  skipped: ReadonlySet<string>,
+  topology: PageTopologyEmitter,
+): Promise<void> {
+  for (const rewrite of run.rewrites) {
+    if (skipped.has(rewrite.write.slug)) continue;
+    await topology({
+      slug: rewrite.write.slug,
+      created: false,
+      rewrite: { before: rewrite.before, after: rewrite.after, known: run.known },
+    });
+  }
 }

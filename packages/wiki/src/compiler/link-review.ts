@@ -63,7 +63,7 @@
 import { callClaude } from "../utils/llm.js";
 import { buildLinkReviewPrompt, LINK_REVIEW_TOOL, parseLinkVerdict } from "./prompts.js";
 import { linkIndexFor, listLinkPageSet, validateContextualLinks } from "./link-anchoring.js";
-import { applyCompilePageWritesLocked, type CompilePageWrite } from "./compile-write.js";
+import { applyCompilePageWritesLocked, type CompilePageWrite, type SkippedWrite } from "./compile-write.js";
 import {
   collectCandidates,
   countWikilinks,
@@ -82,7 +82,9 @@ import {
   type PageBatchTransaction,
   type PageRemover,
   type PageSink,
+  type PageTopologyEmitter,
 } from "../trust/page-apply.js";
+import { slugFromPageId } from "../utils/page-id.js";
 import { MAX_LINK_REVIEW_PAGES_MODIFIED_PER_RUN } from "../utils/constants.js";
 import {
   addCuratedLinkCounts,
@@ -149,6 +151,15 @@ export interface LinkReviewSeams {
   readonly remover?: PageRemover;
   /** Open batch the writes join, when the caller has one. */
   readonly transaction?: PageBatchTransaction;
+  /**
+   * The run's TOPOLOGY port, or undefined when this run keeps no log.
+   *
+   * This stage exists to edit pages the run did NOT generate, so every edge it makes is one the
+   * resolution seam never saw: without a port the fact waits for the next run's backstop, or is
+   * never stated at all. A port without a transaction states nothing either, because a fact
+   * reached outside the batch would commit before the page it describes (F11).
+   */
+  readonly topologyEmission?: PageTopologyEmitter;
   /**
    * The run's curated-link store, or undefined for the confined file.
    *
@@ -258,7 +269,7 @@ export async function reviewEarlierPages(
   if (candidates.length === 0) return counts;
   const pageSet = await listLinkPageSet(root, options.seams?.content);
   const edits = await decideEdits(candidates, pageSet, counts);
-  await applyEdits(root, edits, counts, options);
+  await applyEdits(root, edits, counts, options, pageSet.ids.map(slugFromPageId));
   return counts;
 }
 
@@ -425,6 +436,10 @@ interface ReviewEdit {
   write: CompilePageWrite;
   linksAdded: number;
   records: readonly CuratedLinkRecord[];
+  /** The body this stage found, so the emitter derives what the edit established from it. */
+  before: string;
+  /** The body the final gate approved, i.e. what the write stores. */
+  after: string;
 }
 
 /**
@@ -459,6 +474,10 @@ async function gateEdits(
       },
       linksAdded,
       records: edit.records,
+      // The two bodies travel with the edit: `linksAdded` is this stage's own count and says
+      // nothing about WHICH edge it made, so the topology port derives that from the bytes.
+      before: edit.page.body,
+      after: validated.body,
     });
   }
   return kept;
@@ -491,23 +510,33 @@ function curatedStoreFor(
  * store can never promise a link the wiki does not have -- and they go to the store the
  * page write went to, chosen once for the run by {@link LinkReviewSeams}.
  *
+ * ## Where this stage's topology facts ride
+ *
+ * The pages it edits are ones the run never handed the resolver, so no other stage of this run
+ * can state their edges: without a port the fact waits for the next run's backstop. With the port
+ * AND a batch transaction, this call opens the batch itself, writes the pages inside it and then
+ * states each COMMITTED page's facts from the two bodies the edit changed — after the writes, so a
+ * floor-skipped page (never written) states no edge its body does not hold.
+ *
  * @param root - Project root the file backend is confined under.
  * @param edits - The pages to write.
  * @param counts - Totals to fill with the committed modifications.
  * @param options - The run's write seams.
+ * @param known - Every page slug this wiki holds, which decides whether a link names a page.
  */
 async function applyEdits(
   root: string,
   edits: readonly ReviewEdit[],
   counts: LinkReviewCounts,
   options: LinkReviewOptions,
+  known: readonly string[],
 ): Promise<void> {
   if (edits.length === 0) return;
-  const { skipped } = await applyCompilePageWritesLocked(
-    root,
-    edits.map((edit) => edit.write),
-    pageStoreOptions(options.seams?.sink, options.seams?.remover, options.seams?.transaction),
-  );
+  const topology = options.seams?.topologyEmission;
+  const transaction = options.seams?.transaction;
+  const skipped = topology !== undefined && transaction !== undefined
+    ? await writeAndState(root, edits, options, topology, known, transaction)
+    : await writeOnly(root, edits, options);
   const skippedSlugs = new Set(skipped.map((item) => item.item.slug));
   const records: CuratedLinkRecord[] = [];
   for (const edit of edits) {
@@ -520,4 +549,63 @@ async function applyEdits(
   for (const item of skipped) {
     output.status("!", output.warn(`Link review write skipped for "${item.item.slug}" — ${item.reason}`));
   }
+}
+
+/**
+ * Write the edits with no emission scope, exactly as this stage always has.
+ *
+ * @param root - Project root the writes are confined under.
+ * @param edits - The pages to write.
+ * @param options - The run's write seams.
+ * @returns The pages the trust floor skipped.
+ */
+async function writeOnly(
+  root: string,
+  edits: readonly ReviewEdit[],
+  options: LinkReviewOptions,
+): Promise<readonly SkippedWrite[]> {
+  const { skipped } = await applyCompilePageWritesLocked(
+    root,
+    edits.map((edit) => edit.write),
+    pageStoreOptions(options.seams?.sink, options.seams?.remover, options.seams?.transaction),
+  );
+  return skipped;
+}
+
+/**
+ * Write the edits inside the caller's batch, then state what each committed edit established.
+ *
+ * THE BATCH IS AMBIENT HERE, so the sink joins it and the port's appends join it too; passing the
+ * transaction to the write options as well would open a SECOND one. Everything this function does
+ * therefore commits or rolls back as one unit with the pages it describes (binding rule 5).
+ *
+ * @param root - Project root the writes are confined under.
+ * @param edits - The pages to write.
+ * @param options - The run's write seams.
+ * @param topology - The topology port.
+ * @param known - Every page slug this wiki holds.
+ * @param transaction - The batch the writes and the facts share.
+ * @returns The pages the trust floor skipped, which state nothing.
+ */
+async function writeAndState(
+  root: string,
+  edits: readonly ReviewEdit[],
+  options: LinkReviewOptions,
+  topology: PageTopologyEmitter,
+  known: readonly string[],
+  transaction: PageBatchTransaction,
+): Promise<readonly SkippedWrite[]> {
+  return await transaction(async () => {
+    const { skipped } = await applyCompilePageWritesLocked(
+      root, edits.map((edit) => edit.write), pageStoreOptions(options.seams?.sink, options.seams?.remover));
+    const blocked = new Set(skipped.map((item) => item.item.slug));
+    for (const edit of edits) {
+      if (blocked.has(edit.write.slug)) continue;
+      await topology({
+        slug: edit.write.slug, created: false,
+        rewrite: { before: edit.before, after: edit.after, known },
+      });
+    }
+    return skipped;
+  });
 }

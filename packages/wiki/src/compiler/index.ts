@@ -2030,7 +2030,8 @@ async function finalizeWiki(
     // used. Ordered after resolution so a link resolution has just created is
     // already valid and never looks repairable.
     await repairAndApplyLinks(
-      root, env, seams.content, seams.scan, seams.sink, seams.remover, seams.transaction);
+      root, env, seams.content, seams.scan, seams.sink, seams.remover, seams.transaction,
+      seams.topologyEmission);
     // The reference review runs LAST, and the position is the contract rather than a
     // convenience. Three properties depend on it:
     //   1. It needs every article of the run to exist, so a page it edits links to a

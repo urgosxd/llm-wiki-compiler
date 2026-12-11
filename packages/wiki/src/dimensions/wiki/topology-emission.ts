@@ -219,7 +219,9 @@ import type {
   PageTopologyMerge,
   PageTopologyPageFacts,
   PageTopologyReconcile,
+  PageTopologyRewrite,
 } from "../../trust/page-apply.js";
+import { resolvedTargets } from "../../compiler/resolved-targets.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
 import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
@@ -689,12 +691,24 @@ function pageFacts(
  * @param request - The page, and the link set its approved body resolves.
  */
 async function emitPageFacts(scope: EmissionScope, request: PageTopologyPageFacts): Promise<void> {
-  const declared = request.created;
-  const deltaForm =
-    (request.established?.length ?? 0) > 0 || (request.withdrawn?.length ?? 0) > 0;
-  if (!declared && !deltaForm && request.links === undefined) return;
+  if (!hasFactsToDecide(request)) return;
   const folded = await scope.versions();
   await appendFacts(scope, folded, factsOf(request, folded), `"${request.slug}"`);
+}
+
+/**
+ * Whether this request carries anything a fact could be decided FROM.
+ *
+ * Three forms, one meaning: a declaration, the whole link set a gate approved, the two bodies a
+ * post-seam stage changed, or a delta a fixture declared. A request with none of them describes no
+ * change, and loading the fold for it would be a log read per silent page.
+ *
+ * @param request - The page's facts request.
+ * @returns True when at least one form is present.
+ */
+function hasFactsToDecide(request: PageTopologyPageFacts): boolean {
+  if (request.created || request.links !== undefined || request.rewrite !== undefined) return true;
+  return (request.established?.length ?? 0) > 0 || (request.withdrawn?.length ?? 0) > 0;
 }
 
 /**
@@ -722,9 +736,12 @@ async function emitMergedFact(
  * The link set a page's fact decision compares against the log.
  *
  * ONE FORM IS THE RULE. When the caller supplies the approved link set (the resolver always does),
- * that set IS the answer. A caller that drives the port with a DECLARED delta instead is answering
- * the same question from the other end — the edges the log holds, plus what its rewrite established
- * and minus what it withdrew — so the two forms cannot disagree about what becomes a fact.
+ * that set IS the answer. A POST-SEAM stage that holds the two bodies it changed hands those over
+ * instead, and the delta is derived here from the AFTER body — see {@link rewriteDelta} — so the
+ * statement of what a page means stays single. A caller that drives the port with a DECLARED delta
+ * is answering the same question from the other end — the edges the log holds, plus what its
+ * rewrite established and minus what it withdrew — so no form can disagree about what becomes a
+ * fact; the declared one exists for fixtures and is not used by any production stage (F11).
  *
  * @param request - The page's facts request.
  * @param held - The edges the log currently holds for this page.
@@ -732,10 +749,41 @@ async function emitMergedFact(
  */
 function approvedLinks(request: PageTopologyPageFacts, held: ReadonlySet<string>): ReadonlySet<string> {
   if (request.links !== undefined) return new Set(request.links);
+  const delta: { established?: readonly string[]; withdrawn?: readonly string[] } =
+    request.rewrite === undefined ? request : rewriteDelta(request.rewrite);
   const approved = new Set(held);
-  for (const to of request.established ?? []) approved.add(to);
-  for (const to of request.withdrawn ?? []) approved.delete(to);
+  for (const to of delta.established ?? []) approved.add(to);
+  for (const to of delta.withdrawn ?? []) approved.delete(to);
   return approved;
+}
+
+/**
+ * What a POST-SEAM rewrite changed in a page's link set, DERIVED from the two bodies it touched.
+ *
+ * THE EMITTER DOES THE DERIVING, and that is the whole point of this form. A stage that declared
+ * "this rewrite established beta" would be making a second statement of what its page means, and
+ * the emitter already makes the first — so a stage could state an edge its body does not hold and
+ * no diff of the log against itself would show it. Here the after body is resolved with the
+ * resolver's OWN rule (`resolvedTargets`), narrowed by the same `known` set, so the fact is a
+ * statement about the bytes the write stored.
+ *
+ * ONLY THE DIFFERENCE IS ESTABLISHED OR WITHDRAWN. An edge the before body already held and the
+ * after body keeps is not this stage's to state: it was already true, and stating it again would
+ * make a rewrite of one mention re-state a page's whole link set.
+ *
+ * @param rewrite - The two bodies, and the page set that decides what a mention names.
+ * @returns What the rewrite added, and what it removed.
+ */
+function rewriteDelta(
+  rewrite: PageTopologyRewrite,
+): { readonly established: readonly string[]; readonly withdrawn: readonly string[] } {
+  const known = new Set(rewrite.known);
+  const before = resolvedTargets(rewrite.before, known);
+  const after = resolvedTargets(rewrite.after, known);
+  return {
+    established: [...after].filter((slug) => !before.has(slug)),
+    withdrawn: [...before].filter((slug) => !after.has(slug)),
+  };
 }
 
 /**
