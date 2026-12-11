@@ -3049,10 +3049,12 @@ Nothing below was obtained by re-running anything after the hold. In the order o
    `test/post-seam-emission.test.ts`, `test/markdown-byte-identity.test.ts` and the module's own
    `topology-events.test.ts` — **`Test Files 8 passed (8) · Tests 44 passed (44)`**.
 
-**WITHHELD BY THE HOLD, and not to be read as passing:** the re-run of the `vitest related` population
-(its first run carried two contended timeouts, so its 329/332 is not a clean statement), `tsc --noEmit`,
-`pnpm run lint`, `scripts/fallow-ci.sh`, and **the gate of record**, which was never started in this
-unit. The unit is therefore **PARTIAL on validation breadth, COMPLETE on the mechanism and its red
+**WITHHELD AT THE TIME OF WRITING, and not to be read as passing:** the re-run of the `vitest related`
+population (its first run carried two contended timeouts, so its 329/332 is not a clean statement) and
+**the gate of record**, which was never started in this unit. **L26 SUPERSEDES the rest of this list,
+not falsifies it:** the focus file, `tsc --noEmit`, `pnpm run lint` and `scripts/fallow-ci.sh` were
+executed afterwards in window 1 and are green — and every item named here was withheld when it was
+written. The unit is therefore **PARTIAL on validation breadth, COMPLETE on the mechanism and its red
 line**, and the missing runs are a window the Manager owns, not a defect this entry hides.
 
 **Trustworthy (assertion-shaped, and fast per case — 89–307 ms in every case quoted above):** (1)-(3),
@@ -3149,10 +3151,11 @@ delta is named rather than buried: the F12-merge case now makes ONE extra `graph
 helper's baseline read — a read that mutates nothing.
 
 **THE DEBT IS NAMED AGAINST THE SHA, and it is three items:** commit `226e170e` carries (i) the helper
-extraction **UNEXECUTED** — no suite and no `tsc` read it; (ii) the breadth run, `pnpm run lint` and
-`fallow:ci` under the base convention (j) now fixes; and (iii) the gate of record. A checkpoint carries
-its own limitations in its own message, and its debt is named against the SHA rather than left to be
-inferred from a green hook.
+extraction — **executed at `2026-12-10T22:59-05:00` in window 1: L26 SUPERSEDES this clause, which was
+TRUE WHEN WRITTEN**; (ii) the breadth run (**still owed**) beside `pnpm run lint` and `fallow:ci` under
+the base convention (j) — **both executed, see L26**; and (iii) the gate of record (**still owed**). A
+checkpoint carries its own limitations in its own message, and its debt is named against the SHA rather
+than left to be inferred from a green hook.
 
 **Withheld under the host-wide hold, and therefore DEPENDENCIES OF CLOSURE, NOT PASSES:** the breadth run
 of the `vitest related` population (its single attempt carried two 30-second timeouts in suites this diff
@@ -3220,7 +3223,11 @@ And one property of the tool bounds what these numbers can ever mean: **`fallow 
 `changed_files_count` but NO per-file path array**, so any future need to NAME the compared files requires
 `git diff --name-only <base> HEAD` alongside it.
 
-**THE STANDING CONVENTION, DECIDED AND NOT PROPOSED, applies from the next unit on:**
+**THE STANDING CONVENTION, DECIDED AND NOT PROPOSED, as first stated — SUPERSEDED BY L26, and not
+falsified by it:** on a branch with commits ahead of `main` it DID remove the collision; it simply does not
+GENERALISE, because on `main` the merge-base equals `HEAD` again and reproduces the vacuous form the
+convention was introduced to remove. The final form is `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` plus a
+POST-COMMIT verdict with `FALLOW_BASE=HEAD^` — L26 records it and its reasons.**
 
 ```bash
 FALLOW_BASE=$(git merge-base main HEAD)
@@ -3248,3 +3255,261 @@ measurement is not evidence about this diff. **The rule the next window's self-c
 ACTIVITY, not swap OCCUPANCY**, because occupancy may be STRUCTURAL on this host — `4092 / 4095 MB` with
 `loadavg` falling is not the same condition as the same occupancy while pages are moving, and only the
 latter starves a spawned suite.
+
+### L26 — F14 verification window 1 — the helper executed, the static gates green, and two measurements about workers
+
+This entry records the first verification window F14 got after the host hold. **The helper extraction was
+executed at `2026-12-10T22:59-05:00` in window 1; L25's UNEXECUTED clause is SUPERSEDED by L26, not
+falsified by it** — it was TRUE WHEN WRITTEN, and this document's own rule is that a Log describes what
+was true when it was written (L19(e) applies the same rule to a stale count). Nothing else about the debt
+changed — the breadth population and the gate of record are still owed (f) — and nothing here is claimed
+beyond what a saved log or an analyzer's own JSON shows.
+
+**Every string this entry quotes in backticks was read back against its source file with `grep -F`, and
+the count is non-zero in the source AND in this document.** The strings that came from the window's report
+rather than from a saved log are marked as such in place; a named limitation beats a citation that does
+not resolve.
+
+#### (a) THE FOCUSED RUN — TRUSTWORTHY, and it discharges debt item (i)
+
+`corepack pnpm exec vitest run test/index-membership-f12.test.ts`, exit `0`, from
+`/tmp/f14-focused.log`:
+
+```
+ ✓ test/index-membership-f12.test.ts (6 tests) 363ms
+
+ Test Files  1 passed (1)
+      Tests  6 passed (6)
+   Duration  7.47s (transform 1.89s, setup 21ms, collect 3.81s, tests 363ms, environment 0ms, prepare 94ms)
+
+EXIT_STATUS=0
+```
+
+**SIX EXECUTED AND ZERO SKIPPED**, which is the half that matters: every case of that file is behind
+`it.skipIf(!reachable)`, so a `skipIf` that had flipped would have printed a green population of zero
+executed cases. The two cases that run through the extracted `stageSameScopeMerge` are named by the log's
+own identity lines — `CLOSES an UNTOUCHED page's edge when its TARGET is MERGED away, without retargeting it (F12)`
+and `advances the scope's held state on a SAME-SCOPE merge, so the run states ONE fact (F14)` — and their
+evidence lines are, byte for byte:
+
+```
+[f14-merge] the run's facts, in order: ["ConceptMerged concepts/beta-topic"] | log=[] | projection=[]
+[f12-merge] A→B newest edge fact: {"type":"LinkEstablished","genesis":false} | log=[] | projection=0 | index=0 | rows=[]
+```
+
+So the F14 pin still states ONE fact in the ordered sequence with the fold's current-edge set and the
+rebuilt projection both empty, and the F12 merge case still reads an empty log beside an empty projection
+— through the helper, not around it.
+
+**DEBT ITEM (i) IS DISCHARGED:** the helper extraction moves from UNEXECUTED to **executed and green**.
+The one behavioural delta L25 flagged — the F12-merge case's extra `graph_events` SELECT — is inside that
+green run, so it is no longer a prediction.
+
+#### (b) THE STATIC GATES — TRUSTWORTHY, with ONE of the three re-read from a file
+
+- `tsc --noEmit` — **no output, rc `0`** (9.54 s). Window-reported; no log was saved for it.
+- `pnpm run lint` — **rc `0`**, and the ratchet is RECORDED AS REPORTED BY THE WINDOW RATHER THAN QUOTED,
+  because no log of it was saved: it reported 2543 files scanned, with 550 baseline violations in 392
+  files across 417 rule/file entries, and no regression. The numbers are recorded; the sentence is not
+  presented as a citation, because a citation this entry cannot resolve is worse than a stated fact.
+- `FALLOW_BASE=$(git merge-base main HEAD) bash scripts/fallow-ci.sh` — **rc `0`, NO vacuous-base
+  warning**, the SECOND exercise of what (j) first stated, and it holds **ON A BRANCH**; the `main` case is
+  exactly why that convention was then SUPERSEDED — see (f). Its analyzer JSON
+  (`/tmp/f14-fallow.json`) is a READ, not an inference:
+
+```
+"verdict": "pass"
+"changed_files_count": 4
+"base_ref": "c02e77e1bbf398d816f188453226128b37ef376b"
+"head_sha": "baf2706a"
+"duplication_introduced": 0
+```
+
+The base is `c02e77e1`, `head_sha` is `baf2706a`, **four files were compared** and the introduced counters
+are zero — consistent with `git diff --stat main...HEAD`, which this session observed printing 4 files, 544
+insertions and 21 deletions. **That is the comparison the earlier commit's hook could only infer;
+here the count is read.**
+
+#### (c) DOES `-- --maxWorkers=N` REACH VITEST — DEFINITIVE YES, TRUSTWORTHY
+
+It was settled by a runtime probe, not by reading turbo's documentation and not by `--dry` (`turbo 2.11.10`
+does not print passthrough arguments in a dry run, which is the reason the probe was needed at
+all). From `/tmp/f14-turbo-probe2.log`:
+
+```
+//:test: $ vitest run --maxWorkers=notanumber
+...
+//:test:  Test Files  no tests
+//:test:       Tests  no tests
+//:test:      Errors  1 error
+//:test:    Duration  2.89s (transform 86ms, setup 0ms, collect 0ms, tests 0ms, environment 0ms, prepare 0ms)
+...
+//#test:  ERROR  command (/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-wiki-topology-delegated/) /home/urgosxd/.local/share/pnpm/bin/pnpm run test --maxWorkers=notanumber exited (1)
+```
+
+The echoed command proves the flag reaches `vitest run`, and the failure proves vitest CONSUMES it
+(`RangeError: Invalid array length`, from the fork pool sizing itself). **ZERO TESTS RAN** — the probe
+never spawned a suite to completion — and the `--help` variant printed vitest's own help. The window
+reports the probe's total wall time as 4.03 s inside a 10-second timeout.
+
+**WHAT THAT MEANS FOR THE INSTRUCTIONS, in one sentence:** turbo forwarding post-`--` arguments is
+MEASURED rather than assumed, so a `-- --maxWorkers=N` instruction was MECHANICALLY CORRECT — the value
+genuinely reaches vitest and genuinely lowers the cap. **What was NOT correct was the arithmetic around
+it:** the cap only binds when the run has more than one file to distribute, so a one-file run cannot
+demonstrate it. **The flag works; the claim about it was overstated.**
+
+**A DURABLE REGRESSION PIN FOR THIS PASSTHROUGH WAS PROPOSED AND NOT COMMISSIONED, for three reasons:**
+(a) it is outside **S6/S7**, and this feature is closing rather than opening; (b) it is SPAWN-BASED
+(`execFileSync` of `turbo run test`), which adds roughly **60 s** to a gate run that is already **~23
+minutes** and memory-bound on this host; and (c) the question is now ANSWERED AND RECORDED, so the durable
+protection against re-litigation is the record itself. **It belongs to whoever owns the turbo and CI
+surface, not to this feature.** The probe, recorded so nobody re-derives it: `turbo run test --filter=//
+-- --maxWorkers=notanumber` echoed `//:test: $ vitest run --maxWorkers=notanumber` and then failed, its
+last line being `pnpm run test --maxWorkers=notanumber exited (1)`, with zero tests run, in 4.03 s under a
+10 s timeout; plus the cheaper `--help` form, which printed vitest's own help in **733 ms**.
+
+#### (d) THE WORKER COUNT — MEASURED, AND ITS CEILING IS PART OF THE RESULT
+
+Dense sampling at 0.25 s across a 7.7 s run, **19 samples**, reported by the window: the maximum observed
+is **TWO** vitest processes in any one sample — `node (vitest)` plus exactly one `node (vitest 1)` — and
+`node (vitest 2)` never appears. The re-run behind those numbers is in
+`/tmp/f14-focused-dense.log` (`Duration  7.70s`, `Tests  6 passed (6)`, exit `0`); the sampling counts
+themselves are window-reported.
+
+**AND THE MEASUREMENT CANNOT DISTINGUISH A CAP OF 4 FROM A CAP OF 2:** this run had ONE test file, and
+vitest cannot use more than one worker for one file. So the session-long "two workers" claim is not
+supported by any count taken today, and it is not refuted either — it is **unsettled at this ceiling**.
+Settling it needs a MULTI-FILE run, and the gate window is where it will be sampled again.
+
+#### (e) THE WINDOW IS BRACKETED, AND ITS OPENING IS DECLARED
+
+**THE STANDING RULE, stated here as a rule and not as an excuse: A WINDOW IS VALID WHEN IT IS BRACKETED BY
+TWO CLEAN READINGS, one before and one after the run, with the gap between the FIRST FAILING read and the
+OPENING read stated.** This window's bracket, every reading window-reported:
+
+| reading | when | what it held |
+| --- | --- | --- |
+| first — FAILED two items | `22:58:41` | a live foreign suite from `feat-kg-event-sourced-graph`, and available memory `3998 MB` — 2 MB under the line |
+| opening — CLEAN | `22:59:22` | loadavg `2.25`, available `4135 MB`, zero suite processes, `vmstat` si/so `0/0` |
+| the run | inside the bracket | 7.47 s |
+| closing — CLEAN | after the run | loadavg `3.03`, available `4535 MB`, zero suite processes |
+
+The gap between the first FAILING read and the opening read is **41 seconds**.
+
+**WHY THE RULE IS THE BRACKET AND NOT "THE FIRST READING MUST BE CLEAN":** requiring a clean FIRST read
+would discard a window that had just opened, and it would fail for reasons unrelated to the run — the same
+class of defect as reading swap OCCUPANCY instead of swap ACTIVITY. **A bracketed window whose opening is
+DECLARED is stronger evidence than a lucky first read**, because it states what was true before and after
+and leaves the judgement where it belongs, with the reader.
+
+**Classification: TRUSTWORTHY WITH A DISCLOSED OPENING.**
+
+#### (f) WHAT IS STILL OWED, and WHERE the tree has to be measured
+
+**Still owed against `226e170e`:** the breadth `vitest related` population over the two changed sources,
+and the gate of record. **Neither is claimed anywhere in this entry.** **PAID:** debt item (i) — the helper
+extraction — and the `lint`/`fallow:ci` half of item (ii).
+
+**AND A NEW DEPENDENCY: main has moved, so this branch can no longer fast-forward into it.** `main` is now
+`2fb88073`, a DOCS-ONLY commit sitting on `c02e77e1`; the code tree is unchanged. Therefore, **BEFORE the
+final gate of record, `main` must be MERGED INTO this branch and the tree re-measured** — the gate has to
+measure the tree that LANDS, and it is not run against a branch that cannot land.
+
+The fallow base for the docs commit is unchanged and was RESOLVED rather than assumed:
+`git merge-base main HEAD` with `main` at `2fb88073` and `HEAD` at `baf2706a` prints
+`c02e77e1bbf398d816f188453226128b37ef376b`, because main's new docs commit is not an ancestor of this
+branch.
+
+**And the convention is now CONFIRMED BY TWO INDEPENDENT BRANCHES:** the other branch hit the identical
+trap — base equal to `HEAD` at pre-commit time, gate compared nothing, exit `0` — and repaired it with
+`git merge-base main HEAD`, not with a bypass and not with a new base guess. **A rule exercised twice
+independently is stronger evidence than a rule asserted once.**
+
+**AND THE CONVENTION WAS THEN CORRECTED BY ITS OWN SECOND EXERCISE — this SUPERSEDES L25(j), and does not
+falsify it.** `FALLOW_BASE=$(git merge-base main HEAD)` is **WRONG WHEN `HEAD` IS `main`**: on `main` the
+merge-base equals `HEAD`, so fallow compares ZERO files and exits `0` WITH the warning — **the exact defect
+the convention was meant to remove, reintroduced by the convention itself**. The other branch found it by
+committing ON `main`; here it is recorded by reading the expression, which costs nothing and is the reason
+the finding is in this entry at all.
+
+**THE SETTLED CONVENTION, each clause with the reason it exists:**
+
+1. **ALWAYS `export FALLOW_CI_REQUIRE_DISTINCT_BASE=1` for the fallow gates.** It is what CI already
+exports, and it makes the vacuous form **REJECT instead of WARN** — **a warning is not a gate**, so the
+gate must not depend on somebody reading one.
+2. **THE VERDICT RUN IS POST-COMMIT, with `FALLOW_BASE=HEAD^`.** It is the only base that is never `HEAD`,
+exists on a branch and on `main` alike, and measures exactly THAT COMMIT's changeset — which is what a
+per-commit verdict is supposed to measure.
+3. **Pre-commit on `main` is NOT a verdict**, because before the commit there is no non-vacuous base to
+name. Commit, then verify with `HEAD^`.
+4. **On a branch, the merge-base with `main` stays useful** for the BRANCH-LEVEL view; per-commit verdicts
+use `HEAD^`.
+
+**The invariant all four clauses serve, stated so a future convention can be judged by it instead of by how
+well it reads: the base a gate resolves must be able to DIFFER from `HEAD`.** The commit that carries THIS
+entry is verified POST-COMMIT (`FALLOW_BASE=HEAD^` with `FALLOW_CI_REQUIRE_DISTINCT_BASE=1`) — the first
+application of the settled form — and **no result is claimed here**, because this entry is written before
+that commit exists.
+
+#### (g) TWO SIDE EFFECTS, so nobody hunts a leak that is not there
+
+The turbo probe started a reusable pgvector container `cranky_banzai` before it failed validation, and a
+third worktree's suite also started and ended its own container pair during the window. Under the
+host-wide gate-arbitration rule **neither was touched** by this unit.
+
+#### (h) THE ADOPTION REFRESH — the cache was CLEARED, and the run STARTED a new container
+
+The stale adoption cache `.llmwiki/test-database.json` was read, confirmed UNTRACKED and gitignored
+(`.gitignore:10` is `.llmwiki/`), and deleted — `rm -v` reported the removal, `.llmwiki/` kept
+`build-stamp.json`, and `dist/` was untouched. The next single-file run then printed a line whose VERB is
+`started pgvector/pgvector:pg16 container clever_sutherland` — **not `reused`, not `adopted`** — and its
+population and cost are, from `/tmp/f14-adoption.log`:
+
+```
+ Test Files  1 passed (1)
+      Tests  6 passed (6)
+   Duration  9.06s (transform 2.23s, setup 21ms, collect 4.70s, tests 397ms, environment 0ms, prepare 88ms)
+```
+
+The refreshed cache now records container `clever_sutherland` with `reused` false, and the long-lived
+`pensive_lalande` was NEITHER adopted NOR touched. (The cache record also carries a connection URL; this
+entry does not quote it, and it quotes no credential-bearing line from any log.)
+
+**AND THAT IS WHY THE CONFOUND IS STRUCTURAL RATHER THAN A STATE PROBLEM — the useful finding:** the suite
+WRITES the cache at START, and its testcontainers/Ryuk pair REAPS the container at process exit, so a
+`reused:false` entry on disk ALWAYS names a container that is already gone. That is exactly the shape of
+the `cranky_banzai` entry that was called stale. Two independent probes agreed `clever_sutherland` was
+already gone ~12 s after the run: `docker ps -a --filter name=clever_sutherland` returned 0 matches, and
+nothing published port 33997.
+
+**Therefore DELETING THE CACHE FIXES ONE INSTANCE, NOT THE CONDITION:** the next ordinary run recreates it,
+and only a `reused:true` entry — adoption of a SURVIVING container — can leave a live target. **The durable
+fix belongs to the WRITER'S scope** (reuse/hold semantics, or validating the container at resolve time),
+and it is a NAMED FOLLOW-UP. **This feature did not make that fix and was not authorised to.**
+
+**Operational consequence for the next window:** a run that starts fresh pays setup time that an adopting
+run does not. Expect it, and do not read the longer duration as contention.
+
+**THE CONTEXT, so the number is not laundered — one claim per classification.** The refresh ran with a
+FOREIGN suite live in BOTH bracket readings (`feat-kg-event-sourced-graph`, root PID `1940664`, running
+`pnpm exec vitest run packages/llmwiki-kg/ts/src/core/ --maxWorkers=2`). Bracket, window-reported: before
+`23:05:22` loadavg `6.55`, available `3412 MiB`, swap `4089/4095`; after `23:05:56` loadavg `5.83`,
+available `2951 MiB`, swap `4095/4095` **exhausted**. So the GREEN is **CONTENDED for TIMING AND
+DURATION** — the 9.06 s is **not a baseline** — while the **ADOPTION IDENTITY is load-independent and
+TRUSTWORTHY**: cache absent, the setup STARTED a brand-new container, `reused` false. Identity yes;
+timing no.
+
+#### (i) ADVISORY (b) — the ADOPTED container carries the label the FIXTURE says it skips
+
+The adopted shared container `pensive_lalande` carries the label `org.testcontainers.session-id` with the
+session value reported by the window as `c6d2122ffd2c`, while the comment at
+`test/fixtures/testcontainers-postgres.ts:74` states the opposite in its own words — `Ryuk never sees it`
+— and the rest of that comment says the reuse path skips the label the reaper filters on, so no reaper
+deletes the adopted container when the run ends. **A stated invariant that the artifact contradicts.** The
+failure it permits is specific: a future Ryuk from a MATCHING session reaping the shared container
+MID-RUN. It is PRE-EXISTING, that session's Ryuk is gone, and it is outside this feature — **left to
+whoever owns that fixture; this feature did not touch it.**
+
+**S# covered: none new, and claimed for none.** This entry changes no behaviour, no event type and no
+criterion; it EXECUTES the evidence L25 claims for **S6** and **S7**, and the pins it runs are the ones
+L25(b) and L25(f) already name.
