@@ -1639,3 +1639,173 @@ and this recording lands inside a path that is **already one of that delta's thr
 non-Markdown content, and **lengthens the delta without being able to move the label.** It was written and **left
 uncommitted**, by direction; the uncommitted state is part of what this entry reports rather than a step left
 undone.
+
+## The successor rule: a citation that resolves to the wrong thing is worse than one that resolves to nothing
+
+**A CITATION THAT RESOLVES TO THE WRONG THING IS MORE DANGEROUS THAN ONE THAT RESOLVES TO NOTHING, BECAUSE AN
+EMPTY RESULT PROMPTS A SEARCH AND A FULL RESULT STOPS ONE.**
+
+**The asymmetry is not about damage, it is about the next move.** A citation into a name that does not exist returns
+nothing, and nothing is a refusal: the reader searches, and the search is the repair starting by itself. **A citation
+that lands on a VALID, LIVE, WELL-FORMED object is ANSWERED — and the answer is the end of the enquiry**, because the
+result has the shape of the thing cited and the reader has no reason left to doubt it.
+
+**BORN-WRONG LEAVES A HOLE. DATED LEAVES A SUCCESSOR, AND A SUCCESSOR LOOKS CORRECT.** Both are dead citations and
+only one of them is self-announcing, which is why the classifier in §"The citation classifier's fourth output: DATED"
+needed a fourth output at all: a dead line read in the present tense cannot tell the two apart, and **only the object
+the line is asked about can.**
+
+**The measured instance, and it is this record's own.** The forensics section cites `.git/packed-refs:94`
+(§"The upstream forensics: the worked instance of measuring an unexplained object"). Read now, in the primary
+checkout — in this worktree `.git` is a file, so the path exists only there, resolved with
+`git rev-parse --git-common-dir`:
+
+```
+$ sed -n '94p' <git-common-dir>/packed-refs
+0e7d0645bab2367b1f964fbecb933d926747558b refs/stash
+$ git rev-parse refs/stash
+0e7d0645bab2367b1f964fbecb933d926747558b
+$ git cat-file -t 0e7d0645bab2367b1f964fbecb933d926747558b
+commit
+```
+
+**WHAT THAT LINE IS, measured rather than described:** a real ref, an exact 40-hex sha, and `awk 'NR==94{print NF}'`
+printing `2` — **the same arity as every other ref line in the file** — naming an object that exists and is the type
+it should be. **The line did not stop resolving. It stopped naming the ref it was cited for, and it now names a
+different one.** A reader who asks *does `.git/packed-refs:94` hold a ref?* gets `yes`; a reader who asks *does it
+hold `refs/remotes/atomicstrata/main`?* gets `no`. **Only the second question is answerable from the artifact, and
+it was asked here only because the classifier had already been made to ask it.** **And `refs/stash` is the worst
+available successor: it is a ref every checkout has, it resolves to a commit, and nothing about reading it looks
+wrong — it simply answers a question nobody asked.**
+
+**The rule, stated for the next reader: A CITATION MUST BE CHECKED AGAINST THE OBJECT IT NAMED, NOT AGAINST WHETHER
+ITS ADDRESS STILL ANSWERS SOMETHING.** An address that answers is a resolved citation only when the answer is the
+thing.
+
+## The rule in its final form, and the seven instruments that looked right
+
+**A WRONG THING THAT LOOKS RIGHT IS WORSE THAN A RIGHT THING THAT LOOKS WRONG.**
+
+**A right thing that looks wrong invites the one correction that settles it:** it under-claims, so somebody checks,
+and the check costs a search. **A wrong thing that looks right spends the check without performing it** — it arrives
+with the shape of evidence, consumes exactly the verification it needed, and returns a verdict instead. **The cost of
+the second is not the error; it is the error plus the cancelled enquiry.**
+
+### The audit: one line per instrument, in the order the day produced them
+
+1. **THE COUNT — looked complete.** `typecheck:tests` scanned **86 paths and 235 diagnostics, exactly one above
+   baseline, and printed ONE line**: the one that crossed. It looked like a summary of the codebase and was a
+   statement about the crossed line (§"A ratchet's output names what crossed the line, not what it scanned").
+2. **THE GUARD — looked placed.** The independent measurement was dispatched **in parallel with the push it was
+   meant to gate**; it agreed, and agreement is evidence about the world and silent about order. It looked like a
+   gate and was **a post-mortem with a form** (§"Rule two — a guard must precede the act it guards").
+3. **THE RANGE — looked like a record.** The window's interval was computed by reading `ps lstart` (LOCAL time)
+   against `date -u` (UTC), **wrong by the UTC offset and wrong in the direction that still printed clean**. It
+   looked like a record of a run's purity and was two readings that were never in the same units (§"The window rule,
+   and the fifth clause it was missing").
+4. **THE REF — looked like the remote.** `refs/remotes/origin-ssh/main` carries two reflog entries and **neither is a
+   fetch**: both read `update by push`. It looked like a memory of the remote and was a record of what this checkout
+   pushed (§"Rule one — a remote-tracking ref is a memory of the remote, not the remote").
+5. **THE CITATION — looked resolved.** `.git/packed-refs:94` still returns a ref, an exact 40-hex sha, two fields and
+   a live commit object. It looked like the citation and was `refs/stash` (the section above).
+6. **THE TOOL — looked like an instrument.** The bundler's "imported … but never used" notice named
+   `configuredDatabaseUrl` in `packages/wiki/src/dimensions/activation.ts`, **imported at `:57`, re-exported at
+   `:122`, consumed at `packages/wiki/src/utils/lock.ts:71` and `:356` and `scripts/link-candidates-db.ts:53` and
+   `:181`.** It looked like a finding about code and was a claim about the module graph (§"The unused import: a
+   tool's notice, and the shape it worked in").
+
+**NONE OF THEM LOOKED BROKEN.** Six instruments, six different shapes of artefact, and **not one of the six printed
+an anomaly a reader could have seen as an anomaly** — each one printed a success. That is the whole finding, and it
+is why the rule needs the word *looks*: the defect was never in a value, it was in what the value was taken to be.
+
+### The seventh entry: ours, and the reason a rule needs one
+
+**A RULE GROUNDED ONLY IN OTHER PEOPLE'S ERRORS IS A RULE THAT EXEMPTS ITS AUTHOR.** So the seventh entry is an
+instance from **this very landing**, on the commits that carry these sections — `25254c6b`, `9a8dd670` and
+`47173608`, whose deltas contain **nothing but Markdown**, measured with `git show --name-only`: two of them
+`docs/wiki-event-sourced-topology.md` alone, the third that file plus `odd/tasks/kg-event-sourced-graph.md`. **The
+pre-commit fallow gate passed over that `.md`-only delta** (`.husky/pre-commit:26` → `pnpm run fallow:ci`), and its
+pass reported **"nothing code-shaped changed"** rather than **"code verified"**.
+
+**FALLOW'S BEHAVIOUR IS CORRECT, AND THAT IS THE POINT OF THE ENTRY.** An `.md`-only delta **should** pass a
+code-health gate: there is no code to judge, and a gate that failed here would be the wrong instrument answering the
+wrong question. **THE DEFECT IS IN THE WORD, NOT THE GATE:** *verdict pass* READS as *code verified* and MEANS *no
+code to judge* — **a gate that looks like a verdict over zero compared files.** And it is the same defect as calling
+a tree GATED when it is MEASURED MODULO an `.md`-only delta (§"main moved, and its tree's label is MEASURED MODULO
+AN `.md`-ONLY DELTA — not 'gated'"): **the behaviour is right and the LABEL does more work than the evidence.**
+
+**AND THE GUARD THAT ALREADY EXISTS DOES NOT COVER IT — stated precisely, because this is the part a reader would
+assume it does.** `refuse_vacuous_base` (`scripts/fallow-ci.sh:123-145`) refuses only when
+`merge-base(${ref}, HEAD)` **is HEAD**, and `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` turns that warning into exit 2
+(`:139-140`, "the gate compared nothing and a pass would be a statement about nothing"); the report gate separately
+refuses a report whose `changed_files_count` is `0` (`scripts/check-fallow-report.mjs:77-78`, message at `:55-56`).
+**Both guards are satisfied here: the base differs and the compared set is not empty. It contains no code.**
+`FALLOW_CI_REQUIRE_DISTINCT_BASE=1` **ENSURES THE BASE DIFFERS. IT DOES NOT ENSURE THE COMPARISON CONTAINS
+ANYTHING** — and **A DISTINCT BASE WITH AN EMPTY CODE DELTA IS A VACUOUS VERDICT THE GUARD CANNOT SEE.**
+
+**And the guard's presence is what makes that gap so hard to see: THE GUARD'S EXISTENCE IS WHAT MAKES THE GAP HARD
+TO SEE — A MISSING GUARD INVITES A SEARCH, A PRESENT ONE ENDS IT.** **That is the general shape of the whole day's
+troubleshooting, and it is worth naming once, plainly: NOT A GUARD THAT WAS NEVER BUILT, BUT A GUARD POSITIONED ONE
+STEP AWAY FROM THE THING IT GUARDS** — the distinctness check standing where the content check belongs, the
+measurement dispatched beside the push instead of before it. **And it belongs to the same family as the arrangement
+finding (§"The arrangement family, and the claim that makes it a finding"), because here the failure is not absence
+but PROXIMITY.**
+
+**THE TWO REPAIRS, NAMED AS DIFFERENT IN KIND, because they are not the same guarantee:**
+
+- **(i) EXTEND THE GUARD** to require a **non-empty code delta** — this makes a vacuous verdict **IMPOSSIBLE**.
+- **(ii) LABEL THE VERDICT VACUOUS** when the delta contains no code — this makes a vacuous verdict **VISIBLE**.
+
+**"A GATE THAT CANNOT BE VACUOUS" AND "A GATE THAT SAYS WHEN IT IS" ARE NOT THE SAME GUARANTEE: the first removes
+the failure, the second removes the silence, and a record that does not distinguish them will accept either as a
+fix.** Neither is applied here.
+
+**AND THIS IS THE ONLY ENTRY IN THE AUDIT WHOSE AUTHOR IS US** — the rule catching the recorder in the act of
+recording, which is worth more than the other six together, because those were somebody else's instruments and this
+one is ours. **NONE OF THEM LOOKED BROKEN — INCLUDING, AND ESPECIALLY, OURS.**
+
+### The two questions, and why the second is harder
+
+**STALE ASKS "WHERE DID IT MOVE TO". DATED ASKS "WHAT DOES THIS LINE RESOLVE TO NOW, AND IS THAT THE THING I
+CITED".** The first is settled by a search that succeeds; the second is settled only by holding the citation and
+the artifact side by side and reading the same object twice. **AND ONLY THE SECOND QUESTION CATCHES A SUCCESSOR**,
+because a successor is exactly what the first question, asked alone, reports as a hit.
+
+**A STALE CITATION IS FOUND BY LOOKING FOR THE THING; A DATED ONE IS FOUND BY DISBELIEVING THE THING YOU FOUND.**
+
+**And the reason the audit was hard, stated plainly: EVERY SEARCH RUN TODAY SUCCEEDED** — it returned a count, a
+line, a ref, a green — **AND SUCCESS IS WHAT STOPPED IT.** A search that fails stops the reader and starts an
+investigation; a search that succeeds stops the reader and ends one. **So the audit could not be written as a
+search.** It had to be written as a doubt carried to each of the six results — and the doubt is the one thing in
+this section that no instrument supplied, **because what it asks is not whether a measurement is true but whether it
+is a measurement of the question that was asked.**
+
+### The fabricated-anchor refusal, and the fifth time this record declines to manufacture an artifact
+
+**A DIGEST OF SOMETHING THAT IS NOT THE THING WOULD LOOK LIKE THE STRONGEST KIND OF EVIDENCE IN THIS REPOSITORY AND
+PROVE NOTHING.**
+
+A content hash over `packed-refs` would carry the shape of this record's strongest citations — an artifact, a digest,
+a verifiable identity — and it would prove that **a file existed**, never that `.git/packed-refs:94` named
+`refs/remotes/atomicstrata/main` at the vintage cited. **So the vintage is named BY DESCRIPTION — "the packed file as
+it stood before the rename" — and by description for a measured reason: `.git/packed-refs` is not a tracked artifact
+and has no blob**, since `git ls-files .git/packed-refs | wc -l` prints `0`, so there is no object in this repository
+whose digest could be taken. **NAMING THE LIMITATION IS STRONGER THAN PAPERING IT:** a description cannot be mistaken
+for a digest, while a digest of the file **as it stands now** would be taken for a digest of the cited vintage and
+would be **right about the wrong object** — the sixth instrument's defect, in the one place this record claims to be
+strictest.
+
+**And it is the fifth time this record chooses to refuse to manufacture an artifact.** A refusal is a weaker sentence
+than a proof, and it is the only one available that is still true.
+
+## What this recording of the rule does not claim
+
+**EVERY COMMAND QUOTED ABOVE WAS A READ:** one `sed -n '94p'` and one `awk` over the common directory's
+`packed-refs`, `git rev-parse refs/stash`, `git cat-file -t`, one `git ls-files | wc -l`, one `git show
+--name-only` over three commits, and `grep`/`sed` over two scripts and one hook. **No suite, no build and no gate ran
+for this section, and nothing here claims that any tree is gated.** `main`'s label is unchanged by it and stays what
+the section above established — **MEASURED MODULO AN `.md`-ONLY DELTA at tree `7686e37b`, never "gated"** — and this
+entry lands inside a path that is already one of that delta's three, so it adds no path, touches no non-Markdown
+content, and **cannot move the label.**
+
+**That last clause is not a limitation of this section: it is the seventh entry, restated about itself.**
