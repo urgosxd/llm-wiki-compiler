@@ -256,6 +256,115 @@ export function auditClocks(capture: FlipCapture): readonly CellConflict[] {
   return conflicts;
 }
 
+/**
+ * The columns whose value is a ROW ID THE LOG STATES, so they are audited by RULE and never by value.
+ *
+ * `id` is a stated fact (`S26`: the command layer mints it and the birth event names it), and the mint
+ * is `randomUUID()` (`declared-ids.ts`: `declaredRowId(): return randomUUID()`), with the write path
+ * reusing an existing row's id rather than accepting one (`document-consolidation.ts:473` / `:871`).
+ * So two runs of the same corpus mint DIFFERENT ids while each log states its own: comparing them by
+ * value across runs would demand a reproducibility the mint never had, and excluding them would drop
+ * the one column every foreign key points at. The rule is the only measurement that is both possible
+ * and total — **the row must carry the id its OWN log declares**, which is exactly the fidelity the
+ * projection has to reproduce. This is not an exemption: every id is checked.
+ */
+const STATED_ID_COLUMNS: ReadonlySet<string> = new Set([
+  "id",
+  "from_entity_id",
+  "to_entity_id",
+  "document_id",
+]);
+
+/** The edge identity a captured key or an event states, in the key's own component order. */
+function edgeIdentityOf(payload: { from?: unknown; to?: unknown; type?: unknown; polarity?: unknown; modality?: unknown }): string {
+  const text = (value: unknown): string => (typeof value === "string" ? value : "");
+  return [text(payload.from), text(payload.to), text(payload.type), text(payload.polarity), text(payload.modality)].join("|");
+}
+
+/**
+ * The document ids the capture's OWN log states for each subject, keyed by the subject's identity.
+ *
+ * Read off the events rather than off a fold field, so the rule does not inherit a second definition of
+ * "attributed": every event that names a `documentId` alongside a subject states that document for it.
+ *
+ * @param capture - The capture whose log is read.
+ * @returns One entry per subject identity the log attributed documents to.
+ */
+function statedDocuments(capture: FlipCapture): Map<string, Set<string>> {
+  const stated = new Map<string, Set<string>>();
+  const add = (identity: string, documentId: string): void => {
+    stated.set(identity, (stated.get(identity) ?? new Set<string>()).add(documentId));
+  };
+  for (const event of capture.events) {
+    const payload = event.payload as unknown as Record<string, unknown>;
+    const documentId = typeof payload["documentId"] === "string" ? payload["documentId"] : undefined;
+    if (documentId === undefined) continue;
+    const identityKey = typeof payload["identityKey"] === "string" ? payload["identityKey"] : undefined;
+    // `DocumentAttached` / `DocumentDetached` state a `subject`; the node and edge events state the
+    // subject structurally. Both forms are the log saying WHICH document contributed to WHOM.
+    const subject = typeof payload["subject"] === "string" ? payload["subject"] : undefined;
+    if (subject !== undefined) add(subject, documentId);
+    if (identityKey !== undefined) add(identityKey, documentId);
+    if (payload["from"] !== undefined) add(edgeIdentityOf(payload), documentId);
+  }
+  return stated;
+}
+
+/** The identity a captured attribution key belongs to: the longest stated identity that prefixes it. */
+function subjectIdentityOf(stated: Map<string, Set<string>>, key: string): string | undefined {
+  let match: string | undefined;
+  for (const identity of stated.keys()) {
+    if (key === identity || key.startsWith(`${identity}|`)) {
+      if (match === undefined || identity.length > match.length) match = identity;
+    }
+  }
+  return match;
+}
+
+/**
+ * Audit every STATED-ID cell against the id the capture's own log declares.
+ *
+ * @param capture - The capture whose ids are audited.
+ * @returns One conflict per id cell that is not what its own log states.
+ */
+export function auditStatedIds(capture: FlipCapture): readonly CellConflict[] {
+  const state = foldCapture(capture);
+  const stated = statedDocuments(capture);
+  const conflicts: CellConflict[] = [];
+  const push = (table: PolicyTable, column: string, key: string, expected: CapturedCell, observed: CapturedCell): void => {
+    if (expected === observed) return;
+    conflicts.push({ table, column, policyClass: "folded-state", key, expected, observed });
+  };
+  for (const table of capture.tables) {
+    const audited = columnsFor(table.table).filter((column) => STATED_ID_COLUMNS.has(column.column));
+    if (audited.length === 0) continue;
+    for (const row of table.rows) {
+      const observedId = row.cells["id"] ?? null;
+      if (table.table === "ontology_entities" && audited.some((c) => c.column === "id")) {
+        push(table.table, "id", row.key, state.nodes.get(row.key)?.id ?? null, observedId);
+        continue;
+      }
+      if (table.table === "ontology_relationships") {
+        const edge = [...state.edges.values()].find((candidate) => edgeTupleOf(candidate) === row.key);
+        if (audited.some((c) => c.column === "id")) push(table.table, "id", row.key, edge?.id ?? null, observedId);
+        if (edge !== undefined) {
+          push(table.table, "from_entity_id", row.key, state.nodes.get(edge.from)?.id ?? null, row.cells["from_entity_id"] ?? null);
+          push(table.table, "to_entity_id", row.key, state.nodes.get(edge.to)?.id ?? null, row.cells["to_entity_id"] ?? null);
+        }
+        continue;
+      }
+      // Attribution: the document must be one the log states for THIS subject. A document the log never
+      // attributed to the subject is a conflict (expected null), which is what keeps a stray id visible.
+      const identity = subjectIdentityOf(stated, row.key);
+      const observedDocument = row.cells["document_id"] ?? null;
+      const known = identity === undefined ? undefined : stated.get(identity);
+      const isStated = known !== undefined && observedDocument !== null && known.has(observedDocument);
+      push(table.table, "document_id", row.key, isStated ? observedDocument : null, observedDocument);
+    }
+  }
+  return conflicts;
+}
+
 /** The cell comparison for one (row, column) pair, or `undefined` when the class is a rule. */
 function valueConflict(
   table: PolicyTable,
@@ -265,6 +374,8 @@ function valueConflict(
   observed: CapturedRow,
 ): CellConflict | undefined {
   if (column.label === "event-clock") return undefined;
+  // A stated id is a rule, not a value: `auditStatedIds` measures it against the capture's own log.
+  if (STATED_ID_COLUMNS.has(column.column)) return undefined;
   const frozen = expected.cells[column.column] ?? null;
   const live = observed.cells[column.column] ?? null;
   // `ceases-to-be-stored` is the only class whose expectation is not the frozen value: the column is
@@ -300,31 +411,39 @@ export function compareCaptures(expected: FlipCapture, observed: FlipCapture): C
   const rowConflicts: RowConflict[] = [];
   const cells = new Map<ColumnLabel, number>();
   const byRule = new Map<ColumnLabel, number>();
+  const tableCells = new Map<PolicyTable, number>();
 
   for (const table of expected.tables) {
     const frozenRows = indexOf(expected, table.table);
     const liveRows = indexOf(observed, table.table);
     rowConflicts.push(...rowConflictsOf(table, frozenRows, liveRows));
+    let compared = 0;
     for (const [key, frozenRow] of frozenRows) {
       const liveRow = liveRows.get(key);
       if (liveRow === undefined) continue;
       for (const column of columnsFor(table.table)) {
-        if (column.label === "event-clock") {
+        if (column.label === "event-clock" || STATED_ID_COLUMNS.has(column.column)) {
           byRule.set(column.label, (byRule.get(column.label) ?? 0) + 1);
+          compared += 1;
           continue;
         }
         cells.set(column.label, (cells.get(column.label) ?? 0) + 1);
+        compared += 1;
         const conflict = valueConflict(table.table, column, key, frozenRow, liveRow);
         if (conflict !== undefined) conflicts.push(conflict);
       }
     }
+    tableCells.set(table.table, compared);
   }
 
   const clockConflicts = auditClocks(observed);
-  // The rule class is COUNTED as checked, not skipped: a clock cell that is audited by rule is a cell
-  // the certificate did measure, and a report that dropped it would read as "not counted".
-  cells.set("event-clock", (cells.get("event-clock") ?? 0) + clockConflicts.length);
-  conflicts.push(...clockConflicts);
+  const idConflicts = auditStatedIds(observed);
+  // The rule classes are COUNTED as checked, and counted by the POPULATION they audited — not by how
+  // many of them disagreed. The earlier report counted the conflicts, which made a class look measured
+  // precisely when it was unreadable.
+  cells.set("event-clock", (cells.get("event-clock") ?? 0) + (byRule.get("event-clock") ?? 0));
+  cells.set("folded-state", (cells.get("folded-state") ?? 0) + (byRule.get("folded-state") ?? 0));
+  conflicts.push(...clockConflicts, ...idConflicts);
 
   const classes = LABELS.map((label) => ({
     label,
@@ -333,6 +452,9 @@ export function compareCaptures(expected: FlipCapture, observed: FlipCapture): C
     byRule: byRule.get(label) ?? 0,
     conflicts: conflicts.filter((conflict) => conflict.policyClass === label).length,
   }));
+
+  assertPopulated([...tableCells.entries()], classes);
+
   return {
     producedBy: expected.producedBy,
     comparedTo: observed.producedBy,
@@ -341,6 +463,39 @@ export function compareCaptures(expected: FlipCapture, observed: FlipCapture): C
     rowConflicts,
     total: conflicts.length + rowConflicts.length,
   };
+}
+
+/**
+ * RED ON AN EMPTY POPULATION — a zero is a failure, never a clean result.
+ *
+ * This is `fallow:ci` comparing zero files and calling it clean, in a new place: a table whose keys
+ * never joined, or a class whose columns were never read, reports `conflicts=0` and reads as agreement
+ * while asserting nothing. So the instrument refuses to describe a comparison that measured nothing,
+ * and NAMES what contributed nothing — a table, or a declared class.
+ *
+ * @param tables - The cells compared per policy table.
+ * @param classes - The per-class tallies, as the report will print them.
+ * @throws {Error} When a table or a declared class compared zero cells.
+ */
+function assertPopulated(
+  tables: readonly (readonly [PolicyTable, number])[],
+  classes: readonly ClassTally[],
+): void {
+  const emptyTables = tables.filter(([, compared]) => compared === 0).map(([table]) => table);
+  if (emptyTables.length > 0) {
+    throw new Error(
+      `empty population: ${emptyTables.join(", ")} compared ZERO cells, so this comparison measured ` +
+        "nothing for that table — a zero here is a red, not a clean result (the key never joined, or the " +
+        "capture is empty). Refusing to report agreement it did not measure",
+    );
+  }
+  const emptyClasses = classes.filter((tally) => tally.cells === 0).map((tally) => tally.label);
+  if (emptyClasses.length > 0) {
+    throw new Error(
+      `empty population: class ${emptyClasses.join(", ")} compared ZERO cells, so a declared class was ` +
+        "never read — a zero here is a red, not a clean result. Refusing to report agreement it did not measure",
+    );
+  }
 }
 
 /** One conflict as a line a reader can act on. */

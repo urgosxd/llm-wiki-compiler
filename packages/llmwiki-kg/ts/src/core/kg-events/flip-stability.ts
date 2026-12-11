@@ -39,10 +39,36 @@
  * (`live-projection.ts`: `… where detached_at is null`), so the post-flip side is stable BY
  * CONSTRUCTION; the pre-flip side re-stamped `now()` on every write, so it differs. That is why the same
  * column is exempt on one side of the certificate and compared by value on the other.
+ *
+ * ## The PURITY PROOF, which is what makes any of this attributable
+ *
+ * The same estate captured twice, in one transaction, is byte-identical (`PurityProof` in
+ * `flip-capture.ts`). That is not a footnote to the stability test, it is its premise: without it a
+ * value that differs between two captures could be a nondeterministic READ or a nondeterministic
+ * WRITE and nothing in the artifact would say which. With it, every difference is the write's.
+ *
+ * ## The instrument PROPERTY, stated as a property and not as a story about one column
+ *
+ * **The comparator works where the key is the domain identity, and skips silently where it is not.**
+ * The earlier round demonstrated it inside one comparison: `retired_at` (same `meaning_change` class,
+ * same wall-clock claim) WAS named with both values because its key is the entity/edge identity, while
+ * `detached_at` was never looked at, because the attribution key embedded `document.source_hash`,
+ * which carried the run's random Stack id, so no row joined. The prediction's failure was a property
+ * of the instrument's KEY, not of its claim. The fix is not to read harder — it is to make the key
+ * run-invariant (a pinned fixture Stack) and to make a silent skip IMPOSSIBLE
+ * (`compareCaptures`' non-empty-population guard fails by name on a table or class that compared zero).
+ *
+ * ## The `detached_at` prediction's outcome, as recorded
+ *
+ * Wrong in its stated form, right in substance. Stated: *the class-wise report will name `detached_at`
+ * as the first conflict.* Observed: it named `ontology_entities[acme].id` first, and never named
+ * `detached_at` at all. Substance: the pre-flip writer DID stamp those instants with wall clock
+ * (`2026-12-11 05:00:02.427143+00` vs `2026-12-11 05:00:02.888625+00` between two runs), so the meaning
+ * change the prediction was about is real. The reason it went unnamed is the KEY.
  */
 import { CLOCK_COLUMNS } from "./column-policy.js";
 import type { ColumnLabel, PolicyTable } from "./column-policy.js";
-import { auditClocks, compareCaptures } from "./flip-certificate.js";
+import { auditClocks, auditStatedIds, compareCaptures } from "./flip-certificate.js";
 import type { CellConflict } from "./flip-certificate.js";
 import type { CapturedCell, FlipCapture } from "./flip-capture.js";
 
@@ -365,7 +391,13 @@ function meaningChangesOf(
  */
 export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityVerdict {
   const forward = compareCaptures(first, second);
-  const conflicts: readonly CellConflict[] = [...forward.conflicts, ...auditClocks(first)];
+  const conflicts: readonly CellConflict[] = [
+    ...forward.conflicts,
+    ...auditClocks(first),
+    // The stated ids are audited on the capture's OWN log: a row that does not carry the id its log
+    // declares is a real defect, never a run artefact, so it belongs in the verdict and not in a NOTE.
+    ...auditStatedIds(first),
+  ];
   const nonDeterminism = conflicts.filter((conflict) => !isWallClockStamped(conflict.table, conflict.column));
   const meaningChanges = meaningChangesOf(
     conflicts.filter((conflict) => isWallClockStamped(conflict.table, conflict.column)),

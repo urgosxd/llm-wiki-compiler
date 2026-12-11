@@ -75,8 +75,59 @@ export interface CapturedEvent {
   readonly streamKey: string;
   readonly streamVersion: number;
   readonly occurredAt: string;
+  /**
+   * The `graph_events.stack_id` column — the tenant binding the store wrote with the event.
+   *
+   * Captured because a capture that omitted it left the log's tenant binding unsaid, and every
+   * cross-run difference then had to be explained by inference from the rows instead of read off the
+   * artifact. It is the log's own column, not a payload field: no event payload states a Stack.
+   */
+  readonly stackId: string;
   readonly payload: KgEventPayload;
 }
+
+/**
+ * The DURABLE identity of the code that produced a capture — and the whole of it.
+ *
+ * Four fields and nothing else, because the test the fixture must pass is: *if it changes between two
+ * runs of the same commit, it is the run and not identity.* **No container name or id, no port, no pid,
+ * no capture instant, no temp path.** A container name is already a run; the image reference is the
+ * identity. Every field is READ at capture time from git, never recalled: the commit and its tree from
+ * `git rev-parse`, and the schema's own blob sha from the object store at that commit.
+ */
+export interface ProducerIdentity {
+  /** `git rev-parse bc5920ff^{commit}` — the code that wrote the rows. */
+  readonly commit: string;
+  /** `git rev-parse bc5920ff^{tree}` — the tree the commit states, so a rewritten history cannot pass. */
+  readonly tree: string;
+  /**
+   * The schema the capture ran against, AS THAT COMMIT HELD IT: the path and the blob sha of the file
+   * at `commit`. The sha is the file's OWN identity, so a schema edited between two captures of one
+   * commit could not be mistaken for the same schema.
+   */
+  readonly schema: { readonly path: string; readonly blob: string };
+  /** The Postgres image reference the database ran on (its identity, never the container's). */
+  readonly image: string;
+}
+
+/**
+ * The PURITY PROOF: the same estate, captured twice, is byte-identical.
+ *
+ * This is what separates READER DETERMINISM from WRITER VARIANCE, and without it every cross-run
+ * difference is ambiguous: a value that differs between two runs could be a nondeterministic read or
+ * a nondeterministic write, and nothing in the artifact says which. With it, every difference between
+ * two runs is attributed to the WRITE, because the READ is proved to repeat exactly.
+ */
+export interface PurityProof {
+  /** `serializeCapture(first) === serializeCapture(second)` on one estate, in one transaction. */
+  readonly sameEstateByteIdentical: boolean;
+  /** The sentence that states what the flag buys, so the fixture cannot be read as a formality. */
+  readonly note: string;
+}
+
+/** The sentence every purity proof carries. */
+export const PURITY_NOTE =
+  "the same estate captured twice in one transaction is byte-identical, so a difference between two captures is the WRITE's and never the READ's";
 
 /** What one run of the harness produces. */
 export interface FlipCapture {
@@ -84,9 +135,17 @@ export interface FlipCapture {
   readonly producedBy: string;
   /** {@link CERTIFICATE_PROVENANCE}, copied into the fixture so it travels with the data. */
   readonly provenance: string;
+  /**
+   * The durable identity of the producing commit, when the capture runner states it.
+   *
+   * Absent on an in-tree capture of the working tree: `"working-tree"` is not a commit and inventing a
+   * tree sha for it would put a guess in the same field a frozen fact occupies. The fixture is written
+   * by the runner, so the frozen side always carries it.
+   */
+  readonly producer?: ProducerIdentity;
+  /** The purity proof for this capture's estate, when the runner measured it. */
+  readonly purity?: PurityProof;
   readonly stackId: string;
-  /** When the capture was taken, so two captures of one commit can be told apart. */
-  readonly capturedAt: string;
   readonly events: readonly CapturedEvent[];
   readonly tables: readonly CapturedTable[];
 }
@@ -141,7 +200,14 @@ const ROW_ALIAS: Readonly<Record<PolicyTable, string>> = {
 const ISO_UTC = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 
 /**
- * One column as the wire carries it, chosen BY THE POLICY CLASS.
+ * One column as the wire carries it, chosen BY THE POLICY CLASS and ALWAYS ALIASED.
+ *
+ * The alias is not decoration. A `to_char(…)` expression with no alias is named `to_char` by
+ * Postgres, so `row[column.column]` reads back `undefined` and every `event-clock` cell silently
+ * becomes `null` — measured, not guessed: `psql -c "select to_char(now() …)"` prints the header
+ * `to_char`, and adding `as created_at` prints `created_at`. That defect made a whole class
+ * unreadable while its count looked like a result. See {@link captureTable}'s guard, which turns a
+ * column that did not come back into a named failure instead of a NULL.
  *
  * @param column - The policy's own entry for the column.
  * @param alias - The alias the table's columns are spelled with in this statement.
@@ -149,11 +215,12 @@ const ISO_UTC = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
  */
 function cellExpression(column: PolicyColumn, alias: string): SQL {
   const spelled = sql`${sql.identifier(alias)}.${sql.identifier(column.column)}`;
+  const named = sql.identifier(column.column);
   // The class is the policy's, read here and nowhere else: a clock is rendered so that a rule can be
   // checked against the log's own instants, and every other class is compared as the writer wrote it.
   return column.label === "event-clock"
-    ? sql`to_char(${spelled} at time zone 'UTC', ${sql.raw(ISO_UTC)})`
-    : sql`${spelled}::text`;
+    ? sql`to_char(${spelled} at time zone 'UTC', ${sql.raw(ISO_UTC)}) as ${named}`
+    : sql`${spelled}::text as ${named}`;
 }
 
 /** One row as a key and its cells, in the policy's column order. */
@@ -189,7 +256,18 @@ async function captureTable(
     keyOf,
     rows: rows.map((row) => {
       const cells: Record<string, CapturedCell> = {};
-      for (const column of entry.columns) cells[column.column] = row[column.column] ?? null;
+      for (const column of entry.columns) {
+        // UNREADABLE IS A FAILURE, NEVER A NULL. A selected column that does not come back under its
+        // own name — the unaliased `to_char` is the case that happened — would otherwise be frozen as
+        // a NULL nobody could tell from a value, and a whole policy class would read as measured.
+        if (!(column.column in row)) {
+          throw new Error(
+            `capture_unreadable: ${table}.${column.column} (${column.label}) was selected and did not ` +
+              "come back under its own name, so the capture has no value for it and must not record NULL",
+          );
+        }
+        cells[column.column] = row[column.column] ?? null;
+      }
       return { key: row.key, cells };
     }),
   };
@@ -201,6 +279,7 @@ type CaptureEvent = {
   readonly streamKey: string;
   readonly streamVersion: number;
   readonly occurredAt: string;
+  readonly stackId: string;
   readonly payload: KgEventPayload;
 };
 
@@ -217,6 +296,7 @@ async function captureEvents(tx: DatabaseHandle, stackId: string): Promise<reado
            stream_key as "streamKey",
            stream_version as "streamVersion",
            to_char(occurred_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as "occurredAt",
+           stack_id as "stackId",
            payload
     from graph_events
     where stack_id = ${stackId}
@@ -235,26 +315,29 @@ async function captureEvents(tx: DatabaseHandle, stackId: string): Promise<reado
  * @param tx - The caller's transaction, with the tenant already bound.
  * @param stackId - The Stack to capture.
  * @param producedBy - The commit whose code wrote the rows.
- * @param capturedAt - The instant of the capture, defaulted; it is metadata, never compared.
+ * @param producer - The durable identity of that commit, when the runner can state it.
  * @returns The capture, ready to serialize.
  */
 export async function captureStack(
   tx: DatabaseHandle,
   stackId: string,
   producedBy: string,
-  capturedAt: Date = new Date(),
+  producer?: ProducerIdentity,
 ): Promise<FlipCapture> {
   const events = await captureEvents(tx, stackId);
   const tables: CapturedTable[] = [];
   for (const entry of COLUMN_POLICY) tables.push(await captureTable(tx, entry.table, stackId));
-  return {
+  const capture: FlipCapture = {
     producedBy,
     provenance: CERTIFICATE_PROVENANCE,
     stackId,
-    capturedAt: capturedAt.toISOString(),
     events,
     tables,
   };
+  // Stated only when known, and BEFORE the Stack, so the fixture reads identity first and run last.
+  return producer === undefined
+    ? capture
+    : { producedBy, provenance: CERTIFICATE_PROVENANCE, producer, stackId, events, tables };
 }
 
 /**
@@ -266,15 +349,17 @@ export async function captureStack(
  * @param tx - The caller's transaction.
  * @param stackId - The Stack to capture.
  * @param producedBy - The commit whose code wrote the rows.
+ * @param producer - The durable identity of that commit, when the runner can state it.
  * @returns Two captures, taken seconds apart at most.
  */
 export async function captureStackTwice(
   tx: DatabaseHandle,
   stackId: string,
   producedBy: string,
+  producer?: ProducerIdentity,
 ): Promise<readonly [FlipCapture, FlipCapture]> {
-  const first = await captureStack(tx, stackId, producedBy);
-  const second = await captureStack(tx, stackId, producedBy);
+  const first = await captureStack(tx, stackId, producedBy, producer);
+  const second = await captureStack(tx, stackId, producedBy, producer);
   return [first, second];
 }
 
