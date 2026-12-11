@@ -59,6 +59,7 @@ import {
   useDomainPrefix,
 } from "../ingest-harness.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
+import { consolidateBackfeedProposal } from "../../core/consolidation.js";
 
 useDomainPrefix("phase-flip");
 
@@ -169,25 +170,44 @@ let app: Express;
  * (`core/extraction-types.ts:133`; the extractor never asks the model for one) and a
  * description that arrived with it.
  *
- * WHY the fixture writes this. Two documents compiled through the routes can only ever
- * AGREE on 0.7 and on the empty description, and an aggregation rule exercised over
- * equal values proves nothing: `greatest` and `least` are both no-ops. A confidence
- * above 0.7 has one production producer — an approved backfeed proposal, whose upsert
- * stores the confidence the proposal carries (`core/consolidation.ts:224-245`) — so
- * raising the row directly is the same fixture shortcut
- * `routes/pages-pages.test.ts:254` takes for an entity's confidence, rather than a
- * second route grown into this file for one assertion.
+ * WHY the fixture writes this, and WHY through the approval instead of a raw UPDATE.
+ * Two documents compiled through the routes can only ever AGREE on 0.7 and on the empty
+ * description, and an aggregation rule exercised over equal values proves nothing:
+ * `greatest` and `least` are both no-ops. A confidence above 0.7 has one production
+ * producer — an approved backfeed proposal, whose upsert stores the confidence the
+ * proposal carries — so this fixture now takes that path. It used to raise the row with
+ * a raw `update ontology_relationships set confidence = 0.9`, which was a fact the log
+ * never stated: after the flip the row IS the projection, so the next projection
+ * overwrote the 0.9 with the declared 0.7 and the probe below measured the fixture rather
+ * than R1. Driven through the approval, the 0.9 is a STATED fact — the corroboration the
+ * fold folds — and the assertion is about the rule again.
  *
  * @param stackId - The Stack whose single edge is raised.
  */
 async function holdStrongerEdge(stackId: string): Promise<void> {
-  await withFixtureTenant(database(), { stackId }, (tx) =>
-    tx.execute(sql`
-      update ontology_relationships
-      set confidence = ${0.9}, description = ${STRONGER_DESCRIPTION}
-      where stack_id = ${stackId}
-    `),
-  );
+  await withFixtureTenant(database(), { stackId }, async (tx) => {
+    // The slot is addressed the way the proposal addresses it: the endpoints' names and the
+    // label the extraction stored. Read here rather than guessed, because the label is the
+    // extractor's (`EMPLOYS`), not the document's (`employs`).
+    const rows = await tx.execute<{ from: string; to: string; type: string }>(sql`
+      select source_entity.name as "from", target_entity.name as "to", edge.type
+      from ontology_relationships edge
+      join ontology_entities source_entity on source_entity.id = edge.from_entity_id
+      join ontology_entities target_entity on target_entity.id = edge.to_entity_id
+      where edge.stack_id = ${stackId}
+    `);
+    const edge = rows[0];
+    if (edge === undefined) throw new Error("the fixture expected one stored edge to raise");
+    await consolidateBackfeedProposal(tx, stackId, [], [
+      {
+        from_entity: edge.from,
+        to_entity: edge.to,
+        type: edge.type,
+        description: STRONGER_DESCRIPTION,
+        confidence: 0.9,
+      },
+    ]);
+  });
 }
 
 beforeEach(async () => {

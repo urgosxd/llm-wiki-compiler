@@ -21,6 +21,9 @@ import { beforeEach, expect, it } from "vitest";
 import request from "supertest";
 import { sql } from "drizzle-orm";
 
+import { consolidateEntityRows } from "../core/document-consolidation.js";
+import { withFixtureTenant } from "./fixture-tenant.js";
+
 import {
   buildApp,
   countFixtureDocuments,
@@ -49,21 +52,29 @@ async function uploadAttributed(
   return String(uploaded.body["id"]);
 }
 
-/** The entity the document is a source of: one row is enough to trip the `restrict` key. */
+/**
+ * The entity the document is a source of: one node plus the attribution that makes it a source of it.
+ *
+ * Written through the SHIPPED path, not by `insert` (S13). The flip's row is the projection, so a row
+ * inserted straight into the table is a fact no log states: the document's delete would state a
+ * `DocumentDetached` the fold could not address, and the closure would be applied to nothing. This
+ * helper used to insert an entity and an attribution row by hand, which is exactly the bypass the
+ * bucket-B rule forbids after the flip.
+ *
+ * @param stackId - The Stack the document belongs to.
+ * @param documentId - The document row the upload created.
+ * @returns The entity row's id, as the pass minted it.
+ */
 async function attributeDocument(stackId: string, documentId: string): Promise<string> {
-  const db = database();
-  const entities = await db.execute<{ id: string }>(sql`
-    insert into ontology_entities (stack_id, name, type, identity_key)
-    values (${stackId}, 'Alpha', 'concept', 'alpha')
-    returning id
-  `);
-  const entityId = entities[0]?.id;
-  if (entityId === undefined) throw new Error("insert into ontology_entities returned no row");
-  await db.execute(sql`
-    insert into entity_source_documents (entity_id, document_id, stack_id)
-    values (${entityId}, ${documentId}, ${stackId})
-  `);
-  return entityId;
+  // One transaction, because the pass binds the tenant inside it and the append reads that binding.
+  return await withFixtureTenant(database(), { stackId }, async (tx) => {
+    const names = await consolidateEntityRows(tx, stackId, documentId, [
+      { name: "Alpha", type: "concept", description: "", confidence: 0.7, sourceChunkIndices: [] },
+    ]);
+    const entityId = names.get("alpha");
+    if (entityId === undefined) throw new Error("consolidateEntityRows declared no Alpha row");
+    return entityId;
+  });
 }
 
 /** The document row the Stack still holds, with its own validity mark. */

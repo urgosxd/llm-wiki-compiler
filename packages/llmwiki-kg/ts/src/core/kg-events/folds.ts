@@ -40,6 +40,7 @@ import { withEdge, withMember, withNode, withoutMember } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
 import { edgeKeyOf } from "./streams.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
+import type { ClassificationState } from "../../schema-open-classification.js";
 import type {
   DocumentAttachedPayload,
   DocumentDetachedPayload,
@@ -48,6 +49,8 @@ import type {
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
   KgClass,
+  KgClassification,
+  KgEdgeClassification,
   NodeCorroboratedPayload,
   NodeDeclaredPayload,
   NodeRenamedPayload,
@@ -71,6 +74,43 @@ interface ClassFields {
  */
 function classFields(klass: KgClass): ClassFields {
   return { verdict: klass.verdict, reason: klass.reason, offending: klass.offending };
+}
+
+/**
+ * The catalog family a BIRTH declaration states, or `null` when it states none.
+ *
+ * A declaration may name the `classification_state` its INSERT bound (`'pending'`, for the document
+ * path's undecided rows) and nothing else: the other eight family columns are a catalog DECISION, they
+ * are written by `*ClassificationRecorded`, and the table's own CHECK allows a state without them. So
+ * the state is stated here and the rest of the family stays NULL — which is exactly the row the INSERT
+ * used to produce, and the difference `routes/reclassify/select.ts` branches on.
+ *
+ * @param state - The state the declaration carries, if any.
+ * @returns The one-field classification, or `null` (absent stays absent, per `DeclarationFacts`).
+ */
+function statedClassification(state: ClassificationState | undefined): KgClassification | null {
+  if (state === undefined) return null;
+  return {
+    state,
+    canonicalType: null,
+    supportState: null,
+    readout: { choice: null, confidence: null, topProbability: null, model: null },
+    catalogVersion: null,
+    classifierVersion: null,
+  };
+}
+
+/**
+ * The same one-field family for an EDGE, whose record also carries the endpoint verdict.
+ *
+ * @param state - The state the declaration carries, if any.
+ * @returns The one-field classification, or `null` when the declaration states none.
+ */
+function statedEdgeClassification(
+  state: ClassificationState | undefined,
+): KgEdgeClassification | null {
+  const stated = statedClassification(state);
+  return stated === null ? null : { ...stated, compatibility: null };
 }
 
 /** The class a record holds, read back out of it. */
@@ -128,7 +168,7 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     contributors: declaredAttribution(payload.documentId),
     detached: new Set<string>(),
     provenance: payload.provenance ?? null,
-    classification: null,
+    classification: statedClassification(payload.classificationState),
     // S25: the birth-only model, absent when the declaration states none or the event predates it.
     extractedByModel: payload.extractedByModel ?? null,
     retired: false,
@@ -314,7 +354,7 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     documents: declaredAttribution(payload.documentId),
     detached: new Set<string>(),
     provenance: payload.provenance ?? null,
-    classification: null,
+    classification: statedEdgeClassification(payload.classificationState),
     // S25: birth-only, exactly as the node declaration states it.
     extractedByModel: payload.extractedByModel ?? null,
     retired: false,

@@ -255,7 +255,15 @@ export async function consolidateEntityRows(
       entity,
       existing,
       contribution !== "replayed",
-      { id: rowId, extractedByModel },
+      // The state the INSERT binds, stated by the declaration (see `DeclarationFacts`) — ONE derivation,
+      // so a rebuild writes the same value instead of the NULL the fold would otherwise hold.
+      {
+        id: rowId,
+        extractedByModel,
+        ...(entity.classificationState === undefined
+          ? {}
+          : { classificationState: entity.classificationState }),
+      },
     );
   }
 
@@ -460,6 +468,9 @@ export async function consolidateRelationshipRowsDetailed(
     state = await kgEvents.stateEdge(emitter, state, relationship, claim, stored, nameToId, attributed, {
       id: edgeId,
       extractedByModel,
+      ...(relationship.classificationState === undefined
+        ? {}
+        : { classificationState: relationship.classificationState }),
     });
     written += 1;
   }

@@ -193,6 +193,16 @@ export interface DeclarationFacts {
   readonly id: string;
   /** The extraction model the INSERT bound; `null` when it bound none. */
   readonly extractedByModel: string | null;
+  /**
+   * The `classification_state` the INSERT bound, when the declaring writer bound one.
+   *
+   * BIRTH-ONLY and OPTIONAL, for the two reasons `extractedByModel` is: the column is written on the
+   * INSERT and no later statement moves it (a catalog decision replaces the whole family through
+   * `NodeClassificationRecorded`), and a log written before the field exists states nothing. Absence
+   * stays ABSENT and rebuilds as NULL — which is the other writer's value: the document path binds
+   * `'pending'` for a row nobody has decided yet, an approved proposal binds nothing.
+   */
+  readonly classificationState?: ClassificationState;
 }
 
 /** The class a row holds when nothing refused it: the column default, and the common case. */
@@ -254,6 +264,16 @@ export interface NodeDeclaredPayload {
    * environment dependency the field exists to remove.
    */
   readonly extractedByModel?: string | null;
+  /**
+   * The `classification_state` this INSERT bound, when the declaring writer bound one (see
+   * {@link DeclarationFacts.classificationState}).
+   *
+   * Stateable because a rebuild cannot guess it: the extraction path binds `'pending'` on every row it
+   * creates, the backfeed path binds nothing, and `NULL` (never decided) is not the same fact as
+   * `'pending'` (waiting for a decision) — `routes/reclassify/select.ts` and
+   * `routes/synthesize/description.ts` branch on exactly that difference.
+   */
+  readonly classificationState?: ClassificationState;
 }
 
 /**
@@ -351,6 +371,8 @@ export interface EdgeDeclaredPayload extends EdgeClaim {
   readonly extractedByModel?: string | null;
   /** The id of the row this declaration created (S26); birth-only, absent in a log written before it. */
   readonly id?: string;
+  /** The `classification_state` this INSERT bound; birth-only, see {@link NodeDeclaredPayload}. */
+  readonly classificationState?: ClassificationState;
 }
 
 /**

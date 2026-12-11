@@ -51,6 +51,7 @@ import { createIngestRouter } from "../ingest.js";
 import type { IngestRouterDependencies } from "../ingest.js";
 import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
+import { consolidateBackfeedProposal } from "../../core/consolidation.js";
 import {
   embeddingCalls,
   installFetchStub,
@@ -404,11 +405,25 @@ describe.skipIf(skipReason !== false)("reclassifying a Stack in place", () => {
     const stackId = await createStack(app, "verified");
     holder.current = runtime(INGEST_SCRIPT);
     await ingest(app, stackId, BODY, ANSWER);
-    await withFixtureTenant(database(), { stackId }, (tx) =>
-      tx.execute(sql`
-        update ontology_entities set verified = true where stack_id = ${stackId} and name = 'Comité de Cambios'
-      `),
-    );
+    // A human-verified row is an APPROVED proposal, and that is the fact the fixture has to state:
+    // a raw `update ... set verified = true` writes a column the log never mentions, and the flip's
+    // projection rewrites it from the fold on the next pass — which is how this case stopped
+    // producing a refusal at all.
+    await withFixtureTenant(database(), { stackId }, async (tx) => {
+      await consolidateBackfeedProposal(
+        tx,
+        stackId,
+        [{ name: "Comité de Cambios", type: "concept", description: null, confidence: 0.7, properties: {} }],
+        [],
+      );
+      const rows = await tx.execute<{ verified: boolean }>(sql`
+        select verified from ontology_entities
+        where stack_id = ${stackId} and name = 'Comité de Cambios'
+      `);
+      if (rows[0]?.verified !== true) {
+        throw new Error("the approved proposal left the row unverified, so the fixture stated nothing");
+      }
+    });
     await bumpCatalog(stackId);
 
     const scripted = runtime(SAME_ANSWERS);

@@ -126,6 +126,10 @@ export function nodeDeclaration(
     documentId,
     class: decidedClass(asserted),
     extractedByModel: facts.extractedByModel,
+    // ONE derivation, stated only when the declaring writer bound one (see `DeclarationFacts`).
+    ...(facts.classificationState === undefined
+      ? {}
+      : { classificationState: facts.classificationState }),
   };
 }
 
@@ -200,6 +204,10 @@ export function edgeDeclaration(
     documentId,
     class: decidedClass(asserted),
     extractedByModel: facts.extractedByModel,
+    // ONE derivation, stated only when the declaring writer bound one (see `DeclarationFacts`).
+    ...(facts.classificationState === undefined
+      ? {}
+      : { classificationState: facts.classificationState }),
   };
 }
 

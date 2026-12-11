@@ -26,6 +26,7 @@ import type { Database } from "../db.js";
 import { noDatabase } from "../testing/no-database.js";
 import { perRunDatabase } from "../testing/per-run-database.js";
 import { FixtureStacks, withFixtureTenant } from "./fixture-tenant.js";
+import { backfillGenesis } from "../core/kg-events/genesis.js";
 
 import type { PageEntityRow, PageRelationshipRow } from "../core/page_generator.js";
 
@@ -204,6 +205,13 @@ export async function createFixture(): Promise<Fixture> {
     await insertFixtureStack(ids, tx);
     await insertFixtureEntities(ids, tx);
     await insertFixtureGraph(ids, tx);
+    // A GENESIS, because this fixture models an estate that PREDATES the log (bucket A). The rows above
+    // are inserted directly, and after the flip the graph IS the projection: a row no declaration states
+    // is invisible to every command that decides from the fold (`writeSynthesizedDescription` finds no
+    // subject for it), and a projection leaves it exactly as it found it. One run declares the estate as
+    // of T0 — node and edge addresses, class, provenance, model, properties and the attribution — which
+    // is what genesis is for, and why none of the inserts above had to change.
+    await backfillGenesis(tx, ids.stackId, new Date());
   });
   fixtureStacks.add(ids.stackId);
   return {

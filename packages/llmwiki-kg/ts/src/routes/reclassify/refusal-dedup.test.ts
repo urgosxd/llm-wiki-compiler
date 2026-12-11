@@ -48,6 +48,7 @@ import type { IngestRouterDependencies } from "../ingest.js";
 import { MISSING_RUNNER_MESSAGE } from "../ingest/wiring.js";
 import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
+import { consolidateBackfeedProposal } from "../../core/consolidation.js";
 import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
 import { compileUrl, createDocument, database, deleteFixtureRows, ingestUrl, skipReason, useDomainPrefix } from "../ingest-harness.js";
 import type { ClassificationRuntime } from "../ingest/classify-stage.js";
@@ -166,13 +167,34 @@ async function setCatalogVersion(stackId: string, version: string): Promise<void
   );
 }
 
-/** Marks one entity of a Stack as human-verified, the way a reviewer's decision is stored. */
+/**
+ * Marks one entity of a Stack as human-verified, through the ONE producer of that fact.
+ *
+ * This used to be `update ontology_entities set verified = true`, which is a fact no log states: after
+ * the flip the row IS the projection, so the next projection rewrote `verified` to the fold's value and
+ * the refusal below was never produced. A human-verified row is an APPROVED backfeed proposal — the
+ * `human-review` provenance IS what `verified` means — so the fixture states that fact instead of
+ * forging its column, and reads the column back so a proposal that matched no row fails here rather
+ * than as a puzzling assertion three sweeps later.
+ *
+ * @param stackId - The Stack the row belongs to.
+ * @param name - The entity's name, as the reviewer's proposal spells it.
+ */
 async function verifyRow(stackId: string, name: string): Promise<void> {
-  await withFixtureTenant(database(), { stackId }, (tx) =>
-    tx.execute(sql`
-      update ontology_entities set verified = true where stack_id = ${stackId} and name = ${name}
-    `),
-  );
+  await withFixtureTenant(database(), { stackId }, async (tx) => {
+    await consolidateBackfeedProposal(
+      tx,
+      stackId,
+      [{ name, type: "concept", description: null, confidence: 0.7, properties: {} }],
+      [],
+    );
+    const rows = await tx.execute<{ verified: boolean }>(sql`
+      select verified from ontology_entities where stack_id = ${stackId} and name = ${name}
+    `);
+    if (rows[0]?.verified !== true) {
+      throw new Error(`the approved proposal left "${name}" unverified, so the fixture stated nothing`);
+    }
+  });
 }
 
 /**
