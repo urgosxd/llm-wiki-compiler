@@ -218,7 +218,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T5 | S7 | worker | done | pending close-out |
 | T6a | S5, S6 | worker | done | pending close-out |
 | T6b | S1, S6, S8 | worker | done | pending close-out |
-| T6c | S2, S15 | worker | pending | pending close-out |
+| T6c | S2, S15 | worker | done | pending close-out |
 | T7 | S10 | worker | pending | pending close-out |
 | T8 | S11 | verify (read-only) | pending | pending close-out |
 | T9 | S12 | worker | pending | pending close-out |
@@ -1572,3 +1572,180 @@ the Manager's agreed window).
 Reversibility of Change 0: it is a keyword, so the restore is `git checkout <base> --
 packages/wiki/src/dimensions/wiki/topology-projection.ts`; the fixture and the new test file are the
 other two edits, and no row, counter or stored datum was touched by this task.
+
+**L10** (T6c, worker): THE THREE WITNESSES T3 RELOCATED ARE STACK-BACKED, and the file-mode re-pins
+REMAIN. Serves S2 (membership is the projection's, never the body's) and S15 (the surfaces that READ a
+graph keep working wherever a projection exists). Nothing was committed; the row keeps `Commit:
+pending close-out` and no SHA is invented.
+
+THE DEVIATION, recorded rather than absorbed: the three witnesses live in ONE new file,
+`test/topology-flip-witnesses.test.ts` (3 cases), and not in the three suites T3 took them out of. The
+Lead's surfaces granted exactly that file, and the three original suites keep their re-pinned cases
+untouched and green (measured below). The re-pins witness the ABSENCE (a Stack-less run serves no graph
+and derives none from bodies); these witness the PRESENCE (a projection-backed run serves the graph and
+the annotation). BOTH ARE TRUE AND NEITHER REPLACES THE OTHER: deleting the re-pins because these pass
+would delete the only witness of S2's deletion, and deleting these because the re-pins pass would leave
+S15's "both keep working wherever a projection exists" unwitnessed.
+
+THE MECHANISM, one for all three: `buildViewerSnapshot(root, env, authority)` with the harness's OWN
+Stack — `ENV = { AKS_STACK_ID, AKS_DATABASE_URL }` and `AUTHORITY = { kind: "stack", stackId }` — so the
+graph's edges come from `readWikiGraphEdges` -> `readWikiTopologyRows` and the pages from the row seam.
+The state under each case is staged by `stageFlipCorpus` (production sink + `resolveAndApplyLinks` with
+`createPageTopologyEmitter`, tables materialized by `rebuildWikiPageLinks`), which is T6a's rig. No
+hand-built graph, no hand-built fold, no row inserted to make an assertion pass. Two cases build the
+pack through `buildContextPack({ root, env, … })`, which resolves the Stack from that same `env` and
+builds its own snapshot through `buildViewerSnapshot` — so the pack's graph is the projection's and
+there is no option through which a caller could hand one in. `topChunks: 0` keeps semantic retrieval out
+of the pack (it returns before touching any store), so no embedding file and no provider can move a
+token count; no assertion depends on the wall clock.
+
+THE GHOST WITNESS — `serves a dangling node titled by the projection for an edge whose target page row
+is gone`. One line: `snapshot.graph.available === true`; `nodes.filter(isDangling)` is EXACTLY
+`["concepts/beta-topic"]`; the node matches `{ kind: "dangling", title: "beta-topic", slug:
+"beta-topic", directory: "concepts" }`; and the surviving page's PAYLOAD still carries its own reading
+of the same target (`danglingLinks` entry with `display: "Beta Topic"`). That payload IS what
+`/api/graph` serves — the route serializes the frozen `snapshot.graph` with no re-computation — and the
+case says so in its doc comment. The state is the one a REMOVAL leaves: the corpus is staged through the
+production seam first, then `stageOrphanedTargetState` removes `beta-topic`'s `wiki.pages` row with the
+production `deleteStoredPage`, so `wiki.page_links` still holds `alpha-topic -> beta-topic` and the
+ghost exists because the PROJECTION names a target no page backs. The label is the discriminator, and
+it is asserted on both sides at once: a body-derived ghost carried the author's typed text ("Beta
+Topic"), the projected one carries the slug its id names. PRODUCTION CHANGE THAT BREAKS IT:
+`buildGhostNodes` deriving its population or its label from the page bodies again
+(`page.danglingLinks`) — the label assertion is the first to go, the population assertion the second.
+
+THE POSITIVE WITNESS — `tags BOTH connected primaries with graph-neighbor over a real projection`. One
+line: `graph.available === true`; `graph.edges` is exactly `[["concepts/alpha",
+"concepts/alpha-beta-two"]]`; the pack ranks those two pages and BOTH entries' `reasons` contain
+`graph-neighbor`. This is the case no file-mode fixture can produce: in file mode there is no
+projection, so the annotation has no graph to be earned from and the re-pinned case correctly asserts
+its absence. PRODUCTION CHANGE THAT BREAKS IT: `annotateGraphNeighbors` returning `primary` unchanged
+(or `finalizeBudget` handing it `graph: null`).
+
+THE TRIMMING WITNESS — `drops the connected peer and its graph-neighbor reason when the budget admits
+only one`. One line: at the pack's OWN estimate (`roomy.budget.estimatedTokens`, measured from a
+`50_000`-token build of the same pack) BOTH peers are present, nothing is trimmed and both carry
+`graph-neighbor`; at that estimate MINUS 16 tokens exactly ONE primary survives,
+`budget.trimmedSections` contains `"primary"`, and the survivor's `reasons` do NOT contain
+`graph-neighbor`. The premise is asserted INSIDE the case, so it cannot pass by never annotating; the
+16-token margin is larger than the budget block's own digit-count adjustment and far smaller than one
+primary entry weighs, and a margin that stopped trimming fails the "peer is absent" assertion loudly.
+PRODUCTION CHANGE THAT BREAKS IT: `reconcileGraphNeighborReasons` leaving the reason behind after
+`trimToBudget` removed the peer.
+
+THE FIXTURE CHANGE T6c NEEDED, and why it is the rig rather than an assertion:
+`test/fixtures/wiki-flip-surfaces.ts` now writes EVERY corpus page's row through the production sink
+(`createPageWriteSink`, fed the same markdown the file holds) BEFORE the resolution seam runs, and gains
+`stageOrphanedTargetState` (stage, then `deleteStoredPage`). The first version of this file measured
+why: the seam writes a row only for a page whose bytes it CHANGED, so a corpus of five left the Stack
+holding ONE page and every other page was reachable only as a ghost — the node membership a viewer
+witness needs was simply not staged. Writing the rows first is also production's own ORDER
+(`resolver.ts` states it: generation's page rows are committed before the resolution seam runs). It
+moves no surface T6a/T6b measure (bodies are the disk, the fold is the log, the tables are the
+projector's) and the numbers T6b took are UNCHANGED — all five printed groups above were re-read after
+the change and are byte-identical, including `[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22`
+and `[NUMBER CORPUS-2 EDGES] … edges 0 nodes 0 []`.
+
+TEST-FIRST, what was actually observed. The file was written BEFORE the fixture export it needs, and its
+first run was RED 3/3: `TypeError: (0 , stageOrphanedTargetState) is not a function` for the ghost case,
+plus two BEHAVIOURAL reds found in the same run and fixed by correcting the RIG rather than the
+assertions — (i) `expected [] to deeply equal [["concepts/alpha", …]]`, the single-row Stack above; (ii)
+`expected ['concepts/beta-topic', …(1)] to deeply equal ['concepts/beta-topic']`, the second ghost being
+gamma for the same missing-row reason. Two further reds were earned by facts this file discovered and
+the record now holds: the resolver's link GATE demotes a piped link whose visible text does not name its
+target (`0 kept, 1 demoted (1 unanchored)`), which is why the linked pair's display text is the target's
+own title, and a title that is a PREFIX of another page's title is auto-linked into a second edge
+(`[[alpha|Alpha Beta]] Two`), which is why the pair's titles are mirrored ("Alpha Beta" / "Beta Alpha")
+and neither body spells the other's title. Named because both are production behaviour a future corpus
+must not trip over, not defects.
+
+THE MUTATIONS (S10's substitute, and the reason each case is not vacuous): a scratch copy of the worktree
+in `mktemp -d /tmp/t6c-mutation-XXXXXX` (`/tmp/t6c-mutation-vN6OcH`; `rsync` minus `.git`/`node_modules`/
+`dist`/`.turbo`, `node_modules` SYMLINKED to the worktree's), one production mutation at a time, each
+run of `node node_modules/vitest/vitest.mjs run test/topology-flip-witnesses.test.ts`:
+
+1. `buildGraphData` passing an EMPTY edge list to `buildGhostNodes` (`packages/wiki/src/viewer/graph.ts`)
+   -> `Tests 1 failed | 2 passed (3)`, ONLY the ghost case red:
+   `the ghost is the PROJECTION's target: the edge page_links still holds: expected [] to deeply equal [
+   'concepts/beta-topic' ]`.
+2. `graph.ts` restored byte-exactly (`cmp` clean, "graph.ts restored byte-exactly"), then
+   `annotateGraphNeighbors` returning `primary` immediately
+   (`packages/wiki/src/context/build.ts`) -> `Tests 2 failed | 1 passed (3)`: the positive case red on
+   its own message `each connected primary carries the reason the graph earns it: expected [ false,
+   false ] to deeply equal [ true, true ]`, and the trimming case red at its PREMISE
+   `the reason was there to be dropped, so this case cannot pass by never annotating: expected false to
+   be true` — which is the premise doing its job. The ghost case stayed GREEN, so dropping the
+   annotation does not touch it.
+3. `build.ts` restored byte-exactly (`cmp` clean), then `reconcileGraphNeighborReasons` returning `pack`
+   immediately -> `Tests 1 failed | 2 passed (3)`, ONLY the trimming case red:
+   `the annotation follows the graph: the survivor has no connected peer left to justify it: expected [
+   'exact-title', …(2) ] to not include 'graph-neighbor'`.
+
+Digests of the REAL tree, identical before and after all three mutations (`diff` of the two
+`sha256sum` outputs: no output, exit 0):
+
+```
+37533416c90100f39e10d4d115a89405fdfb423a5e0a9aae83a9a7aa10491ba6  packages/wiki/src/viewer/graph.ts
+8a174a8e3ee251e59865e00d17272f4e2fefbff570a3508bfd76c9ed179c9cb5  packages/wiki/src/context/build.ts
+4ffa5d8af4d74e51322c320699466b393f62771ec08c1846afd81c21755ba9ca  test/topology-flip-witnesses.test.ts
+044da95a62d0b4194bde64e7a4c35cea4f0b39bcf34e0d2ca7f4dcdcb4979767  test/fixtures/wiki-flip-surfaces.ts
+```
+
+The copy was removed in the same command that printed the second digest set (`rm -rf
+/tmp/t6c-mutation-vN6OcH`; `ls -d /tmp/t6c-mutation-*` -> no such path), together with that task's
+`/tmp` digest logs.
+
+CHECKS ACTUALLY RUN, exact commands and observed results.
+
+- RED (file written first, fixture export absent): `node node_modules/vitest/vitest.mjs run
+  test/topology-flip-witnesses.test.ts` -> exit 1, `Test Files 1 failed (1)`, `Tests 3 failed (3)`; the
+  three failures are quoted above.
+- GREEN (same command, after the fixture work): exit 0, `Test Files 1 passed (1)`, `Tests 3 passed (3)`.
+  The database line, verbatim from one run: `[test-database] started pgvector/pgvector:pg16 container
+  <name> on postgres://test:test@localhost:<port>/test; fsync=off synchronous_commit=off
+  full_page_writes=off wal_level=minimal max_wal_senders=0; schema replayed` (each run starts its own
+  container; name and port differ per run and are not asserted).
+- THE RE-PINNED FILE-MODE CASES STAY GREEN: `node node_modules/vitest/vitest.mjs run
+  test/viewer-server.test.ts test/viewer-envelope.test.ts test/context-pack.test.ts
+  test/context-audit-regressions.test.ts test/viewer-typed-pages-default-parity.test.ts
+  test/viewer-graph-unavailable.test.ts` -> exit 0, `Test Files 6 passed (6)`, `Tests 80 passed (80)`.
+  Nothing in those six files was edited by this task.
+- THE FLIP'S OWN SUITES: `node node_modules/vitest/vitest.mjs run
+  test/topology-flip-surfaces.test.ts test/topology-flip-divergence.test.ts test/viewer-graph.test.ts
+  test/dimensions/wiki-topology-rows.test.ts test/dimensions/wiki-projection-sole-writer.test.ts` ->
+  exit 0, `Test Files 5 passed (5)`, `Tests 42 passed (42)`, with T6a's and T6b's printed numbers
+  byte-identical to the ones L8/L9 record.
+- `node node_modules/typescript/bin/tsc --noEmit` -> exit 0, no diagnostics. Scope note unchanged from
+  L3-L9: the root `tsconfig.json` EXCLUDES `**/*.test.ts`, so this run covers the fixture (not
+  `.test.ts`) and NOT the new test file; `tsconfig.test.json` carries a pre-existing repo-wide error
+  baseline (L3) and was not re-run, so the new file's typing under that project is NOT claimed.
+- `./node_modules/.bin/fallow --root . audit --gate new-only` -> exit 0, `✓ No issues in 37 changed
+  files (3.66s)`. No clone: the two pack cases share `stageLinkedPair` and `packOverLinkedPair`, and the
+  shared parts assert nothing.
+- The ENFORCED measure, read through the same instrument L9 used:
+  `eslint --rule '{"max-lines":["error",{"max":0,"skipComments":true,"skipBlankLines":true}],
+  "max-lines-per-function":[…]}]'` reports `File has too many lines (108)` for
+  `test/topology-flip-witnesses.test.ts` and `(178)` for `test/fixtures/wiki-flip-surfaces.ts`, both far
+  under the house 399. `wc -l` is `239` and `426`. Case sizes, same instrument: 24, 17 and 23 lines; the
+  three helpers are 5, 5 and 3; the fixture's new `stageOrphanedTargetState` is 7. Every function and
+  every case is under 40.
+- `git status --short` -> exactly the three granted paths: `M test/fixtures/wiki-flip-surfaces.ts`,
+  `M odd/tasks/wiki-topology-flip.md`, and the new `?? test/topology-flip-witnesses.test.ts`. No scratch
+  path, cache or temporary directory remains in the worktree: every corpus root is `mkdtemp` under the
+  system temp directory and `useWikiCase`'s teardown removes it per case.
+
+What a reader must NOT conclude from this entry: nothing here says the log is COMPLETE (S8) — a witness
+that the graph is the projection's says which authority the graph obeys, not that the log holds every
+fact the bodies did; T6b's number is where that is measured, and L9 says what it proves.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window), T7's mutation pin on the T6 COMPARISON (the three mutations above substitute for these cases'
+absent behavioural RED — they are not that comparison's evidence), the reversibility record (T8's —
+nothing stored, no counter and no row is changed by this task beyond the scratch Stack each case builds
+and the harness discards), the `tsconfig.test.json` typecheck of the new test file (see above), `pnpm
+run lint` (red at the base with the ten inherited excesses L4's addendum names; the largest new function
+is 7 lines, so no `max-lines-per-function` exposure was added), and T9's documentation update (S12:
+still outstanding for this feature).
+
+Nothing was committed; the T6c row is marked done on the evidence above and keeps `Commit: pending
+close-out`.

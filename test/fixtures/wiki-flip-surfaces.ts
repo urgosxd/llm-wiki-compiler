@@ -59,6 +59,7 @@ import { createEventStore } from "@repo/foundation/graph-events";
 
 import { inTenantScope, type WikiCaseHarness } from "./wiki-case.js";
 import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
+import { deleteStoredPage } from "../../packages/wiki/src/dimensions/wiki/page-store.js";
 import { createPageTopologyEmitter } from "../../packages/wiki/src/dimensions/wiki/topology-emission.js";
 import {
   isWikiPageId,
@@ -69,6 +70,7 @@ import { WIKI_PAGE_DIRECTORY, wikiPageId } from "../../packages/wiki/src/dimensi
 import { collectViewerPages } from "../../packages/wiki/src/viewer/collect.js";
 import { resolveAndApplyLinks } from "../../packages/wiki/src/compiler/resolver.js";
 import type { PageBatchTransaction } from "../../packages/wiki/src/trust/page-apply.js";
+import type { PageDirectory } from "../../packages/wiki/src/pages/list.js";
 import { buildFrontmatter } from "../../packages/wiki/src/utils/markdown.js";
 
 /**
@@ -247,6 +249,13 @@ export interface StageInput {
  * sibling fixture's `rebuild()` makes, on a tenant-bound transaction, and it inserts the fold it
  * computed and nothing else.
  *
+ * EVERY PAGE'S ROW IS WRITTEN, before the seam runs, and that is production's own order: generation's
+ * page rows are committed before the resolution seam runs (`resolver.ts`, the note on uncommitted
+ * rows). It is also what a VIEWER read needs, which is why it is here rather than in each suite: the
+ * seam writes a row only for a page whose bytes it CHANGED, so relying on it alone left the Stack
+ * holding one page and every other corpus page reachable only as a ghost. The sink is the SAME
+ * production writer (`createPageWriteSink`), fed the same markdown the file holds.
+ *
  * @param input - The harness and the root to stage into.
  */
 export async function stageFlipCorpus(input: StageInput): Promise<void> {
@@ -255,6 +264,9 @@ export async function stageFlipCorpus(input: StageInput): Promise<void> {
   const corpus = input.corpus ?? CAPTURE_CORPUS;
   await writeCorpus(root, corpus);
   const sink = createPageWriteSink(db, stackId);
+  for (const page of corpus) {
+    await sink({ directory: WIKI_PAGE_DIRECTORY, slug: page.slug, body: markdownOf(page) });
+  }
   const batch: PageBatchTransaction = async (work) => await inTenantScope(harness, async () => await work());
   await resolveAndApplyLinks(
     root, {}, corpus.map((page) => page.slug), [], undefined, sink, undefined, batch, undefined,
@@ -263,6 +275,41 @@ export async function stageFlipCorpus(input: StageInput): Promise<void> {
   await inTenantScope(harness, async (tx) => {
     await rebuildWikiPageLinks(createEventStore(db), tx, stackId);
   });
+}
+
+/**
+ * What a caller must say to stage the state T6c's ghost witness is about: a page that is GONE while
+ * the log still states the edges that name it.
+ */
+export interface OrphanedTargetStateInput extends StageInput {
+  /** The slug whose PAGE row disappears, leaving every edge that names it in the projection. */
+  readonly removedSlug: string;
+}
+
+/**
+ * Stage a corpus through the production seam, then remove one page's ROW, leaving the projection
+ * naming it.
+ *
+ * The ORDER is the witness. A compile cannot produce this state — the emitter only states an edge to
+ * a page its index holds — so a projected edge whose target has no page is what a REMOVAL leaves
+ * behind when the log keeps the fact. Staging the pages and edges first, through the same sink and
+ * emitter production uses, and letting the row disappear afterwards keeps the edge set under
+ * assertion the emitter's own artefact: no row below is inserted to make a ghost appear.
+ *
+ * `deleteStoredPage` is the production remover, reused rather than re-spelled as a `delete`: a page
+ * row leaves this Stack the way the compiler removes one. Nothing here writes the projection, so the
+ * sole-writer rule (S3) is untouched — the row that goes is `wiki.pages`, never a derived one.
+ *
+ * @param input - The harness, the root, the corpus, and the slug to remove.
+ */
+export async function stageOrphanedTargetState(input: OrphanedTargetStateInput): Promise<void> {
+  await stageFlipCorpus(input);
+  await deleteStoredPage(
+    input.harness.db as never,
+    input.harness.stackId,
+    WIKI_PAGE_DIRECTORY as PageDirectory,
+    input.removedSlug,
+  );
 }
 
 /** Sort edges into the canonical order both surfaces are normalized to. */
