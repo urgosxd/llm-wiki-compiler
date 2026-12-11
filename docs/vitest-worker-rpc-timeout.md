@@ -139,3 +139,13 @@ what decided it, and all of them sit far under the deadline.
 within an order of magnitude of the deadline under load, and a future suite that raises
 `maxWorkers` or grows that runner's work would need its own measurement rather than a
 guess.
+
+**THIS TABLE IS A SAMPLE, AND STATING SO IS PART OF THE TABLE.** It was read as a census and is not one:
+an enumeration on `b070ceb1` finds **80 synchronous-child call sites in 45 files, of which these seven
+are 8.75%** — every citation above resolves, so the rows are true and the set is not complete
+(`odd/tasks/gate-of-record-253061bc.md`, "The synchronous-child class, enumerated"). Two consequences
+that the numbers force: **the stall is attributed to the file that runs while the block happens in the
+file that was imported**, so helper modules (`scripts/`, `*/testing/`, `test/schema/`) are in scope and
+are the tier nobody inspects; and **consecutive blocks aggregate**, so a file of many small synchronous
+calls is as dangerous as one with a single large call, which is why the unit above is a file's total and
+not its slowest call.
