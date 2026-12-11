@@ -1721,11 +1721,32 @@ is why the rule needs the word *looks*: the defect was never in a value, it was 
 ### The seventh entry: ours, and the reason a rule needs one
 
 **A RULE GROUNDED ONLY IN OTHER PEOPLE'S ERRORS IS A RULE THAT EXEMPTS ITS AUTHOR.** So the seventh entry is an
-instance from **this very landing**, on the commits that carry these sections — `25254c6b`, `9a8dd670` and
-`47173608`, whose deltas contain **nothing but Markdown**, measured with `git show --name-only`: two of them
-`docs/wiki-event-sourced-topology.md` alone, the third that file plus `odd/tasks/kg-event-sourced-graph.md`. **The
-pre-commit fallow gate passed over that `.md`-only delta** (`.husky/pre-commit:26` → `pnpm run fallow:ci`), and its
-pass reported **"nothing code-shaped changed"** rather than **"code verified"**.
+instance from **the three-commit run this passage closes — `9a8dd670`, `47173608` and `ef480172`: the arrangement
+finding, the instruments audit, and the successor rule** — whose deltas contain **nothing but Markdown**, measured with
+`git show --name-only`: **all three carry `docs/wiki-event-sourced-topology.md` alone**, and the delta that also
+carried `odd/tasks/kg-event-sourced-graph.md` is **none of them**. **They do not carry these sections evenly**:
+`The arrangement family, and the claim that makes it a finding` opens in all three; the section titled
+`The rule in its final form, and the seven instruments that looked right`, and this entry itself, arrive with
+`ef480172`. **The pre-commit fallow gate passed over that `.md`-only delta** (`.husky/pre-commit:26` → `pnpm run
+fallow:ci`), and its pass reported **"nothing code-shaped changed"** rather than **"code verified"**.
+
+**THE SET IN THAT SENTENCE WAS NAMED WRONGLY IN THIS SECTION'S FIRST VERSION, AND THE CORRECTION IS RECORDED HERE
+RATHER THAN QUIETLY PATCHED: THE COUNT WAS RIGHT AND THE MEMBERS WERE WRONG.** The first version listed `25254c6b` —
+the baseline, which carries **none** of these sections, its heading list ending at `## What this record does not
+claim` — and omitted `ef480172`, **the commit the sentence was written in**, while crediting the set with the
+`odd/tasks/kg-event-sourced-graph.md` delta that belongs to `25254c6b`, the one commit of the four that carries none
+of these sections. **A TALLY CAN NAME ITS NUMBER CORRECTLY AND ITS MEMBERS INCORRECTLY, and the number is the part a
+reader checks** — so the seventh entry miscounted its own landing in the paragraph that records a miscount, **and the
+wrong set carried the entry's own shape: it looked like the whole set.**
+
+**AND THE CAUSE IS A LIMIT, NOT CARELESSNESS, WHICH IS WHY IT IS STATED AS ONE: the first version COULD NOT NAME THE
+COMMIT IT WAS WRITTEN IN**, because that commit's sha did not exist while the sentence was being written; it reached
+for `25254c6b`, `9a8dd670` and `47173608` **because those were the shas that existed.** **A DOCUMENT THAT LANDS INSIDE
+THE THING IT DESCRIBES CAN NAME ITS RELATION TO THAT THING, NOT ITS IDENTITY** — which is why the relation is written
+above as "the three-commit run this passage closes", and why the identity arrives only in an artifact that is **not**
+the thing it names: **this correction can write `ef480172` for exactly one reason, that it is not `ef480172`.**
+**THE VINTAGE FIXED THE LIMIT AND THE NEXT COMMIT LIFTS IT**: the paragraph was written at a vintage that could not
+contain its own sha, and the artifact following that vintage is the only kind that can name it.
 
 **FALLOW'S BEHAVIOUR IS CORRECT, AND THAT IS THE POINT OF THE ENTRY.** An `.md`-only delta **should** pass a
 code-health gate: there is no code to judge, and a gate that failed here would be the wrong instrument answering the
