@@ -6345,6 +6345,15 @@ Restored byte-for-byte: `sha256 9aec3bcc6a114672f81d4bb6dfd0a21ddcf8561ff65cb617
 **and** after. L60 §3 carried this as an observed mutation; it is re-observed here on the landed tree rather
 than taken on the record's word, and the number it produces (`17`) is the same number.
 
+**And the FINDING, which is not a completion:** that mutant had never been run from the day it was written
+until now, so the pin was exercised by EVERY suite run and never once proven able to fail — and the
+interesting fact is not that it was proven today, it is that **NOTHING WOULD HAVE TOLD ANYONE IT WAS
+UNPROVEN**. A pin nobody has pushed is indistinguishable from a pin that holds: in a green log, in a
+reviewer's reading, and in L60 §3 above, which stated this mutation as observed while the expression had
+never been broken. Every other pin in this feature is read with "has anybody pushed it?", not "is the suite
+green?". The identity is mutation-proven from today; that is a fact about the pin, and this paragraph is a
+finding about the evidence rather than this task's completion.
+
 **3. `L59`'s own sha — CONFIRMED, with its address.** `odd/tasks/kg-event-sourced-graph.md:6081` carries the
 paragraph (inside L60 §6), it was added by the DOC-TOUCHING commit `3a1c95a5`, and the sha it names is L59's
 own commit: `git log --oneline -1 eae319db` → `eae319db test(kg): assert the contract the flip created —
