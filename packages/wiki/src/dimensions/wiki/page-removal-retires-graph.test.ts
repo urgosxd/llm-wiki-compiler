@@ -12,17 +12,35 @@
  * this file runs the production batch with the seams `resolvePageSeams` resolves, exactly as the
  * compiler does, and reads the result back with SQL over the contract's tables.
  *
- * ## What the retirement is, since T11 of the KG event-sourced graph
+ * ## The retirement, and WHICH contract this file asserts — a contract CHANGE with its consumer
  *
- * The batch now CLOSES the block entity's validity (`retired_at`) instead of deleting the row, so
- * `observed` reads through the predicate every graph reader splices — `retired_at is null` — and a
- * closed entity is absent from the three surfaces exactly as a deleted one used to be. Two
+ * THIS FILE IS THE CONSUMER of a changed contract, and the change is named here so a reader can
+ * walk backwards from any assertion below to the commit that moved it: `9c8ed978`,
+ * `2026-12-10 22:51:15`, *"feat(kg): make the projector the writer of the graph tables"*.
+ *
+ * BEFORE `9c8ed978` the removal batch was itself the writer of the mark: `core/source-forget.ts`
+ * ran `update ontology_entities set retired_at = now()` and this file asserted that write. AFTER
+ * it, the removal path no longer writes a graph row at all — it DECIDES (reads which identities the
+ * source alone supported) and EMITS (`NodeRetired` / `EdgeRetired` on the batch's own
+ * transaction) — and `retired_at` is materialised by `projectStack` from the fold, carrying the
+ * retirement EVENT's own instant (`core/kg-events/clock-projection.ts`, `retiredInstantOf`).
+ *
+ * THE CONTRACT IS STATED POSITIVELY, BOTH HALVES, AND EVERY CASE BELOW PROVES BOTH: the removal
+ * path EMITS one `NodeRetired` naming the block entity's identity key, and the projection
+ * MATERIALISES the mark — the row survives, `retired_at` is not NULL, and it EQUALS the instant the
+ * event states. The negative form is refused on purpose: an assertion that the batch no longer
+ * writes the mark would also pass for a projection that silently stopped marking anything, and a
+ * mark nobody materialises is an entity every graph reader still serves, because the reads are
+ * spliced with `retired_at is null`.
+ *
+ * Consequence the materialisation keeps: `observed` reads through that same predicate, and a
+ * closed entity is absent from the three surfaces exactly as a deleted one used to be. Two more
  * consequences are pinned rather than assumed: the ROW survives, and so does its `entity_pages`
- * parent link, because a mark fires no `on delete cascade`. Nothing in this feature deletes
- * either row, and a reader of `entity_pages` must filter the entity's mark itself — stated here
- * because the old cascade used to do that job and now nothing does.
+ * parent link, because a mark fires no `on delete cascade`. Nothing in this feature deletes either
+ * row, and a reader of `entity_pages` must filter the entity's mark itself — stated here because
+ * the old cascade used to do that job and now nothing does.
  *
- * ## Why the fixture writes the graph rows itself
+ * ## Why the fixture writes the graph rows itself, and then DECLARES them once
  *
  * The creation path is T3's pin (`dimensions/kg/block-entities-wiring.test.ts`), and re-driving the
  * compile here would test that phase a second time instead of this one. What these cases need is
@@ -30,17 +48,30 @@
  * `entity_pages` parent link per entity. Nothing below asserts a return value; every assertion is a
  * SELECT.
  *
+ * AND ONE GENESIS, because both halves of the contract need the estate to be LOG-COVERED.
+ * `retired_at` is materialised from the FOLD, and a fold can only close a record it holds; a row
+ * inserted straight into `ontology_entities` is a fact no declaration states, so `retireNode`
+ * (`core/kg-events/folds.ts`) finds no record for the identity the removal path names and states
+ * nothing — the emission would be real and the materialisation impossible, which is the silent
+ * half-contract this file must not be able to pass. `backfillGenesis`
+ * (`core/kg-events/genesis.ts`, S27) is the producer for exactly that estate: one declaration per
+ * existing row, attribution included, dated at one instant. It writes NO table, so the inserts
+ * below are unchanged and the one-writer rule (S13) is untouched.
+ *
  * ## What each case discriminates
  *
- * C1 — the block entity is OUT OF THE READS after the batch commits, while the same Stack's shared
- *      entity and its parent link are not.
+ * C1 — the removal path emits ONE `NodeRetired` for the block entity, the projection materialises
+ *      its mark at the event's own instant, and the same Stack's shared entity and its parent link
+ *      are untouched.
  * C2 — the retired entity's parent link survives WITH its row (a mark cascades nothing), and the
  *      survivor's own link is untouched, so the link's absence from the served surface is the
- *      entity's mark doing the work rather than a cascade.
- * C3 — the transaction: the retirement is made to run and then fail, so a retirement that opened
- *      its own transaction leaves the entity deleted while the page comes back with the rollback.
- *      The retry after it then lands both, so the survival above cannot be a batch that never
- *      reached the retirement.
+ *      entity's mark doing the work rather than a cascade — measured together with the emission and
+ *      the mark that produce it.
+ * C3 — the transaction, both halves: the retirement is made to run and then fail, so an emission
+ *      that committed on its own transaction would leave a `NodeRetired` behind and a mark written
+ *      outside it would survive the rollback. Both are asserted ABSENT after the rollback and both
+ *      PRESENT after the retry, which makes "one commit or neither" a statement about the log and
+ *      the projection together rather than about the page row alone.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -55,6 +86,8 @@ import type { KgPostgresHarness } from "../../../../../test/fixtures/kg-postgres
 import { testDatabaseUrl } from "../../../../../test/fixtures/test-database.js";
 import { removeRetractedSourcePages } from "../../compiler/orphan.js";
 import { openSupportClause } from "../../../../llmwiki-kg/ts/src/core/source-forget.js";
+import { backfillGenesis } from "../../../../llmwiki-kg/ts/src/core/kg-events/genesis.js";
+import type { Database } from "../../../../llmwiki-kg/ts/src/db.js";
 import { CompileStateDraft } from "../../compiler/compile-state-draft.js";
 import type { SourceRetractionCleanup } from "../../trust/page-apply.js";
 import { writeState } from "../../utils/state.js";
@@ -90,8 +123,19 @@ function blockName(): string {
 interface Seeded {
   readonly stackId: string;
   readonly blockEntityId: string;
+  /** The identity the log closes, read from the row so the assertion names the same string. */
+  readonly blockIdentityKey: string;
   readonly sharedEntityId: string;
 }
+
+/**
+ * The instant the seeded estate is declared as of.
+ *
+ * ONE fixed value rather than `new Date()`: a genesis is a survey, and a survey with a moving clock
+ * would date the same estate differently on every run. It is the declaration's instant, never the
+ * retirement's — `retired_at` is asserted against the `NodeRetired` event below, not against this.
+ */
+const GENESIS_T0 = new Date("2026-01-01T00:00:00.000Z");
 
 /**
  * Write what a compile of the retired source leaves behind: its page, its document, its block
@@ -112,10 +156,10 @@ async function seed(harness: KgPostgresHarness): Promise<Seeded> {
            (${stackId}, ${"live.md"}, ${OTHER}, ${1}, ${OTHER_DIGEST})
     returning id, storage_path
   `);
-  const entities = await harness.db.execute<{ id: string; name: string }>(sql`
+  const entities = await harness.db.execute<{ id: string; name: string; identity_key: string }>(sql`
     insert into ontology_entities (stack_id, name, type)
     values (${stackId}, ${blockName()}, ${"CODE"}), (${stackId}, ${SHARED}, ${"CONCEPT"})
-    returning id, name
+    returning id, name, identity_key
   `);
   const blockEntityId = rowId(entities, blockName(), "the block entity");
   const sharedEntityId = rowId(entities, SHARED, "the shared entity");
@@ -130,7 +174,124 @@ async function seed(harness: KgPostgresHarness): Promise<Seeded> {
     values (${blockEntityId}, ${stackId}, ${SLUG}, ${BLOCK}, ${"v1"}),
            (${sharedEntityId}, ${stackId}, ${SHARED_PAGE}, ${"shared body"}, ${"v1"})
   `);
-  return { stackId, blockEntityId, sharedEntityId };
+  await declareSeededEstate(harness);
+  return {
+    stackId,
+    blockEntityId,
+    blockIdentityKey: identityKeyOf(entities, blockEntityId),
+    sharedEntityId,
+  };
+}
+
+/**
+ * State the rows {@link seed} inserted as a GENESIS, so the fold covers the estate.
+ *
+ * See the header: the projection materialises `retired_at` from the fold, so a retirement stated
+ * against an identity no declaration names is an emission the projection cannot act on. The rows
+ * themselves are untouched — `backfillGenesis` writes events and no table — which is why the raw
+ * inserts above did not have to change.
+ *
+ * @param harness - The Stack this case owns.
+ */
+async function declareSeededEstate(harness: KgPostgresHarness): Promise<void> {
+  // One transaction, because `set_config(..., true)` is transaction-local: the binding the append
+  // reads dies with the transaction it was set in.
+  await harness.db.transaction(async (tx: Database) => {
+    await backfillGenesis(tx, harness.stackId, GENESIS_T0);
+  });
+}
+
+/**
+ * The `identity_key` of the row whose id is `id`, refusing an absent one instead of passing
+ * `undefined`.
+ *
+ * @param rows - Rows returned by a `returning id, identity_key` statement.
+ * @param id - The row id the case holds.
+ * @returns That row's identity key, as the trigger and the command layer derived it.
+ */
+function identityKeyOf(rows: readonly { id: string; identity_key: string }[], id: string): string {
+  const row = rows.find((candidate) => candidate.id === id);
+  if (row === undefined || row.identity_key === "") {
+    throw new Error(`expected the identity key of ${id}`);
+  }
+  return row.identity_key;
+}
+
+/** One retirement the log states: the identity it closes, and the instant it became true. */
+interface StatedRetirement {
+  readonly identityKey: string;
+  readonly occurredAt: string;
+}
+
+/**
+ * Every `NodeRetired` this Stack's log states, in `seq` order.
+ *
+ * The LOG is read rather than a counter, because the first half of the contract is an emission and
+ * nothing else can show it: `retired_at` alone cannot distinguish an event the projection acted on
+ * from a statement the command wrote. The instant is rendered exactly as the event store renders
+ * `occurred_at`, so it can be compared character for character with the mark it dates.
+ *
+ * @param harness - The Stack this case owns.
+ * @returns One entry per stated retirement; empty while nothing has been retired.
+ */
+async function statedRetirements(harness: KgPostgresHarness): Promise<StatedRetirement[]> {
+  const rows = await harness.db.execute<{ identityKey: string; occurredAt: string }>(sql`
+    select payload ->> 'identityKey' as "identityKey",
+           to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "occurredAt"
+    from graph_events
+    where stack_id = ${harness.stackId} and event_type = 'NodeRetired'
+    order by seq
+  `);
+  return rows.map((row) => ({ identityKey: row.identityKey, occurredAt: row.occurredAt }));
+}
+
+/** The validity mark of one entity row, as the projection wrote it. */
+interface RetiredMark {
+  /** How many rows carry this id: `0` would mean the retirement erased the row instead of marking it. */
+  readonly rows: number;
+  /** `retired_at` in the store's own instant format, or `null` while the record is open. */
+  readonly retiredAt: string | null;
+}
+
+/**
+ * Read one entity's mark back from the table the projection writes.
+ *
+ * @param harness - The Stack this case owns.
+ * @param entityId - The row the case holds.
+ * @returns The mark and the row count.
+ */
+async function retiredMark(harness: KgPostgresHarness, entityId: string): Promise<RetiredMark> {
+  const rows = await harness.db.execute<{ retired: string | null }>(sql`
+    select to_char(retired_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as retired
+    from ontology_entities
+    where id = ${entityId} and stack_id = ${harness.stackId}
+  `);
+  return { rows: rows.length, retiredAt: rows[0]?.retired ?? null };
+}
+
+/**
+ * Assert BOTH halves of the contract for the block entity, as one statement of it.
+ *
+ * ONE helper rather than the same two assertions in three cases: the contract IS the pair — the
+ * removal path emits, and the projection materialises what it emitted — so a copy per case would
+ * let one copy drift and leave the contract stated three times in three accents. Both halves stay
+ * POSITIVE here: the log must state exactly one retirement naming the identity the ROW carries
+ * (read back from the row, not spelled), and the mark must be NOT NULL, must still have its row,
+ * and must EQUAL the instant that event states — the value a command stamping `now()` cannot
+ * write, and the value a projection that stopped marking cannot produce at all.
+ *
+ * @param harness - The Stack this case owns.
+ * @param seeded - What {@link seed} returned, for the two identities it holds.
+ */
+async function expectMaterialised(harness: KgPostgresHarness, seeded: Seeded): Promise<void> {
+  const stated = await statedRetirements(harness);
+  expect(stated.map((retirement) => retirement.identityKey)).toEqual([seeded.blockIdentityKey]);
+  const retirement = stated[0];
+  if (retirement === undefined) throw new Error("the log states no retirement to assert against");
+  expect(await retiredMark(harness, seeded.blockEntityId)).toEqual({
+    rows: 1,
+    retiredAt: retirement.occurredAt,
+  });
 }
 
 /**
@@ -292,9 +453,9 @@ async function supportersOf(harness: KgPostgresHarness, entityId: string): Promi
 /**
  * The production cleanup, made to run and THEN fail, and the batch driven with it.
  *
- * Running first is what makes the failure late: the entity marks are really written on the
- * transaction before it throws, so a retirement that opened a transaction of its own commits those
- * marks and the rollback restores only the page.
+ * Running first is what makes the failure late: the retirement is really EMITTED and the projection
+ * really MATERIALISES its mark on the transaction before it throws, so an emission or a projection
+ * that opened a transaction of its own commits those facts and the rollback restores only the page.
  *
  * @param root - Scratch project root holding the state file the draft reads.
  * @param harness - The Stack the batch runs in.
@@ -312,14 +473,20 @@ async function removeAndFailLate(root: string, harness: KgPostgresHarness): Prom
 }
 
 describe("a page removal retires the graph rows its source alone supported", () => {
-  it("takes the block entity with the page, and leaves the entity a live source also supports", async () => {
+  it("emits the retirement, and the projection materialises it on the block entity alone", async () => {
     await withStack("page-removal-graph", async (harness) => {
       const seeded = await seed(harness);
-      await overSeededRoot(harness, async (root) => await removeSourcePage(root, harness));
-      // The page went, the block entity left the reads with it, and the shared entity is untouched.
-      // The retired ROW is still there — `retired_at` is the mark, not a delete — and `observed`
-      // reads what a reader is served.
+      // The premise of the assertion below, stated rather than assumed: the log states no
+      // retirement yet, so the mark it materialises has to be NULL while the record is open.
+      expect(await statedRetirements(harness)).toEqual([]);
+      await overSeededRoot(harness, async (root) => {
+        await removeSourcePage(root, harness);
+        await expectMaterialised(harness, seeded);
+      });
+      // Below the mark, the same contract this file always held: the page went, the block entity
+      // left the reads with it, the ROW survived, and the shared entity is untouched.
       expect(await observed(harness)).toEqual(retiredState());
+      expect(await retiredMark(harness, seeded.sharedEntityId)).toEqual({ rows: 1, retiredAt: null });
       expect(await supportersOf(harness, seeded.sharedEntityId)).toEqual([OTHER]);
     });
   });
@@ -340,19 +507,28 @@ describe("a page removal retires the graph rows its source alone supported", () 
         sql`select count(*)::int as n from entity_pages where entity_id = ${seeded.blockEntityId}`,
       );
       expect(surviving[0]?.n).toBe(1);
+      // The row and its link survive because the retirement is a MARK, and the mark is only real
+      // if the two halves above produced it: one stated event, and a row carrying its instant.
+      await expectMaterialised(harness, seeded);
     });
   });
 
-  it("rolls the entity back with the page, and lands both on the retry", async () => {
+  it("rolls the retirement and the mark back with the page, and lands both on the retry", async () => {
     await withStack("page-removal-graph-rollback", async (harness) => {
-      await seed(harness);
+      const seeded = await seed(harness);
       await overSeededRoot(harness, async (root) => {
         await removeAndFailLate(root, harness);
-        // One commit or neither: the page is back, and so is the entity and its parent link — the
-        // marks are rolled back with them.
+        // One commit or neither, and BOTH halves are read: the page is back, the entity and its
+        // parent link are back, the LOG states no retirement — an emission that committed on its
+        // own transaction would still be there — and the mark its projection writes is NULL again.
         expect(await observed(harness)).toEqual(seededState());
+        expect(await statedRetirements(harness)).toEqual([]);
+        expect(await retiredMark(harness, seeded.blockEntityId)).toEqual({ rows: 1, retiredAt: null });
         await removeSourcePage(root, harness);
       });
+      // The retry lands the event and the mark it materialises, so the survival above cannot be a
+      // batch that never reached the retirement.
+      await expectMaterialised(harness, seeded);
       expect(await observed(harness)).toEqual(retiredState());
     });
   });

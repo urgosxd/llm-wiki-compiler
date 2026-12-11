@@ -5760,3 +5760,152 @@ independent verifier per `S#`, its verdicts reported as given, including any it 
 **Every skip name, unchanged:** `test/fixtures/hatch-worker-env-probe.test.ts` (1) · `packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts` (1) · `packages/llmwiki-kg/ts/src/routes/ingest-gateway.test.ts` (1) · `packages/llmwiki-kg/ts/src/routes/pages-gateway.test.ts` (2).
 
 **The three remaining failures are measured, not assumed.** `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`, three cases under *a page removal retires the graph rows its source alone supported*, run in a SCRATCH WORKTREE DETACHED AT `main` (`81bcfec6`) with this branch absent: **3 failed (3)** — the same three cases with the same assertions (`expected { pages: [], entities: […2], … } to deeply equal { pages: [], … }`; `expected [ 'Shared-Concept->shared-page', …(1) ] to deeply equal [ 'Shared-Concept->shared-page' ]`). The file is untouched by this branch (`git log main..HEAD --` that path: empty). Pre-existing at `main`; not this feature's.
+
+### L59 — the page-removal test was a CONSUMER of a contract the flip changed, and it now asserts the MATERIALISATION rather than the write
+
+**A contract change with its consumer named, never "a test was fixed".** The consumer is
+`packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`, and the contract it consumed
+was the pre-flip one: the removal batch was the WRITER of `retired_at` (`core/source-forget.ts` ran
+`update ontology_entities set retired_at = now()`), so the file asserted that write as the
+retirement. Commit `9c8ed978`, `2026-12-10 22:51:15`, *"feat(kg): make the projector the writer of
+the graph tables"*, moved that writer into `projectStack`: the removal path now DECIDES (prints
+which identities the source alone supported) and EMITS (`NodeRetired` / `EdgeRetired` on the
+batch's own transaction), and the mark is materialised from the fold, carrying the retirement
+EVENT's instant (`core/kg-events/clock-projection.ts`, `retiredInstantOf`). Nothing on the source
+side was touched this round: three cases were rewritten, and one fixture defect the change exposed
+was repaired IN THE FIXTURE.
+
+**The ruling, verbatim**, with the amendment that bound this round: both quoted as given.
+
+```text
+Rewrite the three cases to assert the **new** contract: **the removal path emits, and the
+projection materialises the mark.** Do not soften an assertion, do not add an exemption or skip, do
+not touch the source side. Name the contract change in the test's own comment and in the feature
+document's Log (`L#` appended, verbatim quote of the ruling), as a **contract change with its
+consumer named** — never as "a test was fixed".
+
+1. **The test comment must cite the commit that changed the contract, not merely that it changed**:
+   `9c8ed978`, `2026-12-10 22:51:15`, *"feat(kg): make the projector the writer of the graph
+   tables"*. A reader must be able to walk backwards from the assertion to the change. A comment
+   saying "the contract changed" without when and where decays into a mystery.
+
+2. **State the new contract as a POSITIVE, never as the absence of the old one.** The removal path
+   **emits**; the projection **materialises** the mark; the test must prove **the materialisation
+   happened**, not that a write did not happen. If it only asserts that `retired_at` is no longer
+   written by the removal path, a projection that silently stopped marking would still pass — the
+   same shape as the boolean comparison that hid three wall-clock columns.
+
+3. **Before the focused run, prove which tree you are measuring**: run `readlink -f
+   node_modules/@repo/*` and confirm every target lies **inside your worktree**. A pnpm workspace
+   symlink points into a worktree and a checkout does not move it, so `git rev-parse HEAD` and a
+   blob comparison both answer the wrong question. Report the readlink output with the run.
+```
+
+**What each case now proves, both halves, as a positive.** Every case asserts (i) the log states
+exactly ONE `NodeRetired`, naming the identity key the ROW carries (`ontology_entities.identity_key`,
+read back so the assertion names the string the trigger actually derived), and (ii) `retired_at` is
+NOT NULL and EQUAL to that event's `occurred_at`, with the row still present (`rows: 1`). The
+second is what tells the flipped contract apart from the pre-flip one rather than merely tolerating
+it: a command stamping `now()` writes a different instant, and a projection that stopped marking
+writes NULL — while an assertion on the served surface alone (`retired_at is null`, hence "absent")
+would stay green for that second failure, which is exactly the negative form the amendment refused.
+C1 also reads the shared entity's mark as `null` and its open support as `[OTHER]`; C2 keeps the
+parent-link survival assertion (`entity_pages` row still there, only the survivor's link served)
+beside the two halves; C3 keeps the transaction discriminator and EXTENDS it to the log and the
+projection: after the late-failing batch the log states NO retirement and the mark is `null` again,
+and the retry lands one event plus the mark at its instant — an emission on its own transaction, or
+a mark written outside the batch's, would survive the rollback and red the case. The case titles say
+the contracted halves for the same reason the comment does.
+
+**The RED, observed before the rewrite, on this tree.** `3 failed (3)`, and the failures are the
+old contract losing, quoted as printed:
+
+```text
+AssertionError: expected [ 'Shared-Concept->shared-page', …(1) ] to deeply equal [ 'Shared-Concept->shared-page' ]
+
+[ 'Shared-Concept->shared-page',
++ 'block#s12b28d7388d9597972b1c173a0aea619168d6f320505944c48acbb870780a720.b1bd40bbc3b4b049f8db15cdc8b1bb027a9e76a920b6eec6f4c9ed614a9b3461.1->held-by-retired-source', ]
+
+AssertionError: expected { pages: [], entities: [ …(2) ], …(1) } to deeply equal { pages: [], …(2) }
+```
+
+The third case reds on the same `entities`/`links` shape. **Something more was wrong than the
+writer's address, and the READ says so:** `retireNode` no-ops for a record the fold does not hold
+(`core/kg-events/folds.ts`), and this fixture inserted its two entities with raw SQL — an estate no
+`NodeDeclared` named, so the emission 9c8ed978 introduced was stated against an identity the
+projection could not address and the mark stayed NULL. The defect was therefore in the FIXTURE, in
+the bucket-L50 called A, and it was repaired the way L50 repaired its five: the fixture now ends
+with `backfillGenesis(tx, stackId, GENESIS_T0)` (S27), so the estate is log-covered and the
+retirement has a record to close. It writes no table, the inserted rows are unchanged, and the one
+Writer rule (S13) is untouched. The assertion was not weakened: it got STRICTER, and the emission
+half is asserted rather than assumed.
+
+**What was measured, and on which tree.** `HEAD=b4041d443295191edd95e3b9c07510f3a7d3b1cf` in this
+worktree, and the workspace symlinks resolve INSIDE it, so the run measured the tree the diff is in:
+
+```text
+readlink -f node_modules/@repo/*
+/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-kg-event-sourced-graph/packages/api
+/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-kg-event-sourced-graph/packages/foundation
+/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-kg-event-sourced-graph/packages/llmwiki-kg/ts
+/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-kg-event-sourced-graph/packages/wiki
+```
+
+The focused file on the FINAL tree, provenance line included as printed (container password is the
+fixture's):
+
+```text
+[test-database] started pgvector/pgvector:pg16 container eloquent_taussig on postgres://test:test@localhost:34056/test; fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0; schema replayed
+ ✓ packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts (3 tests) 430ms
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+```
+
+`vitest related --run packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts` (the only
+touched test file, so the related set is the file itself), same tree: `container bold_robinson on
+postgres://test:test@localhost:34058/test`, **`Test Files 1 passed (1)`**, **`Tests 3 passed (3)`**,
+exit `0` on both runs. The RED above came from the same file before the rewrite and reported
+`Test Files 1 failed (1)` / `Tests 3 failed (3)`, `Duration 6.49s`; its `[test-database]` line was
+not captured, which is stated rather than reconstructed. `git status --short` lists two paths, both
+authorized — the test file (`+206 / −30`) and this document — and no scratch or cache path. The
+frozen certificate is untouched:
+`sha256 fc76f3884246c7d8af6206b932ace4fc2daa518f42df6af8e4e4eeb0fd4b3e67` for
+`src/core/kg-events/fixtures/flip-certificate.json`.
+
+**The compiler, run after the first draft and paid rather than inferred.** `pnpm exec tsc --noEmit`
+→ **exit 0**, so the two new deep imports (`core/kg-events/genesis.js` and the `Database` type from
+`db.js`) typecheck on the tree this commit holds, not on a mirror of an existing caller.
+`pnpm run typecheck:tests` → **exit 1**, and its whole output is one line:
+
+```text
+packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0
+```
+
+That is binding rule 9's PRE-EXISTING wiki diagnostic and nothing else: the file this round touched
+reports **0 diagnostics**, which is what its absence from that list means (a file with one would be
+named beside it). No cast, no `any`, no tsconfig edit, no suppression, and
+`test-typecheck-baseline.json` untouched. The hook found one thing the inference had not: the first
+draft repeated the emit+materialise pair in all three cases, and `fallow` reded it as **2 clone
+groups / 32 lines, 0.0% duplicated in 1 file**; the pair is now ONE helper (`expectMaterialised`),
+which is also the better statement of the contract — a copy per case would let one drift. After the
+extraction, `./node_modules/.bin/fallow --root . audit --gate new-only` reports **"No issues in 44
+changed files"**, exit 0.
+
+**Not run, and named rather than implied.** No full suite. `(c)` did not start: no SQL path deleted,
+no DDL, no row dropped, `packages/foundation/` byte-untouched. Nothing pushed.
+
+**One honest limit on the evidence.** The MATERIALISATION half was observed RED first (quoted
+above) and then green. The EMISSION half was never red, because 9c8ed978 already implements it — it
+is PINNED here, not excuse-tested: the assertion names the identity the row derives and the exact
+count, so a payload or count change reds it, but no mutation was run to prove that this round.
+
+**Named follow-ups.** (c) unchanged, and `S35e`'s pre-flight still binds it; the nine route-tier
+tests of L50 are still the estate reconciliation, and this round moved exactly this file's three
+cases from red to green and no other; and the emission half's mutation proof plus `S34e` and `S35f`
+remain owed to the next window.
+
+**Committed as one work unit.** `test(kg): assert the contract the flip created — removal emits, the
+projection materialises` — the test and this entry together, with the contract change, `9c8ed978`
+and this file named as its consumer inside the message. Nothing pushed; integration is the
+manager's call.
