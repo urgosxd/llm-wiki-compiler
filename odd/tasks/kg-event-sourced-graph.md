@@ -636,6 +636,37 @@ the projection writes such an instant ONCE and only while it is NULL (`live-proj
 re-stamped `now()` on every write and therefore differs. The same column is exempt on one side of the
 certificate and compared by value on the other, and that is the flip's own doing.
 
+
+S34g-iv. **The backward grep ran, and a hit did NOT reconcile — the hole was found before the freeze, and
+it is `retired_at` on both graph tables.** `git grep -n -E 'now\(\)|current_timestamp|clock_timestamp|CURRENT_DATE' bc5920ff -- '*.ts' '*.sql'`
+reports **474 hits**, and every one of them is accounted for: 12 `event-clock` columns (schema defaults plus
+the explicit `now()` in the change clocks at `document-consolidation.ts:264-265`, `persist-classification.ts:221-222`/`:277-278`
+and `schema.sql:461`/`:464`); `detached_at` ×2 (`attribution-detach.ts:217`/`:252`); `ontology_entities.updated_at`
+also at `routes/synthesize/description.ts:224`; and then, outside the policy's four tables, the rest — the
+contradiction and registry stores (`last_seen_at`/`resolved_at`/`updated_at`/`clock_timestamp()` on
+`kg_contradiction_*`, `kg_registry` and `contradiction_cases`), `backfeed_queue.reviewed_at`,
+`stacks.updated_at`, `stack_documents.ingested_at`/`forgotten_at`, `graph_events.recorded_at`, a retention
+cutoff (`classification-log/prune.ts:175`), an age computation (`retrieval.ts:122`), `Date.now()` in a test
+database's name, `performance.now()` in a measurement harness, the wiki/api/foundation packages, the repo's
+test fixtures and harnesses, and the documentation lines that describe the rule rather than stamp a value
+(`clock-projection.ts`, `column-policy.ts`, `folds-writers.ts`, `projector.ts`, `vocabulary.ts`). **And two
+hits did not reconcile with the fourteen:** `source-forget.ts:244` `update ontology_entities entity set
+retired_at = now()` and `:276` `update ontology_relationships edge set retired_at = now()`. `retired_at` is a
+policy column on BOTH graph tables — `folded-state`, not `event-clock` — so the exemption set was missing the
+two instants a forget stamped with wall clock, and they would have been the certificate's first unexplained
+conflict. The set is therefore SIXTEEN columns, and the residual narrows from "a writer anywhere could have
+stamped a clock" to "a writer that computed a clock WITHOUT calling `now()`".
+
+S34g-v. **The sixteen are TWO findings, never one bucket called expected.** The twelve `event-clock` columns
+carry `defect_being_fixed` with the sentence *the stored value was never the event's time* — their meaning was
+always event time and the pre-flip writer stamped wall time instead, so a disagreement is a defect being
+repaired. The four `folded-state` instants (both `detached_at` and both `retired_at`) carry `meaning_change`
+with the flip sentence — wall time of write before, the dating fact's instant after. `flip-stability.ts`
+carries the discriminant on every entry (`WallClockFinding`, `FINDING_SENTENCE`), `describeStability` prints
+`defect_being_fixed=12 meaning_change=4` in its header and labels every exempt line with its finding and
+sentence, and `flip-certificate.test.ts` pins the split. Collapsing the two would put a bug fix and a semantic
+change in one bucket and call the bucket a category — the error this whole feature has been about.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5414,6 +5445,27 @@ pre-flip side differs. And the column's MEANING now lives beside its label: `col
 `detachedAt()` documents that the instant moves from wall-time-of-write to `DocumentDetached.occurredAt`
 across the flip and that the label stays `folded-state` because the fact is the event — the next reader
 looks at the policy, not at a migration comment.
+
+
+**The backward grep, run: every hit reconciles except the two that found a HOLE.** The Manager's command
+(`git grep … 'now()|current_timestamp|clock_timestamp|CURRENT_DATE' bc5920ff -- '*.ts' '*.sql'`) reports **474
+hits**, and the reconciliation ends in the second of his two outcomes, not the first: `source-forget.ts:244`
+and `:276` are `update ontology_entities/ontology_relationships set retired_at = now()`, and `retired_at` is a
+`folded-state` policy column on both graph tables. The exemption set I had declared was therefore incomplete by
+the two instants a forget stamped with wall clock — found before the capture instead of after the freeze, which
+is exactly what the backward direction was for. The set is now SIXTEEN (`PRE_FLIP_WALL_CLOCK_COLUMNS`), the
+residual narrows to "a writer that computed a clock WITHOUT calling `now()`", and the two `retired_at` entries
+name their stamping write so the reason travels with the data. Every other hit is accounted for in S34g-iv: schema
+defaults on the four tables, the explicit `now()` sites for the change clocks, `updated_at` also stamped by the
+synthesis replacement, and the rest outside the policy's tables — contradiction and registry stores, backfeed
+`reviewed_at`, `stacks.updated_at`, the document mark, `graph_events.recorded_at`, a retention cutoff, an age
+computation, a test-database name stamp, `performance.now()` in a harness, other packages, fixtures, and the
+documentation lines that describe the rule instead of stamping a value. **And the sixteen carry two findings,
+not one:** the twelve `event-clock` columns are `defect_being_fixed` — *the stored value was never the event's
+time* — while the four `folded-state` instants (both `detached_at`, both `retired_at`) are `meaning_change`,
+because there the instant's meaning moves across the flip. `describeStability` prints
+`defect_being_fixed=12 meaning_change=4` and labels every exempt line with its finding and its sentence, and
+the suite pins the split, so the certificate can never report one bucket called "expected".
 
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 

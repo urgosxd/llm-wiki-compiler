@@ -97,8 +97,14 @@ it.skipIf(skipped)(
     expect(verdict.freezable).toBe(true);
     expect(verdict.nonDeterminism).toEqual([]);
     expect(verdict.meaningChanges).toEqual([]);
-    // And no exclusion is silent: the exemption set is reported whole, with its class and its stamp.
-    expect(verdict.exemptColumns.length).toBeGreaterThan(0);
+    // And no exclusion is silent: the exemption set is reported whole, with its class, its finding and
+    // its stamp. The split is pinned because it is the reconciliation of the backward grep: twelve
+    // `event-clock` columns carrying `defect_being_fixed` and four `folded-state` instants carrying
+    // `meaning_change` (the two `detached_at` and the two `retired_at` the grep found).
+    const byFinding = (finding: string): number =>
+      verdict.exemptColumns.filter((column) => column.finding === finding).length;
+    expect(byFinding("defect_being_fixed")).toBe(12);
+    expect(byFinding("meaning_change")).toBe(4);
   },
 );
 

@@ -30,24 +30,66 @@ import { auditClocks, compareCaptures } from "./flip-certificate.js";
 import type { CellConflict } from "./flip-certificate.js";
 import type { CapturedCell, FlipCapture } from "./flip-capture.js";
 
-/** One column whose pre-flip value was wall time, and the write that stamped it. */
+/**
+ * Which FINDING a wall-clock disagreement is — two different sentences, never one bucket.
+ *
+ * - `defect_being_fixed`: the column always MEANT event time (`event-clock`); the pre-flip writer stamped
+ *   wall time instead, so the stored value was never the event's time and the flip repairs it.
+ * - `meaning_change`: the column is a fact's INSTANT and its meaning moves across the flip — wall time of
+ *   write before, the dating fact's instant after.
+ *
+ * Same expected status, two findings. Collapsing them would put a bug fix and a semantic change in one
+ * bucket and call the bucket a category.
+ */
+export type WallClockFinding = "defect_being_fixed" | "meaning_change";
+
+/** The sentence each finding carries into the certificate. */
+export const FINDING_SENTENCE: Readonly<Record<WallClockFinding, string>> = {
+  defect_being_fixed: "the stored value was never the event's time",
+  meaning_change:
+    "the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after",
+};
+
+/** One column whose pre-flip value was wall time, the write that stamped it, and the finding it carries. */
 export interface WallClockStamp {
   readonly table: PolicyTable;
   readonly column: string;
+  readonly finding: WallClockFinding;
   readonly stampedBy: string;
 }
 
-/** The two `folded-state` instants the pre-flip closure overwrote on every attempt. */
-const DETACHED_AT: readonly WallClockStamp[] = [
+/**
+ * The four `folded-state` instants the pre-flip writer stamped with wall clock.
+ *
+ * The two `detached_at` columns were found by reading the closure; the two `retired_at` columns were
+ * found by the BACKWARD grep the Manager asked for (`git grep … 'now()|current_timestamp|…' bc5920ff`),
+ * which is exactly why that direction was worth running: a reading FORWARD from the policy's columns had
+ * missed them, and they would have been the certificate's first unexplained conflict.
+ */
+const FOLDED_STATE_INSTANTS: readonly WallClockStamp[] = [
   {
     table: "entity_source_documents",
     column: "detached_at",
+    finding: "meaning_change",
     stampedBy: "`set detached_at = now()`, attribution-detach.ts at bc5920ff (closeNodeAttributions)",
   },
   {
     table: "relationship_source_documents",
     column: "detached_at",
+    finding: "meaning_change",
     stampedBy: "`set detached_at = now()`, attribution-detach.ts at bc5920ff (closeEdgeAttributions)",
+  },
+  {
+    table: "ontology_entities",
+    column: "retired_at",
+    finding: "meaning_change",
+    stampedBy: "`set retired_at = now()`, source-forget.ts at bc5920ff (retireGraphRowsOnlySupportedBy)",
+  },
+  {
+    table: "ontology_relationships",
+    column: "retired_at",
+    finding: "meaning_change",
+    stampedBy: "`set retired_at = now()`, source-forget.ts at bc5920ff (retireRelationshipsOnlySupportedBy)",
   },
 ];
 
@@ -65,9 +107,11 @@ export const PRE_FLIP_WALL_CLOCK_COLUMNS: readonly WallClockStamp[] = [
   ...CLOCK_COLUMNS.map((column) => ({
     table: column.table,
     column: column.column,
+    // The clock class always MEANT event time; wall time was the defect the flip repairs.
+    finding: "defect_being_fixed" as const,
     stampedBy: "`default now()` on the column, and an explicit `now()` for the change clocks (bc5920ff)",
   })),
-  ...DETACHED_AT,
+  ...FOLDED_STATE_INSTANTS,
 ];
 
 /** One exempted column that DID differ, with both captures' values at a bounded sample of keys. */
@@ -75,6 +119,9 @@ export interface MeaningChange {
   readonly table: PolicyTable;
   readonly column: string;
   readonly policyClass: ColumnLabel;
+  readonly finding: WallClockFinding;
+  /** The sentence this finding carries, so the certificate states WHICH kind it is. */
+  readonly sentence: string;
   /** How many keys differed, exactly; `sample` is bounded. */
   readonly keys: number;
   readonly sample: readonly { readonly key: string; readonly first: CapturedCell; readonly second: CapturedCell }[];
@@ -85,6 +132,7 @@ export interface ExemptColumn {
   readonly table: PolicyTable;
   readonly column: string;
   readonly policyClass: ColumnLabel;
+  readonly finding: WallClockFinding;
   readonly stampedBy: string;
   readonly differed: boolean;
 }
@@ -113,13 +161,22 @@ export function isWallClockStamped(table: PolicyTable, column: string): boolean 
   );
 }
 
+/** Which finding one exempted column carries, or a failure naming a column outside the set. */
+function findingOf(table: PolicyTable, column: string): WallClockFinding {
+  const stamp = PRE_FLIP_WALL_CLOCK_COLUMNS.find(
+    (candidate) => candidate.table === table && candidate.column === column,
+  );
+  if (stamp === undefined) throw new Error(`"${table}.${column}" carries no wall-clock finding`);
+  return stamp.finding;
+}
+
 /** One column's label, read from the policy rather than restated. */
 function labelOf(table: PolicyTable, column: string): ColumnLabel {
   const entry = CLOCK_COLUMNS.find((candidate) => candidate.table === table && candidate.column === column);
   if (entry !== undefined) return "event-clock";
   // The two `detached_at` columns are the only folded-state members of the exemption set, and S34f says
   // they stay `folded-state` — a mismatch here would mean the policy moved and this module must follow.
-  if (column === "detached_at") return "folded-state";
+  if (column === "detached_at" || column === "retired_at") return "folded-state";
   throw new Error(`the wall-clock set names "${table}.${column}", which the policy does not classify`);
 }
 
@@ -144,10 +201,13 @@ function meaningChangesOf(
   return [...seen.entries()].map(([id, group]) => {
     const head = group[0];
     if (head === undefined) throw new Error(`the exemption set lost "${id}"`);
+    const finding = findingOf(head.table, head.column);
     return {
       table: head.table,
       column: head.column,
       policyClass: labelOf(head.table, head.column),
+      finding,
+      sentence: FINDING_SENTENCE[finding],
       keys: group.length,
       sample: group.slice(0, SAMPLE_KEYS).map((conflict) => ({
         key: conflict.key,
@@ -187,6 +247,7 @@ export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityV
     table: stamp.table,
     column: stamp.column,
     policyClass: labelOf(stamp.table, stamp.column),
+    finding: stamp.finding,
     stampedBy: stamp.stampedBy,
     differed: differing.has(`${stamp.table}|${stamp.column}`),
   }));
@@ -206,14 +267,22 @@ export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityV
  * @returns A readable, multi-line report.
  */
 export function describeStability(verdict: StabilityVerdict): string {
-  const head = `stability: freezable=${String(verdict.freezable)} exempt=${String(verdict.exemptColumns.length)} meaning_changes=${String(verdict.meaningChanges.length)} non_determinism=${String(verdict.nonDeterminism.length)}`;
+  const countOf = (finding: WallClockFinding): number =>
+    verdict.exemptColumns.filter((column) => column.finding === finding).length;
+  const head =
+    `stability: freezable=${String(verdict.freezable)} exempt=${String(verdict.exemptColumns.length)} ` +
+    `defect_being_fixed=${String(countOf("defect_being_fixed"))} ` +
+    `meaning_change=${String(countOf("meaning_change"))} ` +
+    `disagreements=${String(verdict.meaningChanges.length)} non_determinism=${String(verdict.nonDeterminism.length)}`;
   const exempt = verdict.exemptColumns.map(
     (column) =>
-      `  exempt ${column.table}.${column.column} (${column.policyClass}) differed=${String(column.differed)} — ${column.stampedBy}`,
+      `  exempt[${column.finding}] ${column.table}.${column.column} (${column.policyClass}) ` +
+      `differed=${String(column.differed)} — ${FINDING_SENTENCE[column.finding]}; ${column.stampedBy}`,
   );
   const changes = verdict.meaningChanges.map(
     (change) =>
-      `  meaning change ${change.table}.${change.column} (${change.policyClass}) keys=${String(change.keys)} ` +
+      `  ${change.finding} ${change.table}.${change.column} (${change.policyClass}) keys=${String(change.keys)} ` +
+      `sentence="${change.sentence}" ` +
       change.sample
         .map((entry) => `[${entry.key}] first=${JSON.stringify(entry.first)} second=${JSON.stringify(entry.second)}`)
         .join(" "),
