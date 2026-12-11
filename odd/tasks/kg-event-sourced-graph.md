@@ -6145,10 +6145,10 @@ that suite was running, and the file alone is `5 passed` in 2.0 s. No full-suite
    row, and `contributed_at` never being dated for an edge. Both are `folded-state` facts the fold now
    holds; neither narrows a surface.
 
-**Follow-ups, named and not silently dropped.** The full-suite gate of record for this changeset is taken
-next, on the COMMITTED tree and detached — the 45-minute cut is recorded as CONTENDED in §7.4, not as a
-failure, and it is not the gate of record; its measurement lands in `L61`, because an entry cannot name a
-number it has not observed. Also owed: the
+**Follow-ups, named and not silently dropped.** The full-suite evidence for this changeset is the ONE
+final gate on the COMBINED tree, run after the other feature's gate lands as the attribution baseline
+(§7.4b) — the unit no longer owes a standalone run, and the two cuts stand as CONTENDED and YIELDED BY
+ARBITRATION, neither of them evidence about this tree. Also owed: the
 `typecheck:tests` wiki diagnostic (S17, the Manager's); the TEN pre-existing lint violations above (their
 scope, as measured: `document-consolidation.ts` ×2, `live-projection.test.ts`, `verdict-writers.test.ts`,
 `source-forget.test.ts` ×2, `reclassify.test.ts`, `page-removal-retires-graph.test.ts`, and
@@ -6235,14 +6235,37 @@ cells it holds. That is why the case now prints the enumeration instead of the c
 expression was restored byte-for-byte (`sha256 0442b12b0b828d658f0e745f6222972d1c6009a1d33a6998053829d03c1a260d`
 before and after) and the case is green at `total=0 excused=6` again.
 
-**7.4 — the 45-minute cut was CONTENDED, not failed.** `ERR_IPC_CHANNEL_CLOSED` is what a CUT run leaves
-behind (`Channel closed` is the IPC channel, not an assertion): it is a threshold converting SLOW into
-FAILED, and the run found nothing. The evidence that something else held the host is recorded above —
-another feature's unit was running on this machine while that attempt ran — and a suite that finishes in
-~23 minutes at two workers cannot need 45 on an idle host. It is therefore NOT the gate of record and it is
-not reported as a red suite. The real window is taken detached, on the COMMITTED tree, with the timeout set
-well above the measured duration rather than at a number somebody picked; `L61` carries its
-`[test-database]` provenance line, population, counts, skip names and delta.
+**7.4 — BOTH suite cuts, named: one CONTENDED, one YIELDED BY ARBITRATION. NEITHER is evidence about
+this tree.**
+
+**(a) The first cut: CONTENDED.** `ERR_IPC_CHANNEL_CLOSED` is what a CUT run leaves behind (`Channel
+closed` is the IPC channel, not an assertion): a threshold converting SLOW into FAILED, and the run found
+nothing. The evidence that something else held the host is recorded above — another feature's unit was
+running on this machine while that attempt ran — and a suite that finishes in ~23 minutes at two workers
+cannot need 45 on an idle host.
+
+**(b) The second cut: YIELDED BY ARBITRATION.** Taken on this committed tree (`3a1c95a5`), detached, under
+Node 24.21.0, with the timeout at 7 200 s — and started at `2026-12-11T03:20:24-05:00` (`08:20:24Z`) at
+loadavg `4.13 4.39 7.68`, which read as free from the inside. Its own `[test-database]` provenance line is
+`[test-database] started pgvector/pgvector:pg16 container nifty_bohr on
+postgres://test:test@localhost:34116/test; fsync=off synchronous_commit=off full_page_writes=off
+wal_level=minimal max_wal_senders=0; schema replayed`. It died at `03:26:45-05:00` (`08:26:45Z`) — **6 m
+20 s** in — having printed **27 `✓` file lines and 5 `❯` lines and NO `Test Files` summary at all**; the
+last line vitest printed was `Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }` and the wrapper's last
+line was `EXIT=1`. It was then YIELDED, because another feature's gate of record had started ten seconds
+after it and aborted at `08:24:20Z` under loadavg `45.83` with eleven vitest processes: this run fenced the
+measurement that licenses the attribution. It was killed and the tree confirmed clean (`ps -p` empty for the
+launcher and its `timeout`, no orphan `vitest` left; two orphaned workers of this run, reparented to
+`systemd --user` after their main process died, were TERM'd at `~2.0 GB` RSS each).
+
+**So neither cut is a statement about this tree**, and neither is reported as a red suite or as a green
+one. **This unit no longer owes a standalone full suite** — the instruction changed, it was not deferred:
+the other feature's gate lands FIRST as the ATTRIBUTION BASELINE, then this branch lands, then ONE final
+gate runs on the COMBINED tree, and a failure there belongs to this delta alone because the only thing
+between a measured green and that failing tree is this branch. **That gate is this changeset's full-suite
+evidence.** What already stands, measured on this tree and green, is the pre-landing tier evidence in §6.
+Standing rule, recorded because both collisions looked free from the inside: **ONE GATE OF RECORD AT A
+TIME ON THIS HOST** — a window is asked for and named, never assumed.
 
 **7.5 — the exemption mutation, re-observed under the REAL scratch-schema replay, and what it proves.**
 Confirmed on this tree, not on a synthetic fixture comparison: the exemption REMOVED was
