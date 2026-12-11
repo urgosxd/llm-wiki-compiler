@@ -667,6 +667,72 @@ carries the discriminant on every entry (`WallClockFinding`, `FINDING_SENTENCE`)
 sentence, and `flip-certificate.test.ts` pins the split. Collapsing the two would put a bug fix and a semantic
 change in one bucket and call the bucket a category — the error this whole feature has been about.
 
+
+S35. **Three columns were compared as a BOOLEAN, so their values were never looked at — and (c) does
+not land until the boundary compares them by value** — ruled by the Manager. S1-S34g are not rewritten by
+this. The ruling, verbatim:
+> THE PATTERN: three columns - updated_at-class, detached_at, retired_at - were all compared as is-null
+> BOOLEANS. ALL THREE were wall-clock stamped by the pre-flip writer. THE BOOLEAN IS NOT A COINCIDENTAL
+> SIMPLIFICATION; IT IS THE REASON THE VALUES WERE NEVER LOOKED AT. A comparison that asks 'does it have
+> a value' cannot ever surface 'the value is not the event's time', so the three defects were invisible
+> by construction rather than by oversight. Three instances of one mechanism.
+>
+> AND THAT PUTS THE BOUNDARY IN CONTRADICTION WITH ITS OWN POLICY: column-policy.ts declares retired_at
+> and detached_at folded-state, and folded-state means compare the value. shadow-surfaces.ts compares is
+> not null instead. One of the two is wrong, and it cannot stay both.
+>
+> MY RULING - WIDEN THE BOUNDARY, DO NOT RECLASSIFY THE POLICY … THE BOOLEAN WAS A WORKAROUND FOR THE
+> DEFECT THE FLIP REMOVES …
+> - AFTER (c), retired_at and detached_at are compared BY VALUE on both graph tables, in the same change
+>   that lands (c) - not left as a follow-up, because a boundary that certifies existence and calls it
+>   state is the same shape as every false green today.
+> - The boolean may remain as a derived convenience for readers, but NOT as the comparison.
+> - And it buys something concrete: is-null cannot distinguish WHICH retirement a row carries, so two
+>   retirements at different instants collapse to one boolean. Value comparison separates them, and
+>   retirement is exactly the fact domain where revival already bit us once in R7.
+>
+> RECORD IT AS A PRE-FLIGHT OBLIGATION BINDING (c), in the same class as the certificate: (c) does not
+> land complete until the three wall-time columns are compared by value and the eight event-clock columns
+> are handled per their class.
+
+S35a. **The mechanism, named so it cannot repeat quietly.** Three columns — the `updated_at` class,
+`detached_at` and `retired_at` — were each compared as `is not null`, and each was wall-clock stamped by
+the pre-flip writer. The boolean is not a coincidental simplification, it is the REASON the values were
+never looked at: a comparison that asks only *does it have a value* cannot surface *the value is not the
+event's time*. The three defects were therefore invisible BY CONSTRUCTION, not by oversight — three
+instances of one mechanism, which is why one clause binds all of them.
+
+S35b. **The contradiction is between the policy and the boundary, and it is resolved by widening the
+boundary.** `column-policy.ts` declares `retired_at` (both graph tables) and `detached_at` (both
+attribution tables) as `folded-state`, and `folded-state` means COMPARE THE VALUE;
+`shadow-surfaces.ts` compares `(… is not null) as retired` / `as detached` instead. One of the two is
+wrong and it cannot stay both: the ruling widens the boundary and does NOT reclassify the policy, because
+*- the boolean was a workaround for the defect the flip removes* — the column is a fact's instant (S22b,
+S34f), so the policy's label was right and the comparison was the compromise.
+
+S35c. **The obligation binding (c).** In the SAME change that lands (c): `retired_at` and `detached_at`
+are compared **BY VALUE** on both graph tables and both attribution tables, both scopes; the boolean may
+remain as a derived convenience for readers but never as the comparison; and the `event-clock` columns are
+handled per their class — the policy's `ClockFact` rule, the form `flip-certificate.ts` already
+implements (`auditClocks`) — not skipped. Count note, because the numbers must come from the declaration:
+the policy declares **twelve** `event-clock` columns, while the ruling's sentence names eight; the
+difference is the four BIRTH clocks (`created_at` / `extracted_at` on both graph tables), and the
+obligation binds all twelve — the four birth clocks are dated by their declaration's `occurredAt` and are
+covered by the same class rule, so none of them is left unhandled by arithmetic.
+
+S35d. **What the widening buys, stated as the fact it separates.** `is not null` cannot distinguish WHICH
+retirement a row carries: two retirements at different instants collapse to one boolean. Comparing the
+value separates them, and retirement is exactly the fact domain where revival already bit this feature
+once (R7, the approval that re-opens a retired row). A boundary that cannot tell two closure instants
+apart is a boundary that cannot see a re-retirement at all.
+
+S35e. **The pre-flight checklist for (c), and what "complete" means.** (c) does not land complete unless
+all three hold: the flip certificate is frozen (S34e, still owed), **and** the three wall-time columns are
+compared by value, **and** the event-clock columns are handled per their class. Landing it otherwise would
+delete the SQL write path while keeping the blindfold over exactly the values the elimination just made
+reproducible — a boundary that certifies existence and calls it state, which is the shape of every false
+green this feature has spent the day refusing.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5467,6 +5533,32 @@ because there the instant's meaning moves across the flip. `describeStability` p
 `defect_being_fixed=12 meaning_change=4` and labels every exempt line with its finding and its sentence, and
 the suite pins the split, so the certificate can never report one bucket called "expected".
 
+### L53 — the boolean was the reason the values were never looked at: a pre-flight obligation now binds (c)
+
+**Recorded, not implemented.** Reading the three wall-clock columns back against the boundary produced
+the pattern the Manager named: `retired_at`, `detached_at` and the `updated_at` class were each compared
+as `is not null`, and each was wall-clock stamped by the pre-flip writer. So the boolean is not a
+simplification that happened to be coarse — **the boolean was a workaround for the defect the flip
+removes**, and it is the reason three defects were invisible BY CONSTRUCTION: a comparison that asks
+"does it have a value" cannot surface "the value is not the event's time". Three instances of one
+mechanism, found by three different routes (the replay diff's model column, the certificate's prediction,
+and the backward stamp grep), which is what makes it a mechanism rather than three mistakes.
+
+It also puts the boundary in contradiction with its own declaration: `column-policy.ts` says
+`folded-state` for those columns — compare the value — while `shadow-surfaces.ts` compares existence. The
+ruling resolves it by WIDENING the boundary rather than reclassifying the policy, and it does not leave
+the work as a follow-up because a boundary that certifies existence and calls it state is the same shape
+as every false green today. `S35` records the ruling verbatim with its five clauses; `S35e` makes the
+pre-flight explicit — (c) is not complete until the certificate is frozen, the three wall-time columns are
+compared by value, and the event-clock columns are handled per their class — and the (c) step of the
+resume section now carries the same sentence at the point of work instead of only in the Specs.
+
+What the widening buys is concrete and named in `S35d`: existence cannot distinguish WHICH retirement a row
+carries, so two closures at different instants collapse to one boolean, and retirement is precisely where
+revival bit this feature once already (R7). Nothing was implemented this round: no comparison changed, no
+surface narrowed, no test written, no suite run. The obligation is a gate on (c)'s completeness, and (c)
+has not started.
+
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
 1. **(a) wire the projector as the writer.** `projectionTarget` gains exactly one live target whose
@@ -5476,6 +5568,13 @@ the suite pins the split, so the certificate can never report one bucket called 
    (c): a non-zero column stops the unit and is named.
 3. **(c) delete the SQL command path** for the four graph tables. The rows stay; the code that
    authored them directly goes.
+   **PRE-FLIGHT OBLIGATION (S35, S35e) — (c) does not land complete without it.** In the same change:
+   `retired_at` and `detached_at` are compared **by value** on both graph tables and both attribution
+   tables, in both scopes (the boolean may stay as a derived convenience for readers, never as the
+   comparison), and every `event-clock` column is handled per its class — the policy's `ClockFact` rule as
+   `flip-certificate.ts` implements it — not skipped. The reason, in the ruling's words: the boolean was a
+   workaround for the defect the flip removes, and existence cannot surface "the value is not the event's
+   time". (c) also waits on the frozen certificate (S34e).
 4. **(d) rebuild-diff zero again, and the shadow boundary green AFTER the deletion** — four surfaces
    `0/0` in both scopes, replay-twice byte-identical, tamper still `1/1, 1/1, 0/1, 0/1`.
    **A green that exists because a surface stopped being compared is a failure, not a pass.**
