@@ -16,10 +16,10 @@
       "seq": "1",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.718Z",
+      "occurredAt": "2026-12-11T05:46:42.560Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+        "id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
         "name": "Alpha",
         "type": "concept",
         "class": {
@@ -29,7 +29,7 @@
         },
         "eventType": "NodeDeclared",
         "confidence": 0.7,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "properties": {},
         "description": "",
         "identityKey": "alpha",
@@ -37,13 +37,142 @@
       }
     },
     {
+      "seq": "2",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:46:42.565Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "alpha"
+      }
+    },
+    {
+      "seq": "3",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:46:42.567Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "alpha"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
+      }
+    },
+    {
+      "seq": "4",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:46:42.571Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
+        "name": "Beta",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
+        "properties": {},
+        "description": "",
+        "identityKey": "beta",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "5",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:46:42.573Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "beta"
+      }
+    },
+    {
+      "seq": "6",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:46:42.575Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "beta"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
+      }
+    },
+    {
+      "seq": "7",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:46:42.579Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "d0954cc0-852c-465f-91fe-4cb79ee74f1a",
+        "name": "Gamma",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.6,
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
+        "properties": {},
+        "description": "gamma is stated first",
+        "identityKey": "gamma",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "8",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:46:42.581Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "gamma"
+      }
+    },
+    {
+      "seq": "9",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:46:42.583Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "gamma"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
+      }
+    },
+    {
       "seq": "10",
       "streamKey": "[\"acme\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.743Z",
+      "occurredAt": "2026-12-11T05:46:42.588Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
+        "id": "57da8e30-8dcd-4a5d-8d91-3919e635f631",
         "name": "Acme",
         "type": "ALIEN",
         "class": {
@@ -53,7 +182,7 @@
         },
         "eventType": "NodeDeclared",
         "confidence": 0.5,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "properties": {},
         "description": "",
         "identityKey": "acme",
@@ -64,7 +193,7 @@
       "seq": "11",
       "streamKey": "[\"acme\"]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.744Z",
+      "occurredAt": "2026-12-11T05:46:42.589Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "ALIEN",
@@ -77,7 +206,7 @@
       "seq": "12",
       "streamKey": "[\"acme\"]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.746Z",
+      "occurredAt": "2026-12-11T05:46:42.591Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -85,17 +214,17 @@
           "identityKey": "acme"
         },
         "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
       }
     },
     {
       "seq": "13",
       "streamKey": "[\"zed\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.750Z",
+      "occurredAt": "2026-12-11T05:46:42.596Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
+        "id": "1e74b0f4-9214-48c2-9ca1-fc5390d85a94",
         "name": "Zed",
         "type": "BLOB",
         "class": {
@@ -105,7 +234,7 @@
         },
         "eventType": "NodeDeclared",
         "confidence": 0.5,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "properties": {},
         "description": "",
         "identityKey": "zed",
@@ -116,7 +245,7 @@
       "seq": "14",
       "streamKey": "[\"zed\"]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.752Z",
+      "occurredAt": "2026-12-11T05:46:42.598Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "BLOB",
@@ -129,7 +258,7 @@
       "seq": "15",
       "streamKey": "[\"zed\"]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.754Z",
+      "occurredAt": "2026-12-11T05:46:42.600Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -137,17 +266,17 @@
           "identityKey": "zed"
         },
         "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
       }
     },
     {
       "seq": "16",
       "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.765Z",
+      "occurredAt": "2026-12-11T05:46:42.612Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
+        "id": "1e6da02f-8103-4743-8888-5c9675b1714e",
         "to": "beta",
         "from": "alpha",
         "type": "RELATES_TO",
@@ -161,7 +290,7 @@
         "eventType": "EdgeDeclared",
         "predicate": "relates to",
         "confidence": 0.7,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "description": "",
         "identityKey": "relates to",
         "extractedByModel": "claude-sonnet-4-5"
@@ -171,7 +300,7 @@
       "seq": "17",
       "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.767Z",
+      "occurredAt": "2026-12-11T05:46:42.613Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -185,17 +314,17 @@
           }
         },
         "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
       }
     },
     {
       "seq": "18",
       "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.771Z",
+      "occurredAt": "2026-12-11T05:46:42.618Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "61102d42-920d-4d3a-af6b-1dac9d954293",
+        "id": "5a655fc1-04dd-4e01-876a-d0aff452b300",
         "to": "beta",
         "from": "alpha",
         "type": "DEJA_SIN_EFECTO",
@@ -209,7 +338,7 @@
         "eventType": "EdgeDeclared",
         "predicate": "deja sin efecto",
         "confidence": 0.7,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "description": "",
         "identityKey": "deja sin efecto",
         "extractedByModel": "claude-sonnet-4-5"
@@ -219,7 +348,7 @@
       "seq": "19",
       "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.773Z",
+      "occurredAt": "2026-12-11T05:46:42.620Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -233,26 +362,14 @@
           }
         },
         "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
-      }
-    },
-    {
-      "seq": "2",
-      "streamKey": "[\"alpha\"]",
-      "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.721Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "type": "concept",
-        "eventType": "NodeTypeClassified",
-        "identityKey": "alpha"
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3"
       }
     },
     {
       "seq": "20",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.796Z",
+      "occurredAt": "2026-12-11T05:46:42.645Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -260,19 +377,19 @@
           "identityKey": "alpha"
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "21",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.799Z",
+      "occurredAt": "2026-12-11T05:46:42.648Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.6,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "Alpha pays the invoices for every tenant",
         "identityKey": "alpha"
       }
@@ -281,7 +398,7 @@
       "seq": "22",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 6,
-      "occurredAt": "2026-12-11T05:37:34.800Z",
+      "occurredAt": "2026-12-11T05:46:42.650Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -293,7 +410,7 @@
       "seq": "23",
       "streamKey": "[\"beta\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.804Z",
+      "occurredAt": "2026-12-11T05:46:42.654Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -301,19 +418,19 @@
           "identityKey": "beta"
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "24",
       "streamKey": "[\"beta\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.806Z",
+      "occurredAt": "2026-12-11T05:46:42.656Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.7,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "",
         "identityKey": "beta"
       }
@@ -322,7 +439,7 @@
       "seq": "25",
       "streamKey": "[\"beta\"]",
       "streamVersion": 6,
-      "occurredAt": "2026-12-11T05:37:34.807Z",
+      "occurredAt": "2026-12-11T05:46:42.657Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -334,7 +451,7 @@
       "seq": "26",
       "streamKey": "[\"gamma\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.811Z",
+      "occurredAt": "2026-12-11T05:46:42.661Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -342,19 +459,19 @@
           "identityKey": "gamma"
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "27",
       "streamKey": "[\"gamma\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.812Z",
+      "occurredAt": "2026-12-11T05:46:42.663Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.9,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "",
         "identityKey": "gamma"
       }
@@ -363,7 +480,7 @@
       "seq": "28",
       "streamKey": "[\"gamma\"]",
       "streamVersion": 6,
-      "occurredAt": "2026-12-11T05:37:34.814Z",
+      "occurredAt": "2026-12-11T05:46:42.665Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -375,7 +492,7 @@
       "seq": "29",
       "streamKey": "[\"acme\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.817Z",
+      "occurredAt": "2026-12-11T05:46:42.668Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -383,34 +500,19 @@
           "identityKey": "acme"
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
-      }
-    },
-    {
-      "seq": "3",
-      "streamKey": "[\"alpha\"]",
-      "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.723Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "subject": {
-          "kind": "node",
-          "identityKey": "alpha"
-        },
-        "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "30",
       "streamKey": "[\"acme\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.819Z",
+      "occurredAt": "2026-12-11T05:46:42.670Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.7,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "",
         "identityKey": "acme"
       }
@@ -419,7 +521,7 @@
       "seq": "31",
       "streamKey": "[\"acme\"]",
       "streamVersion": 6,
-      "occurredAt": "2026-12-11T05:37:34.820Z",
+      "occurredAt": "2026-12-11T05:46:42.672Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "COMPANY",
@@ -431,7 +533,7 @@
       "seq": "32",
       "streamKey": "[\"zed\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.823Z",
+      "occurredAt": "2026-12-11T05:46:42.676Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -439,19 +541,19 @@
           "identityKey": "zed"
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "33",
       "streamKey": "[\"zed\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.825Z",
+      "occurredAt": "2026-12-11T05:46:42.678Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.7,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "",
         "identityKey": "zed"
       }
@@ -460,7 +562,7 @@
       "seq": "34",
       "streamKey": "[\"zed\"]",
       "streamVersion": 6,
-      "occurredAt": "2026-12-11T05:37:34.826Z",
+      "occurredAt": "2026-12-11T05:46:42.680Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "THING",
@@ -473,7 +575,7 @@
       "seq": "35",
       "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.836Z",
+      "occurredAt": "2026-12-11T05:46:42.692Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "beta",
@@ -488,7 +590,7 @@
         "polarity": null,
         "eventType": "EdgeCorroborated",
         "confidence": 0.9,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "the second source says more about the relation"
       }
     },
@@ -496,7 +598,7 @@
       "seq": "36",
       "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.837Z",
+      "occurredAt": "2026-12-11T05:46:42.694Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -510,14 +612,14 @@
           }
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "37",
       "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.840Z",
+      "occurredAt": "2026-12-11T05:46:42.699Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "beta",
@@ -532,7 +634,7 @@
         "polarity": null,
         "eventType": "EdgeCorroborated",
         "confidence": 0.9,
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b",
         "description": "the absorbed assertion own words"
       }
     },
@@ -540,7 +642,7 @@
       "seq": "38",
       "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:34.842Z",
+      "occurredAt": "2026-12-11T05:46:42.702Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -554,14 +656,14 @@
           }
         },
         "eventType": "DocumentAttached",
-        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+        "documentId": "b666a00d-ed3d-40cc-b5cf-22542573252b"
       }
     },
     {
       "seq": "39",
       "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.874Z",
+      "occurredAt": "2026-12-11T05:46:42.745Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "beta",
@@ -576,39 +678,15 @@
         "polarity": null,
         "eventType": "EdgeCorroborated",
         "confidence": 0.7,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "description": ""
-      }
-    },
-    {
-      "seq": "4",
-      "streamKey": "[\"beta\"]",
-      "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.727Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
-        "name": "Beta",
-        "type": "concept",
-        "class": {
-          "reason": null,
-          "verdict": "accepted",
-          "offending": null
-        },
-        "eventType": "NodeDeclared",
-        "confidence": 0.7,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
-        "properties": {},
-        "description": "",
-        "identityKey": "beta",
-        "extractedByModel": "claude-sonnet-4-5"
       }
     },
     {
       "seq": "40",
       "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:34.878Z",
+      "occurredAt": "2026-12-11T05:46:42.751Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "beta",
@@ -623,7 +701,7 @@
         "polarity": null,
         "eventType": "EdgeCorroborated",
         "confidence": 0.7,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "documentId": "f8bc265c-b521-42b0-adae-d9d573e162d3",
         "description": ""
       }
     },
@@ -631,7 +709,7 @@
       "seq": "41",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 7,
-      "occurredAt": "2026-12-11T05:37:34.899Z",
+      "occurredAt": "2026-12-11T05:46:42.778Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -639,19 +717,19 @@
           "identityKey": "alpha"
         },
         "eventType": "DocumentAttached",
-        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24"
+        "documentId": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597"
       }
     },
     {
       "seq": "42",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 8,
-      "occurredAt": "2026-12-11T05:37:34.901Z",
+      "occurredAt": "2026-12-11T05:46:42.781Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.7,
-        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+        "documentId": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597",
         "description": "",
         "identityKey": "alpha"
       }
@@ -660,7 +738,7 @@
       "seq": "43",
       "streamKey": "[\"alpha\"]",
       "streamVersion": 9,
-      "occurredAt": "2026-12-11T05:37:34.903Z",
+      "occurredAt": "2026-12-11T05:46:42.783Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -672,7 +750,7 @@
       "seq": "44",
       "streamKey": "[\"beta\"]",
       "streamVersion": 7,
-      "occurredAt": "2026-12-11T05:37:34.906Z",
+      "occurredAt": "2026-12-11T05:46:42.788Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -680,19 +758,19 @@
           "identityKey": "beta"
         },
         "eventType": "DocumentAttached",
-        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24"
+        "documentId": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597"
       }
     },
     {
       "seq": "45",
       "streamKey": "[\"beta\"]",
       "streamVersion": 8,
-      "occurredAt": "2026-12-11T05:37:34.907Z",
+      "occurredAt": "2026-12-11T05:46:42.790Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeCorroborated",
         "confidence": 0.7,
-        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+        "documentId": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597",
         "description": "",
         "identityKey": "beta"
       }
@@ -701,7 +779,7 @@
       "seq": "46",
       "streamKey": "[\"beta\"]",
       "streamVersion": 9,
-      "occurredAt": "2026-12-11T05:37:34.909Z",
+      "occurredAt": "2026-12-11T05:46:42.791Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -713,10 +791,10 @@
       "seq": "47",
       "streamKey": "[\"alpha\",\"beta\",\"opposes\",null,null]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.919Z",
+      "occurredAt": "2026-12-11T05:46:42.804Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "6e149d13-229c-4b99-bf7f-af22704b28e3",
+        "id": "e87a0a3e-1f28-45bc-a4b0-daf178c28993",
         "to": "beta",
         "from": "alpha",
         "type": "OPPOSES",
@@ -730,7 +808,7 @@
         "eventType": "EdgeDeclared",
         "predicate": "opposes",
         "confidence": 0.8,
-        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+        "documentId": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597",
         "description": "the retyped claim",
         "identityKey": "opposes",
         "extractedByModel": "claude-sonnet-4-5"
@@ -740,7 +818,7 @@
       "seq": "48",
       "streamKey": "[\"alpha\",\"beta\",\"opposes\",null,null]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.920Z",
+      "occurredAt": "2026-12-11T05:46:42.806Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -754,17 +832,17 @@
           }
         },
         "eventType": "DocumentAttached",
-        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24"
+        "documentId": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597"
       }
     },
     {
       "seq": "49",
       "streamKey": "[\"solo one\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.943Z",
+      "occurredAt": "2026-12-11T05:46:42.835Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
+        "id": "68d9a880-134a-4cc9-b2f9-3a12cee3f105",
         "name": "Solo One",
         "type": "concept",
         "class": {
@@ -774,7 +852,7 @@
         },
         "eventType": "NodeDeclared",
         "confidence": 0.7,
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b",
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600",
         "properties": {},
         "description": "",
         "identityKey": "solo one",
@@ -782,22 +860,10 @@
       }
     },
     {
-      "seq": "5",
-      "streamKey": "[\"beta\"]",
-      "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.728Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "type": "concept",
-        "eventType": "NodeTypeClassified",
-        "identityKey": "beta"
-      }
-    },
-    {
       "seq": "50",
       "streamKey": "[\"solo one\"]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.945Z",
+      "occurredAt": "2026-12-11T05:46:42.837Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -809,7 +875,7 @@
       "seq": "51",
       "streamKey": "[\"solo one\"]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.946Z",
+      "occurredAt": "2026-12-11T05:46:42.840Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -817,17 +883,17 @@
           "identityKey": "solo one"
         },
         "eventType": "DocumentAttached",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     },
     {
       "seq": "52",
       "streamKey": "[\"solo two\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.951Z",
+      "occurredAt": "2026-12-11T05:46:42.845Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+        "id": "2b81bca5-41d4-4392-b1b1-7cc6e8a5ad10",
         "name": "Solo Two",
         "type": "concept",
         "class": {
@@ -837,7 +903,7 @@
         },
         "eventType": "NodeDeclared",
         "confidence": 0.7,
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b",
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600",
         "properties": {},
         "description": "",
         "identityKey": "solo two",
@@ -848,7 +914,7 @@
       "seq": "53",
       "streamKey": "[\"solo two\"]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.952Z",
+      "occurredAt": "2026-12-11T05:46:42.847Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "type": "concept",
@@ -860,7 +926,7 @@
       "seq": "54",
       "streamKey": "[\"solo two\"]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.953Z",
+      "occurredAt": "2026-12-11T05:46:42.849Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -868,17 +934,17 @@
           "identityKey": "solo two"
         },
         "eventType": "DocumentAttached",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     },
     {
       "seq": "55",
       "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.962Z",
+      "occurredAt": "2026-12-11T05:46:42.861Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "daf87202-8e7b-4169-87b3-ea692090d140",
+        "id": "85992af7-3316-43c4-8966-3860814b4f12",
         "to": "solo two",
         "from": "solo one",
         "type": "RELATES_TO",
@@ -892,7 +958,7 @@
         "eventType": "EdgeDeclared",
         "predicate": "relates to",
         "confidence": 0.7,
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b",
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600",
         "description": "",
         "identityKey": "relates to",
         "extractedByModel": "claude-sonnet-4-5"
@@ -902,7 +968,7 @@
       "seq": "56",
       "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.964Z",
+      "occurredAt": "2026-12-11T05:46:42.863Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -916,17 +982,17 @@
           }
         },
         "eventType": "DocumentAttached",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     },
     {
       "seq": "57",
       "streamKey": "[\"review alpha\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.983Z",
+      "occurredAt": "2026-12-11T05:46:42.886Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "ef6de515-3dc1-45ee-a242-f95ed6e1166b",
+        "id": "e613dfe2-f06c-4b45-999b-512c33ddaae6",
         "name": "Review Alpha",
         "type": "service",
         "class": {
@@ -952,10 +1018,10 @@
       "seq": "58",
       "streamKey": "[\"review beta\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.987Z",
+      "occurredAt": "2026-12-11T05:46:42.891Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "9b1c344d-334f-4b6c-b5ae-39d3b1a0cf25",
+        "id": "f3068137-2d96-4976-8816-922f89f6f62f",
         "name": "Review Beta",
         "type": "service",
         "class": {
@@ -981,10 +1047,10 @@
       "seq": "59",
       "streamKey": "[\"review alpha\",\"review beta\",\"relates_to\",null,null]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.997Z",
+      "occurredAt": "2026-12-11T05:46:42.898Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
-        "id": "60f00d4f-935d-4b57-8405-5f996a3ca027",
+        "id": "f83d11dc-0e81-4b71-bee6-1f20b18bc103",
         "to": "review beta",
         "from": "review alpha",
         "type": "RELATES_TO",
@@ -1010,25 +1076,10 @@
       }
     },
     {
-      "seq": "6",
-      "streamKey": "[\"beta\"]",
-      "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.730Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "subject": {
-          "kind": "node",
-          "identityKey": "beta"
-        },
-        "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
-      }
-    },
-    {
       "seq": "60",
       "streamKey": "[\"review alpha\"]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:35.000Z",
+      "occurredAt": "2026-12-11T05:46:42.903Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeApproved",
@@ -1046,7 +1097,7 @@
       "seq": "61",
       "streamKey": "[\"review alpha\",\"review beta\",\"relates_to\",null,null]",
       "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:35.006Z",
+      "occurredAt": "2026-12-11T05:46:42.909Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "review beta",
@@ -1074,7 +1125,7 @@
       "seq": "62",
       "streamKey": "[\"gamma\"]",
       "streamVersion": 7,
-      "occurredAt": "2026-12-11T05:37:35.038Z",
+      "occurredAt": "2026-12-11T05:46:42.943Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeDescriptionSynthesized",
@@ -1086,7 +1137,7 @@
       "seq": "63",
       "streamKey": "[\"beta\"]",
       "streamVersion": 10,
-      "occurredAt": "2026-12-11T05:37:35.073Z",
+      "occurredAt": "2026-12-11T05:46:42.982Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeClassificationRecorded",
@@ -1110,7 +1161,7 @@
       "seq": "64",
       "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
       "streamVersion": 6,
-      "occurredAt": "2026-12-11T05:37:35.078Z",
+      "occurredAt": "2026-12-11T05:46:42.988Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "beta",
@@ -1139,7 +1190,7 @@
       "seq": "65",
       "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
       "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:35.097Z",
+      "occurredAt": "2026-12-11T05:46:43.010Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "to": "solo two",
@@ -1154,7 +1205,7 @@
       "seq": "66",
       "streamKey": "[\"solo one\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:35.101Z",
+      "occurredAt": "2026-12-11T05:46:43.015Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeRetired",
@@ -1165,7 +1216,7 @@
       "seq": "67",
       "streamKey": "[\"solo two\"]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:35.103Z",
+      "occurredAt": "2026-12-11T05:46:43.017Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "NodeRetired",
@@ -1176,7 +1227,7 @@
       "seq": "68",
       "streamKey": "[\"solo one\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:35.107Z",
+      "occurredAt": "2026-12-11T05:46:43.022Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -1184,14 +1235,14 @@
           "identityKey": "solo one"
         },
         "eventType": "DocumentDetached",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     },
     {
       "seq": "69",
       "streamKey": "[\"solo two\"]",
       "streamVersion": 5,
-      "occurredAt": "2026-12-11T05:37:35.109Z",
+      "occurredAt": "2026-12-11T05:46:43.023Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -1199,38 +1250,14 @@
           "identityKey": "solo two"
         },
         "eventType": "DocumentDetached",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
-      }
-    },
-    {
-      "seq": "7",
-      "streamKey": "[\"gamma\"]",
-      "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:34.735Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
-        "name": "Gamma",
-        "type": "concept",
-        "class": {
-          "reason": null,
-          "verdict": "accepted",
-          "offending": null
-        },
-        "eventType": "NodeDeclared",
-        "confidence": 0.6,
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
-        "properties": {},
-        "description": "gamma is stated first",
-        "identityKey": "gamma",
-        "extractedByModel": "claude-sonnet-4-5"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     },
     {
       "seq": "70",
       "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
       "streamVersion": 4,
-      "occurredAt": "2026-12-11T05:37:35.111Z",
+      "occurredAt": "2026-12-11T05:46:43.025Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "subject": {
@@ -1244,45 +1271,18 @@
           }
         },
         "eventType": "DocumentDetached",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     },
     {
       "seq": "71",
-      "streamKey": "[\"document:90348646-aad2-441d-b458-74662daa6d9b\"]",
+      "streamKey": "[\"document:7d9bcf5f-e49f-4286-b64d-afe9f576f600\"]",
       "streamVersion": 1,
-      "occurredAt": "2026-12-11T05:37:35.114Z",
+      "occurredAt": "2026-12-11T05:46:43.028Z",
       "stackId": "00000000-0000-4000-8000-00000000f11f",
       "payload": {
         "eventType": "DocumentForgotten",
-        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
-      }
-    },
-    {
-      "seq": "8",
-      "streamKey": "[\"gamma\"]",
-      "streamVersion": 2,
-      "occurredAt": "2026-12-11T05:37:34.737Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "type": "concept",
-        "eventType": "NodeTypeClassified",
-        "identityKey": "gamma"
-      }
-    },
-    {
-      "seq": "9",
-      "streamKey": "[\"gamma\"]",
-      "streamVersion": 3,
-      "occurredAt": "2026-12-11T05:37:34.738Z",
-      "stackId": "00000000-0000-4000-8000-00000000f11f",
-      "payload": {
-        "subject": {
-          "kind": "node",
-          "identityKey": "gamma"
-        },
-        "eventType": "DocumentAttached",
-        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+        "documentId": "7d9bcf5f-e49f-4286-b64d-afe9f576f600"
       }
     }
   ],
@@ -1294,7 +1294,7 @@
         {
           "key": "acme",
           "cells": {
-            "id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
+            "id": "57da8e30-8dcd-4a5d-8d91-3919e635f631",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Acme",
             "type": "COMPANY",
@@ -1320,10 +1320,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
-            "updated_at": "2026-12-11T05:37:34.788Z",
-            "last_seen_at": "2026-12-11T05:37:34.788Z",
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
+            "updated_at": "2026-12-11T05:46:42.637Z",
+            "last_seen_at": "2026-12-11T05:46:42.637Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1331,7 +1331,7 @@
         {
           "key": "alpha",
           "cells": {
-            "id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Alpha",
             "type": "concept",
@@ -1357,10 +1357,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
-            "updated_at": "2026-12-11T05:37:34.893Z",
-            "last_seen_at": "2026-12-11T05:37:34.893Z",
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
+            "updated_at": "2026-12-11T05:46:42.769Z",
+            "last_seen_at": "2026-12-11T05:46:42.769Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1368,7 +1368,7 @@
         {
           "key": "beta",
           "cells": {
-            "id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Beta",
             "type": "concept",
@@ -1394,18 +1394,18 @@
             "jev_model": "model-v1",
             "catalog_version": "catalog-v1",
             "classifier_version": "classifier-v1",
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
-            "updated_at": "2026-12-11T05:37:34.893Z",
-            "last_seen_at": "2026-12-11T05:37:34.893Z",
-            "jev_classified_at": "2026-12-11T05:37:35.070Z",
-            "classification_updated_at": "2026-12-11T05:37:35.070Z"
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
+            "updated_at": "2026-12-11T05:46:42.769Z",
+            "last_seen_at": "2026-12-11T05:46:42.769Z",
+            "jev_classified_at": "2026-12-11T05:46:42.979Z",
+            "classification_updated_at": "2026-12-11T05:46:42.979Z"
           }
         },
         {
           "key": "gamma",
           "cells": {
-            "id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
+            "id": "d0954cc0-852c-465f-91fe-4cb79ee74f1a",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Gamma",
             "type": "concept",
@@ -1431,10 +1431,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
-            "updated_at": "2026-12-11T05:37:35.035Z",
-            "last_seen_at": "2026-12-11T05:37:34.788Z",
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
+            "updated_at": "2026-12-11T05:46:42.940Z",
+            "last_seen_at": "2026-12-11T05:46:42.637Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1442,7 +1442,7 @@
         {
           "key": "review alpha",
           "cells": {
-            "id": "ef6de515-3dc1-45ee-a242-f95ed6e1166b",
+            "id": "e613dfe2-f06c-4b45-999b-512c33ddaae6",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Review Alpha",
             "type": "service",
@@ -1468,10 +1468,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.979Z",
-            "extracted_at": "2026-12-11T05:37:34.979Z",
-            "updated_at": "2026-12-11T05:37:34.979Z",
-            "last_seen_at": "2026-12-11T05:37:34.979Z",
+            "created_at": "2026-12-11T05:46:42.880Z",
+            "extracted_at": "2026-12-11T05:46:42.880Z",
+            "updated_at": "2026-12-11T05:46:42.880Z",
+            "last_seen_at": "2026-12-11T05:46:42.880Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1479,7 +1479,7 @@
         {
           "key": "review beta",
           "cells": {
-            "id": "9b1c344d-334f-4b6c-b5ae-39d3b1a0cf25",
+            "id": "f3068137-2d96-4976-8816-922f89f6f62f",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Review Beta",
             "type": "service",
@@ -1505,10 +1505,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.979Z",
-            "extracted_at": "2026-12-11T05:37:34.979Z",
-            "updated_at": "2026-12-11T05:37:34.979Z",
-            "last_seen_at": "2026-12-11T05:37:34.979Z",
+            "created_at": "2026-12-11T05:46:42.880Z",
+            "extracted_at": "2026-12-11T05:46:42.880Z",
+            "updated_at": "2026-12-11T05:46:42.880Z",
+            "last_seen_at": "2026-12-11T05:46:42.880Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1516,7 +1516,7 @@
         {
           "key": "solo one",
           "cells": {
-            "id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
+            "id": "68d9a880-134a-4cc9-b2f9-3a12cee3f105",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Solo One",
             "type": "concept",
@@ -1529,7 +1529,7 @@
             "extracted_by_model": "claude-sonnet-4-5",
             "identity_key": "solo one",
             "proposed_type": "concept",
-            "retired_at": "2026-12-11 05:37:35.0922+00",
+            "retired_at": "2026-12-11 05:46:43.004889+00",
             "ontology_verdict": "accepted",
             "ontology_rejection_reason": null,
             "ontology_offending_type": null,
@@ -1542,10 +1542,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.936Z",
-            "extracted_at": "2026-12-11T05:37:34.936Z",
-            "updated_at": "2026-12-11T05:37:34.936Z",
-            "last_seen_at": "2026-12-11T05:37:34.936Z",
+            "created_at": "2026-12-11T05:46:42.826Z",
+            "extracted_at": "2026-12-11T05:46:42.826Z",
+            "updated_at": "2026-12-11T05:46:42.826Z",
+            "last_seen_at": "2026-12-11T05:46:42.826Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1553,7 +1553,7 @@
         {
           "key": "solo two",
           "cells": {
-            "id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+            "id": "2b81bca5-41d4-4392-b1b1-7cc6e8a5ad10",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Solo Two",
             "type": "concept",
@@ -1566,7 +1566,7 @@
             "extracted_by_model": "claude-sonnet-4-5",
             "identity_key": "solo two",
             "proposed_type": "concept",
-            "retired_at": "2026-12-11 05:37:35.0922+00",
+            "retired_at": "2026-12-11 05:46:43.004889+00",
             "ontology_verdict": "accepted",
             "ontology_rejection_reason": null,
             "ontology_offending_type": null,
@@ -1579,10 +1579,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.936Z",
-            "extracted_at": "2026-12-11T05:37:34.936Z",
-            "updated_at": "2026-12-11T05:37:34.936Z",
-            "last_seen_at": "2026-12-11T05:37:34.936Z",
+            "created_at": "2026-12-11T05:46:42.826Z",
+            "extracted_at": "2026-12-11T05:46:42.826Z",
+            "updated_at": "2026-12-11T05:46:42.826Z",
+            "last_seen_at": "2026-12-11T05:46:42.826Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1590,7 +1590,7 @@
         {
           "key": "zed",
           "cells": {
-            "id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
+            "id": "1e74b0f4-9214-48c2-9ca1-fc5390d85a94",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "name": "Zed",
             "type": "BLOB",
@@ -1616,10 +1616,10 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
-            "updated_at": "2026-12-11T05:37:34.788Z",
-            "last_seen_at": "2026-12-11T05:37:34.788Z",
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
+            "updated_at": "2026-12-11T05:46:42.637Z",
+            "last_seen_at": "2026-12-11T05:46:42.637Z",
             "jev_classified_at": null,
             "classification_updated_at": null
           }
@@ -1633,10 +1633,10 @@
         {
           "key": "alpha|beta|DEJA_SIN_EFECTO||",
           "cells": {
-            "id": "61102d42-920d-4d3a-af6b-1dac9d954293",
+            "id": "5a655fc1-04dd-4e01-876a-d0aff452b300",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "from_entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
-            "to_entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "from_entity_id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
+            "to_entity_id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
             "type": "DEJA_SIN_EFECTO",
             "polarity": null,
             "modality": null,
@@ -1662,8 +1662,8 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
             "jev_classified_at": null,
             "classification_updated_at": null,
             "superseded_at": null,
@@ -1674,10 +1674,10 @@
         {
           "key": "alpha|beta|OPPOSES||",
           "cells": {
-            "id": "6e149d13-229c-4b99-bf7f-af22704b28e3",
+            "id": "e87a0a3e-1f28-45bc-a4b0-daf178c28993",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "from_entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
-            "to_entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "from_entity_id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
+            "to_entity_id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
             "type": "OPPOSES",
             "polarity": null,
             "modality": null,
@@ -1703,8 +1703,8 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.893Z",
-            "extracted_at": "2026-12-11T05:37:34.893Z",
+            "created_at": "2026-12-11T05:46:42.769Z",
+            "extracted_at": "2026-12-11T05:46:42.769Z",
             "jev_classified_at": null,
             "classification_updated_at": null,
             "superseded_at": null,
@@ -1715,10 +1715,10 @@
         {
           "key": "alpha|beta|RELATES_TO||",
           "cells": {
-            "id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
+            "id": "1e6da02f-8103-4743-8888-5c9675b1714e",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "from_entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
-            "to_entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "from_entity_id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
+            "to_entity_id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
             "type": "RELATES_TO",
             "polarity": null,
             "modality": null,
@@ -1744,10 +1744,10 @@
             "jev_model": "model-v1",
             "catalog_version": "catalog-v1",
             "classifier_version": "classifier-v1",
-            "created_at": "2026-12-11T05:37:34.705Z",
-            "extracted_at": "2026-12-11T05:37:34.705Z",
-            "jev_classified_at": "2026-12-11T05:37:35.070Z",
-            "classification_updated_at": "2026-12-11T05:37:35.070Z",
+            "created_at": "2026-12-11T05:46:42.545Z",
+            "extracted_at": "2026-12-11T05:46:42.545Z",
+            "jev_classified_at": "2026-12-11T05:46:42.979Z",
+            "classification_updated_at": "2026-12-11T05:46:42.979Z",
             "superseded_at": null,
             "superseded_by": null,
             "superseded_reason": null
@@ -1756,10 +1756,10 @@
         {
           "key": "review alpha|review beta|RELATES_TO||",
           "cells": {
-            "id": "60f00d4f-935d-4b57-8405-5f996a3ca027",
+            "id": "f83d11dc-0e81-4b71-bee6-1f20b18bc103",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "from_entity_id": "ef6de515-3dc1-45ee-a242-f95ed6e1166b",
-            "to_entity_id": "9b1c344d-334f-4b6c-b5ae-39d3b1a0cf25",
+            "from_entity_id": "e613dfe2-f06c-4b45-999b-512c33ddaae6",
+            "to_entity_id": "f3068137-2d96-4976-8816-922f89f6f62f",
             "type": "RELATES_TO",
             "polarity": null,
             "modality": null,
@@ -1785,8 +1785,8 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.979Z",
-            "extracted_at": "2026-12-11T05:37:34.979Z",
+            "created_at": "2026-12-11T05:46:42.880Z",
+            "extracted_at": "2026-12-11T05:46:42.880Z",
             "jev_classified_at": null,
             "classification_updated_at": null,
             "superseded_at": null,
@@ -1797,10 +1797,10 @@
         {
           "key": "solo one|solo two|RELATES_TO||",
           "cells": {
-            "id": "daf87202-8e7b-4169-87b3-ea692090d140",
+            "id": "85992af7-3316-43c4-8966-3860814b4f12",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "from_entity_id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
-            "to_entity_id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+            "from_entity_id": "68d9a880-134a-4cc9-b2f9-3a12cee3f105",
+            "to_entity_id": "2b81bca5-41d4-4392-b1b1-7cc6e8a5ad10",
             "type": "RELATES_TO",
             "polarity": null,
             "modality": null,
@@ -1812,7 +1812,7 @@
             "source_kind": "document",
             "pipeline": "llamaindex-schema-extraction",
             "extracted_by_model": "claude-sonnet-4-5",
-            "retired_at": "2026-12-11 05:37:35.0922+00",
+            "retired_at": "2026-12-11 05:46:43.004889+00",
             "compatibility": null,
             "ontology_verdict": "accepted",
             "ontology_rejection_reason": null,
@@ -1826,8 +1826,8 @@
             "jev_model": null,
             "catalog_version": null,
             "classifier_version": null,
-            "created_at": "2026-12-11T05:37:34.936Z",
-            "extracted_at": "2026-12-11T05:37:34.936Z",
+            "created_at": "2026-12-11T05:46:42.826Z",
+            "extracted_at": "2026-12-11T05:46:42.826Z",
             "jev_classified_at": null,
             "classification_updated_at": null,
             "superseded_at": null,
@@ -1844,141 +1844,141 @@
         {
           "key": "acme|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "entity_id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "entity_id": "57da8e30-8dcd-4a5d-8d91-3919e635f631",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "acme|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "entity_id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "entity_id": "57da8e30-8dcd-4a5d-8d91-3919e635f631",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         },
         {
           "key": "alpha|b228c55f4c7272939e4f49d8c6652f949d5daa050bf09fb02b67d5573e2614cb",
           "cells": {
-            "entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
-            "document_id": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+            "entity_id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
+            "document_id": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.893Z"
+            "contributed_at": "2026-12-11T05:46:42.769Z"
           }
         },
         {
           "key": "alpha|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "entity_id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "alpha|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "entity_id": "1d6801ef-ba43-44f2-ae06-dc1fe9956ba5",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         },
         {
           "key": "beta|b228c55f4c7272939e4f49d8c6652f949d5daa050bf09fb02b67d5573e2614cb",
           "cells": {
-            "entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
-            "document_id": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+            "entity_id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
+            "document_id": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.893Z"
+            "contributed_at": "2026-12-11T05:46:42.769Z"
           }
         },
         {
           "key": "beta|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "entity_id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "beta|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "entity_id": "4436dd00-fbb4-4a74-83d0-5af80098e19e",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         },
         {
           "key": "gamma|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "entity_id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "entity_id": "d0954cc0-852c-465f-91fe-4cb79ee74f1a",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "gamma|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "entity_id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "entity_id": "d0954cc0-852c-465f-91fe-4cb79ee74f1a",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         },
         {
           "key": "solo one|faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6",
           "cells": {
-            "entity_id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
-            "document_id": "90348646-aad2-441d-b458-74662daa6d9b",
+            "entity_id": "68d9a880-134a-4cc9-b2f9-3a12cee3f105",
+            "document_id": "7d9bcf5f-e49f-4286-b64d-afe9f576f600",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "detached_at": "2026-12-11 05:37:35.0922+00",
-            "contributed_at": "2026-12-11T05:37:34.936Z"
+            "detached_at": "2026-12-11 05:46:43.004889+00",
+            "contributed_at": "2026-12-11T05:46:42.826Z"
           }
         },
         {
           "key": "solo two|faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6",
           "cells": {
-            "entity_id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
-            "document_id": "90348646-aad2-441d-b458-74662daa6d9b",
+            "entity_id": "2b81bca5-41d4-4392-b1b1-7cc6e8a5ad10",
+            "document_id": "7d9bcf5f-e49f-4286-b64d-afe9f576f600",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "detached_at": "2026-12-11 05:37:35.0922+00",
-            "contributed_at": "2026-12-11T05:37:34.936Z"
+            "detached_at": "2026-12-11 05:46:43.004889+00",
+            "contributed_at": "2026-12-11T05:46:42.826Z"
           }
         },
         {
           "key": "zed|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "entity_id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "entity_id": "1e74b0f4-9214-48c2-9ca1-fc5390d85a94",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "zed|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "entity_id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "entity_id": "1e74b0f4-9214-48c2-9ca1-fc5390d85a94",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         }
       ]
@@ -1990,61 +1990,61 @@
         {
           "key": "alpha|beta|DEJA_SIN_EFECTO|||e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "relationship_id": "61102d42-920d-4d3a-af6b-1dac9d954293",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "relationship_id": "5a655fc1-04dd-4e01-876a-d0aff452b300",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "alpha|beta|DEJA_SIN_EFECTO|||ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "relationship_id": "61102d42-920d-4d3a-af6b-1dac9d954293",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "relationship_id": "5a655fc1-04dd-4e01-876a-d0aff452b300",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         },
         {
           "key": "alpha|beta|OPPOSES|||b228c55f4c7272939e4f49d8c6652f949d5daa050bf09fb02b67d5573e2614cb",
           "cells": {
-            "relationship_id": "6e149d13-229c-4b99-bf7f-af22704b28e3",
-            "document_id": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+            "relationship_id": "e87a0a3e-1f28-45bc-a4b0-daf178c28993",
+            "document_id": "bb1aa7e0-f1c6-4c61-ad7b-b30a64ac6597",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.893Z"
+            "contributed_at": "2026-12-11T05:46:42.769Z"
           }
         },
         {
           "key": "alpha|beta|RELATES_TO|||e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
           "cells": {
-            "relationship_id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
-            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "relationship_id": "1e6da02f-8103-4743-8888-5c9675b1714e",
+            "document_id": "f8bc265c-b521-42b0-adae-d9d573e162d3",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.705Z"
+            "contributed_at": "2026-12-11T05:46:42.545Z"
           }
         },
         {
           "key": "alpha|beta|RELATES_TO|||ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
           "cells": {
-            "relationship_id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
-            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "relationship_id": "1e6da02f-8103-4743-8888-5c9675b1714e",
+            "document_id": "b666a00d-ed3d-40cc-b5cf-22542573252b",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
             "detached_at": null,
-            "contributed_at": "2026-12-11T05:37:34.788Z"
+            "contributed_at": "2026-12-11T05:46:42.637Z"
           }
         },
         {
           "key": "solo one|solo two|RELATES_TO|||faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6",
           "cells": {
-            "relationship_id": "daf87202-8e7b-4169-87b3-ea692090d140",
-            "document_id": "90348646-aad2-441d-b458-74662daa6d9b",
+            "relationship_id": "85992af7-3316-43c4-8966-3860814b4f12",
+            "document_id": "7d9bcf5f-e49f-4286-b64d-afe9f576f600",
             "stack_id": "00000000-0000-4000-8000-00000000f11f",
-            "detached_at": "2026-12-11 05:37:35.0922+00",
-            "contributed_at": "2026-12-11T05:37:34.936Z"
+            "detached_at": "2026-12-11 05:46:43.004889+00",
+            "contributed_at": "2026-12-11T05:46:42.826Z"
           }
         }
       ]
@@ -2053,5 +2053,11 @@
   "purity": {
     "sameEstateByteIdentical": true,
     "note": "the same estate captured twice in one transaction is byte-identical, so a difference between two captures is the WRITE's and never the READ's"
-  }
+  },
+  "withdrawn": [
+    {
+      "sha256": "fd8852e177ecddd46cf4c469a5f52f400d61cc1f9061e560dbcfbe58f0b1d739",
+      "reason": "read the captured log in LEXICOGRAPHIC order (order by seq bound the text alias), so this fixture holds a PERMUTED log: every clock audit derived from it is VOID"
+    }
+  ]
 }
