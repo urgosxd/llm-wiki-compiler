@@ -100,12 +100,88 @@ counted.`
 A reconciliation discrepancy found while taking this feature's measurements is REPORTED as a finding
 with its evidence and left unrepaired. No accounting, counter or tally is changed by this feature.
 
+## Compared surface — S5 declaration (T1)
+
+Measured at `65667714` by read-only inspection; every path:line here was observed, not inferred.
+
+### 1. What the flip displaces, measured
+
+The assignment names the read as `wiki.pages.links` / `wiki.curated_links`. The measurement does
+not confirm that shape, and the correction is recorded because S2's deletion target depends on it:
+
+- production input: `buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) -> `buildEdges`
+  (`:134`) over `DefaultViewerPage.outgoingLinks` and `.danglingLinks`;
+- `outgoingLinks` is ASSIGNED at `packages/wiki/src/viewer/collect.ts:202` from
+  `extractWikilinkSlugs(page.body)` resolved against in-memory shells; `danglingLinks` at
+  `:203` from `extractWikilinkTargets(page.body)`;
+- the `wiki/index.md` page is assigned the same way at `packages/wiki/src/viewer/snapshot.ts:235`;
+- neither path issues SQL. The edge set is derived from PAGE BODIES AT READ TIME.
+  `packages/wiki/src/pages/list.ts:219` (`links: extractWikilinkSlugs(body)`) fills
+  `wiki.pages.links` from the same parse, so that column is the same authority wearing a different hat.
+
+So the authority the log must displace is THE MARKDOWN BODY PARSED AT READ TIME. Deleting a SQL read
+would have flipped nothing.
+
+### 2. What the log carries today
+
+`LinkEstablishedPayload = { fromPageId, toPageId }` and `LinkWithdrawnPayload = { fromPageId,
+toPageId }` (`topology-events.ts:174`, `:182`); node payloads carry one `pageId` (`:154`,
+`:168`), `ConceptMergedPayload` two (`:160`). Emitters: `topology-emission.ts:746` and `:910`.
+
+No payload distinguishes a curated link from a body wikilink, and
+`packages/wiki/src/compiler/curated-links-apply.ts` emits no topology fact at all (measured: zero
+matches for emit, append, graph_events or topology). No column is minted by this feature: curated
+links were never in the viewer graph either (see 4).
+
+### 3. Compared surface
+
+Surface A -- `wiki.page_links` (`migration_wiki_page_links.sql:43`)
+key: (`stack_id`, `from_page_id`, `to_page_id`). Compared: row presence, and `valid_to is null`.
+Excluded on purpose: the VALUES of `valid_from` and `valid_to` -- timestamps are not content, and
+comparing them would make the number depend on the wall clock (S9). `stack_id` selects the
+population; it is not content.
+
+Surface B -- `wiki.page_nodes` (`migration_wiki_page_nodes.sql:53`)
+key: (`stack_id`, `page_id`). Compared: row presence, and `retired_at is null`. Excluded for the
+same reason: the VALUES of `declared_at` and `retired_at`.
+
+### 4. Population, derived and named
+
+`P_stack` is derived by a predicate fixed BEFORE the comparison runs: every row of Surface A and
+Surface B for one stack whose `from_page_id` / `page_id` satisfies `isWikiPageId`
+(`topology-projection.ts:214`), the same predicate the projector uses to decide what it can
+address. Rows failing it are excluded because no event kind can name them, so no log could
+reconstruct them; including them would measure the vocabulary rather than the projection.
+
+The count is NOT stated here. T6 states it with the query that produced it.
+
+Exclusions, each of which must be SHOWN TO BITE -- an assertion that the number would change if the
+exclusion were lifted, or a stated count the exclusion removes:
+
+- curated links (`wiki.curated_links`): excluded because they were never in this graph. Bite: a
+  fixture carrying curated rows whose edge set differs from the body's.
+- `danglingLinks` ghosts: not yet excluded -- see 5.
+
+### 5. Known open, decided by measurement and never by quiet exclusion
+
+Three populations can make the number non-zero, and none may be absorbed silently:
+
+1. ghost/dangling edges -- `graph.ts:142` emits edges to ids that have no page; the log's
+   membership rule may be unable to express them;
+2. pages edited by post-sea repair (`packages/wiki/src/compiler/index.ts:2032`,
+   `repairAndApplyLinks`, no topology port) -- recorded by the predecessor's F10 measurement, not
+   re-measured in T1;
+3. OKF import (`okf-refresh.ts:46`, no topology port) -- same provenance as 2.
+
+Each ends WIDENED (emission added, the criterion loosened toward truth) or NAMED EXCLUDED with its
+measured count. A third ending -- excluding it because the number was embarrassing -- is S7's RED.
+
 ## Tasks
 
 | ID | Serves | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T0 | S9 (enabling) | worker | pending | n/a — gitignored install |
-| T1 | S2, S5, S6 | verify + worker (doc edit) | pending | pending close-out |
+| T1 | S2, S5, S6 | verify + worker (doc edit) | done | this commit (docs-only: the declaration above) |
 | T2 | S2, S3 | worker | pending | pending close-out |
 | T3 | S2 | worker | pending | pending close-out |
 | T4 | S3, S4 | worker | pending | pending close-out |
@@ -155,3 +231,14 @@ T10 — The gate of record on the final tree, inside an agreed window, reporting
 ## Log
 
 **L1** (human, verbatim): `delega y haz push y hagamos el flip de wiki para eliminar la asimetria y el +1`
+
+**L2** (T1, measured at `65667714`): the pre-flip surface was measured read-only. Finding that
+changes the feature's premise: `buildGraphData` reads no SQL; its edges are assigned from the page
+BODY at `packages/wiki/src/viewer/collect.ts:202` (`extractWikilinkSlugs`), so the authority being
+displaced is body-parsed-at-read-time membership, not a table read. No column is minted: no payload
+distinguishes curated from body wikilinks and `curated-links-apply.ts` emits no topology fact. The
+S5 declaration above records the compared surface, the derived population `P_stack`, and three
+known-open populations that must end widened or named-excluded. Evidence: `grep -rn outgoingLinks
+packages/wiki/src`, `sed -n '145,180p' topology-projection.ts`, both projection migrations, the six
+payload types, `grep -n curated-... topology-events.ts`. Next: T2 repoints production edges onto the
+projection and REPORTS divergence; zero is T6's business, not T2's claim.
