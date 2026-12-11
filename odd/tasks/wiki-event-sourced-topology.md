@@ -3891,3 +3891,127 @@ record is the quotes.
 **No S# claimed new.** This entry changes no behaviour and no criterion; it records a CORRECTION, two NAMED
 INSTRUMENT DEFECTS, one MERGE COMMIT's verdict, and the SCOPE LEDGER — the evidence L25-L28 claim for **S6** and
 **S7** is unchanged by any of it.
+
+### L30 — THE LANDING, the corrected acceptance criterion, and the qualification the tree diff exposed
+
+#### (a) THE LANDING
+
+Main was fast-forwarded from `81bcfec609214e3962105c8cc73f3f616d327930` to
+`1c0a64dfbf6a3e1b62b434c8830582ae41e6b3b1` with `git -C <main worktree> merge --ff-only 1c0a64df…`. **The
+command's output, REPORTED BY THE OWNER — it was run in main's worktree, which this worktree's agent may not
+read:**
+
+```
+Updating 81bcfec6..1c0a64df
+Fast-forward
+ odd/tasks/wiki-event-sourced-topology.md | 225 +++++++++++++++++++++++++++++++
+ 1 file changed, 225 insertions(+)
+```
+
+**The same statement, measured here as a TREE diff and therefore greppable:** `git diff --stat` between the
+pre-fast-forward main tree `a662c398988323f948ed6ff353c38123613d3d4e` and the landed tree
+`609c03811c6e1e284e0fdf653ddb17a8e2bd5eac` prints `1 file changed, 225
+insertions(+)` — one path, and the count is the one the fast-forward printed.
+
+**CONTAINMENT WAS READ AT EXECUTION TIME AND NOT RECALLED, and it is re-derivable now from fixed objects:**
+`merge-base(main, HEAD)` equalled main's sha `81bcfec6` **AND** `git merge-base --is-ancestor main HEAD` exited
+**`0`** — **both PASS** (proven here as `merge-base(81bcfec6, 1c0a64df)` = `81bcfec6`, `--is-ancestor` exit
+`0`). Main's worktree was verified clean immediately before the command and was clean after (reported), and
+**the reflog records a `Fast-forward` and NOT a merge commit**, in its own words:
+`main@{0}: merge 1c0a64dfbf6a3e1b62b434c8830582ae41e6b3b1: Fast-forward`.
+
+**Main's post-landing identity:** sha `1c0a64dfbf6a3e1b62b434c8830582ae41e6b3b1`, tree
+`609c03811c6e1e284e0fdf653ddb17a8e2bd5eac`.
+
+#### (b) THE TREE DIFF CAUGHT A TOO-NARROW CRITERION — the correction, not just the result
+
+The acceptance criterion stated for this diff was **"the feature document and nothing else"**. The
+measurement printed **TWO** paths — `--name-status` gives both status `M`:
+
+```
+odd/tasks/kg-event-sourced-graph.md
+odd/tasks/wiki-event-sourced-topology.md
+```
+
+with 116 and 378 insertions — `2 files changed, 494 insertions(+)`, and **0 deletions**.
+
+**THE TOO-NARROW CRITERION WAS MINE, AND THE WIDER READING IS CORRECT: the criterion that matters is
+"DOCUMENTATION ONLY", not "the feature document only".** The second path is fully attributed and not a stray:
+it came from main at `c224e379` (another feature's L50 entry) and was **ALREADY ON MAIN at `81bcfec6`** before
+the merge that carried it — verified by `git cat-file -e 81bcfec6:odd/tasks/kg-event-sourced-graph.md`, which
+succeeds. So the landing itself carried exactly one file, proven by the cross-check in (a): pre-fast-forward
+main's tree `a662c398` differs from the landed tree `609c0381` in ONLY
+`odd/tasks/wiki-event-sourced-topology.md`, which is exactly the 225 insertions the fast-forward printed.
+
+#### (c) THE QUALIFICATION THIS EXPOSES IN THE CERTIFICATE — stated precisely, not softened
+
+The gate ran on `aae2521b`, which had merged main at `32b23e74`. Main then advanced to `81bcfec6`, whose
+`c224e379` brought `odd/tasks/kg-event-sourced-graph.md` in. **THEREFORE THE LANDED TREE CONTAINS ONE
+DOCUMENTATION FILE THE GATE DID NOT MEASURE.**
+
+**Two sentences are available and only ONE of them is true:**
+
+- **TRUE:** *"THE GATE MEASURED THE TREE OF `aae2521b`, AND THE LANDING DIFFERS FROM IT IN DOCUMENTATION ONLY."*
+- **FALSE:** *"the gate measured the landed tree."*
+
+**Only the first is true**, and the difference is two documentation paths in total, one of them pre-existing on
+main.
+
+**WHAT MAKES THE UNMEASURED FILE ACCEPTABLE IS POLICY, NOT SIZE: this repository's own rule is that
+DOCUMENTATION IS CONSULT-ONLY AND GATES NOTHING.** If that extra file had been a **test, a config or a build
+path**, the same small diff would have been a **RED** no matter how few lines it carried. So the qualification
+is **safe because of POLICY, and not because the change was small** — and the distinction is stated because the
+next reader will otherwise apply this precedent to a code file and be wrong to.
+
+Three checkable reasons, then: it is **documentation only** (the gated-to-landed tree diff holds **0 non-`.md`
+paths**); it was **authored on another branch that gated it there**; and the **tree diff proves no code, test,
+config or build path differs** between the gated tree `c2afc7e4` and the landed tree `609c0381`.
+
+#### (d) THE PRE-COMMIT BASE RULE, proved by refusal
+
+Setting `FALLOW_BASE` to `HEAD` is **DETERMINISTICALLY IMPOSSIBLE PRE-COMMIT** under
+`FALLOW_CI_REQUIRE_DISTINCT_BASE=1`, because `refuse_vacuous_base` computes `merge-base(HEAD, HEAD)`, which is
+`HEAD`. **Proved by execution, not by argument** — `FALLOW_BASE=HEAD` exits **`2`**, from
+`/tmp/l29-item6-proof.log`:
+
+```
+Fallow CI: refusing to run — 1c0a64dfbf6a3e1b62b434c8830582ae41e6b3b1 already contains everything this checkout has (merge-base(1c0a64dfbf6a3e1b62b434c8830582ae41e6b3b1, HEAD) is HEAD, 1c0a64dfbf6a3e1b62b434c8830582ae41e6b3b1), so the gate compared nothing and a pass would be a statement about nothing. Point FALLOW_BASE at a base that is not HEAD, or check out the branch you meant to gate.
+```
+
+**THE RULE: PRE-COMMIT THE BASE MUST BE AN ANCESTOR OF `HEAD` (`HEAD^` or earlier), NEVER `HEAD` ITSELF; the
+post-commit verdict uses `HEAD^`.** This was a **THIRD INSTANCE OF ONE CLASS** — an instruction specifying a
+value that cannot hold in the state it was issued for — **the same class as thresholds written on proxies.**
+
+**And the asymmetry it produced for the commit that carries L29, measured:** the HOOK gated base `182cf886`
+(`HEAD^`) — a **two-file** changeset, the merge plus that document, `2 files changed, 236 insertions(+)` — while
+the POST-COMMIT verdict gated base `39934497`, that commit's own parent, and its changeset was **that document
+alone**, `1 file changed, 120 insertions(+)`. **So the hook's set is a STRICT SUPERSET, and the narrower one is
+the verdict quoted** — `/tmp/l29-postcommit-audit.json` reads `"verdict": "pass"`,
+`"changed_files_count": 1`, `"base_ref": "399344977750dd6a755454970c0c8260bfe92078"`,
+`"head_sha": "1c0a64df"`, with `"dead_code_introduced": 0` and the complexity and duplication counters zero
+beside it.
+
+#### (e) EVERY VERDICT IN THIS ENTRY CARRIES ITS BASE FORM
+
+Applying L29(b)'s standing rule in words, for each verdict mentioned here: **the base was SUPPLIED via
+`FALLOW_BASE` and NOT computed as a merge-base**, and the script's `(the merge-base with X)` parenthetical is a
+**LABEL**, never evidence of how the base was chosen. That holds for the hook's run (base `182cf886`) and for
+the post-commit verdict (base `39934497`) alike — both supplied, neither derived.
+
+#### (f) THE LANDING RULE THAT WILL RECUR
+
+At the moment of this landing **the branch tip EQUALS main (`1c0a64df`)**, so the next commit makes the branch
+a **STRICT DESCENDANT** of main and landing it is a plain fast-forward with **no merge** (`1c0a64df..main` is
+empty — verified: count `0`). **That stops being true the moment main moves again.**
+
+**THE RULE, IN THESE WORDS: BEFORE EVERY LANDING, READ MAIN'S SHA AND TEST ANCESTRY — if main is an ancestor
+of the tip, fast-forward; if not, merge main into the branch first. NEVER ASSUME THE STATE YOU HAD AT THE LAST
+LANDING.** It is the durable form of the **three containment errors this branch produced**: a lag misread as
+containment, a containment test that was ancestry-in-the-wrong-direction, and the same number read again after
+main had moved.
+
+#### (g) S#
+
+**No S# claimed new.** This entry records a LANDING, a CORRECTED CRITERION, one QUALIFICATION and one BASE
+RULE; it changes no behaviour and no criterion, and the evidence L25-L29 claim for **S6** and **S7** is
+unchanged by it.
