@@ -270,6 +270,8 @@ export function auditClocks(capture: FlipCapture): readonly CellConflict[] {
  */
 const STATED_ID_COLUMNS: ReadonlySet<string> = new Set([
   "id",
+  "entity_id",
+  "relationship_id",
   "from_entity_id",
   "to_entity_id",
   "document_id",
@@ -322,13 +324,44 @@ function subjectIdentityOf(stated: Map<string, Set<string>>, key: string): strin
 }
 
 /**
+ * The row ids the capture's OWN log declares, per subject identity, read off the birth events.
+ *
+ * Read from the EVENTS rather than from the fold's state on purpose: the log is what the projection
+ * has to reproduce, and a fold arm that dropped a birth id would otherwise make the rule compare a
+ * row against a `null` the log never stated. The declaration is the fact; the fold is one reader of it.
+ *
+ * @param capture - The capture whose log is read.
+ * @returns The declared id per node identity and per edge identity.
+ */
+function declaredIds(capture: FlipCapture): {
+  readonly nodes: ReadonlyMap<string, string>;
+  readonly edges: ReadonlyMap<string, string>;
+} {
+  const nodes = new Map<string, string>();
+  const edges = new Map<string, string>();
+  for (const event of capture.events) {
+    const payload = event.payload as unknown as Record<string, unknown>;
+    const id = typeof payload["id"] === "string" ? payload["id"] : undefined;
+    if (id === undefined) continue;
+    const identityKey = typeof payload["identityKey"] === "string" ? payload["identityKey"] : undefined;
+    if (payload["eventType"] === "NodeDeclared" && identityKey !== undefined) nodes.set(identityKey, id);
+    if (payload["eventType"] === "EdgeDeclared") edges.set(edgeIdentityOf(payload), id);
+  }
+  return { nodes, edges };
+}
+
+/**
  * Audit every STATED-ID cell against the id the capture's own log declares.
+ *
+ * Every id column is measured — none is excluded. The value cannot be compared ACROSS runs, because
+ * `declaredRowId()` is `randomUUID()` and the write path accepts no caller id, so the comparison the
+ * certificate can make is the one the flip owes: **the row carries exactly the id its own log states**.
  *
  * @param capture - The capture whose ids are audited.
  * @returns One conflict per id cell that is not what its own log states.
  */
 export function auditStatedIds(capture: FlipCapture): readonly CellConflict[] {
-  const state = foldCapture(capture);
+  const declared = declaredIds(capture);
   const stated = statedDocuments(capture);
   const conflicts: CellConflict[] = [];
   const push = (table: PolicyTable, column: string, key: string, expected: CapturedCell, observed: CapturedCell): void => {
@@ -336,26 +369,25 @@ export function auditStatedIds(capture: FlipCapture): readonly CellConflict[] {
     conflicts.push({ table, column, policyClass: "folded-state", key, expected, observed });
   };
   for (const table of capture.tables) {
-    const audited = columnsFor(table.table).filter((column) => STATED_ID_COLUMNS.has(column.column));
-    if (audited.length === 0) continue;
     for (const row of table.rows) {
-      const observedId = row.cells["id"] ?? null;
-      if (table.table === "ontology_entities" && audited.some((c) => c.column === "id")) {
-        push(table.table, "id", row.key, state.nodes.get(row.key)?.id ?? null, observedId);
+      const edge = [...declared.edges.keys()].find((identity) => identity === row.key);
+      if (table.table === "ontology_entities") {
+        push(table.table, "id", row.key, declared.nodes.get(row.key) ?? null, row.cells["id"] ?? null);
         continue;
       }
       if (table.table === "ontology_relationships") {
-        const edge = [...state.edges.values()].find((candidate) => edgeTupleOf(candidate) === row.key);
-        if (audited.some((c) => c.column === "id")) push(table.table, "id", row.key, edge?.id ?? null, observedId);
-        if (edge !== undefined) {
-          push(table.table, "from_entity_id", row.key, state.nodes.get(edge.from)?.id ?? null, row.cells["from_entity_id"] ?? null);
-          push(table.table, "to_entity_id", row.key, state.nodes.get(edge.to)?.id ?? null, row.cells["to_entity_id"] ?? null);
-        }
+        push(table.table, "id", row.key, declared.edges.get(row.key) ?? null, row.cells["id"] ?? null);
+        const [from, to] = row.key.split("|");
+        push(table.table, "from_entity_id", row.key, declared.nodes.get(from ?? "") ?? null, row.cells["from_entity_id"] ?? null);
+        push(table.table, "to_entity_id", row.key, declared.nodes.get(to ?? "") ?? null, row.cells["to_entity_id"] ?? null);
+        void edge;
         continue;
       }
-      // Attribution: the document must be one the log states for THIS subject. A document the log never
-      // attributed to the subject is a conflict (expected null), which is what keeps a stray id visible.
+      // Attribution: the subject's identity is named by the key, so the FK is the id the log declared
+      // for that subject — and the document must be one the log attributes to it.
       const identity = subjectIdentityOf(stated, row.key);
+      push(table.table, "entity_id", row.key, declared.nodes.get(identity ?? "") ?? null, row.cells["entity_id"] ?? null);
+      push(table.table, "relationship_id", row.key, declared.edges.get(identity ?? "") ?? null, row.cells["relationship_id"] ?? null);
       const observedDocument = row.cells["document_id"] ?? null;
       const known = identity === undefined ? undefined : stated.get(identity);
       const isStated = known !== undefined && observedDocument !== null && known.has(observedDocument);
