@@ -217,7 +217,8 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T4b | S4 | worker | done | pending close-out |
 | T5 | S7 | worker | done | pending close-out |
 | T6a | S5, S6 | worker | done | pending close-out |
-| T6b | S1, S6, S8 | worker | pending | pending close-out |
+| T6b | S1, S6, S8 | worker | done | pending close-out |
+| T6c | S2, S15 | worker | pending | pending close-out |
 | T7 | S10 | worker | pending | pending close-out |
 | T8 | S11 | verify (read-only) | pending | pending close-out |
 | T9 | S12 | worker | pending | pending close-out |
@@ -282,9 +283,21 @@ rebuild-from-the-log-alone comparison itself: scratch schema, derived and NAMED 
 divergence, exemptions declared and each shown to bite). T6a asserts no divergence at all: taking it
 before its exemptions exist is the shape S6 forbids.
 
+T6c — The THREE witnesses T3 relocated and still owes, which cannot be closed before T6b because they
+need the projection-backed Stack fixture T6b now builds: (a) a GHOST NODE for a dangling wikilink over
+`/api/graph` (`test/viewer-server.test.ts`, formerly "includes a ghost node for a dangling wikilink");
+(b) BUDGET TRIMMING dropping a connected primary peer
+(`test/context-audit-regressions.test.ts`, formerly "removes graph-neighbor when budget trimming drops
+the connected primary peer"); (c) the POSITIVE `graph-neighbor` annotation over two linked primaries
+(`test/context-pack.test.ts`, formerly "two primary pages connected by a wikilink each gain
+`graph-neighbor` as an additional reason"). Each is a witness of S2 (membership is the projection's,
+never the body's) and of S15 (the surfaces that READ a graph: `graphSummary`'s `available`, and the
+context pack's neighbour reasons) and each must be staged over a Stack that HAS a projection, not in
+file mode. T6b's fixture is the rig: `stageFlipCorpus` writes a corpus and runs the production sink and
+emitter over it, so a suite can hand `readWikiGraphEdges`'s inputs a real projection.
+
 T7 — The mutation pin: the comparison observed able to fail on that named population, byte-exact
 restore, digest recorded.
-
 T8 — Reversibility check: before/after state and the exact restore command.
 
 T9 — The engineering record updated to describe the flipped behaviour.
@@ -1341,3 +1354,221 @@ ten inherited excesses, L4 addendum; the largest new function is 18 lines, so no
 `max-lines-per-function` exposure was added), and the engineering-record update (T9's).
 
 Nothing was committed; the T6a row keeps `Commit: pending close-out` and no SHA is invented.
+
+**L9** (T6b, worker): THE NUMBER, re-taken under the Lead's ruling. Serves S1 (the objective, stated
+as one number), S6 (zero over a population DERIVED and NAMED, every mechanism measured) and S8 (a diff
+proves agreement, never sufficiency). Nothing was committed; the row keeps `Commit: pending
+close-out` and no SHA is invented.
+
+**THE RULING, verbatim.** This entry supersedes the first version of it, which had declared RETIRED
+IDENTITIES a second exemption; the Lead refused that and the refusal is the whole difference between a
+measurement and a defect:
+
+> **RETIRED IDENTITIES is NOT an exemption. Apply F13's ruled narrowing to the RIGHT-HAND SIDE
+> instead.** S7 quotes the ruling verbatim: "narrowing happens on TARGETS through index-membership.ts
+> and NEVER on source". A retired identity is not topology: `isIndexMember` (`orphaned !== true`) and D3
+> already decide that, which is exactly why `resolvedTargets` never lets such a mention become an edge.
+> The LOG is behaving as ruled; the pre-flip body surface is the outlier for still counting those
+> mentions. Widening the log so retired mentions become edges is F13's RED, so narrowing the RHS is the
+> only conformant option — but it is CONFORMANCE WITH A RULING, not an exclusion chosen after seeing the
+> number, and the record must say so in exactly those terms.
+>
+> The difference is the whole point: naming a population by a rule that already exists is a
+> measurement; declaring an exclusion because the number was not zero is the defect the brief forbids.
+
+**CHANGE 0 — ONE PREDICATE, NOT TWO SPELLINGS** (unchanged by the ruling, and left exactly as it was:
+`git diff` on the file is still `1 insertion(+), 1 deletion(-)`). `isWikiPageId`
+(`packages/wiki/src/dimensions/wiki/topology-projection.ts:214`) gained `export` and nothing else. The
+fixture IMPORTS it and re-exports it, so the sibling T6a suite reads the same single predicate, and
+T6a's restatement is deleted: `P_stack` is the projector's own guard, not a copy free to drift.
+
+**THE COMPARISON, and where the ruling lands.** `divergenceOf(left, right)` reports BOTH directions
+(`bodies_not_in_log`, `log_not_in_bodies`) for edges AND nodes, each with the offending ids named, and
+the two are never netted. The left side is the topology the viewer rendered before the flip — the
+body's resolved edges PLUS its `danglingLinks` — and it is then NARROWED by the ruled rule, through the
+existing seam and not a new one: `indexMembershipOf(corpus)` (`packages/wiki/src/compiler/
+index-membership.ts`, i.e. `isIndexMember`: title non-empty AND `orphaned !== true`) consulted on the
+TARGET of a resolved mention only (`narrowedTargetsOf`). No SOURCE id is tested anywhere in the file,
+which is S7's RED and is already pinned by T5's two arms. A ghost target names no page at all, so it is
+never a membership candidate: it is the GHOSTS exemption's population, which is why the two mechanisms
+cannot overlap and why each can be counted separately below.
+
+**POPULATION FIRST, ALWAYS** (quoted verbatim, in the order `linesOf` prints it):
+
+```
+[POPULATION CORPUS-1 PRE-FLIP BODIES] edges 4 nodes 4 excluded edges 0 excluded nodes 1
+[POPULATION CORPUS-1 LOG FOLD] edges 2 nodes 3 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 LOG FOLD] edges 19 nodes 20 excluded edges 0 excluded nodes 0
+```
+
+CORPUS-1 is the shape corpus T6a stages (5 pages: chain, ghost, retired page, and the page whose id the
+qualified grammar cannot spell); its ONE excluded node is `concepts/Ratio 3:1`, asserted by T6a's own
+case. CORPUS-2 is the larger one: 22 staged pages, a chain `page-01 -> … -> page-20` (nineteen edges),
+four ghosts, two retired identities, and no `P_stack` exclusion. Both corpora are staged through the
+production sink and emitter by `stageFlipCorpus` and the tables are materialized by the projector. The
+two numbers are printed and asserted SEPARATELY and never summed.
+
+**THE RULED NARROWING, with its counts and its ids** — the population it removes, printed before the
+number:
+
+```
+[NARROWING CORPUS-1 RHS TARGETS] edges removed 1 ["concepts/beta-topic -> concepts/retired-note"] -> narrowed edges 3 | membership ["alpha-topic","beta-topic","gamma-topic"] | rule index-membership.ts isIndexMember (title non-empty, orphaned !== true), applied to the TARGET of a resolved mention only — a source id is NEVER narrowed (S7)
+[NARROWING CORPUS-2 RHS TARGETS] edges removed 2 ["concepts/page-04 -> concepts/retired-handbook","concepts/page-13 -> concepts/retired-appendix"] -> narrowed edges 23 | membership ["page-01",…,"page-20"] | rule …the same rule…
+```
+
+and it BITES as a value, not as prose: with the narrowing NOT applied the edge number is exactly the
+rows it removes —
+
+```
+[LIFTING THE RULED NARROWING CORPUS-1] bodies_not_in_log edges 1 nodes 1 ["concepts/beta-topic -> concepts/retired-note","concepts/retired-note"] | log_not_in_bodies edges 0 nodes 0 []
+[LIFTING THE RULED NARROWING CORPUS-2] bodies_not_in_log edges 2 nodes 2 ["concepts/page-04 -> concepts/retired-handbook","concepts/page-13 -> concepts/retired-appendix","concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 []
+```
+
+**RAW DIVERGENCE, both directions, over the NARROWED surface:**
+
+```
+[RAW CORPUS-1] bodies_not_in_log edges 1 nodes 1 ["concepts/alpha-topic -> concepts/quantum-foam","concepts/retired-note"] | log_not_in_bodies edges 0 nodes 0 []
+[RAW CORPUS-2] bodies_not_in_log edges 4 nodes 2 ["concepts/page-02 -> concepts/ghost-alpha","concepts/page-05 -> concepts/ghost-beta","concepts/page-07 -> concepts/ghost-gamma","concepts/page-17 -> concepts/ghost-delta","concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 []
+```
+
+`log_not_in_bodies` is EMPTY on both corpora and in both kinds: the log states no edge and no node the
+pre-flip bodies did not have. That is a measured zero, and the instrument's own case shows the
+direction reporting a fact when one exists.
+
+**GHOSTS — the SOLE declared exemption, with its measured count and its bite:**
+
+```
+[EXEMPTION CORPUS-1 GHOSTS] edges 1 nodes 0 | a mention of a page that does not exist: resolvedTargets(body, known) keeps only slugs the index membership holds and a non-existent page is never a member, so no event kind can state this edge (T3 measured it leaving the graph)
+[EXEMPTION CORPUS-2 GHOSTS] edges 4 nodes 0 | …
+[LIFTING GHOSTS CORPUS-1] bodies_not_in_log edges 1 nodes 1 ["concepts/alpha-topic -> concepts/quantum-foam","concepts/retired-note"] | log_not_in_bodies edges 0 nodes 0 []
+[LIFTING GHOSTS CORPUS-2] bodies_not_in_log edges 4 nodes 2 ["concepts/page-02 -> concepts/ghost-alpha","concepts/page-05 -> concepts/ghost-beta","concepts/page-07 -> concepts/ghost-gamma","concepts/page-17 -> concepts/ghost-delta","concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 []
+```
+
+Lifting GHOSTS makes the EDGE divergence equal EXACTLY its count (1 and 4), asserted as a set
+equality; the nodes in those lines are the OPEN node residual below and are untouched by the exemption
+(`measured.nodes` is asserted empty, so the exemption cannot be covering a node by accident).
+
+**THE NUMBER, for edges:**
+
+```
+[NUMBER CORPUS-1 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 [] (AGREEMENT between the log and the NARROWED pre-flip body-derived topology over this population, NEVER sufficiency: a complete log and an incomplete one can both agree with the bodies (S8))
+[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 [] (…the same sentence…)
+```
+
+ZERO, in both directions, on both corpora, over `P_stack` narrowed by the ruled rule minus the one
+declared exemption — asserted as an exact `toEqual` against two empty directions, with the population
+and the narrowing counts printed beside it. **This proves AGREEMENT between the log and the NARROWED
+pre-flip body-derived topology over that population, NEVER that the log is complete** (S8): under the
+flip both sides of the boundary are the projection, so a log missing every fact and a log holding all of
+them can both agree with the bodies, and nothing in this number can tell them apart. The sentence is in
+the printed line, in the residual assertion's message and in the case title.
+
+**THE NODE RESIDUAL — NAMED and OPEN, explicitly NOT an exclusion:**
+
+```
+[NODE RESIDUAL CORPUS-1] bodies_not_in_log edges 0 nodes 1 ["concepts/retired-note"] | log_not_in_bodies edges 0 nodes 0 [] (OPEN, and NOT an exclusion: node membership is the PAGE SET by T3's decision; narrowing nodes to the log is a separate decision that no ruling settles)
+[NODE RESIDUAL CORPUS-2] bodies_not_in_log edges 0 nodes 2 ["concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 [] (…)
+```
+
+The counts are 1 and 2, the ids are named, and the assertion pins them as EXACTLY the retired identities
+inside the population (`retiredPageIdsOf(corpus)` filtered by `isWikiPageId`, since a retired identity
+`P_stack` excludes is not part of the comparison at all) — not as something absorbed. This residual is
+NOT narrowed, because T3 decided `node membership stays the page set in this slice; that narrowing is
+measured in T6, not performed here`, and because no ruling settles whether the graph SHOULD narrow nodes
+to the log: that is T3's decision and a separate one, recorded here as open rather than answered.
+Consequence stated so it is not misread: the flipped graph still shows a retired page as a NODE
+(`buildGraphData` builds real nodes from `pages`, `graph.ts:130-134`); what this residual measures is the
+log's node fold being narrower than the page set, not a graph that lost a node.
+
+**ONE LIMIT, named and NOT claimed.** A retired page's OWN OUTGOING links are not measured by this
+instrument: neither corpus retires a page that links anywhere, and F13 forbids narrowing a source, so a
+retired page's outgoing edges are outside this comparison's sight. Named as a gap; not covered.
+
+**CHECKS ACTUALLY RUN, exact commands and observed results.**
+
+- RED (the ruled narrowing present in the TEST's declarations but NOT in the code — one line changed to
+  `const keptByRule = true;` and restored afterwards by reverting that single line):
+  `node node_modules/vitest/vitest.mjs run test/topology-flip-divergence.test.ts` -> exit 1,
+  `Test Files 1 failed (1)`, `Tests 4 failed | 1 passed (5)`. The printed number was NON-ZERO and equal
+  to exactly the rows the rule removes: `[NARROWING CORPUS-1 RHS TARGETS] edges removed 0 [] -> narrowed
+  edges 4`, `[NUMBER CORPUS-1 EDGES] bodies_not_in_log edges 1 nodes 0 ["concepts/beta-topic ->
+  concepts/retired-note"]`, `[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 2 nodes 0
+  ["concepts/page-04 -> concepts/retired-handbook","concepts/page-13 -> concepts/retired-appendix"]`, and
+  the assertion `expected [ [ 'concepts/beta-topic', …(1) ] ] to deeply equal []`. That is the
+  comparison OBSERVED able to fail on a named population, which is the evidence T7's pin formalises.
+- GREEN: `node node_modules/vitest/vitest.mjs run test/topology-flip-surfaces.test.ts
+  test/topology-flip-divergence.test.ts` -> exit 0, `Test Files 2 passed (2)`, `Tests 11 passed (11)`
+  (T6a's 6 unchanged plus this file's 5). `[test-database]` line, verbatim from one run:
+  `[test-database] started pgvector/pgvector:pg16 container <name> on
+  postgres://test:test@localhost:<port>/test; fsync=off synchronous_commit=off full_page_writes=off
+  wal_level=minimal max_wal_senders=0; schema replayed`.
+- The emission suites stay green: `node node_modules/vitest/vitest.mjs run
+  test/topology-reconcile.test.ts test/topology-projection.test.ts test/genesis-emission.test.ts
+  test/resolver-emission.test.ts` -> exit 0, `Test Files 4 passed (4)`, `Tests 36 passed (36)`.
+- `node node_modules/typescript/bin/tsc --noEmit` -> exit 0, no diagnostics. Scope note unchanged from
+  L3-L8: the root `tsconfig.json` EXCLUDES `**/*.test.ts`, so this run covers the projector's `export`
+  and the fixture, and NOT the new test file; `tsconfig.test.json` carries a pre-existing repo-wide
+  baseline (L3) and was not re-run, so the new file's typing under that project is NOT claimed.
+- `./node_modules/.bin/fallow --root . audit --gate new-only` -> exit 0,
+  `✓ No issues in 36 changed files (1.62s)` (the 36 includes the new untracked test file, so it was
+  audited; no clone, no new issue).
+- `wc -l` -> `653 test/topology-flip-divergence.test.ts`, `379 test/fixtures/wiki-flip-surfaces.ts`,
+  `596 packages/wiki/src/dimensions/wiki/topology-projection.ts` (the SAME count as before this task —
+  the production change is one keyword on one line; that file was ALREADY over 400 at the base, declared
+  rather than reflowed here). The ENFORCED measure is what the gate reads, and it is measured rather than
+  claimed: `eslint --rule '{"max-lines":["error",{"max":0,"skipComments":true,"skipBlankLines":true}]}'`
+  reports `File has too many lines (292)` for the new test file and `(161)` for the fixture, both far
+  under the house 399. Largest function is `linesOf` at 27 lines (measured the same way, limit 39) and
+  the largest case is 17 lines; every function and case under 40.
+- `git status --short` -> exactly the four granted paths: `M
+  packages/wiki/src/dimensions/wiki/topology-projection.ts`, `M test/fixtures/wiki-flip-surfaces.ts`,
+  `?? test/topology-flip-divergence.test.ts`, `M odd/tasks/wiki-topology-flip.md`. No scratch path,
+  cache or temporary directory remains in the worktree: every corpus root is `mkdtemp` under the system
+  temp directory and `useWikiCase`'s teardown removes it per case.
+
+THE DOC BLOCKS ARE HOUSE-STYLE AND THE ENFORCED LIMIT IS COMMENT-EXEMPT: `eslint.config.mjs` sets
+`max-lines: { max: 399, skipComments: true, skipBlankLines: true }` and `AGENTS.md` states code files
+must be under 400 lines EXCLUDING COMMENTS, so this file's `wc -l` of 653 is expected and buys nothing
+legal; the 292 non-comment lines beside it are the only count the gate reads. An earlier draft of this
+entry compressed helper doc blocks to reach a `wc -l` of 399 — an instruction the Lead has since ruled
+wrong as applied — so every collapsed `/** … */` on `narrowedTargetsOf`, `preFlipSurfaceOf`,
+`rowsMissingFrom`, `coveredBy`, `ghostExemptionOf`, `residualOf`, `rowsOf`, `countOf`, `divergenceLine`,
+`linesOf`, `printNumber`, `takeNumber` and the five expectation helpers was restored to the multi-line
+form the sibling fixtures use, with the `@param`/`@returns` each one warrants. NO assertion, printed
+line, printed order, helper behaviour or case structure changed: a diff of the file's non-comment lines
+before and after is EMPTY (`diff` of both filtered copies: no output, exit 0), which is the check that
+this was documentation and nothing else. `test/fixtures/wiki-flip-surfaces.ts` was NOT collapsed for
+that reason and is untouched in this round — its one-line `/** … */` comments on type declarations
+predate T6b and came with T6a.
+
+CHECKS RUN FOR THE DOCUMENTATION RESTORE: `./node_modules/.bin/fallow --root . audit --gate new-only`
+-> exit 0, `✓ No issues in 36 changed files (1.79s)`; `corepack pnpm run lint` -> exit 1 with EXACTLY the
+ten inherited excesses L4's addendum names and NOTHING attributable to these two files (`grep -nE
+"topology-flip-divergence|wiki-flip-surfaces"` on the run's log: no output); `node
+node_modules/vitest/vitest.mjs run test/topology-flip-surfaces.test.ts
+test/topology-flip-divergence.test.ts` -> exit 0, `Test Files 2 passed (2)`, `Tests 11 passed (11)` with
+every printed line byte-identical to the groups quoted above; `node node_modules/typescript/bin/tsc
+--noEmit` -> exit 0.
+
+DEVIATIONS FROM THE FORMAT, recorded rather than hidden: the first run of the new import failed with
+`Cannot find module '../packages/wiki/src/compiler/index-membership.js'` because this test lives at
+`test/` while the fixture lives at `test/fixtures/` (one `../` difference); it was a wiring error, fixed
+before the RED quoted above, and it is not counted as evidence.
+
+PRESERVE, one assertion per touched behaviour that had one: T6a's suite is UNCHANGED and green (6
+cases) reading `isWikiPageId` through the fixture's re-export; `pStackOf`'s partition and non-empty
+exclusion are unchanged; T6a's three count lines still print `[BODIES] edges 3 nodes 5 ghosts 1`,
+`[FOLD] edges 2 nodes 3`, `[TABLES] edges 2 nodes 3`; `stageFlipCorpus` gained only an OPTIONAL `corpus`,
+so its existing caller passes what it passed before; and `countLineOf`, `captureSurfaces` and
+`retiredPageIdsOf` keep their shapes.
+
+Not run, declared rather than implied: the mutation pin as T7 defines it (the RED above is a real
+observed non-zero and not that pin), the reversibility record (T8's), the engineering-record update
+(T9's; `docs/wiki-event-sourced-topology.md` does not yet describe the flip's number), `pnpm run lint`
+(red at the base with ten inherited excesses, L4 addendum), and the full-suite gate (T10's, which needs
+the Manager's agreed window).
+
+Reversibility of Change 0: it is a keyword, so the restore is `git checkout <base> --
+packages/wiki/src/dimensions/wiki/topology-projection.ts`; the fixture and the new test file are the
+other two edits, and no row, counter or stored datum was touched by this task.

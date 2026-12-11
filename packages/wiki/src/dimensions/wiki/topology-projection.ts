@@ -222,7 +222,7 @@ interface WikiTopologyState {
  * @param pageId - A qualified page id from an event payload.
  * @returns True when the id belongs to the wiki page directory and names a page.
  */
-function isWikiPageId(pageId: string): boolean {
+export function isWikiPageId(pageId: string): boolean {
   return pageDirectoryFromPageId(pageId) === WIKI_PAGE_DIRECTORY && slugFromPageId(pageId) !== "";
 }
 

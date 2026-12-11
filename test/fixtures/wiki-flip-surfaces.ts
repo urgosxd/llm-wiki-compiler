@@ -37,10 +37,13 @@
  * ## The derived population `P_stack`, and why its exclusions are RETURNED
  *
  * {@link pStackOf} applies the predicate the S5 declaration fixed: a row whose `from_page_id` /
- * `page_id` satisfies {@link isWikiPageId}, the guard the projector itself decides what it can
- * address with. Rows failing it cannot be named by any event kind, so no log could reconstruct
- * them. The excluded rows are RETURNED beside the kept ones rather than dropped, because
- * `Anything the comparison does not look at must be named as excluded, on purpose, in the record`.
+ * `page_id` satisfies `isWikiPageId`, the guard the projector itself decides what it can address
+ * with. That predicate is IMPORTED from `topology-projection.ts` and re-exported here, never
+ * restated: a population predicate that can drift from the projector's guard is a second spelling
+ * of one fact, and `P_stack` must be the projector's own rule. Rows failing it cannot be named by
+ * any event kind, so no log could reconstruct them. The excluded rows are RETURNED beside the kept
+ * ones rather than dropped, because `Anything the comparison does not look at must be named as
+ * excluded, on purpose, in the record`.
  *
  * ## What this fixture does NOT do
  *
@@ -57,13 +60,25 @@ import { createEventStore } from "@repo/foundation/graph-events";
 import { inTenantScope, type WikiCaseHarness } from "./wiki-case.js";
 import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 import { createPageTopologyEmitter } from "../../packages/wiki/src/dimensions/wiki/topology-emission.js";
-import { projectWikiTopology, rebuildWikiPageLinks } from "../../packages/wiki/src/dimensions/wiki/topology-projection.js";
+import {
+  isWikiPageId,
+  projectWikiTopology,
+  rebuildWikiPageLinks,
+} from "../../packages/wiki/src/dimensions/wiki/topology-projection.js";
 import { WIKI_PAGE_DIRECTORY, wikiPageId } from "../../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
 import { collectViewerPages } from "../../packages/wiki/src/viewer/collect.js";
 import { resolveAndApplyLinks } from "../../packages/wiki/src/compiler/resolver.js";
 import type { PageBatchTransaction } from "../../packages/wiki/src/trust/page-apply.js";
 import { buildFrontmatter } from "../../packages/wiki/src/utils/markdown.js";
-import { pageDirectoryFromPageId, slugFromPageId } from "../../packages/wiki/src/utils/page-id.js";
+
+/**
+ * The projector's own page-id guard, re-exported so a comparison needs no second spelling of it.
+ *
+ * `P_stack` is defined as this predicate (`## Compared surface`, the S5 declaration), so a capture
+ * that restated it could drift from the rule the projector actually applies and the population
+ * would stop being the projector's. `topology-projection.ts` exports it for exactly this reason.
+ */
+export { isWikiPageId };
 
 /** One edge of a topology, as `[fromPageId, toPageId]`. */
 export type Edge = readonly [string, string];
@@ -174,21 +189,46 @@ function markdownOf(page: CorpusPage): string {
  * compile the seam runs over rather than a second corpus invented to agree with it.
  *
  * @param root - The project root the resolver and the viewer both read.
+ * @param corpus - The pages to write.
  */
-async function writeCorpus(root: string): Promise<void> {
+async function writeCorpus(root: string, corpus: readonly CorpusPage[]): Promise<void> {
   const directory = path.join(root, "wiki", WIKI_PAGE_DIRECTORY);
   await mkdir(directory, { recursive: true });
-  for (const page of CAPTURE_CORPUS) {
+  for (const page of corpus) {
     await writeFile(path.join(directory, `${page.slug}.md`), markdownOf(page), "utf8");
   }
 }
 
-/** One staged run: the harness it runs on and the root it reads. */
+/**
+ * The ids of the corpus's RETIRED identities: pages that exist as bytes and are not index members.
+ *
+ * Declared from the corpus rather than measured from a divergence, so the exemption that names this
+ * population cannot be a set chosen after the number was seen. This wiki ends an identity by
+ * retiring it (`orphaned: true`, D3), and `isIndexMember` refuses such a page — which is why F13's
+ * target narrowing can never state an edge to one.
+ *
+ * @param corpus - A staged corpus.
+ * @returns The retired pages' qualified ids, sorted.
+ */
+export function retiredPageIdsOf(corpus: readonly CorpusPage[]): readonly string[] {
+  return corpus.filter((page) => page.orphaned === true).map((page) => wikiPageId(page.slug)).sort();
+}
+
+/** One staged run: the harness it runs on, the root it reads, and the corpus it stages. */
 export interface StageInput {
   /** The database harness the suite created. */
   readonly harness: WikiCaseHarness;
   /** The scratch project root, outside the worktree. */
   readonly root: string;
+  /**
+   * The corpus to stage, defaulting to {@link CAPTURE_CORPUS}.
+   *
+   * A caller may supply its own — the divergence suite stages a SECOND, larger corpus through this
+   * same seam, because a population of five cannot stand in for a population. Nothing here decides
+   * what a corpus should contain: it writes the pages it is given and runs the production sink and
+   * emitter over them, so both corpora reach the log the same way production does.
+   */
+  readonly corpus?: readonly CorpusPage[];
 }
 
 /**
@@ -212,11 +252,12 @@ export interface StageInput {
 export async function stageFlipCorpus(input: StageInput): Promise<void> {
   const { harness, root } = input;
   const { db, stackId } = harness;
-  await writeCorpus(root);
+  const corpus = input.corpus ?? CAPTURE_CORPUS;
+  await writeCorpus(root, corpus);
   const sink = createPageWriteSink(db, stackId);
   const batch: PageBatchTransaction = async (work) => await inTenantScope(harness, async () => await work());
   await resolveAndApplyLinks(
-    root, {}, CAPTURE_CORPUS.map((page) => page.slug), [], undefined, sink, undefined, batch, undefined,
+    root, {}, corpus.map((page) => page.slug), [], undefined, sink, undefined, batch, undefined,
     undefined, createPageTopologyEmitter(db, stackId),
   );
   await inTenantScope(harness, async (tx) => {
@@ -291,22 +332,6 @@ export async function captureSurfaces(input: StageInput): Promise<CapturedSurfac
     fold: await foldSurfaceOf(harness),
     tables: await tablesSurfaceOf(harness),
   };
-}
-
-/**
- * Whether a page id names a page of the wiki's own directory.
- *
- * A RESTATEMENT of `isWikiPageId` (`packages/wiki/src/dimensions/wiki/topology-projection.ts:214`),
- * which is private: the S5 declaration fixes this predicate as `P_stack`'s population, so the
- * capture must apply the SAME rule the projector does rather than a convenient approximation. The
- * restatement is the drift risk this fixture carries, and it is named in the record: if the
- * projector's guard ever changes, this must change with it.
- *
- * @param pageId - A qualified page id from any surface.
- * @returns True when the id belongs to the wiki page directory and names a page.
- */
-export function isWikiPageId(pageId: string): boolean {
-  return pageDirectoryFromPageId(pageId) === WIKI_PAGE_DIRECTORY && slugFromPageId(pageId) !== "";
 }
 
 /**
