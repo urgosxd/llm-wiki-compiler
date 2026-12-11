@@ -5025,13 +5025,22 @@ $ git show ed2285b1:scripts/fallow-ci.sh | sed -n '86,95p' | grep -c 'FALLOW_CI_
 $ sed -n '86,95p' scripts/fallow-ci.sh
 # fallback below is reachable under `set -e`.
 BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)
+
+# One invocation for both paths: the base this script resolved is forwarded as
+# `--changed-since`, so the comparison the report describes is the one named here and
+# cannot be re-derived behind the checker's back. The checker additionally fails
+# closed (exit 2) when the report proves no new-only attribution, and fails (exit 2)
+# when the report says `changed_files_count: 0` — a pass over zero compared files.
+#
+# Handle the one base the checker CANNOT catch, in two modes. `audit` attributes
 ```
 
-At `ed2285b1` the range held `refuse_vacuous_base()` with the guard inside it; today the same range holds the
-`git merge-base` fallback. The range DID name the intended construct at one revision and does not now, so the verdict is
-DRIFT, re-anchor, recoverable — not origin. L48's "born wrong" label is falsified by that output, and the correction came
-from one command rather than from an argument, which is the entire point of having an instrument: a disagreement about a
-citation cannot be settled by re-reading the citation.
+At `ed2285b1` the range held `refuse_vacuous_base()` with the guard inside it, while today the same range holds the
+`git merge-base` fallback AND the checker's `changed_files_count: 0` fail-closed prose, so today's range names neither
+the guard nor the fatal path — the wrong-construct shape, not the guard's. The range DID name the intended construct at
+one revision and does not now, so the verdict is DRIFT, re-anchor, recoverable — not origin. L48's "born wrong" label is
+falsified by that output, and the correction came from one command rather than from an argument, which is the entire
+point of having an instrument: a disagreement about a citation cannot be settled by re-reading the citation.
 
 **The taxonomy does not excuse the write-time obligation.** A range that drifted was still wrong at the revision the
 entry was written against, so that citation was owed a re-anchor when it was written; the verdict says WHICH repair
