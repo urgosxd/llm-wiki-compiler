@@ -156,6 +156,27 @@ non-`.md`**: `git diff --name-only c2afc7e4 e2eaf6ab`. So the claim is VALID and
 required**. The commit count is bookkeeping, stated as "since the gated COMMIT `aae2521b`", never
 "since the gated main".
 
+**The gate's file count has an arithmetic, and the arithmetic is the audit.** At `81bcfec6` the tree
+holds **1363 test files**; the single configured exclusion — `vitest.config.ts:78-83`, which overrides
+`exclude` only and sets no `include`, so `packages/**` is collected wholesale by vitest's default —
+removes exactly `test/sdk/packaging.test.ts`; and **1363 - 1 = 1362, which is the gate of record's file
+count exactly.** At commit `58d47638e17eda03a734df0dd9aee55987c440c0`, tree
+`04023042fb455f058c114e7e61973c15938a9ecb`, the same arithmetic gives **1364 - 1 = 1363**, which
+`vitest list` returned, and that list names
+`packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts` at line 1018.
+**The rule it yields: ANY FUTURE "WAS THIS FILE EVEN COLLECTED" QUESTION IS ANSWERED BY ARITHMETIC
+AGAINST THE CONFIG AND THE POPULATION COUNT, NOT BY A RUN** — tree test count, minus the configured
+exclusions, must equal the gate's file count. It matters because the question "is this path in the
+population at all" was answered without executing a single test.
+
+**The log that count came from is gone, and that yields the retention rule.** This gate's directory was
+distilled to a **36-line summary** and then removed; the summary carried the aggregate counts and the
+`[test-database]` lines, and it answered the question we had — **and it could not answer the question we
+got**, whether one named file was in the 1362, so a per-file question had to be settled by arithmetic
+instead. **The rule, in these words: A GATE LOG IS RETAINED UNTIL THE CLAIM IT SUPPORTS IS RETIRED, OR
+DISTILLED WITH PER-FILE LINES PRESERVED.** A summary that answers the question you had is not the same
+artifact as the one that answers the question you get.
+
 ## What is certified and what is NOT
 
 **NOT certified: the wiki dimension has no production pages-side comparison, and will not have one
@@ -312,6 +333,31 @@ completely different consequences for what happens next.
 GOES ON THAT LINE ITSELF — THE SUITE CONTAINS A TEST WHOSE VERDICT IS NOT STABLE ACROSS RUNS ON THE SAME
 CODE — and it is a finding about the repository rather than about the feature that happened to measure
 it.** It does not get absorbed into a skip, a footnote, or a rerun.
+
+**One file's verdict, from another branch, is recorded here as measurements first and a hypothesis
+second.** The same file, **byte-identical at `81bcfec6`, `aae2521b` and commit
+`58d47638e17eda03a734df0dd9aee55987c440c0` with an identical selector config**, PASSES ALONE **3/3 (exit
+0, 6.17 s)** against a database **the harness STARTED and whose SCHEMA IT REPLAYED**; the full-suite gate
+of 1362 files passed over it; and another branch's run fails it
+**3/3 deterministically with a database attached**. **Two candidate explanations were REFUTED BY MEASUREMENT
+rather than left unsupported:** a genuinely unstable verdict (it passes alone, cleanly), and dependence
+on state left by other test files (it passes alone at all). **The leading hypothesis, in one sentence:
+THE VERDICT DEPENDS ON THE PROVENANCE OF THE DATABASE THE RUN ASSERTED AGAINST — STARTED AND
+SCHEMA-REPLAYED VERSUS ADOPTED — and not on which other files ran.** The precedent sits inside the
+harness: `test/fixtures/testcontainers-postgres.ts:74` states that **the reuse path skips
+`org.testcontainers.session-id`**, while the reusable container `pensive_lalande` **CARRIES that label**
+(`session-id=c6d2122f…`) — and **an adoption path disagreeing with its own documentation is exactly the
+shape this hypothesis describes.** Status: **UNCONFIRMED**, and the read that would settle it is the
+other run's `[test-database]` line — **started, adopted, or unavailable, and if adopted, whether the
+schema was replayed.** It is not a conclusion and is not to be read as one.
+
+**IF the provenance line lands as ADOPTED WITHOUT REPLAY, THEN THE BLAST RADIUS IS NOT ONE FILE:** a
+suite that is only green against a started-and-replayed database means **EVERY GREEN OBTAINED ON AN
+ADOPTED CONTAINER ACROSS THE REPOSITORY IS UNVERIFIED** — so the caveat belongs on the gate-of-record
+line as a statement about the **HARNESS** rather than as a note about one test, and it becomes **its own
+fix branch**. The boundary travels with it: **neither this feature nor the other waits for that fix once
+the attribution is settled.** The `if` and the `then` are load-bearing: none of this is established until
+that line is read.
 
 ## What is deferred, and why: the flip
 
