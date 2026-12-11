@@ -20,11 +20,16 @@
  * {@link isB2} rather than a list here: the widening stays the ONLY difference between the two
  * numbers, including for the column S25 added.
  *
- * ## Why the validity marks are BOOLEANS
+ * ## Why the validity marks are compared BY VALUE, and were BOOLEANS until `(c)`
  *
- * S22b: a rebuild cannot know WHEN a row was closed, only THAT it is, so the compared column is
- * `is not null`. Comparing the timestamp would make a faithful log disagree with the tables about a
- * clock it cannot reproduce — the reason `created_at` is excluded from this surface entirely.
+ * S22b compared them as `is not null`, and `S35` found the mechanism behind that choice: the three
+ * wall-clock columns (`retired_at`, `detached_at` and the `updated_at` class) were each compared as a
+ * BOOLEAN, and the boolean is why their VALUES were never looked at — a comparison that asks "does it
+ * have a value" cannot surface "the value is not the event's time". Under the flip the projection
+ * writes the dating fact's own instant (`NodeRetired.occurredAt`, `DocumentDetached.occurredAt`), so
+ * the value IS reproducible and the boundary compares it, in UTC ISO-8601 on both sides
+ * ({@link ISO_UTC}). Nothing is compared as existence on this surface except `forgotten`, whose
+ * instant the log does not state at all (see `compared-columns.ts`'s `mark` kind).
  *
  * ## Why `forgotten_at` is compared at the ATTRIBUTION grain
  *
@@ -46,6 +51,14 @@ import type { SQL } from "drizzle-orm";
 import { COMPARED_SURFACES, isB2, selectList } from "./compared-columns.js";
 import type { ComparedSurface } from "./compared-columns.js";
 import { shadowTarget } from "./projection-materialization.js";
+
+/**
+ * The UTC rendering both sides of a validity instant can agree on: ISO-8601, milliseconds.
+ *
+ * The SAME rendering `flip-capture.ts` freezes with, so a clock the boundary compares and a clock the
+ * certificate freezes are one string rather than two spellings of one instant.
+ */
+const ISO_UTC = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 
 /** The two SQL relations one surface is compared over. */
 interface Sides {
@@ -69,7 +82,7 @@ export interface ScopedSides {
  */
 function withoutValidity(widened: SQL, surface: ComparedSurface, openOnly: boolean): SQL {
   const narrowed = sql`select ${sql.raw(selectList(surface, isB2))} from (${widened}) as b2_rows`;
-  return openOnly ? sql`${narrowed} where not detached` : narrowed;
+  return openOnly ? sql`${narrowed} where detached_at is null` : narrowed;
 }
 
 /**
@@ -133,7 +146,8 @@ export function liveRelation(surface: ComparedSurface, stackId: string): SQL {
 function nodeRelation(stackId: string): SQL {
   return sql`select e.identity_key, e.name, e.type, e.description,
       e.confidence::real as confidence, e.ontology_verdict, e.ontology_rejection_reason,
-      e.ontology_offending_type, (e.retired_at is not null) as retired, e.extracted_by_model,
+      e.ontology_offending_type,
+      to_char(e.retired_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as retired_at, e.extracted_by_model,
       e.classification_state, e.canonical_type, e.support_state, e.jev_choice,
       e.jev_confidence::real as jev_confidence, e.jev_top_probability::real as jev_top_probability,
       e.jev_model, e.catalog_version, e.classifier_version
@@ -145,7 +159,8 @@ function edgeRelation(stackId: string): SQL {
   return sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
       r.modality, r.predicate, r.description, r.confidence::real as confidence,
       r.ontology_verdict, r.ontology_rejection_reason, r.ontology_offending_type,
-      (r.retired_at is not null) as retired, r.extracted_by_model,
+      to_char(r.retired_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as retired_at,
+      r.extracted_by_model,
       r.classification_state, r.canonical_type, r.support_state, r.jev_choice,
       r.jev_confidence::real as jev_confidence, r.jev_top_probability::real as jev_top_probability,
       r.jev_model, r.catalog_version, r.classifier_version, r.compatibility
@@ -158,7 +173,8 @@ function edgeRelation(stackId: string): SQL {
 /** The entity attributions, on the subject's identity and the document's content hash. */
 function entityAttributionRelation(stackId: string): SQL {
   return sql`select e.identity_key, d.source_hash as document_hash,
-      (esd.detached_at is not null) as detached, (d.forgotten_at is not null) as forgotten
+      to_char(esd.detached_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as detached_at,
+      (d.forgotten_at is not null) as forgotten
     from entity_source_documents esd
     join ontology_entities e on e.id = esd.entity_id
     join stack_documents d on d.id = esd.document_id
@@ -169,7 +185,8 @@ function entityAttributionRelation(stackId: string): SQL {
 function edgeAttributionRelation(stackId: string): SQL {
   return sql`select f.identity_key as from_key, t.identity_key as to_key, r.type, r.polarity,
       r.modality, d.source_hash as document_hash,
-      (rsd.detached_at is not null) as detached, (d.forgotten_at is not null) as forgotten
+      to_char(rsd.detached_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as detached_at,
+      (d.forgotten_at is not null) as forgotten
     from relationship_source_documents rsd
     join ontology_relationships r on r.id = rsd.relationship_id
     join ontology_entities f on f.id = r.from_entity_id

@@ -141,7 +141,11 @@ it.skipIf(skipped)(
 
     expect(measured.empty).toBe(false);
     expectDocumentMarkDiffers(measured);
-    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached=true");
+    // The closure AGREES, and it agrees as an INSTANT (S35c): both sides carry the same `detached_at`
+    // value, which is what a boolean could not have told us. The only disagreeing cell is the
+    // document's own mark.
+    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toMatch(/detached_at="20/);
+    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toMatch(/detached_at="20/);
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("forgotten=true");
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=false");
   },
@@ -182,9 +186,10 @@ it.skipIf(skipped)(
     );
     const measured = await measureAndDescribe(context.url, stackId);
 
-    // `detached` agrees (false on both sides): the only disagreeing cell is the document's mark.
+    // `detached_at` agrees (NULL on both sides, an attribution nobody closed): the only disagreeing
+    // cell is the document's mark.
     expectDocumentMarkDiffers(measured);
-    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached=false");
+    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached_at=null");
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=false");
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("forgotten=true");
     expect(measured.diff.nodes.logNotInTable.count).toBe(0);

@@ -35,7 +35,7 @@ import type { SQL } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 
-import { COLUMN_POLICY } from "./column-policy.js";
+import { COLUMN_POLICY, POLICY_TABLES } from "./column-policy.js";
 import type { ColumnLabel, PolicyColumn, PolicyTable } from "./column-policy.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
@@ -231,6 +231,29 @@ const KEY_SOURCES: Readonly<Record<PolicyTable, string>> = {
     "join stack_documents document on document.id = support.document_id",
 };
 
+/**
+ * One table's key sources, with the four POLICY tables optionally prefixed by a schema.
+ *
+ * The prefix is what lets the certificate capture a SCRATCH replay instead of the live rows: the
+ * projection's four tables are then read from the schema the replay wrote, while `stack_documents` —
+ * reference data outside S2's Alcance and outside the projection — is still read where it lives. Only
+ * the names `column-policy.ts` declares are rewritten, so this cannot qualify a table by accident, and
+ * an unqualified capture (the default) is byte-for-byte the statement it always was.
+ *
+ * @param table - Which of the four policy tables.
+ * @param schema - The schema to read the policy tables from, or `undefined` for the search path.
+ * @returns The `from` clause.
+ */
+function keySourcesOf(table: PolicyTable, schema: string | undefined): string {
+  const source = KEY_SOURCES[table];
+  if (schema === undefined) return source;
+  const qualified = POLICY_TABLES.reduce(
+    (clause, name) => clause.replaceAll(`${name} `, `${schema}.${name} `),
+    source,
+  );
+  return qualified;
+}
+
 /** The alias each table's OWN columns are spelled with, so the key's joins cannot shadow them. */
 const ROW_ALIAS: Readonly<Record<PolicyTable, string>> = {
   ontology_entities: "entity",
@@ -275,12 +298,14 @@ type CaptureRow = Record<string, string | null> & { readonly key: string };
  * @param tx - The caller's transaction.
  * @param table - Which of the four policy tables.
  * @param stackId - The Stack to capture; the tenant is bound by the caller.
+ * @param schema - The schema the policy tables are read from, or `undefined` for the search path.
  * @returns The table's rows, ordered by key so two captures are comparable byte for byte.
  */
 async function captureTable(
   tx: DatabaseHandle,
   table: PolicyTable,
   stackId: string,
+  schema: string | undefined,
 ): Promise<CapturedTable> {
   const entry = COLUMN_POLICY.find((candidate) => candidate.table === table);
   if (entry === undefined) throw new Error(`the column policy declares no "${table}" table`);
@@ -290,7 +315,7 @@ async function captureTable(
   const stacks = sql`${sql.identifier(alias)}.stack_id`;
   const rows = await tx.execute<CaptureRow>(sql`
     select ${sql.raw(keyOf)} as key, ${sql.join(columns, sql`, `)}
-    from ${sql.raw(KEY_SOURCES[table])}
+    from ${sql.raw(keySourcesOf(table, schema))}
     where ${stacks} = ${stackId}
     order by 1
   `);
@@ -430,6 +455,9 @@ function assertCaptureCompleteness(rows: readonly CaptureEvent[], total: number)
  * @param stackId - The Stack to capture.
  * @param producedBy - The commit whose code wrote the rows.
  * @param producer - The durable identity of that commit, when the runner can state it.
+ * @param tablesFrom - The schema the four policy tables are read from; the default is the live rows.
+ *   A scratch replay passes the schema it materialized into, so the comparison is against what the LOG
+ *   rebuilt rather than against the tables the same transaction wrote.
  * @returns The capture, ready to serialize.
  */
 export async function captureStack(
@@ -437,10 +465,11 @@ export async function captureStack(
   stackId: string,
   producedBy: string,
   producer?: ProducerIdentity,
+  tablesFrom?: string,
 ): Promise<FlipCapture> {
   const events = await captureEvents(tx, stackId);
   const tables: CapturedTable[] = [];
-  for (const entry of COLUMN_POLICY) tables.push(await captureTable(tx, entry.table, stackId));
+  for (const entry of COLUMN_POLICY) tables.push(await captureTable(tx, entry.table, stackId, tablesFrom));
   const capture: FlipCapture = {
     producedBy,
     provenance: CERTIFICATE_PROVENANCE,
@@ -464,6 +493,7 @@ export async function captureStack(
  * @param stackId - The Stack to capture.
  * @param producedBy - The commit whose code wrote the rows.
  * @param producer - The durable identity of that commit, when the runner can state it.
+ * @param tablesFrom - The schema the policy tables are read from; see {@link captureStack}.
  * @returns Two captures, taken seconds apart at most.
  */
 export async function captureStackTwice(
@@ -471,9 +501,10 @@ export async function captureStackTwice(
   stackId: string,
   producedBy: string,
   producer?: ProducerIdentity,
+  tablesFrom?: string,
 ): Promise<readonly [FlipCapture, FlipCapture]> {
-  const first = await captureStack(tx, stackId, producedBy, producer);
-  const second = await captureStack(tx, stackId, producedBy, producer);
+  const first = await captureStack(tx, stackId, producedBy, producer, tablesFrom);
+  const second = await captureStack(tx, stackId, producedBy, producer, tablesFrom);
   return [first, second];
 }
 

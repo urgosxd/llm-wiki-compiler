@@ -144,6 +144,79 @@ function closeAttribution(url: string, stackId: string, identityKey: string, sou
   );
 }
 
+/**
+ * MOVE one node's retirement instant by a second, keeping the mark SET.
+ *
+ * This is the mutation `S35d` asks for and the boolean could not see: `retired_at` is still NOT NULL, so
+ * `(retired_at is not null)` answers `true` on both sides and the two closures collapse into one. Only a
+ * comparison BY VALUE separates two retirements at different instants.
+ */
+function shiftNodeRetirement(url: string, stackId: string, identityKey: string): Promise<void> {
+  return forge(
+    url,
+    sql`update ontology_entities set retired_at = retired_at + interval '1 second'
+      where stack_id = ${stackId} and identity_key = ${identityKey} and retired_at is not null`,
+  );
+}
+
+/** MOVE one attribution's closure instant by a second, keeping it closed (S35d, the attribution half). */
+function shiftAttributionClosure(
+  url: string,
+  stackId: string,
+  identityKey: string,
+  source: string,
+): Promise<void> {
+  return forge(
+    url,
+    sql`update entity_source_documents attribution
+      set detached_at = detached_at + interval '1 second'
+      from ontology_entities entity, stack_documents document
+      where attribution.entity_id = entity.id and attribution.document_id = document.id
+        and entity.stack_id = ${stackId} and entity.identity_key = ${identityKey}
+        and document.storage_path = ${source} and attribution.detached_at is not null`,
+  );
+}
+
+/**
+ * The RED of the value comparison: both directions carry a SET instant of the same column, one second
+ * apart (S35d). A boolean compared `true` against `true` here, which is the whole reason the widening.
+ *
+ * @param diff - The surface that moved.
+ * @param column - The instant column that moved.
+ */
+function expectInstantMoved(diff: SurfaceDiff, column: string): void {
+  expect(diff.logNotInTable.sample[0]).toMatch(new RegExp(`${column}="20`));
+  expect(diff.tableNotInLog.sample[0]).toMatch(new RegExp(`${column}="20`));
+  const stated = cellOf(diff.logNotInTable.sample[0] ?? "", column);
+  const stored = cellOf(diff.tableNotInLog.sample[0] ?? "", column);
+  expect(stated).not.toBe(stored);
+  expect(Date.parse(stored) - Date.parse(stated)).toBe(1000);
+}
+
+/**
+ * Every surface BUT the one a case moved is `0/0`, and B2's narrow scope is blind to the moved column.
+ *
+ * Extracted because four cases state the same attribution requirement — "the red is this column's alone"
+ * — and a copy per case is a copy that can drift from the surface it describes.
+ *
+ * @param measured - What the measurement observed.
+ * @param moved - The one surface the case made disagree.
+ */
+function expectOnlySurfaceRed(measured: ShadowMeasurement, moved: keyof ShadowDiff): void {
+  expect(measured.narrow).toEqual(ALL_EMPTY);
+  expect(measured.emptyNarrow).toBe(true);
+  for (const [name, diff] of Object.entries(measured.diff)) {
+    if (name === moved) continue;
+    expect([name, diff]).toEqual([name, NO_DIFFERENCE]);
+  }
+}
+
+/** One cell's rendered value, read off a `column=value` sample line, without its JSON quotes. */
+function cellOf(line: string, column: string): string {
+  const matched = new RegExp(`${column}=("?[^,]+"?)`).exec(line);
+  return (matched?.[1] ?? "").replaceAll('"', "");
+}
+
 /** Clear the document's own validity mark, which leaves the attribution marks alone. */
 function reopenDocument(url: string, stackId: string, source: string): Promise<void> {
   return forge(
@@ -196,9 +269,11 @@ it.skipIf(skipped)(
     expect(measured.empty).toBe(false);
     // B2's surface is blind to the mark, and the disagreement is the DOCUMENT's alone.
     expectDocumentMarkDiffers(measured);
-    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached=true");
+    // S35c: the closure is compared as its INSTANT, and both sides carry it — the disagreement is the
+    // document's mark alone.
+    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toMatch(/detached_at="20/);
+    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toMatch(/detached_at="20/);
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=false");
-    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached=true");
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("forgotten=true");
     expect(measured.diff.nodes).toEqual(NO_DIFFERENCE);
   },
@@ -233,9 +308,47 @@ it.skipIf(skipped)(
       logNotInTable: { count: 1, sample: [expect.stringContaining('identity_key="solo one"')] },
       tableNotInLog: { count: 1, sample: [expect.stringContaining('identity_key="solo one"')] },
     });
-    expect(measured.diff.nodes.logNotInTable.sample[0]).toContain("retired=true");
-    expect(measured.diff.nodes.tableNotInLog.sample[0]).toContain("retired=false");
-    expect(measured.diff.edges).toEqual(NO_DIFFERENCE);
+    // The comparison is the INSTANT (S35c): the projection carries the `NodeRetired` event's own
+    // instant and the table carries NULL, which a boolean could only have collapsed to `false`.
+    expect(measured.diff.nodes.logNotInTable.sample[0]).toMatch(/retired_at="20/);
+    expect(measured.diff.nodes.tableNotInLog.sample[0]).toContain("retired_at=null");
+    expectOnlySurfaceRed(measured, "nodes");
+  },
+);
+
+it.skipIf(skipped)(
+  "a retirement MOVED by a second is a different fact: the value comparison bites where a boolean could not (S35d)",
+  async () => {
+    // S35d's reason for widening, as a number: two closures at different instants used to collapse to
+    // one `true`. The mark is still SET on the table side, so nothing about EXISTENCE changed — the
+    // projection carries `NodeRetired.occurredAt` and the table carries that instant plus one second.
+    const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+      shiftNodeRetirement(url, stackId, "solo one"),
+    );
+
+    expect(measured.diff.nodes).toEqual({
+      logNotInTable: { count: 1, sample: expect.any(Array) },
+      tableNotInLog: { count: 1, sample: expect.any(Array) },
+    });
+    expectInstantMoved(measured.diff.nodes, "retired_at");
+    expectOnlySurfaceRed(measured, "nodes");
+  },
+);
+
+it.skipIf(skipped)(
+  "a closure MOVED by a second reds the attribution surface the same way, and the row stayed CLOSED (S35c, S35d)",
+  async () => {
+    const { measured } = await measuredCorpus(probe.url, driver, (url, stackId) =>
+      shiftAttributionClosure(url, stackId, "solo one", documentSourceOf(stackId, DOOMED.label)),
+    );
+
+    // B2's scope filters closed attributions out of BOTH sides, so the widening is what sees this.
+    expect(measured.diff.entityAttribution).toEqual({
+      logNotInTable: { count: 1, sample: expect.any(Array) },
+      tableNotInLog: { count: 1, sample: expect.any(Array) },
+    });
+    expectInstantMoved(measured.diff.entityAttribution, "detached_at");
+    expectOnlySurfaceRed(measured, "entityAttribution");
   },
 );
 
@@ -250,8 +363,8 @@ it.skipIf(skipped)("a retired edge slot the tables call OPEN reds the edges surf
     logNotInTable: { count: 1, sample: [expect.stringContaining('from_key="solo one"')] },
     tableNotInLog: { count: 1, sample: [expect.stringContaining('from_key="solo one"')] },
   });
-  expect(measured.diff.edges.logNotInTable.sample[0]).toContain("retired=true");
-  expect(measured.diff.edges.tableNotInLog.sample[0]).toContain("retired=false");
+  expect(measured.diff.edges.logNotInTable.sample[0]).toMatch(/retired_at="20/);
+  expect(measured.diff.edges.tableNotInLog.sample[0]).toContain("retired_at=null");
   expect(measured.diff.nodes).toEqual(NO_DIFFERENCE);
 });
 
@@ -266,9 +379,10 @@ it.skipIf(skipped)(
       logNotInTable: { count: 1, sample: [expect.stringContaining('identity_key="solo one"')] },
       tableNotInLog: { count: 1, sample: [expect.stringContaining('identity_key="solo one"')] },
     });
-    // The mark is what the widening added: the projection says closed, the tables say open.
-    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached=true");
-    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached=false");
+    // The mark is what the widening added, and S35c makes it the INSTANT: the projection carries the
+    // `DocumentDetached` event's instant, the tables carry NULL.
+    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toMatch(/detached_at="20/);
+    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached_at=null");
     // B2 saw the same disagreement as a row appearing on the live side, which is why the number
     // above is the finding and this one is only the shape it took before S22.
     expect(measured.narrow.entityAttribution).toEqual({
@@ -305,9 +419,9 @@ it.skipIf(skipped)(
     // closed, and the only cell that disagrees is the document's own validity. The projection's
     // value now comes from `DocumentForgotten` (S23) instead of being inferred from `detached`,
     // which is what makes this a rebuild of the column rather than an echo of another one.
-    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("detached=true");
+    expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toMatch(/detached_at="20/);
     expect(measured.diff.entityAttribution.logNotInTable.sample[0]).toContain("forgotten=true");
-    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("detached=true");
+    expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toMatch(/detached_at="20/);
     expect(measured.diff.entityAttribution.tableNotInLog.sample[0]).toContain("forgotten=false");
   },
 );
@@ -479,10 +593,7 @@ it.skipIf(skipped)(
     expect(quoted).toContain("extracted_by_model=");
     // B2's surface never compared this column, so the widening is what sees it — and the rest of the
     // widened surface stays empty, which is what makes the red attributable to this column alone.
-    expect(measured.narrow).toEqual(ALL_EMPTY);
-    expect(measured.diff.edges).toEqual(NO_DIFFERENCE);
-    expect(measured.diff.entityAttribution).toEqual(NO_DIFFERENCE);
-    expect(measured.diff.edgeAttribution).toEqual(NO_DIFFERENCE);
+    expectOnlySurfaceRed(measured, "nodes");
     // Restore is implicit in the next measurement: the corpus's own case is green beside this one.
   },
 );

@@ -14,7 +14,7 @@
  * - `folded-state` — exact value equality against the frozen capture;
  * - `event-clock` — **the RULE, not the value**: each clock must equal the `occurredAt` of the fact
  *   that dates it, checked against the replayed log's own timestamps ({@link auditClocks});
- * - `writer-constant` and `trigger-owned` — exact, because both are deterministic under replay;
+ * - `writer-constant` — exact, because it is deterministic under replay;
  * - `ceases-to-be-stored` — NULL, expected NULL.
  *
  * ## Why two captures are compared to each other FIRST
@@ -113,7 +113,6 @@ const LABELS: readonly ColumnLabel[] = [
   "folded-state",
   "event-clock",
   "writer-constant",
-  "trigger-owned",
   "ceases-to-be-stored",
 ];
 
@@ -161,17 +160,32 @@ export function foldCapture(capture: FlipCapture): KgGraphState {
   );
 }
 
-/** The record one captured attribution row belongs to, from its subject's identity in the key. */
+/**
+ * The record one captured ATTRIBUTION row belongs to, from the subject part of its key.
+ *
+ * The key is `(subject, document_hash)`, so the subject is the key MINUS its last component — and WHAT
+ * that subject is differs per surface (an identity key, or the five-component tuple). Splitting at the
+ * FIRST pipe resolved the node case and never the edge case, so all six
+ * `relationship_source_documents.contributed_at` cells were audited against a record that does not
+ * exist, reported as conflicts and then EXCUSED as `event-clock` meaning changes. Found by the scratch
+ * replay; fixed here so the class is measured rather than excused.
+ *
+ * @param state - The capture's own log, folded.
+ * @param table - The attribution table the row belongs to.
+ * @param key - The captured row's key.
+ * @returns The subject record, or `undefined` when the key names none.
+ */
 function subjectOf(
   state: KgGraphState,
   table: PolicyTable,
   key: string,
 ): KgNodeState | KgEdgeState | undefined {
-  const [identity] = key.split("|");
-  if (identity === undefined) return undefined;
+  const separator = key.lastIndexOf("|");
+  if (separator <= 0) return undefined;
+  const subject = key.slice(0, separator);
   return table === "entity_source_documents"
-    ? state.nodes.get(identity)
-    : [...state.edges.values()].find((edge) => edgeTupleOf(edge) === identity);
+    ? state.nodes.get(subject)
+    : [...state.edges.values()].find((edge) => edgeTupleOf(edge) === subject);
 }
 
 /**

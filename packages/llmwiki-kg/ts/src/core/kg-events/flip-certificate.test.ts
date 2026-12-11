@@ -21,12 +21,16 @@ import { sql } from "drizzle-orm";
 import { afterAll, expect, it } from "vitest";
 
 import {
+  captureStack,
   captureStackTwice,
   CERTIFICATE_PROVENANCE,
   FROZEN_CERTIFICATE_PATH,
 } from "./flip-capture.js";
 import type { FlipCapture } from "./flip-capture.js";
 import { compareCaptures, describeReport, readCertificate } from "./flip-certificate.js";
+import type { CertificateReport } from "./flip-certificate.js";
+import { projectIntoScratchSchema } from "./live-projection.js";
+import { createLiveShapeTables, scratchSchemaName } from "./projection-materialization.js";
 import { assertStampsAreDeclared, describeStability, stabilityOf } from "./flip-stability.js";
 import { inTransaction, shadowFixtureContext } from "./shadow-emission-harness.js";
 import { writeAllWritersCorpus } from "./writer-corpus-harness.js";
@@ -84,6 +88,41 @@ function frozenText(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Capture the corpus from a SCRATCH REPLAY of its `graph_events`, which is the post-`(c)` instrument.
+ *
+ * The four policy tables the capture reads live in a `kg_replay_` schema this function creates, drops
+ * and never leaves behind, and the LIVE graph tables are not read at all: the projection is built from
+ * the log by `projectIntoScratchSchema`, which is the SAME `projectStack` body the live write runs. So
+ * the comparison is "does replaying `graph_events` reproduce the frozen estate", not "do the tables
+ * agree with themselves" — the distinction L57's empty-population guard was written for.
+ *
+ * One live reference is unavoidable and is stated rather than hidden: `stack_documents` supplies the
+ * `source_hash` an attribution key is built from. It is not one of the four projection tables and it is
+ * outside S2's Alcance, so it is reference data for the KEY, never a compared side.
+ *
+ * @param stackId - The pinned Stack whose log is replayed.
+ * @returns The capture, its tables read from the scratch schema the replay wrote.
+ */
+async function captureScratchReplay(stackId: string): Promise<FlipCapture> {
+  return inTransaction(context.url, async (tx) => {
+    const schema = scratchSchemaName();
+    await tx.execute(sql.raw(`create schema ${schema}`));
+    await createLiveShapeTables(tx, schema);
+    const stamp = await projectIntoScratchSchema(tx, stackId, schema);
+    // Non-vacuity: an empty projection would make every class agree with nothing.
+    if (stamp.nodes === 0 || stamp.edges === 0) {
+      throw new Error(
+        `the scratch replay wrote ${String(stamp.nodes)} nodes and ${String(stamp.edges)} edges, so the ` +
+          "certificate would be comparing an empty projection",
+      );
+    }
+    const capture = await captureStack(tx, stackId, "working-tree", undefined, schema);
+    await tx.execute(sql.raw(`drop schema ${schema} cascade`));
+    return capture;
+  });
 }
 
 /** Capture the CURRENT tree's rows for the corpus, which is the side the projection produced. */
@@ -169,11 +208,71 @@ it.skipIf(skipped)(
     expect(byFinding("defect_being_fixed")).toBe(12);
     expect(byFinding("meaning_change")).toBe(5);
     expect(verdict.exemptColumns).toHaveLength(16);
+
+    // S35g — THE IDENTITY, as the one place the label set's shape is checkable as a number: the two
+    // counts do not add to the exempt set, because one column carries BOTH findings. The `− both` term
+    // is what encodes "counted by membership, not by bucket", so it is written out rather than left
+    // implicit in the two pinned counts above: `12 + 5 − 1 = 16`.
+    const both = verdict.exemptColumns.filter(
+      (column) =>
+        column.findings.includes("defect_being_fixed") &&
+        column.findings.includes("meaning_change"),
+    ).length;
+    expect(both).toBe(1);
+    expect(byFinding("defect_being_fixed") + byFinding("meaning_change") - both).toBe(
+      verdict.exemptColumns.length,
+    );
   },
 );
 
+/**
+ * The frozen fixture's non-empty instant cells: the rows the pre-flip writer CLOSED.
+ *
+ * The count is what the exemption path has to be able to carry, so it is read from the artifact rather
+ * than assumed: `retired_at` on both graph tables and `detached_at` on both attribution tables are the
+ * four `folded-state` columns the artifact excuses, and only a row that is closed has a value in one.
+ *
+ * @param frozen - The frozen capture.
+ * @returns How many of those cells hold a value.
+ */
+function closedInstantCells(frozen: FlipCapture): number {
+  const instant = new Set(["retired_at", "detached_at"]);
+  return frozen.tables.reduce(
+    (total, table) =>
+      total +
+      table.rows.reduce(
+        (rows, row) =>
+          rows + [...instant].filter((column) => (row.cells[column] ?? null) !== null).length,
+        0,
+      ),
+    0,
+  );
+}
+
+/**
+ * The per-class verdict of one certificate report, asserted class by class.
+ *
+ * Extracted because the two instruments (the scratch replay and the live comparison) ask exactly this
+ * and a copy in each could drift from the surface it describes — and because the ruling's shape is one
+ * line per class, so the assertion should read like one.
+ *
+ * @param report - What the comparator observed.
+ */
+function expectPerClassAgreement(report: CertificateReport): void {
+  expect(report.total).toBe(0);
+  for (const tally of report.classes) {
+    expect({ label: tally.label, conflicts: tally.conflicts }).toEqual({
+      label: tally.label,
+      conflicts: 0,
+    });
+    // A class that compared NOTHING is a red rather than a zero, which `assertPopulated` already
+    // refused — this is the same statement at the assertion level.
+    expect(tally.cells).toBeGreaterThan(0);
+  }
+}
+
 it.skipIf(skipped)(
-  "the projection reproduces what bc5920ff wrote, per policy class (S34)",
+  "the LOG replays into a scratch schema that reproduces the frozen estate, per policy class (S34, S35e)",
   async () => {
     const text = frozenText();
     if (text === undefined) {
@@ -186,20 +285,53 @@ it.skipIf(skipped)(
     // The frozen artifact's estate, and the same documents: `assertPopulated` refuses a comparison
     // whose attribution tables never joined, which is what a random Stack id produces here.
     const stackId = await pinnedCorpus();
-    const observed = await captureCurrent(stackId);
+    const replayed = await captureScratchReplay(stackId);
+    const replayReport = compareCaptures(frozen, replayed);
+    console.log(describeReport(replayReport));
+    // ENUMERATED, because a count is not a measurement: before the `subjectOf` pipe fix this same
+    // `excused=6` was reported and the six cells were DIFFERENT (they were edge `contributed_at`
+    // conflicts the artifact excused as unreadable clocks). Same number, different reason — so every
+    // excused conflict is printed with its column, key, class and the reason it was excused under,
+    // BEFORE the assertions, so a red run still prints what it excused.
+    const excusedCells = replayReport.excused.map(
+      (excused) =>
+        `${excused.conflict.table}[${excused.conflict.key}] ${excused.conflict.column} ` +
+        `(${excused.conflict.policyClass}): ${excused.reason}`,
+    );
+    console.log(`excused cells (${String(excusedCells.length)}):\n  ${excusedCells.join("\n  ")}`);
+
+    // Per class, as the ruling asks: `folded-state` exact (modulo the excused instants), `event-clock`
+    // per its own rule, `writer-constant` exact, and `ceases-to-be-stored` NULL — every class measured on
+    // a NON-EMPTY population, which `assertPopulated` already refused otherwise. The fifth label the
+    // ruling names, `trigger-owned`, has no members any more: its one column (`proposed_type`) is
+    // `folded-state` under the projection (see `column-policy.ts`), and a declared class that compares
+    // zero cells is refused rather than printed at zero.
+    expectPerClassAgreement(replayReport);
+    // The excused cells are the four `folded-state` instants the artifact declares, and nothing else:
+    // the exemption path CARRIES this diff, which is the only thing that makes the green mean anything.
+    expect(replayReport.excused.length).toBeGreaterThan(0);
+    expect(replayReport.excused.length).toBeLessThanOrEqual(closedInstantCells(frozen));
+    for (const excused of replayReport.excused) {
+      expect(["retired_at", "detached_at"]).toContain(excused.conflict.column);
+      expect(excused.conflict.policyClass).toBe("folded-state");
+      expect(excused.reason.trim()).not.toBe("");
+    }
+    // Non-vacuity of the whole instrument: the replay is not the live table echoed back — a capture of
+    // the scratch schema holds the estate the LOG states, and its clocks are the events' instants.
+    expect(replayed.tables.map((table) => table.rows.length)).toEqual(
+      frozen.tables.map((table) => table.rows.length),
+    );
+
+    // The LIVE comparison stays beside it, unchanged, so the two instruments cannot drift apart.
+    const live = await captureCurrent(stackId);
+    const observed = live;
     const report = compareCaptures(frozen, observed);
     console.log(describeReport(report));
 
-    // Non-vacuity: the population is not empty, so an empty report is not an empty measurement.
+    // Non-vacuity: the population is not empty, so an empty report is not an empty measurement. Zero
+    // here is the claim: every class agrees with what the pre-flip writer wrote, the clocks agree with
+    // the log's own instants, and the `ceases-to-be-stored` columns are NULL.
     expect(report.classes.reduce((total, tally) => total + tally.cells, 0)).toBeGreaterThan(0);
-    // Zero here is the claim: every class agrees with what the pre-flip writer wrote, the twelve
-    // clocks agree with the log's own instants, and the three `ceases-to-be-stored` columns are NULL.
-    expect(report.total).toBe(0);
-    for (const tally of report.classes) {
-      expect({ label: tally.label, conflicts: tally.conflicts }).toEqual({
-        label: tally.label,
-        conflicts: 0,
-      });
-    }
+    expectPerClassAgreement(report);
   },
 );
