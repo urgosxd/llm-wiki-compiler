@@ -4864,3 +4864,125 @@ boundary deliberately excludes — the clocks, the review markers, `proposed_typ
 the attribution's `document_hash` — and each is named with its reason in `## Compared-column inventory`. Not
 measured: the fold's MEMORY footprint. It is linear in the projection's size rather than in the log's, and no
 case pins that; only time is measured here.
+
+### L47 — The fast-forward needed no fresh measurement, and two reds on a thrashing host say the tree carries no regression: five failures, no repeat, and one PRODUCT budget among them
+
+`main` was fast-forwarded `bc5920ff770f6e458018e4b8e2dd8a6900f529e1` -> `c02e77e1bbf398d816f188453226128b37ef376b` WITHOUT
+a fresh measurement. This entry is the evidence that justifies it, and it is a VERIFICATION RECORD only: no source file,
+no test, no Spec and no other task row is changed by it.
+
+All three runs measured the same tree: both reds ran detached at `c02e77e1` and the green ran `c02e77e1` in the wiki
+worktree, so every verdict in the table below is a verdict about tree `422b06b94adb0538193c7ec4cff7efda35dc46d9` — which is
+the tree `main` now holds, since `HEAD` is `c02e77e1` and therefore `HEAD^{tree}` = `c02e77e1^{tree}` = `422b06b9…`. The
+fast-forward itself carried three commits over `bc5920ff` — `ab8bd72c`, `bf91928c`, `c02e77e1` — whose tree is
+`25ead6bf1a237857e118ae3d7ce69f96b589b19c`, so the justification is the MEASURED tree, not an unchanged tree. `git status
+--short` on the primary was empty afterwards.
+
+**The population is IDENTICAL in all three runs — 1_362 files / 9_571 tests — and the two reds disagree on nothing but
+the clock.**
+
+| run | worktree | workers | wall | verdict |
+| --- | --- | --- | --- | --- |
+| 1 | `chore-merge-kg-slice-3` (detached `c02e77e1`) | `vitest.config.ts:73` pin = **4** | 15m5.265s (903.16s) | RED: files `1 failed \| 1357 passed \| 4 skipped (1362)`, tests `1 failed \| 9565 passed \| 5 skipped (9571)`, `Tasks 0 successful`, exit 1 |
+| 2 | same worktree, same detached commit | **4** | 29m16.498s (1753.96s) | RED: files `4 failed \| 1354 passed \| 4 skipped (1362)`, tests `4 failed \| 9562 passed \| 5 skipped (9571)`, `Tasks 0 successful`, exit 1 |
+| 3 | `feat-wiki-topology-delegated` | `--maxWorkers=2` **stated, NOT verified** (see below) | 23m23.207s | GREEN: `1358 passed \| 4 skipped (1362)` files, `9566 passed \| 5 skipped (9571)` tests, exit 0, `Tasks 1 successful`, `Cached 0`, live `pgvector/pgvector:pg16` with the schema replayed, 5 skips all opt-in with none database-availability |
+
+Run 3's provenance is stated because it is not this session's: it was measured by the supervising Manager in the wiki
+worktree, and only its numbers are quoted here.
+
+**The five failures, each with its own message.** 1 in run 1 and 4 in run 2, five failures, and NO test repeats across the
+two reds — no test repeats is what rules out a shared cause, and a shared cause is what a regression would need (1 from run
+1, 4 from run 2 — the run is named because each identity is greppable only in the log that produced it):
+
+- `test/fixtures/no-database-fails-loudly.test.ts > a database-backed run with no obtainable database > keeps the documented opt-out skipping green`
+  — `Error: Test timed out in 30000ms` (a meta-test that spawns nested suites via `runSuites(true)`);
+- `test/okf-mcp-stdio.test.ts > MCP stdio: export_okf produces a bundle > writes an OKF bundle to disk and returns a non-error response`
+  — `Error: Test timed out in 30000ms`;
+- `test/host/ingest-job-lint-payload.test.ts > the settled ingest job carries both dimensions' lint > records kg and wiki lint facts on the job payload read over HTTP`
+  — `Error: viewer readiness timeout after 30000ms`;
+- `test/mcp/stdio-closed-stdin-lg-call.test.ts > a piped serve session answers the graph call it ended with > answers query_stack from the live listener instead of a dead socket`
+  — `the piped session did not exit within 15000ms of its stdin closing`;
+- `packages/wiki/src/dimensions/wiki/corpus-lint.test.ts > a lint that completes (S1) > answers the corpus findings of a real walk and declares no unmeasured reason`
+  — `"detail": "the corpus lint exceeded its 5000 ms budget", "reason": "lint-timeout"`.
+
+**Run 2 closed on a thrashing host, and the numbers say so.** At its end: swap `4080/4095 MB`, `loadavg 24.83 26.23 24.31`,
+runqueue 8-11, and 29 resident `pi`/`herdr` processes; the pre-check before it read `loadavg 3.44`. The cost shows it too —
+run 2 cost `1.94x` run 1's wall clock (collect 3347.06s vs 1653.98s = 2.02x; tests 2685.24s vs 1390.34s = 1.93x), and
+`pswpout 3055264` pages were swapped out since boot (~11.6 GB). The classification: a tree whose failures do not repeat,
+whose only failure mode is a clock budget, and whose population is identical in every run, is being measured on a
+thrashing host rather than carrying a regression.
+
+**`corpus-lint` is called out separately, because it is a different shape.** Its `5000 ms` is a PRODUCT budget on a real
+corpus walk (`reason: lint-timeout`), not one of the 15-30 s harness timeouts the other four hit — so of the five failures
+it is the only one that would still matter if the load were not the cause, and it is the FIRST thing to investigate if
+these failures reappear on a quiet host.
+
+**The operational rule this buys: a SERIALISED gate is mandatory on this host.** `vitest.config.ts:73` pins
+`maxWorkers: 4` and `package.json:34`'s `--maxWorkers=2` belongs to `test:integration` ONLY — both verified at
+`c02e77e1` — so two concurrent gates mean **8 workers, not 4**, on a box where `AGENTS.md` already measured 6 workers at
+~400 MB of swap. Alongside it, this session adds a pre-check rule: **zero `vitest`/`turbo`/`tsup` processes at a stated and
+verified timestamp before any gate-of-record run**.
+
+**What is NOT measured, stated as unmeasured: the effective worker count.** NO run log states it — the transcript echoes
+only the package script (`$ vitest run`), never a worker number. A live sample of vitest's `node (vitest N)` process titles
+is the only thing that settles it. A `-- --maxWorkers=1` attempt was started and cancelled (below) before it sampled
+anything, so whether a `-- --maxWorkers=N` passthrough ever reached vitest is UNRESOLVED; if it never did, every "2
+workers" claim made that day was wrong and the real figure was 4+4=8. Neither side is asserted here.
+
+**And the third attempt produced NO verdict at all.** It started `2026-12-10T22:44:36-05:00` (pre-run `loadavg 6.35`, swap
+`4056/4095 MB`), was terminated by SIGTERM with its shell at `10m14.649s`, `Tasks: 0 successful, 1 total`, and no `Test
+Files` / `Tests` summary — therefore it is evidence about nothing in the tree. It left no orphaned database container: the
+only `pgvector` container on the host was the reusable one the suite adopts, up 12 hours.
+
+**Named follow-ups.** The gate needs a serialised run on a quiet host before any further reading of this log, with the
+process pre-check above; `corpus-lint`'s `5000 ms` is the first suspect if it reds there too; and the worker count stays
+UNRESOLVED until something samples the live process titles.
+
+### L48 — A green that measured nothing and a citation that never resolved: the base rule stated WITH its mechanism, and every quoted identity grepped on both sides
+
+This is a CONVENTION RECORD: no source file, no test, no Spec and no other task row is changed by it, and
+it lands as its own docs-only commit. It exists so that the next reader re-derives the correct rule instead of the
+broken one, which has already happened once. Each rule is therefore stated with the mechanism that produces it — a
+reader who learns only the command re-derives the version it replaced.
+
+**1. ALWAYS export `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` for the fallow gates, locally as well as in CI.** The mechanism
+is the vacuous shape, not the variable: a gate that compares zero files — `changed_files_count: 0`, `verdict: pass`,
+every introduced counter `0` — is indistinguishable from "compared and found nothing", and it exits 0 unless that
+variable makes the script REFUSE the shape (the fatal path is `scripts/fallow-ci.sh:139-141`, documented at
+`scripts/fallow-ci.sh:106`, and `scripts/check-fallow-report.mjs` independently fails closed on the same zero-file
+shape). A warning is not a refusal, and every gate repaired in this feature failed in exactly that way: a green that
+measured nothing. The refusal is the
+requirement because a warning depends on somebody noticing a line of output, and nobody notices a line of output on a
+run that already looks fine. That local strictness then equals CI strictness is the bonus, not the reason.
+
+**2. THE VERDICT RUN IS POST-COMMIT WITH `FALLOW_BASE=HEAD^`.** The mechanism is that `HEAD^` is the only base that is
+never `HEAD`, that exists on `main` and on a branch alike, and that measures exactly the commit's own changeset. Each
+other candidate fails one of those three: `main` IS `HEAD` once the commit lands on `main`; a branch name answers a
+branch-level question instead; a hand-typed SHA drifts away from the commit it was copied from.
+
+**3. PRE-COMMIT ON `main` IS NOT A VERDICT, and that is a fact about where a base can come from, not a workaround.**
+Before the commit `HEAD` has not moved, so `HEAD^` is `HEAD` and there is no non-vacuous base to name; the gate runs
+inside `.husky/pre-commit` as `pnpm run fallow:ci`, so the only comparison available at that instant is the tree
+against itself. The honest sequence is commit first, then verify with `FALLOW_BASE=HEAD^`. Item 1's export is what makes
+the hook say so — exit 2 — instead of printing a green over zero compared files.
+
+**4. ON A BRANCH, the merge-base with `main` stays useful for the branch-level view; the per-commit verdict still uses
+`HEAD^`.** The branch view answers "what did this branch introduce against its divergence point", which is a different
+question from "what did this commit change", and only the second is a verdict per commit. The base is chosen per
+question, not per preference.
+
+**The broken version this replaces, named so nobody re-derives it:** `FALLOW_BASE=$(git merge-base main HEAD)` is a
+NO-OP exactly when `HEAD` is `main`, which is precisely the scenario where commits land on the base branch: the fix
+reintroduced the bug it fixed, in the case nobody tested. That is why the rule is stated with its mechanism rather than
+as a command — the command was already known, and it was wrong in the one case the rule exists for.
+
+**The second thing a record has to survive is its citations.** For every quoted evidence — a test identity, a log line,
+a config value — grep it in BOTH the citing entry AND the cited source, and require a NON-ZERO count in each, per pair.
+Measured: four of five compressed test identities in L47 grepped to ZERO hits against their own log, because the entry
+had dropped the outer `describe` block and the identity it quoted never existed in that file. That is the class this
+repository calls convicting — a citation that never resolved at all, as opposed to one that resolved elsewhere and
+drifted. What a resolved citation looks like here, after the correction: `entry=1 log=2` on all five pairs.
+
+**Provenance, stated as it happened.** Both defects recorded above were found on this feature: the tree-claim defect by
+the implementing worker falsifying the Lead's own sentence with `git rev-parse bc5920ff^{tree}`, and the vacuous base at
+the pre-commit of `2fb88073`, when `FALLOW_BASE` equaled `HEAD` and the gate compared the tree to itself.
