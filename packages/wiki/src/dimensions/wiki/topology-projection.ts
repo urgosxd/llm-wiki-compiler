@@ -93,8 +93,19 @@
  * - Running it twice over the same log leaves exactly the same rows, because the second run's delete
  *   removes the first run's rows and its insert writes the identical set. The output of the fold is
  *   a pure function of the log, so the set cannot drift between the two.
- * - The delete is safe because this projection is the table's ONLY writer: the rows it removes are
- *   its own rows. Nothing else may write `wiki.page_links`, and the DDL says so.
+ * - The delete is safe because this projection is both tables' ONLY writer: the rows it removes are
+ *   its own rows, and nothing else may write `wiki.page_links` or `wiki.page_nodes`.
+ *
+ * That exclusivity is a PROJECTION INVARIANT, not a schema fact, and the difference is the whole
+ * reason it is stated here. The DDL does NOT forbid a second writer: both migrations hand the
+ * application role write privilege on these tables (`migration_wiki_page_links.sql:80`,
+ * `migration_wiki_page_nodes.sql:83` — `grant select, insert, update, delete on … to llmwiki_app`,
+ * the grant a table created after `migration_rls_tenancy.sql` has to make for itself), and no
+ * trigger refuses a statement from a module that is not this one. What keeps a second writer out is
+ * `test/dimensions/wiki-projection-sole-writer.test.ts`, which scans the production sources and
+ * holds this file to being the only one that writes either table. So a stage that starts writing
+ * the projection is caught by a red test, not by a rejected statement — and the sentence that used
+ * to stand here, "the DDL says so", was a claim the schema never made.
  *
  * Delete-then-insert rather than upsert because a rebuild must also REMOVE rows the log no longer
  * produces (a withdrawn-then-deleted interval, or a node that became retired); an upsert can only

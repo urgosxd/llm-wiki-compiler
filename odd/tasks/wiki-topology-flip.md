@@ -213,7 +213,8 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T1 | S2, S5, S6 | verify + worker (doc edit) | done | this commit (docs-only: the declaration above) |
 | T2 | S3, S5 | worker | done | pending close-out |
 | T3 | S2, S15 | worker | done | pending close-out |
-| T4 | S3, S4 | worker | pending | pending close-out |
+| T4 (T4a) | S3 | worker | done | pending close-out |
+| T4b | S4 | worker | pending | pending close-out |
 | T5 | S7 | worker | pending | pending close-out |
 | T6 | S1, S6, S8 | worker | pending | pending close-out |
 | T7 | S10 | worker | pending | pending close-out |
@@ -247,8 +248,28 @@ VANISH from the graph; (ii) a projected edge absent from the body must APPEAR; (
 the projection; (iv) no projection yields unavailable and never the body. The ghost population is
 measured and reported here, decided in T6.
 
-T4 — The projector is the only writer of the graph surface, and no stage supplies a membership: drop
-any caller-supplied `known`-shaped input rather than validating it (S4).
+T4 — RE-SLICED at L5, and the split is recorded rather than absorbed: the assignment named one task
+for two changes with different risks, so it is **T4a** (this row, done) and **T4b** (the next row).
+T4a is the SOLE-WRITER PIN: the projector is the only writer of the graph surface, asserted over the
+production tree as a set of files and a count of statements, with a declared inventory shaped like
+the KG dimension's `writer-inventory.ts`. The claim it pins is an INVARIANT THIS FEATURE ENFORCES,
+not a schema constraint: both migrations grant the application role write privilege on both tables
+and no trigger refuses a second writer, so the pin is the only thing that keeps a stage out.
+
+T4b — NO STAGE SUPPLIES A MEMBERSHIP (S4), and it is a SEPARATE unit because it changes an interface
+rather than adding a check. Scope, exactly: remove the ABSOLUTE link set a stage hands the port.
+`PageTopologyPageFacts.links` (`trust/page-apply.ts:141`, doc block `:128-140`) is returned VERBATIM
+by `approvedLinks` (`topology-emission.ts:838`, doc block from `:819`) — `if (request.links !== undefined)
+return new Set(request.links)` — so a caller states a page's whole edge set and the emitter compares
+it as given; and on the reconcile path `PageTopologyIndexEntry.links` (`page-apply.ts:233`) carries
+the same absolute set, filled verbatim from the caller's `handed.links` at `resolver.ts:478`. T4b
+replaces both with BODIES/DELTAS, so `approvedLinks` can no longer return a caller's set verbatim and
+the wrong shape becomes unrepresentable rather than validated against — the `PageTopologyRewrite`
+losing its `known` field is the precedent. Two inputs are ALREADY correct and must not move in that
+change: `held` (the edges the log currently holds, the comparison's left side) and `known` (the
+port's index membership, which decides what a mention NAMES). The declared
+`established`/`withdrawn` delta stays only where no body exists to derive from (S4's RED is a caller
+stating a membership, not a fixture declaring a delta).
 
 T5 — Narrowing on targets only through `index-membership.ts`, with a RED test proving a
 source-narrowing shape is refused (S7).
@@ -607,3 +628,120 @@ body's own target keeps degree 0. No expectation was deleted or softened: the co
 out-degree 1 / in-degree 1, the authority case keeps both degrees and gains the third, and no
 `toEqual` became a `toMatchObject`. `./node_modules/.bin/fallow --root . audit --gate new-only` → exit
 0, "No issues in 22 changed files", clone group gone.
+
+**L5** (T4a, worker): S3's exclusivity is now a TEST rather than a schema claim, and the assignment's
+false sentence about the DDL is corrected. T4 was RE-SLICED here: **T4a** (this entry, the
+sole-writer pin) and **T4b** (the removal of the stage-supplied absolute membership, pending, scope
+stated under `## Tasks`). The split is recorded in the table and in T4/T4b's paragraphs, not absorbed
+into one commit that would have mixed a new check with an interface change.
+
+The pin: `test/dimensions/wiki-projection-sole-writer.test.ts` (new, 259 lines, 4 cases, longest case
+16 lines) declares `SOLE_WRITER_INVENTORY` as DATA — one row carrying the file, its statement COUNT
+and what those statements do — and compares a fresh scan of the production roots against it. The KG
+dimension's precedent was read first: `packages/llmwiki-kg/ts/src/core/kg-events/writer-inventory.ts`
+is a PRODUCTION module whose scan lives in `writer-scan.ts`, because TWO suites share that scan
+(`verdict-writers.test.ts` and `writer-inventory.test.ts`). Here one suite asks, so the scan stays in
+the test file and no production module was minted to hold it; what generalises — a declared inventory
+checked against a fresh scan, with the count beside the file so an added statement in the SAME file is
+noticed — is what the file keeps.
+
+The observed scan, verbatim from the failure-message channel and from the measurement:
+
+```
+scanned 518 production files, skipped 47 test-shaped ones
+observed writer set ["packages/wiki/src/dimensions/wiki/topology-projection.ts"] holding 4 write statements
+statements: ["delete wiki.page_links", "delete wiki.page_nodes", "insert wiki.page_links", "insert wiki.page_nodes"]
+```
+
+The declared roots are `packages/wiki/src` and `src`; the repository has NO root `src` in this
+checkout (measured: `ls -d src` → `ls: cannot access 'src': No such file or directory`), so that root
+is skipped while absent and scanned the day it appears. A read-only measurement over the three real
+package source roots (`packages/wiki/src`, `packages/llmwiki-kg/ts/src`, `packages/foundation/src`;
+1316 files) found the SAME four statements in the SAME one file; it is reported as context and is not
+asserted, because the population this pin declares is the two roots above.
+
+WHY TEST-ONLY WRITERS ARE OUT OF SCOPE, stated here as the doc comment states it: S3 speaks of
+production stages, and five suites legitimately insert or delete these rows
+(`test/topology-projection-diff.test.ts:504`, `test/topology-node-diff.test.ts:375`,
+`test/fixtures/topology-window-suite.ts:233-234`, `test/dimensions/wiki-topology-rows.test.ts:60`,
+`test/dimensions/wiki-page-links-vigencia.test.ts:160`). Counting a fixture as a writer would either
+red the pin on every new fixture — to be "fixed" by allowlisting test files, which is an inventory
+that grows to match whatever appears rather than a pin — or require the scan to tell a fixture from a
+witness, which no source scan can decide. The exclusion is therefore three named test shapes
+(`.test.ts`, a `testing/` segment, `-harness.ts`) and the number it removes is ASSERTED non-zero, so
+it is a filter that ran rather than a filter that happened to remove nothing.
+
+NO NATURAL RED, and none was fabricated: this is a test of an ABSENCE — the first run over a tree that
+already satisfies S3 is green, and any red would have been a wrong test written on purpose. Its
+substitute is the MUTATION, taken read-only-by-copy in `mktemp -d /tmp/sole-writer-mutation-XXXXXX`
+(`/tmp/sole-writer-mutation-JCij7r`, `rsync` of the worktree minus `node_modules`/`.git`/`dist` with
+`node_modules` symlinked to the worktree's, so nothing in the real tree could be touched), running
+ONLY this file against the copy with `node node_modules/vitest/vitest.mjs run
+test/dimensions/wiki-projection-sole-writer.test.ts`:
+
+1. a `delete from wiki.page_nodes` statement appended to another production module
+   (`packages/wiki/src/dimensions/wiki/page-store.ts`) → `Test Files 1 failed (1)`, `Tests 2 failed |
+   2 passed (4)`. Verbatim:
+   `AssertionError: observed writer set ["packages/wiki/src/dimensions/wiki/page-store.ts","packages/wiki/src/dimensions/wiki/topology-projection.ts"] holding 5 write statements (declared: ["packages/wiki/src/dimensions/wiki/topology-projection.ts:4"]); statements: ["delete from wiki.page_nodes where stack_id = ${stackId}::uuid","delete from wiki.page_links where stack_id = ${stackId}::uuid","delete from wiki.page_nodes where stack_id = ${stackId}::uuid","insert into wiki.page_links (stack_id, from_page_id, to_page_id, valid_from, valid_to)\n    values ${values}\n  ","insert into wiki.page_nodes (stack_id, page_id, declared_at, retired_at)\n    values ${values}\n  "]: expected [ …(2) ] to deeply equal [ Array(1) ]`
+   — the extra file is NAMED in the message, which is the whole point of reporting the set — and the
+   count case failed beside it: `AssertionError: observed 5 statements: ["delete wiki.page_nodes","delete
+   wiki.page_links","delete wiki.page_nodes","insert wiki.page_links","insert wiki.page_nodes"]:
+   expected 5 to be 4`.
+2. `page-store.ts` restored byte-exactly (`cmp` clean), then a FIFTH statement added INSIDE the
+   projector (`update wiki.page_links set valid_to = null …`, after the two deletes) → `Test Files 1
+   failed (1)`, `Tests 1 failed | 3 passed (4)`. Verbatim:
+   `observed 5 statements: ["delete wiki.page_links","delete wiki.page_nodes","update
+   wiki.page_links","insert wiki.page_links","insert wiki.page_nodes"]: expected 5 to be 4 //
+   Object.is equality`. The FILE-set case stayed GREEN, which is exactly why the count is asserted:
+   a fifth write in the sole writer moves no file, so only the count and the tally can see it.
+
+Digests of the real tree across both mutations, identical before and after:
+`sha256 448d6f407f797922b3bcf6ef5b1992bdcae3c5bff0a56b4b591561803ad2c334
+test/dimensions/wiki-projection-sole-writer.test.ts` and `sha256
+4cc9adc6b97caf47307783361e22468cc951b65384d5a7e44dbe2354899d56fe
+packages/wiki/src/dimensions/wiki/topology-projection.ts`. The copy was removed in the same command
+that took the second digest (`rm -rf /tmp/sole-writer-mutation-JCij7r`, no path left under
+`/tmp/sole-writer-mutation-*`).
+
+THE CORRECTED CLAIM (`topology-projection.ts`, COMMENT ONLY — no code, no SQL, no signature changed;
+the file's digest moved from `4cc9adc6…` to `106cb417d73d26d2f4ff639ba84aaece5b3608ebd5eda132d07a3890f44337e8`
+because of that comment edit and nothing else). Deleted sentence, verbatim: `Nothing else may write
+`wiki.page_links`, and the DDL says so.` It is false: `migration_wiki_page_links.sql:80` and
+`migration_wiki_page_nodes.sql:83` merely `grant select, insert, update, delete on … to llmwiki_app`
+(the grant a table created after `migration_rls_tenancy.sql` has to make for itself), and no trigger
+refuses a statement from another module. The replacement states what is true — the exclusivity is a
+PROJECTION INVARIANT enforced by `test/dimensions/wiki-projection-sole-writer.test.ts`, so a stage
+that starts writing the projection is caught by a red test and not by a rejected statement — and names
+both tables. Nothing about the delete's safety changed: the rows it removes are still its own.
+
+Checks actually run, exact commands and observed results:
+
+- `node node_modules/vitest/vitest.mjs run test/dimensions/wiki-projection-sole-writer.test.ts` → exit
+  0, `Test Files 1 passed (1)`, `Tests 4 passed (4)` (GREEN; the four cases are the population and its
+  filter, the file set, the statement count and tally, and the pattern's own reach on multi-line /
+  upper-case writes and on reads).
+- the two mutation runs above → the failures quoted verbatim.
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics. Scope note, unchanged from
+  L3/L4: the root `tsconfig.json` EXCLUDES `**/*.test.ts`, so this run covers the comment change and
+  not the new test file; the test tree's own project (`tsconfig.test.json`) is reported in L4 as
+  carrying a pre-existing error baseline and was not re-run here, so the new file's typing under that
+  project is NOT claimed.
+- `./node_modules/.bin/fallow --root . audit --gate new-only` → exit 0, `✓ No issues in 24 changed
+  files` (0 introduced; the pre-commit gate the Manager named).
+- `wc -l test/dimensions/wiki-projection-sole-writer.test.ts` → `259`; per-case sizes 12, 9, 16 and 12
+  lines, all under 40.
+- `git status --short` → exactly three paths: `M odd/tasks/wiki-topology-flip.md`, `M
+  packages/wiki/src/dimensions/wiki/topology-projection.ts`, and the new
+  `test/dimensions/wiki-projection-sole-writer.test.ts` (untracked).
+
+Reversibility (S11 context, T8's task): nothing stored, no counter and no row was touched by T4a — the
+production change is a comment — so the restore is `git checkout <base> --
+packages/wiki/src/dimensions/wiki/topology-projection.ts` plus deleting the new test file.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window), T7's mutation pin on the T6 comparison (T4a carries no comparison; its mutations substitute
+for the absence's RED, they are not T7's evidence), the `tsconfig.test.json` typecheck of the new file
+(see above), and T9's documentation update (S12: still outstanding for this feature, and
+`docs/wiki-event-sourced-topology.md` does not yet describe the sole-writer pin).
+
+Nothing was committed; every task row above keeps `pending close-out`.
