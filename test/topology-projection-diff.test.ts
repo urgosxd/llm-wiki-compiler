@@ -60,7 +60,8 @@ import { createEventStore } from "@repo/foundation/graph-events";
 import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
 import { asAppRole, sqlStateOf } from "./dimensions/kg-runtime-app-role.js";
 import { captureProcessIo } from "./fixtures/process-io.js";
-import { stubCompileProvider } from "./fixtures/compile-provider.js";
+import { stubWikiCompile } from "./fixtures/compile-provider.js";
+import { clearStackTables, teardownCase } from "./fixtures/stack-tables.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import {
   resolveAndApplyLinks, type ResolverPage, type ResolverPageSource,
@@ -150,9 +151,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-  await rm(root, { recursive: true, force: true });
+  await teardownCase(root);
 });
 
 afterAll(async () => {
@@ -163,17 +162,12 @@ afterAll(async () => {
  * Empty this Stack, so every case starts from a corpus IT created.
  *
  * A case that inherited another case's log would compare a projection it did not build, and the
- * exact counts and equality assertions below would depend on the order the cases ran in. Children
- * come first in the list: a member row and a page link outlive what they reference otherwise.
+ * exact counts and equality assertions below would depend on the order the cases ran in. The table
+ * list and its ordering live in `test/fixtures/stack-tables.ts`, shared with the sibling topology
+ * suites rather than restated here.
  */
 async function clearStack(): Promise<void> {
-  const tables = [
-    "public.graph_events", "wiki.page_nodes", "wiki.page_links", "wiki.category_members", "wiki.categories",
-    "wiki.curated_links", "wiki.pages", "wiki.fenced_block_chunks", "wiki.fenced_blocks",
-    "wiki.removed_fenced_blocks", "wiki.source_compile_state", "wiki.source_documents",
-    "wiki.compile_config",
-  ];
-  for (const table of tables) await db.execute(sql.raw(`delete from ${table} where stack_id = '${stackId}'`));
+  await clearStackTables(db, stackId);
 }
 
 /** Every source document this file stages, carrying the given instance of the corpus. */
@@ -189,11 +183,6 @@ function conceptOf(system: string): string {
   return [...SOURCES, DELTA].find((source) => system.includes(source.marker))?.concept ?? "Alpha Topic";
 }
 
-/** The title the generation prompt says it is writing about. */
-function writingAbout(system: string): string {
-  return /Concept to write about: "([^"]+)"/.exec(system)?.[1] ?? "";
-}
-
 /**
  * Stub the two model calls a compile makes: extraction and page rendering.
  *
@@ -206,13 +195,7 @@ function writingAbout(system: string): string {
  *   page looking freshly created.
  */
 function stubProvider(bodies: Bodies, isNew = true): void {
-  vi.stubEnv("LLMWIKI_PROVIDER", "anthropic");
-  vi.stubEnv("ANTHROPIC_API_KEY", "offline-key");
-  vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
-  stubCompileProvider({
-    extraction: (system) => JSON.stringify({ concepts: [{ concept: conceptOf(system), summary: "Summary.", is_new: isNew }] }),
-    body: (system) => bodies[writingAbout(system)] ?? "",
-  });
+  stubWikiCompile({ bodies, conceptOf, isNew });
 }
 
 /**

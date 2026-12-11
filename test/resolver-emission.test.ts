@@ -45,7 +45,7 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
 import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
 import { captureProcessIo } from "./fixtures/process-io.js";
-import { stubCompileProvider } from "./fixtures/compile-provider.js";
+import { stubWikiCompile } from "./fixtures/compile-provider.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import { saveSourceDocument } from "../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import {
@@ -581,11 +581,6 @@ function topicOf(system: string): string {
   return TOPICS.find((title) => system.includes(markerOf(title))) ?? TOPICS[0];
 }
 
-/** The title the generation prompt says it is writing about. */
-function writingAbout(system: string): string {
-  return /Concept to write about: "([^"]+)"/.exec(system)?.[1] ?? "";
-}
-
 /**
  * Stage one instance of the corpus and compile it through the PUBLIC entry point.
  *
@@ -602,11 +597,7 @@ async function compileCorpus(bodies: Bodies, isNew: boolean): Promise<string> {
   for (const title of TOPICS) {
     await saveSourceDocument(db, stackId, { title, source: sourceOf(title), document: `# ${title}\n\n${markerOf(title)}: ${bodies[title]}\n` });
   }
-  vi.stubEnv("LLMWIKI_PROVIDER", "anthropic"); vi.stubEnv("ANTHROPIC_API_KEY", "offline-key"); vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
-  stubCompileProvider({
-    extraction: (system) => JSON.stringify({ concepts: [{ concept: topicOf(system), summary: "Summary.", is_new: isNew }] }),
-    body: (system) => bodies[writingAbout(system)] ?? "",
-  });
+  stubWikiCompile({ bodies, conceptOf: topicOf, isNew });
   const captured = captureProcessIo();
   try {
     expect((await compileAndReport(root, { env: COMPILE_ENV, embeddings: false })).errors).toEqual([]);
