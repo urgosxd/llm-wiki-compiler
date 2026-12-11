@@ -331,6 +331,40 @@ PIDS OBSERVED, THE OWNER SESSION AND PANE THAT IS ALIVE, and THE EVIDENCE USED f
 reason in one sentence: a reading whose validity depends on an unrecorded liveness check is a reading
 nobody can audit — the same defect as a count whose population is unstated.
 
+## The window's evidence dies with the worktree, and the rules it earned
+
+**THE EVIDENCE THAT DIES: the window's 13 artifacts live at `.llmwiki/window-evidence/` and `.llmwiki` IS
+GITIGNORED** (`.gitignore:10`), so they are **durable ON DISK ONLY, dying with the worktree.** Nothing
+retains them: no commit carries them, and the retention rule stated above for the gate log applies here
+without being satisfiable yet, because a worktree removed by tidy-up takes all thirteen with it.
+
+**WHICH OF THE THIRTEEN A FUTURE READER ACTUALLY NEEDS: three. The other ten are working files.**
+`coverage-GREEN.log` (**the three cases plus the `[test-database] started … schema replayed` line**),
+`mutation-RED.log` (**the mutation's effect**), and `pins-restored.log` (**the loop closed by a value**). The
+rest — the three readings, `coverage-RED.log`, `phase0-baseline.log`, the four mutation/revert diff logs and
+`SUMMARY.md` — are the working files that produced those three, and a reader who cites one of them without
+noticing that the three carry the measurements has quoted an instrument rather than a result.
+
+**THE RULE, IN THE IMPERATIVE: BEFORE SPECIFYING A SUITE FOR A MUTATION TEST, CONFIRM IT IMPORTS THE SYMBOL
+UNDER TEST.** The finding that earned it: **the suite named for the pin mutation does not import
+`comparePagesTopology` at all** — `grep -c` over `test/index-membership-f12.test.ts` returns **0** — and its
+**6/6 green UNDER THE MUTATION WAS A MEASUREMENT OF NOTHING**: the same defect as a gate that compared zero
+files, arriving this time through an **INSTRUCTION** rather than through a tool. **One grep would have
+caught it**, and the run that actually held the pins had to be named by the worker instead.
+
+**THE STANDARD, as a standard rather than an incident: AN INSTRUCTION THAT DESCRIBES A WORLD THAT DOES NOT
+EXIST IS SATISFIED BY ITS INTENT, WITH THE MISMATCH REPORTED — NEVER BY MANUFACTURING THE ARTIFACT THE
+INSTRUCTION ASSUMED.** The instance: a printed diagnostic was expected in a suite that emits none, and the
+correct handling was to **report the absence and quote the print from the file that does emit it** — the
+`[topology-diff] F13:` line in `test/topology-reconcile-vs-projection.test.ts`, which carries the values.
+
+**ONE WINDOW-RULE CLAUSE EARNED BY MEASUREMENT: `vmstat`'s FIRST data row is the since-boot CUMULATIVE
+average, so the window is judged on the INTERVAL row.** That first row is **identical in every reading** —
+`si 63 / so 122` in all three, against an uptime of **102892 s** — which is what identifies it as cumulative:
+the same figures three times running cannot be an interval's activity. A literal reading of the first row
+would **fail every window forever**, which is the rule made unfalsifiable in the wrong direction: a clause
+that never passes is a clause that never tells you anything.
+
 ## The branch lands atomically, or not at all
 
 **THE BRANCH LANDS ATOMICALLY OR NOT AT ALL.** Its own commits change its own tests and its own fixtures,

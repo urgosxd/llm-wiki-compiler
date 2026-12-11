@@ -691,6 +691,16 @@ it.skipIf(!reachable)(
       .toEqual([RETIRED.source, RETIRED.member]);
 
     // F13 MEASURED: the phantom exists in the read model alone, and the rule removes it.
+    // ORDERING HAZARD AT THIS SITE: `unnarrowed.differences` is evaluated FIRST, and when it fails
+    // vitest aborts the test — so `narrowed.differences` and `narrowed.log` below are UNREACHABLE and
+    // cannot report their own failure.
+    // THE PIN IS REAL EVEN THOUGH IT CANNOT REPORT: with the narrowing mutation applied, this suite's
+    // own print showed `narrowed.log`=[1 edge] and `rows=[]`; after the revert, `log`=[2 edges] and
+    // `rows`=[1 `log_not_in_pages`]. The quantities move; assertion ORDER is why the failure names the
+    // wrong one.
+    // The fix is the split by concern already named for this file (projection vs reconcile), which
+    // makes each pin observable. Budget today: 391 of 399 non-comment lines, which is why the split
+    // has not happened yet — this note is a comment and costs no budget.
     expect(unnarrowed.differences, "the phantom the narrowing exists to remove").toEqual([
       { direction: "pages_not_in_log", edge: `${source} -> ${phantom}` },
     ]);
