@@ -56,7 +56,7 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { createEventStore } from "@repo/foundation/graph-events";
 
 import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
-import { edgeFactsOfStack, inTenantScope } from "./fixtures/wiki-case.js";
+import { edgeFactsOfStack, inTenantScope, stageStoredPage } from "./fixtures/wiki-case.js";
 import type { PageBatchTransaction, PageTopologyIndexEntry } from "../packages/wiki/src/trust/page-apply.js";
 import { resolveAndApplyLinks, type ResolverPage, type ResolverPageSource } from "../packages/wiki/src/compiler/resolver.js";
 import { createPageWriteSink } from "../packages/wiki/src/dimensions/wiki/page-write-sink.js";
@@ -68,6 +68,7 @@ import {
   type WikiTopologyProjection,
 } from "../packages/wiki/src/dimensions/wiki/topology-projection.js";
 import { WIKI_PAGE_DIRECTORY, wikiPageId } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
+import { comparePagesTopology, type TopologyComparison } from "./fixtures/wiki-topology-diff.js";
 import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 
 const harness = await createKgPostgresHarness("wiki-reconcile-vs-projection");
@@ -473,38 +474,19 @@ async function resolveCorpus(extra = "", emitter = createPageTopologyEmitter(db,
   return writes;
 }
 
-/** The edges `wiki.pages.links` states: the PAGES side of the diff, the compiler's own artefact. */
-async function pageEdges(): Promise<Edge[]> {
-  const prefix = `${WIKI_PAGE_DIRECTORY}/`;
-  const rows = (await db.execute(sql`
-    select ${prefix} || p.slug as "fromPageId",
-           case when strpos(link.target, '/') > 0 then link.target
-                else ${prefix} || link.target end as "toPageId"
-    from wiki.pages p, unnest(p.links) as link(target)
-    where p.stack_id = ${stackId}::uuid and p.page_directory = ${WIKI_PAGE_DIRECTORY} and p.orphaned = false
-    order by 1, 2
-  `)) as unknown as readonly { readonly fromPageId: string; readonly toPageId: string }[];
-  return rows.map((row) => [row.fromPageId, row.toPageId] as const);
-}
-
 /**
- * The difference between the log's current topology and the PAGES side, in both directions.
+ * The pages-side comparison: `wiki.pages.links` against the log's current topology.
  *
- * {@link diffOf} names its directions after the INDEX; this one names them after `wiki.pages.links`,
- * because the pages side is what the contract (S7) compares the log to.
+ * Both sides come from implementations this file does not own — the read model and the target
+ * narrowing from `test/fixtures/wiki-topology-diff.ts`, the log from the same fold the emitter works
+ * from — so the comparison cannot agree with itself. The narrowing IS applied, because S7 compares
+ * the log to the topology the read model states and not to every link the renderer kept (F13).
  *
- * @param projected - The edges the projection derived from the log holds as current.
- * @param pages - The edges `wiki.pages.links` states.
- * @returns One entry per difference, either direction; empty when the two agree.
+ * @param narrowTargets - False only where a case measures the rule's own effect.
+ * @returns The comparison, in both directions.
  */
-function pagesDiff(projected: readonly Edge[], pages: readonly Edge[]): Difference[] {
-  const label = ([from, to]: Edge): string => `${from} -> ${to}`;
-  const inPages = new Set(pages.map(label));
-  const inLog = new Set(projected.map(label));
-  return [
-    ...[...inLog].filter((edge) => !inPages.has(edge)).map((edge) => ({ direction: "log_not_in_pages", edge })),
-    ...[...inPages].filter((edge) => !inLog.has(edge)).map((edge) => ({ direction: "pages_not_in_log", edge })),
-  ].sort((one, other) => (one.edge < other.edge ? -1 : one.edge > other.edge ? 1 : 0));
+async function pagesSideDiff(narrowTargets = true): Promise<TopologyComparison> {
+  return await comparePagesTopology({ db, stackId, logEdges: currentOf(await project()), narrowTargets });
 }
 
 /** Every EDGE fact this Stack's log holds, as `[eventType, edge, backfilled]`, in registration order. */
@@ -579,8 +561,12 @@ it.skipIf(!reachable)(
   async () => {
     await stagePages();
     expect(await resolveCorpus(), "no page is rewritten: the page below is handed and handed back").toBe(0);
-    const intact = pagesDiff(currentOf(await rebuild()), await pageEdges());
-    expect(intact, "the log's topology and wiki.pages.links agree in both directions").toEqual([]);
+    const intact = await pagesSideDiff();
+    expect(intact.differences, "the log's topology and wiki.pages.links agree in both directions").toEqual([]);
+    // And the narrowing is a NO-OP on this corpus, which is what keeps the empty diff above from
+    // being a phantom the rule quietly removed: nothing here names a retired identity (F13).
+    expect(intact.pages.excluded, "no link here names a retired identity, so the narrowing removed nothing")
+      .toEqual([]);
 
     // THE TAMPERING, on a page the resolver was HANDED and did NOT rewrite: every run hands this page
     // to the gate, and its composed body equals the stored one, so nothing is ever written for it and
@@ -592,14 +578,14 @@ it.skipIf(!reachable)(
         and payload->>'fromPageId' = ${wikiPageId("alpha-topic")}
         and payload->>'toPageId' = ${wikiPageId("beta-topic")}
     `);
-    const pagesSide = await pageEdges();
-    const broken = pagesDiff(currentOf(await rebuild()), pagesSide);
+    const broken = await pagesSideDiff();
     console.log(
-      `[topology-diff] pages side, after DELETING alpha→beta from the log: pages.links=${pagesSide.length} edge(s), ` +
-        `page_links=${currentOf(await project()).length} current edge(s) | ` +
-        `pages_not_in_log=${broken.filter((row) => row.direction === "pages_not_in_log").length} | rows=${JSON.stringify(broken)}`,
+      `[topology-diff] pages side, after DELETING alpha→beta from the log: pages.links=${broken.pages.links} edge(s), ` +
+        `page_links=${broken.log.length} current edge(s) | targets_excluded=${broken.pages.excluded.length} | ` +
+        `pages_not_in_log=${broken.differences.filter((row) => row.direction === "pages_not_in_log").length} | ` +
+        `rows=${JSON.stringify(broken.differences)}`,
     );
-    expect(broken, "the deleted fact is visible on the pages side").toEqual([
+    expect(broken.differences, "the deleted fact is visible on the pages side").toEqual([
       { direction: "pages_not_in_log", edge: `${wikiPageId("alpha-topic")} -> ${wikiPageId("beta-topic")}` },
     ]);
 
@@ -609,14 +595,111 @@ it.skipIf(!reachable)(
     expect(await resolveCorpus(), "still no write, so the fact is about a body nobody changed").toBe(0);
     expect((await edgeFacts()).at(-1), "the SOURCE states the deleted edge again, unflagged")
       .toEqual(["LinkEstablished", `${wikiPageId("alpha-topic")} -> ${wikiPageId("beta-topic")}`, false]);
-    const healedSide = await pageEdges();
-    const healed = pagesDiff(currentOf(await rebuild()), healedSide);
+    const healed = await pagesSideDiff();
     console.log(
-      `[topology-diff] pages side, after the healing run: pages.links=${healedSide.length} edge(s), ` +
-        `page_links=${currentOf(await project()).length} current edge(s) | ` +
-        `pages_not_in_log=${healed.filter((row) => row.direction === "pages_not_in_log").length} | rows=${JSON.stringify(healed)}`,
+      `[topology-diff] pages side, after the healing run: pages.links=${healed.pages.links} edge(s), ` +
+        `page_links=${healed.log.length} current edge(s) | targets_excluded=${healed.pages.excluded.length} | ` +
+        `pages_not_in_log=${healed.differences.filter((row) => row.direction === "pages_not_in_log").length} | ` +
+        `rows=${JSON.stringify(healed.differences)}`,
     );
-    expect(healed, "the tampered log is indistinguishable from an intact one, on the pages side").toEqual([]);
+    expect(healed.differences, "the tampered log is indistinguishable from an intact one, on the pages side").toEqual([]);
   },
   180_000,
+);
+
+/**
+ * ## F13: the narrowing narrows the TARGET set, and never the population it is checked against
+ *
+ * A link to a RETIRED identity lives in `wiki.pages.links` and never in the log — the identity is
+ * absent from the resolver's index, so a mention naming it resolves to nothing and is not an edge
+ * (S6, D3) — while the rendered artefact keeps naming it (D1). That is F13's phantom: a pages-side
+ * comparison counting every link reports `pages_not_in_log` forever over a corpus holding one.
+ *
+ * The repair narrows the pages side's TARGETS, by the same rule the resolver's index is built with.
+ * The case below pins it as VALUES — the edge set the one implementation returns WITH the rule and
+ * WITHOUT it — and pins the half the rule may not touch: the log side is the population the
+ * projection is checked against, so a log still holding a stale edge to a retired identity stays
+ * VISIBLE. Narrowing it too would make the comparison agree with itself, which is the edit this case
+ * exists to fail on.
+ */
+
+/** The corpus the rule is measured on: one source, one member, and two retired identities. */
+const RETIRED = {
+  source: "alpha-topic",
+  member: "beta-topic",
+  /** Retired AFTER the log stated the edge, so the log still holds it: a REAL disagreement. */
+  stale: "gamma-topic",
+  /** Retired before any run could state it, so it lives in the read model alone: F13's phantom. */
+  phantom: "delta-topic",
+} as const;
+
+/**
+ * Stage the retirement corpus.
+ *
+ * The log states the source's edges BEFORE either identity is retired, which is the only order that
+ * produces a STALE fact; and both retired rows SURVIVE with the flag set, because retirement keeps
+ * the row (D3) — which is why `pages.links` keeps naming them and why the narrowing is needed.
+ */
+async function stageRetirementCorpus(): Promise<void> {
+  await stageStoredPage(harness, {
+    slug: RETIRED.source,
+    title: "Alpha Topic",
+    body: `Alpha Topic cites [[${RETIRED.member}|Beta]], [[${RETIRED.stale}|Gamma]] and ` +
+      `[[${RETIRED.phantom}|Delta]] here.\n`,
+  });
+  const targets = [
+    [RETIRED.member, "Beta Topic"], [RETIRED.stale, "Gamma Topic"], [RETIRED.phantom, "Delta Topic"],
+  ] as const;
+  for (const [slug, title] of targets) await stageStoredPage(harness, { slug, title, body: `${title} stands alone.\n` });
+  await inScope(async () => {
+    const port = createPageTopologyEmitter(db, stackId);
+    await port({ slug: RETIRED.source, created: true, links: [RETIRED.member, RETIRED.stale] });
+    await port({ slug: RETIRED.member, created: true, links: [] });
+    await port({ slug: RETIRED.stale, created: true, links: [] });
+  });
+  for (const [slug, title] of [targets[1], targets[2]]) {
+    await stageStoredPage(harness, { slug, title, body: `${title} stands alone.\n`, orphaned: true });
+  }
+}
+
+it.skipIf(!reachable)(
+  "narrows the TARGET set only, and never the population the projection is checked against (F13)",
+  async () => {
+    await stageRetirementCorpus();
+    const narrowed = await pagesSideDiff(true);
+    const unnarrowed = await pagesSideDiff(false);
+    console.log(
+      `[topology-diff] F13: membership=${JSON.stringify(narrowed.pages.membership)} | ` +
+        `without_narrowing pages=${JSON.stringify(unnarrowed.pages.edges)} rows=${JSON.stringify(unnarrowed.differences)} | ` +
+        `with_narrowing pages=${JSON.stringify(narrowed.pages.edges)} excluded=${JSON.stringify(narrowed.pages.excluded)} ` +
+        `log=${JSON.stringify(narrowed.log)} rows=${JSON.stringify(narrowed.differences)}`,
+    );
+    const source = wikiPageId(RETIRED.source);
+    const member = wikiPageId(RETIRED.member);
+    const stale = wikiPageId(RETIRED.stale);
+    const phantom = wikiPageId(RETIRED.phantom);
+
+    // THE PIN: the SET the one implementation produces, in both states. Edges come back ordered by
+    // the label the comparison states them in, so the value below is exactly what it returns.
+    expect(unnarrowed.pages.edges, "without the rule, every link the read model holds is topology")
+      .toEqual([[source, member], [source, phantom], [source, stale]]);
+    expect(narrowed.pages.edges, "with the rule, only a link to an index MEMBER is topology")
+      .toEqual([[source, member]]);
+    // And what the rule threw away is a counted, printed fact rather than a silence.
+    expect(narrowed.pages.excluded, "the retired targets, named").toEqual([[source, phantom], [source, stale]]);
+    expect(narrowed.pages.membership, "the rule's own value: both members, neither retired identity")
+      .toEqual([RETIRED.source, RETIRED.member]);
+
+    // F13 MEASURED: the phantom exists in the read model alone, and the rule removes it.
+    expect(unnarrowed.differences, "the phantom the narrowing exists to remove").toEqual([
+      { direction: "pages_not_in_log", edge: `${source} -> ${phantom}` },
+    ]);
+    // THE HALF THE RULE MAY NOT TOUCH. The stale edge names a retired identity and IS in the log;
+    // narrowing the log side would make this empty and hide a row the backstop has yet to withdraw.
+    expect(narrowed.differences, "with the rule: the phantom is gone, the stale log edge is NOT")
+      .toEqual([{ direction: "log_not_in_pages", edge: `${source} -> ${stale}` }]);
+    expect(narrowed.log, "the log side is the population the projection is checked against")
+      .toEqual([[source, member], [source, stale]]);
+  },
+  60_000,
 );

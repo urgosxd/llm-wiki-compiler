@@ -4015,3 +4015,180 @@ main had moved.
 **No S# claimed new.** This entry records a LANDING, a CORRECTED CRITERION, one QUALIFICATION and one BASE
 RULE; it changes no behaviour and no criterion, and the evidence L25-L29 claim for **S6** and **S7** is
 unchanged by it.
+
+### L31 — F13 EXECUTED AS INSTRUMENTATION: ONE pages-side comparison, the THREE DEBTS this checkpoint carries, and the split named at 391 instead of at 400
+
+#### (a) WHAT WAS BUILT — one comparison, and the two copies it replaced
+
+**F13 is now a repair with a single implementation, and it has NOT been executed once.** The Manager's
+ruling was **Option 1**: a NEW surface, `test/fixtures/wiki-topology-diff.ts`, holding the ONE exported
+comparison. The alternatives were refused on evidence, and the reasons are recorded because they will be
+asked again: putting it in `packages/wiki/src/compiler/index-membership.ts` was refused as **an export
+whose only callers are tests** — production code with no production caller, which is the defect the
+dead-code gate exists to flag, and `index-membership.ts` holds the membership RULE into which a SQL
+comparison does not belong; exporting it from one `*.test.ts` and importing it into the other was refused
+because **importing a test module executes its top-level `await createKgPostgresHarness(...)` and
+re-registers its cases inside the importer**, which would make both suites' populations lie; extending
+`test/fixtures/wiki-case.ts` was second best, not wrong — a file whose name says what it holds is worth
+one new path.
+
+**WHAT THE NEW FILE IS.** `comparePagesTopology` plus its value types (`TopologyEdge`,
+`TopologyDifference`, `PagesSideTopology`, `TargetNarrowing`, `TopologyComparison`, `ComparisonRequest`).
+It reads the read model through `listStoredPagesUnfiltered` — the SAME listing the resolver's index and
+the emitter's membership are derived from — instead of a second query, so it states no SQL at all; it
+derives the membership by calling **`indexMembershipOf`** over the pages-side candidates, orphans
+INCLUDED, because a retired identity is exactly what the rule has to see in order to exclude it; it
+narrows **TARGETS ONLY** (`membership.has(asSlug(target))`), and the page that states a link is filtered
+by `orphaned` alone and never by the membership; and it **RETURNS the excluded edges and their count**, so
+every caller prints a number the implementation produced instead of recounting it. It imports nothing from
+any `*.test.ts` and nothing with import-time side effects: `@repo/foundation` types, the membership module,
+the page store's listing, the identity module's directory constant and the `Page` type.
+
+**WHAT WAS DELETED, and this is the part that can regress.** Suite A's raw-SQL `EXCEPT` query
+(`topologyDiff`) and its totals query (`topologyTotals`) are GONE; suite B's `pageEdges()` and
+`pagesDiff()` are GONE. Neither suite reads `wiki.pages.links` any more, and no test asserts on a query
+string or on another module's source text — which is what makes a refactor of the comparison a GREEN
+rather than a false RED. What stays per suite is the half that genuinely differs: suite A still reads its
+LOG side from `wiki.page_links`, the projection's own table, and suite B still reads its log side from the
+fold the emitter works from. Both suites now print the **existing** `[topology-diff]` idiom extended with
+`targets_excluded=…` and `excluded=[…]` in the same key order — extended, not competed with.
+
+**Still no production file.** `index-membership.ts` is UNCHANGED at 11 code lines, no SQL, schema, viewer
+or emitter was touched, and the change carries no item-3 contract change. Code-line counts, comments
+excluded, house cap 400 per file: new fixture **94** (longest function 21), suite A **382 → 362**, suite B
+**346 → 391**, where the 391 includes the compensating assertion this entry closes in (e).
+
+#### (b) THE THREE DEBTS, NAMED SEPARATELY — this is a checkpoint and not a green
+
+- **RED UNOBSERVED.**
+- **GREEN UNOBSERVED.**
+- **MUTATION RED UNOBSERVED** — the source-narrowing mutant of (d) was never run.
+
+Three separate debts rather than one, because each answers a different question and only the third can
+catch the edit this unit exists to forbid.
+
+**TWO DIFFERENT CLAIMS, AND ONLY THE FIRST IS TRUE OF THIS COMMIT.** The `pre-commit` hook DOES verify
+types and duplication: `tsc --noEmit`, `typecheck:foundation` and `fallow:ci` all run on it. **NOTHING
+VERIFIED BEHAVIOUR** — not one of those gates executes a test, so a commit that passes the hook says the
+change compiles and adds no dead code or duplication, and says NOTHING about whether the narrowing
+narrows targets, whether the exclusion count is right, or whether the pin's sets are the sets the
+function returns. **The commit is the owner's and was not made here, so no hook output is quoted in this
+entry; what is stated is the hook's SCOPE.**
+
+#### (c) THE REFUSAL THAT PRODUCED THE DEBTS — the numbers, so no later reader assumes a window was never asked for
+
+Two host readings **24 seconds apart** on the implementing host, each one `vmstat 1 10` sample (since-boot
+row excluded) plus `pgrep -af 'vitest|turbo|tsup'` and `free -m`:
+
+- **idle minimum 36, then 37**, against a floor of **50** — **BOTH FAIL**;
+- **`so` sum 0 and 0** — both pass;
+- **`si` sums 60 and 104**, both inside the 200 limit — both pass;
+- **FIVE foreign `vitest` processes on BOTH readings** — a long-lived parent plus four workers — against a
+  requirement of ZERO, so **both FAIL**.
+
+**The reading is the arbiter and it refused.** Nothing was run: no focused suite, no gate of record, no
+build; nothing was retried and no narrower command was substituted. A refusal is a valid outcome, and the
+checkpoint exists because the alternative — running into a host that four workers own — would have been a
+measurement of the host rather than of the change.
+
+#### (d) THE MUTATION, WRITTEN DOWN HERE SO IT SURVIVES ANY LOST HANDOFF
+
+The forbidden edit — narrowing the SOURCE population, i.e. the LOG side, instead of the target set —
+inside `comparePagesTopology`, before the return. It becomes:
+
+```diff
+   const log = ordered(request.logEdges);
+-  return { pages, log, differences: differencesOf(pages.edges, log) };
++  const narrowed = log.filter(([from, to]) => membership.has(asSlug(from)) && membership.has(asSlug(to)));
++  return { pages, log: narrowed, differences: differencesOf(pages.edges, narrowed) };
+```
+
+**THE TWO ASSERTIONS IT MUST BREAK**, both in the F13 pin case of `topology-reconcile-vs-projection`, and
+neither of them a count of anything:
+
+1. `expect(narrowed.log, "the log side is the population the projection is checked against")` — the log
+   side LOSES the stale edge and returns ONE row where the corpus holds two;
+2. `expect(narrowed.differences, …)` — becomes `[]` where the corpus states one `log_not_in_pages` row.
+
+If the mutant leaves both GREEN, the pin is a spelling and the repair is not pinned. **REVERT PROOF:**
+`sha256sum test/fixtures/wiki-topology-diff.ts` must print the SAME digest before the mutation and after
+the restore, plus `git diff` on that file printing nothing — **BYTE-FOR-BYTE, not "the tests are green
+again".** The digest of the file as it stands in this change is
+`e4910e622ab7a3236ef583eea7d60d07211b6706b4b237192804ac5fb53d3ae3`.
+
+#### (e) THE COVERAGE ENUMERATION — what the two deleted queries asserted, and where each assertion lives NOW
+
+SURVIVED, and where:
+
+- **both diff directions** (`log_not_in_pages`, `pages_not_in_log`) — `differencesOf` in the one fixture,
+  asserted by suite A's `expectEmptyDiff`, by suite B's `intact`/`broken`/`healed` comparisons and by the
+  F13 pin.
+- **per-corpus emptiness** across the corpora that already existed (single compile, after ADD, after
+  REMOVE, replay/rebuild, genesis-only, generation-typed, generation-dropped) — unchanged, and reaching
+  the shared implementation.
+- **both edge counts** — `pages.links` before narrowing and the log's current rows — asserted as a pair by
+  suite A's `expect({ pagesEdges, logEdges })` and printed by both suites.
+- **target narrowing as a VALUE** — the pin asserts the SET the function returns WITH the rule and
+  WITHOUT it (`[[source, member]]` against `[[source, member], [source, phantom], [source, stale]]`), the
+  excluded edges by name, and the membership array itself.
+- **the log side never narrowed** — the pin's `narrowed.log` assertion, which is the red line of (d).
+
+GONE, each as a decision rather than an omission:
+
+- **The pages-side from-filter (`page_directory = 'concepts'`, `orphaned = false`) and the
+  qualified-target passthrough: GONE BUT PRE-EXISTING.** The same two rules existed in the deleted SQL
+  with **no corpus exercising either** — an orphaned page was never staged beside the pages side, and no
+  stored link target was ever already-qualified — so this is an UNCOVERED rule that moved into
+  TypeScript, not coverage that was lost. **Settle instruction:** stage (i) an orphaned `concepts` page
+  that HOLDS a link and assert its edge is absent from `pages.edges`, (ii) a page in another directory
+  holding a link and assert the same, and (iii) a target stored ALREADY qualified (`concepts/x`) and
+  assert the prefix is not applied twice.
+- **The raw-SQL-versus-store read of `wiki.pages.links`: GONE, ADVISORY.** The deleted code selected
+  `links` through `unnest(p.links)`; the fixture reads it through `listStoredPagesUnfiltered`, so the
+  page store's own mapping is now the SOLE reader in both suites — a mapping that dropped or reshaped a
+  link would move both sides of the comparison the same way. **What would settle it:** one case that
+  reads the same row BOTH ways — the store's `links` and a raw `unnest(p.links)` — and asserts the two
+  edge sets equal, placed where a stored link is known to exist.
+- **Suite B counting EVERY link before the narrowing: CLOSED BY THIS ENTRY, in (A) as the owner numbered
+  it.** `pageEdges()` counted every link, so a phantom that never reached the log could not pass silently;
+  after the consolidation `pagesSideDiff()` narrows by default while suite B asserted only
+  `differences === []`, which a phantom satisfies by being excluded. The compensating assertion now sits
+  beside the intact comparison, in the file's own voice: `expect(intact.pages.excluded, "no link here
+  names a retired identity, so the narrowing removed nothing")`. That assertion is the standing red line
+  for the latent F13 shape in suite B, and it moved the file to **391 code lines**.
+- **The two INDEPENDENT READERS becoming one: A DESIGN PROPERTY LOST ON PURPOSE.** A SQL `EXCEPT` and an
+  in-memory set difference were two ways of computing the same pages side, and their agreement was a
+  cross-check: a defect inside `comparePagesTopology` is now invisible to BOTH suites at once, where
+  before it would have shown up as two suites disagreeing. That is the price of one implementation, and it
+  is stated here rather than discovered later. What still holds the comparison honest is that neither
+  side is computed by the suite that asserts it: the read model comes from the store, the membership from
+  the rule module, and each suite's log side from its own independent reader.
+
+#### (f) THE NAMED SPLIT FOR FILE B — decided at 391, not chosen by the linter at 400
+
+`test/topology-reconcile-vs-projection.test.ts` is at **391 code lines** with **9 lines of headroom**,
+fewer than the 15 this record treats as room to work. **So the NEXT case does not go into that file.** It
+splits BY CONCERN — PROJECTION versus RECONCILE — and the assignment is named now:
+
+- **PROJECTION** (what the log folds and writes into `wiki.page_links` / `wiki.page_nodes`):
+  "rebuilds the projection BYTE-IDENTICALLY twice over a log that holds a merge" — the rows, instants
+  included; and "closes a merge's incident edges ONLY where the projector does, and the fold agrees in
+  both directions" — `retireNode`'s condition, against the emitter's fold.
+- **RECONCILE** (what the emitter appends to the log, or correctly declines to append): "states NOTHING on
+  the reconcile AFTER a merge, because the merge already closed its edges"; "RE-ESTABLISHES an edge fact
+  DELETED from the log, which is exactly the tampering a healed diff hides"; "states only the DIFFERENCE
+  for every page it is HANDED: 0 facts in sync, 1 fact for one change (F10)"; "heals a fact DELETED from
+  the log on a page it was HANDED and did NOT rewrite, and the SOURCE states it (F10)"; and "narrows the
+  TARGET set only, and never the population the projection is checked against (F13)" — the pages-side pair
+  belongs here because both cases ask what the emitter's answer must be, not what the tables hold.
+- The shared rig moves with whatever needs it: `RETIRED` and `stageRetirementCorpus` follow the F13 pin.
+
+**The split is NOT executed in this entry** — no file was created, renamed or shrunk here, and nothing was
+moved. It is a decision with a trigger: the next case that has to be added to that concern.
+
+#### (g) S#
+
+**No S# claimed new.** S7 — "La topologia reconstruida tiene que ser identica a la que el resolvedor
+produce hoy" — is the criterion this unit serves, and its PAGES half is now REPAIRED BY CONSTRUCTION while
+its evidence remains **OWED**: the three debts of (b) are the whole of what stands between the repair and
+an observation. Nothing here narrows the criterion, and nothing in it reopens L21-L30.
