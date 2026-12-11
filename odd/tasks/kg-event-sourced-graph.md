@@ -4937,3 +4937,52 @@ only `pgvector` container on the host was the reusable one the suite adopts, up 
 **Named follow-ups.** The gate needs a serialised run on a quiet host before any further reading of this log, with the
 process pre-check above; `corpus-lint`'s `5000 ms` is the first suspect if it reds there too; and the worker count stays
 UNRESOLVED until something samples the live process titles.
+
+### L48 — A green that measured nothing and a citation that never resolved: the base rule stated WITH its mechanism, and every quoted identity grepped on both sides
+
+This is a CONVENTION RECORD: no source file, no test, no Spec and no other task row is changed by it, and
+it lands as its own docs-only commit. It exists so that the next reader re-derives the correct rule instead of the
+broken one, which has already happened once. Each rule is therefore stated with the mechanism that produces it — a
+reader who learns only the command re-derives the version it replaced.
+
+**1. ALWAYS export `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` for the fallow gates, locally as well as in CI.** The mechanism
+is the vacuous shape, not the variable: a gate that compares zero files — `changed_files_count: 0`, `verdict: pass`,
+every introduced counter `0` — is indistinguishable from "compared and found nothing", and it exits 0 unless that
+variable makes the script REFUSE the shape (the fatal path is `scripts/fallow-ci.sh:139-141`, documented at
+`scripts/fallow-ci.sh:106`, and `scripts/check-fallow-report.mjs` independently fails closed on the same zero-file
+shape). A warning is not a refusal, and every gate repaired in this feature failed in exactly that way: a green that
+measured nothing. The refusal is the
+requirement because a warning depends on somebody noticing a line of output, and nobody notices a line of output on a
+run that already looks fine. That local strictness then equals CI strictness is the bonus, not the reason.
+
+**2. THE VERDICT RUN IS POST-COMMIT WITH `FALLOW_BASE=HEAD^`.** The mechanism is that `HEAD^` is the only base that is
+never `HEAD`, that exists on `main` and on a branch alike, and that measures exactly the commit's own changeset. Each
+other candidate fails one of those three: `main` IS `HEAD` once the commit lands on `main`; a branch name answers a
+branch-level question instead; a hand-typed SHA drifts away from the commit it was copied from.
+
+**3. PRE-COMMIT ON `main` IS NOT A VERDICT, and that is a fact about where a base can come from, not a workaround.**
+Before the commit `HEAD` has not moved, so `HEAD^` is `HEAD` and there is no non-vacuous base to name; the gate runs
+inside `.husky/pre-commit` as `pnpm run fallow:ci`, so the only comparison available at that instant is the tree
+against itself. The honest sequence is commit first, then verify with `FALLOW_BASE=HEAD^`. Item 1's export is what makes
+the hook say so — exit 2 — instead of printing a green over zero compared files.
+
+**4. ON A BRANCH, the merge-base with `main` stays useful for the branch-level view; the per-commit verdict still uses
+`HEAD^`.** The branch view answers "what did this branch introduce against its divergence point", which is a different
+question from "what did this commit change", and only the second is a verdict per commit. The base is chosen per
+question, not per preference.
+
+**The broken version this replaces, named so nobody re-derives it:** `FALLOW_BASE=$(git merge-base main HEAD)` is a
+NO-OP exactly when `HEAD` is `main`, which is precisely the scenario where commits land on the base branch: the fix
+reintroduced the bug it fixed, in the case nobody tested. That is why the rule is stated with its mechanism rather than
+as a command — the command was already known, and it was wrong in the one case the rule exists for.
+
+**The second thing a record has to survive is its citations.** For every quoted evidence — a test identity, a log line,
+a config value — grep it in BOTH the citing entry AND the cited source, and require a NON-ZERO count in each, per pair.
+Measured: four of five compressed test identities in L47 grepped to ZERO hits against their own log, because the entry
+had dropped the outer `describe` block and the identity it quoted never existed in that file. That is the class this
+repository calls convicting — a citation that never resolved at all, as opposed to one that resolved elsewhere and
+drifted. What a resolved citation looks like here, after the correction: `entry=1 log=2` on all five pairs.
+
+**Provenance, stated as it happened.** Both defects recorded above were found on this feature: the tree-claim defect by
+the implementing worker falsifying the Lead's own sentence with `git rev-parse bc5920ff^{tree}`, and the vacuous base at
+the pre-commit of `2fb88073`, when `FALLOW_BASE` equaled `HEAD` and the gate compared the tree to itself.
