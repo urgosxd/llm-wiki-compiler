@@ -204,7 +204,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | --- | --- | --- | --- | --- |
 | T0 | S9 (enabling) | worker | pending | n/a — gitignored install |
 | T1 | S2, S5, S6 | verify + worker (doc edit) | done | this commit (docs-only: the declaration above) |
-| T2 | S3, S5 | worker | pending | pending close-out |
+| T2 | S3, S5 | worker | done | pending close-out |
 | T3 | S2, S15 | worker | pending | pending close-out |
 | T4 | S3, S4 | worker | pending | pending close-out |
 | T5 | S7 | worker | pending | pending close-out |
@@ -272,3 +272,62 @@ known-open populations that must end widened or named-excluded. Evidence: `grep 
 packages/wiki/src`, `sed -n '145,180p' topology-projection.ts`, both projection migrations, the six
 payload types, `grep -n curated-... topology-events.ts`. Next: T2 repoints production edges onto the
 projection and REPORTS divergence; zero is T6's business, not T2's claim.
+
+**L3** (T2): the row store exists — `packages/wiki/src/dimensions/wiki/topology-rows.ts` (new;
+`readWikiTopologyRows(db, stackId)` returning `{ edges: WikiTopologyEdge[]; pageIds: string[] }`, both
+ordered and both read-only) with `test/dimensions/wiki-topology-rows.test.ts` (new, 6 cases). It is
+the FIRST production reader of `wiki.page_links` / `wiki.page_nodes`; header names the writer
+(`topology-projection.ts`, `projectWikiTopology` / `rebuildWikiPageLinks`) and says so. Serves S3
+(derived state readable, log untouched) and S5 (Surface A and Surface B exactly as T1 declared).
+
+SQL issued, verbatim (both inside ONE `withTenant` transaction, so the two halves are one instant):
+
+```sql
+select from_page_id, to_page_id from wiki.page_links
+ where stack_id = $1 and valid_to is null
+ order by from_page_id asc, to_page_id asc;
+
+select page_id from wiki.page_nodes
+ where stack_id = $1 and retired_at is null
+ order by page_id asc;
+```
+
+`valid_to is null` / `retired_at is null` are IN the statements and there is no parameter that can
+widen them back to dead rows (S2). Neither mark is SELECTed, so no timestamp is content (S5's
+exclusion). Ids come back exactly as stored (`concepts/<slug>`); no normalizer minted. Decisions
+recorded: (a) ONE entry point for both surfaces, copying `rebuildWikiPageLinks`'s one-table-pair
+reason; (b) values only — no port, no handle, no callback — so tenancy stays decided in this layer
+(`curated-links-row-store.ts` header `## Tenancy` copied, `where stack_id = ...` stated in the
+statement as well as by RLS); (c) no `isWikiPageId` filter here: that predicate defines T6's derived
+population `P_stack`, and narrowing a reader to it would be a delete of rows the surface declares
+compared. Nothing reads this module yet — T3 does the repoint.
+
+Checks actually run, exact commands and observed results:
+
+- RED (test written first, module absent):
+  `pnpm exec vitest run test/dimensions/wiki-topology-rows.test.ts` -> exit 1,
+  `Error: Cannot find module '../../packages/wiki/src/dimensions/wiki/topology-rows.js'`,
+  `Test Files 1 failed (1)`, `Tests no tests`.
+- GREEN (same command, after the module): exit 0, `Test Files 1 passed (1)`,
+  `Tests 6 passed (6)`, `[test-database] started pgvector/pgvector:pg16 container` (no opt-out env
+  set; a container of the pinned image was started by the run itself).
+- `pnpm exec tsc --noEmit`: exit 0, no diagnostics. Scope note: the root `tsconfig.json` EXCLUDES
+  `**/*.test.ts`, so that run covers the module and not the new test file. The test tree's own
+  project, `tsc --noEmit -p tsconfig.test.json`, reports 235 pre-existing errors across the repo and
+  NONE whose path contains `wiki-topology-rows`, so the new test type-checks clean against its
+  existing baseline.
+
+Not run, declared rather than implied: the full-suite gate (T10's, not this task's), any mutation
+pin (T7's; this task's rules are not comparisons), and any consumer wiring (T3's).
+
+The work unit also carries three probe tests returned by the independent verifier after its PASS — a
+no-timestamp payload (the value is exactly the key columns, no validity mark anywhere in it), no
+reader-level narrowing (a row whose id is outside `isWikiPageId`'s page directory still comes back,
+because narrowing belongs to T6's `P_stack` derivation and not to this read), and no include-expired
+switch (a third argument cannot widen the read back to dead rows) — together with a CORRECTED tenancy
+claim: the earlier draft said a statement that forgot the bind "would see no rows rather than another
+Stack's", which the verifier measured to be unobservable in this suite because the harness role
+bypasses RLS; the header now states the policy's real reach (FORCE RLS plus `tenant_isolation` for the
+app role), that the suite cannot demonstrate it, and that the explicit `where stack_id` predicate is
+LOAD-BEARING there and is what the tenant case pins. With the three probes the test file is 9 cases,
+the file is under 400 lines and every case is under 40 lines.
