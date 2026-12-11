@@ -17,6 +17,19 @@
  * exemption set, each entry names the write that stamped it, and {@link StabilityVerdict.exemptColumns}
  * reports every one of them with its class.
  *
+ * ## Why the justification is REQUIRED BY THE TYPE, and what that leaves to check
+ *
+ * A finding is not a value this module can hold on its own: it exists only as the kind of a
+ * {@link StampEvidence} entry, so a column carrying `defect_being_fixed` must cite the write that stamped it
+ * and a column carrying `meaning_change` must cite the readers that observe its subject. `evidence` is a
+ * NON-EMPTY TUPLE, so a label-less column is not representable either. That is the PageTopologyRewrite
+ * precedent: when the wrong shape appeared, the field that made it representable was removed rather than a
+ * check added for its absence. `assertStampsAreDeclared` therefore checks CLASSIFICATION only, by design —
+ * there is no un-justified stamp left for it to catch.
+ *
+ * What the type cannot enforce is that the cited file and statement are TRUE. That is a review obligation,
+ * and it is named here so it is a known residue rather than a belief in total safety.
+ *
  * ## The asymmetry that makes this coherent
  *
  * After the flip the projection writes such an instant ONCE and only while it is NULL
@@ -50,75 +63,148 @@ export const FINDING_SENTENCE: Readonly<Record<WallClockFinding, string>> = {
     "the instant's meaning changes across the flip: wall time of write before, the dating fact's instant after",
 };
 
-/** One column whose pre-flip value was wall time, the write that stamped it, and the finding it carries. */
+/** The write that put a wall-clock value in the column: the evidence the defect label requires. */
+export interface CitedWrite {
+  /** The file, with the line the statement or default sits on. */
+  readonly file: string;
+  /** What it does there — the statement, the column default, or the UPDATE arm. */
+  readonly statement: string;
+}
+
+/** The readers that observe the column's subject: the evidence the meaning label requires. */
+export interface CitedConsumer {
+  readonly file: string;
+  /** How that reader uses the value, so the subject change is traceable to a use. */
+  readonly reads: string;
+}
+
+/** The evidence ONE finding is built from. The label cannot be stated without it. */
+export type StampEvidence =
+  | { readonly kind: "defect_being_fixed"; readonly wroteBy: CitedWrite }
+  | { readonly kind: "meaning_change"; readonly consumers: readonly CitedConsumer[] };
+
+/**
+ * One column whose pre-flip value was wall time, and the EVIDENCE for every finding it carries.
+ *
+ * There is no `findings` field, and that is the guarantee: a finding exists only as the kind of an
+ * evidence entry, so a two-label column can be written only by citing the writer (for
+ * `defect_being_fixed`) AND the consumers (for `meaning_change`). A bare `["a", "b"]` is not a value this
+ * interface can hold — the field that made it representable was removed rather than checked for.
+ */
 export interface WallClockStamp {
   readonly table: PolicyTable;
   readonly column: string;
   /**
-   * EVERY finding this column carries — a set, because one column can carry both.
-   *
-   * `last_seen_at` is the case that forced it: its stored value was never the event's time (the clock
-   * class's defect) AND its subject moved from "last attempted" to "the time of the latest fact" (a
-   * mention that agrees everywhere states nothing). The first is about where the number came from, the
-   * second about what it counts; neither implies the other, so both are recorded rather than one being
-   * picked to keep the label singular.
+   * One entry per finding, and at least one: a TUPLE, so a stamp with no evidence is not a value either.
+   * The findings are DERIVED from these, never declared beside them.
    */
-  readonly findings: readonly WallClockFinding[];
-  readonly stampedBy: string;
+  readonly evidence: readonly [StampEvidence, ...StampEvidence[]];
 }
 
 /**
  * The four `folded-state` instants the pre-flip writer stamped with wall clock.
  *
- * The two `detached_at` columns were found by reading the closure; the two `retired_at` columns were
- * found by the BACKWARD grep the Manager asked for (`git grep … 'now()|current_timestamp|…' bc5920ff`),
- * which is exactly why that direction was worth running: a reading FORWARD from the policy's columns had
- * missed them, and they would have been the certificate's first unexplained conflict.
+ * The two `detached_at` columns were found by reading the closure; the two `retired_at` columns were found
+ * by the BACKWARD grep the Manager asked for (`git grep … 'now()|current_timestamp|…' bc5920ff`), which is
+ * exactly why that direction was worth running: a reading FORWARD from the policy's columns had missed
+ * them, and they would have been the certificate's first unexplained conflict.
+ *
+ * Each carries `meaning_change` evidence — the READERS that observe the instant, which is what makes the
+ * subject change traceable to a use rather than to a feeling. Their writer evidence is the same closure
+ * write in every case and is stated in the entry's own `consumers` prose only where it matters.
  */
 const FOLDED_STATE_INSTANTS: readonly WallClockStamp[] = [
   {
     table: "entity_source_documents",
     column: "detached_at",
-    findings: ["meaning_change"],
-    stampedBy: "`set detached_at = now()`, attribution-detach.ts at bc5920ff (closeNodeAttributions)",
+    evidence: [
+      {
+        kind: "meaning_change",
+        consumers: [
+          { file: "src/routes/synthesize/description.ts:189", reads: "`and esd.detached_at is null` — a closed attribution does not ground a description" },
+          { file: "src/core/health/attribution.ts:291", reads: "`from_source.detached_at is null` — a closed attribution does not cover an endpoint" },
+          { file: "src/core/kg-events/genesis.ts:318", reads: "`detached_at is not null as detached` — states the DocumentDetached at genesis" },
+        ],
+      },
+    ],
   },
   {
     table: "relationship_source_documents",
     column: "detached_at",
-    findings: ["meaning_change"],
-    stampedBy: "`set detached_at = now()`, attribution-detach.ts at bc5920ff (closeEdgeAttributions)",
+    evidence: [
+      {
+        kind: "meaning_change",
+        consumers: [
+          { file: "src/core/health/attribution.ts:296", reads: "`to_source.detached_at is null` — a closed attribution does not cover an endpoint" },
+          { file: "src/core/kg-events/genesis.ts:318", reads: "states the DocumentDetached for an already closed row" },
+          { file: "src/core/kg-events/shadow-surfaces.ts:172", reads: "`(rsd.detached_at is not null) as detached` — the boundary's boolean, per S22b" },
+        ],
+      },
+    ],
   },
   {
     table: "ontology_entities",
     column: "retired_at",
-    findings: ["meaning_change"],
-    stampedBy: "`set retired_at = now()`, source-forget.ts at bc5920ff (retireGraphRowsOnlySupportedBy)",
+    evidence: [
+      {
+        kind: "meaning_change",
+        consumers: [
+          { file: "src/core/retirement-filter.ts", reads: "`retirementClause()` — every list/serve predicate filters `retired_at is null`" },
+          { file: "src/core/source-forget.ts", reads: "the retirement counts read the mark" },
+        ],
+      },
+    ],
   },
   {
     table: "ontology_relationships",
     column: "retired_at",
-    findings: ["meaning_change"],
-    stampedBy: "`set retired_at = now()`, source-forget.ts at bc5920ff (retireRelationshipsOnlySupportedBy)",
+    evidence: [
+      {
+        kind: "meaning_change",
+        consumers: [
+          { file: "src/core/retirement-filter.ts", reads: "`retirementClause(\"edge\")` — the edge half of the same predicate" },
+          { file: "src/core/source-forget.ts", reads: "`countRelationshipsRetiredBy` reads the mark" },
+        ],
+      },
+    ],
   },
 ];
 
 /**
- * The findings one `event-clock` column carries.
+ * The evidence one `event-clock` column carries.
  *
- * Every clock was wall-stamped where its meaning was event time, so every one carries
- * `defect_being_fixed`. `last_seen_at` carries `meaning_change` as well, and the record already said so
- * before this set existed: pre-flip the column moved on a new or revived contribution and meant "last
- * attempted"; under the projection a mention that agrees everywhere states no fact, so it reports the time
- * of the latest FACT (its consumers are `core/health/staleness.ts`, `core/health/report.ts` and the served
- * field at `dto.ts:543`). Both statements are true and neither implies the other.
+ * Every clock was wall-stamped where its meaning was event time, so every one cites the writer with
+ * `defect_being_fixed`. `last_seen_at` carries a SECOND evidence entry, because its subject moves too:
+ * pre-flip it meant "last attempted", and under the projection a mention that agrees everywhere states no
+ * fact, so it reports the time of the latest FACT. The two labels answer different questions — WHERE the
+ * number came from versus WHAT the column counts — and neither entails the other, which is the test for
+ * permitting a second label at all (a derivable label is a synonym, not a second label).
  *
  * @param column - The clock column's name.
- * @returns Its findings, in declaration order.
+ * @returns Its evidence, one entry per finding, in declaration order.
  */
-function findingsForClock(column: string): readonly WallClockFinding[] {
-  return column === "last_seen_at"
-    ? ["defect_being_fixed", "meaning_change"]
-    : ["defect_being_fixed"];
+function clockEvidence(column: string): readonly [StampEvidence, ...StampEvidence[]] {
+  const wallClock: StampEvidence = {
+    kind: "defect_being_fixed",
+    wroteBy: {
+      file: "packages/llmwiki-kg/db/schema.sql",
+      statement:
+        "`default now()` on the column, and an explicit `now()` in the UPDATE for the change clocks " +
+        "(document-consolidation.ts:264-265, persist-classification.ts:221-222 / :277-278, schema.sql:461/464)",
+    },
+  };
+  if (column !== "last_seen_at") return [wallClock];
+  return [
+    wallClock,
+    {
+      kind: "meaning_change",
+      consumers: [
+        { file: "src/core/health/staleness.ts", reads: "the staleness window's whole input" },
+        { file: "src/core/health/report.ts", reads: "health accounting over the same column" },
+        { file: "src/dto.ts:543", reads: "served as the entity's `last_seen_at`" },
+      ],
+    },
+  ];
 }
 
 /**
@@ -135,13 +221,23 @@ export const PRE_FLIP_WALL_CLOCK_COLUMNS: readonly WallClockStamp[] = [
   ...CLOCK_COLUMNS.map((column) => ({
     table: column.table,
     column: column.column,
-    // The clock class always MEANT event time; wall time was the defect the flip repairs. `last_seen_at`
-    // carries a SECOND finding: its subject moves too (see `WallClockStamp.findings`).
-    findings: findingsForClock(column.column),
-    stampedBy: "`default now()` on the column, and an explicit `now()` for the change clocks (bc5920ff)",
+    evidence: clockEvidence(column.column),
   })),
   ...FOLDED_STATE_INSTANTS,
 ];
+
+/**
+ * The findings one stamp carries, DERIVED from its evidence.
+ *
+ * Derived rather than declared, so a label cannot exist without the entry that justifies it; deduplicated
+ * so the same entry twice cannot report a label twice.
+ *
+ * @param stamp - The stamp.
+ * @returns Its findings, in evidence order.
+ */
+export function findingsOf(stamp: WallClockStamp): readonly WallClockFinding[] {
+  return [...new Set(stamp.evidence.map((entry) => entry.kind))];
+}
 
 /** One exempted column that DID differ, with both captures' values at a bounded sample of keys. */
 export interface MeaningChange {
@@ -149,6 +245,8 @@ export interface MeaningChange {
   readonly column: string;
   readonly policyClass: ColumnLabel;
   readonly findings: readonly WallClockFinding[];
+  /** The evidence behind the findings, so the record carries the justification and not only the label. */
+  readonly evidence: readonly StampEvidence[];
   /** The sentence EVERY finding carries, so the certificate states which kinds it is. */
   readonly sentences: readonly string[];
   /** How many keys differed, exactly; `sample` is bounded. */
@@ -162,7 +260,8 @@ export interface ExemptColumn {
   readonly column: string;
   readonly policyClass: ColumnLabel;
   readonly findings: readonly WallClockFinding[];
-  readonly stampedBy: string;
+  /** The evidence behind the findings; a column cannot reach this list without at least one entry. */
+  readonly evidence: readonly StampEvidence[];
   readonly differed: boolean;
 }
 
@@ -190,13 +289,13 @@ export function isWallClockStamped(table: PolicyTable, column: string): boolean 
   );
 }
 
-/** The findings one exempted column carries, or a failure naming a column outside the set. */
-function findingsOf(table: PolicyTable, column: string): readonly WallClockFinding[] {
+/** The stamp one exempted column belongs to, or a failure naming a column outside the set. */
+function stampFor(table: PolicyTable, column: string): WallClockStamp {
   const stamp = PRE_FLIP_WALL_CLOCK_COLUMNS.find(
     (candidate) => candidate.table === table && candidate.column === column,
   );
-  if (stamp === undefined) throw new Error(`"${table}.${column}" carries no wall-clock finding`);
-  return stamp.findings;
+  if (stamp === undefined) throw new Error(`"${table}.${column}" carries no wall-clock evidence`);
+  return stamp;
 }
 
 /** One column's label, read from the policy rather than restated. */
@@ -230,12 +329,14 @@ function meaningChangesOf(
   return [...seen.entries()].map(([id, group]) => {
     const head = group[0];
     if (head === undefined) throw new Error(`the exemption set lost "${id}"`);
-    const findings = findingsOf(head.table, head.column);
+    const stamp = stampFor(head.table, head.column);
+    const findings = findingsOf(stamp);
     return {
       table: head.table,
       column: head.column,
       policyClass: labelOf(head.table, head.column),
       findings,
+      evidence: stamp.evidence,
       sentences: findings.map((finding) => FINDING_SENTENCE[finding]),
       keys: group.length,
       sample: group.slice(0, SAMPLE_KEYS).map((conflict) => ({
@@ -276,8 +377,8 @@ export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityV
     table: stamp.table,
     column: stamp.column,
     policyClass: labelOf(stamp.table, stamp.column),
-    findings: stamp.findings,
-    stampedBy: stamp.stampedBy,
+    findings: findingsOf(stamp),
+    evidence: [...stamp.evidence],
     differed: differing.has(`${stamp.table}|${stamp.column}`),
   }));
   return {
@@ -287,6 +388,13 @@ export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityV
     nonDeterminism,
     rowConflicts: forward.rowConflicts,
   };
+}
+
+/** One evidence entry as the line a reader can follow back to the writer or the consumer. */
+function describeEvidence(entry: StampEvidence): string {
+  return entry.kind === "defect_being_fixed"
+    ? `wrote by ${entry.wroteBy.file} (${entry.wroteBy.statement})`
+    : `read by ${entry.consumers.map((consumer) => `${consumer.file} (${consumer.reads})`).join(", ")}`;
 }
 
 /**
@@ -309,7 +417,8 @@ export function describeStability(verdict: StabilityVerdict): string {
     (column) =>
       `  exempt[${column.findings.join("+")}] ${column.table}.${column.column} (${column.policyClass}) ` +
       `differed=${String(column.differed)} — ` +
-      `${column.findings.map((finding) => FINDING_SENTENCE[finding]).join("; ")}; ${column.stampedBy}`,
+      `${column.findings.map((finding) => FINDING_SENTENCE[finding]).join("; ")}; ` +
+      `${column.evidence.map(describeEvidence).join("; ")}`,
   );
   const changes = verdict.meaningChanges.map(
     (change) =>
@@ -331,8 +440,10 @@ export function describeStability(verdict: StabilityVerdict): string {
 /**
  * The stamp set, validated against the policy: every entry must name a column the policy classifies.
  *
- * Called by the stability case before it freezes anything, so a column that moved classes cannot stay in
- * this set by inertia — the module fails by name instead of exempting a column it no longer understands.
+ * CLASSIFICATION ONLY, BY DESIGN: the type already refuses a stamp with no evidence for its labels, so
+ * there is no un-justified stamp left to catch here — what remains checkable is whether a column still has
+ * the class it was declared under. A column that moved classes cannot stay in this set by inertia; the
+ * module fails by name instead of exempting a column it no longer understands.
  *
  * @returns Nothing; throws when the set and the policy disagree.
  */

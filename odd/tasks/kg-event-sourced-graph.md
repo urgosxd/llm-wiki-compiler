@@ -774,6 +774,25 @@ prose, which is why it belongs in this repository's gate set instead of a docume
 a sentence can be read past, a per-column comparator-kind assertion fails by name. **It lands in (c)'s own
 change and never before**, so it is never committed red — a pin committed red is a pin somebody suppresses.
 
+
+S35c-iv. **The independence criterion, as a RULE the next author applies rather than a description of
+`last_seen_at`.** The two labels answer different questions — `defect_being_fixed` is about WHERE THE NUMBER
+CAME FROM (wall time of a write versus the fact's instant), `meaning_change` is about WHAT THE COLUMN
+COUNTS (the latest attempt versus the latest fact) — and neither ENTAILS the other, which is why the set is
+a set and not a longer word. The test for permitting a second label on any future column is therefore:
+**if one label is derivable from the other, it is not two labels — it is one label and a synonym.** Apply
+it before adding a second entry; a column that fails it carries one label and a synonym is refused.
+
+S35g. **The identity assertion is OWED to (c), and its evidence is a MUTATION, not a green.** With the
+label set as evidence-derived data, the counts obey an identity: `defect_being_fixed` (12) +
+`meaning_change` (5) − the columns carrying BOTH (1, `last_seen_at`) = the exempt set (16). The assertion
+that encodes it is `byFinding("defect_being_fixed") + byFinding("meaning_change") − both ===
+exemptColumns.length`, and it lands WITH `S35f` and the widening, in (c)'s own change. **It must be
+mutation-proven, because a green identity over correct data proves nothing about the identity:** break the
+expression — drop the `− both` term, or drop one label from `last_seen_at` — watch it fail, restore
+byte-for-byte, and record the digests and the observed failure line as the evidence. Until that runs, the
+identity is written and unmeasured, exactly like the certificate.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5629,6 +5648,41 @@ has not started.
    it is never committed red. The widening also reuses `auditClocks`' form as a SECOND CALLER of one
    comparison rather than a third implementation — F11's lesson, that two implementations which agree today
    are the defect class.
+
+### L55 — the justification is now required by the type, and the independence criterion is a rule
+
+**Code, not prose: the wrong shape is unrepresentable.** A finding exists only as the `kind` of a
+`StampEvidence` entry, so `defect_being_fixed` cannot be stated without citing the write that stamped the
+value (`CitedWrite`: file plus statement) and `meaning_change` cannot be stated without citing the readers
+that observe the column's subject (`CitedConsumer`: file plus how it reads it). `WallClockStamp.evidence`
+is a NON-EMPTY TUPLE, so a label-less column is not representable either, and `findingsOf` DERIVES the
+labels from the evidence instead of accepting them beside it — the field that made a bare two-label column
+representable was removed rather than a check added for its absence (the PageTopologyRewrite precedent).
+`assertStampsAreDeclared` therefore checks classification only, by design: there is no un-justified stamp
+left for it to catch. The residue the type cannot reach is named in the module header — it cannot enforce
+that a cited file and statement are TRUE — so that remains a review obligation rather than a belief in
+total safety. The existing entries were refactored to the shape with no `as` and no non-null assertion: the
+twelve clocks cite `schema.sql`'s `default now()` plus the explicit `now()` sites, `last_seen_at` adds the
+three consumers already in the record (`core/health/staleness.ts`, `core/health/report.ts`, `dto.ts:543`),
+and the four `folded-state` instants cite their readers (`synthesize/description.ts:189`,
+`health/attribution.ts:291`/`:296`, `genesis.ts:318`, `shadow-surfaces.ts:172`, `retirement-filter.ts`,
+`source-forget.ts`).
+
+**The independence criterion, recorded as a rule.** The two labels answer different questions — where the
+number came from, and what the column counts — and neither entails the other; that is why the set is a set
+and not a longer word. `S35c-iv` states the test a future author applies: *if one label is derivable from
+the other, it is not two labels — it is one label and a synonym.*
+
+**The identity assertion, and why it waits.** The counts obey `12 + 5 − 1 = 16`, which is the one place the
+label set's shape is checkable as a number: two labels, one column in both, sixteen exempt columns.
+`S35g` records it as owed WITH `S35f` and the widening in (c)'s own change, and states the form its
+evidence must take — a mutation, not a green: drop the `− both` term or drop a label from `last_seen_at`,
+watch the identity fail, restore byte-for-byte, and record the digests. A green identity over correct data
+proves nothing about the identity.
+
+Nothing measured this round: `typecheck:kg` (773 files, 0 diagnostics) is the whole of the evidence, and
+the compiler IS the evidence for a type-level guarantee. No suite ran; the certificate, `S35f`, the identity
+assertion and its mutation remain owed to the suite window, with (c) still unstarted.
 
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
