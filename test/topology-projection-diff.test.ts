@@ -68,9 +68,10 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { createEventStore } from "@repo/foundation/graph-events";
 
 import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
-import { asAppRole, sqlStateOf } from "./dimensions/kg-runtime-app-role.js";
+import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
 import { captureProcessIo } from "./fixtures/process-io.js";
 import { stubWikiCompile } from "./fixtures/compile-provider.js";
+import { captureRefusal } from "./fixtures/wiki-case.js";
 import { clearStackTables, teardownCase } from "./fixtures/stack-tables.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import {
@@ -497,14 +498,13 @@ it.skipIf(!reachable)(
     // And the database WOULD refuse the row this projection declines to build, asserted on the
     // SQLSTATE: drizzle wraps the driver failure, and the outer message cannot tell a check
     // violation (23514) from a policy refusal (42501). Without this the skip would be a preference.
-    const refused = await inTenant(async (tx) => {
+    const refusal = await captureRefusal(() => inTenant(async (tx) => {
       await tx.execute(sql`
         insert into wiki.page_links (stack_id, from_page_id, to_page_id, valid_from, valid_to)
         values (${stackId}::uuid, ${wikiPageId("alpha")}, ${wikiPageId("beta")},
                 ${established?.occurredAt ?? ""}::timestamptz, ${established?.occurredAt ?? ""}::timestamptz)`);
-    }).then(() => undefined, (error: unknown) => error);
-    expect(sqlStateOf(refused), `a zero-length interval must be refused, and was ${refused === undefined ? "ACCEPTED" : "refused"}`)
-      .toBe("23514");
+    }));
+    expect(refusal.sqlState, `a zero-length interval must be refused, and was ${refusal.verdict}`).toBe("23514");
 
     // The node stands, the edge does not: "valid for no time" and "never existed" are one fact, and
     // only one of them can be written down. ABSENCE — not a degenerate row and not a null.

@@ -28,7 +28,7 @@ import type { DatabaseHandle } from "@repo/foundation";
 
 import { createKgPostgresHarness } from "./kg-postgres.js";
 import { clearStackTables, teardownCase } from "./stack-tables.js";
-import { asAppRole } from "../dimensions/kg-runtime-app-role.js";
+import { asAppRole, sqlStateOf } from "../dimensions/kg-runtime-app-role.js";
 import { withPageBatchTransaction } from "../../packages/wiki/src/dimensions/wiki/page-batch-transaction.js";
 import { upsertStoredPage } from "../../packages/wiki/src/dimensions/wiki/page-store.js";
 import { extractWikilinkSlugs } from "../../packages/wiki/src/wiki/collect.js";
@@ -95,6 +95,33 @@ export async function inTenantScope<T>(
     const handle = tx as unknown as DatabaseHandle;
     return await withPageBatchTransaction(handle, () => work(handle));
   });
+}
+
+/** What a statement that had to be REFUSED reported, as the case that reads it names the verdict. */
+export interface RefusalOutcome {
+  /** The SQLSTATE the failure carried, or `undefined` when the statement was let through. */
+  readonly sqlState: string | undefined;
+  /** The verdict a case's own message spells, so an ACCEPTED write can never be a silence. */
+  readonly verdict: "ACCEPTED" | "refused";
+}
+
+/**
+ * Run one statement that must be REFUSED, and report what refused it.
+ *
+ * The failure is the observation, and its SQLSTATE is what separates one kind of refusal from another:
+ * drizzle wraps the driver failure, so the outer message cannot tell a check violation (`23514`) from a
+ * policy refusal (`42501`). Both halves are captured together because a case needs both in ONE sentence —
+ * the code it asserts, and the word ACCEPTED for the run where nothing was refused at all — and deriving
+ * them at each call site is the copy this helper exists to remove.
+ *
+ * It asserts NOTHING: which claim a case makes stays in the case, as everywhere else in this rig.
+ *
+ * @param refuse - The statement, as a thunk, so the refusal is caught rather than thrown at the caller.
+ * @returns The SQLSTATE, and the verdict the caller states in its message.
+ */
+export async function captureRefusal(refuse: () => PromiseLike<unknown>): Promise<RefusalOutcome> {
+  const failure = await refuse().then(() => undefined, (error: unknown) => error);
+  return { sqlState: sqlStateOf(failure), verdict: failure === undefined ? "ACCEPTED" : "refused" };
 }
 
 /**

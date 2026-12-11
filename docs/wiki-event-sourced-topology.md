@@ -229,6 +229,45 @@ Both are the same class the certification produced repeatedly: **a check that ap
 and does not.** Neither is this feature's and neither is fixed here; each needs the owner of that gate
 surface.
 
+## The window rule, and the fifth clause it was missing
+
+A run is evidence only if the host could have served it, so the rule states five clauses. Four of them are
+instruments: **CPU idle ≥ 50%** read from the `id` column of the same 10 s `vmstat` sample (the direct
+measurement `loadavg` stood in for), **swap ACTIVITY near zero** (`si`/`so`, never occupancy), **memory
+reported and not thresholded**, and **a bracketed window** — one reading before and one after, with the
+gap between the first FAILING read and the opening read declared. The fifth was missing until a near miss
+supplied it.
+
+**The fifth clause, adopted: A SUITE'S PRESENCE MAKES A READING VALID AT A BRACKETED INSTANT, BUT
+OWNER-SESSION LIVENESS IS THE FACT THAT OUTLIVES THE PROCESS.** The reason is `tinypool` churn — four pids
+appeared and two exited between two scans taken seconds apart — so "zero vitest processes" is **transient
+by construction** and answers *is anything running now*, never *will anything finish*. And the operative
+sentence for any future classification: **WHEN CLASSIFYING A SUITE, THE QUESTION IS NOT 'IS A VITEST
+RUNNING' BUT 'IS THE SESSION THAT ASKED FOR IT STILL ALIVE', AND THE ANSWER LIVES IN THE PI/HERDR PARENT,
+NOT IN THE COVERED PROCESS'S ppid.**
+
+**The instrument that makes the fifth clause usable** is a BOUNDED POLL with a `kill -0` guard —
+`for i in 1..34; do if ! kill -0 <pid>; then break; fi; sleep 10; done` — because `kill -0` tests
+EXISTENCE rather than ancestry, which is precisely the property a REPARENTED process no longer carries.
+
+**The near miss, and what reaping the process tree would have destroyed.** The host was occupied by a
+long-running suite: **PID 3503944 held two refused window readings**. That pid then EXITED and a new suite
+appeared as **PID 3888046, in a different worktree**
+(`/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-kg-event-sourced-graph`), whose parent chain
+terminates at `systemd --user` with **ppid 1 — which is exactly the shape of a dead-session orphan.**
+**Had anyone reaped on the process-tree evidence, they would have killed 3888046: another branch's
+CERTIFICATE CAPTURE, the one measurement in this project that cannot be re-created afterwards.** Liveness
+was established from elsewhere instead — a live `pi` process (pane `wF0:p2V`,
+`PI_HERDSMAN_LABEL=kg-cert-capture`) with a shell child running the bounded poll above. **THE PARENT LINK
+BROKE; THE OWNER DID NOT.** The difference between waiting four minutes and destroying the only
+irreversible artifact in the feature was establishing liveness from the live owner session rather than
+from the covered process's ppid.
+
+**Every reading carries its own provenance, one line, mandatory from here on: a window reading states its
+PIDS OBSERVED, THE OWNER SESSION AND PANE THAT IS ALIVE, and THE EVIDENCE USED for that liveness.** The
+reason in one sentence: a reading whose validity depends on an unrecorded liveness check is a reading
+nobody can audit — the same defect as a count whose population is unstated.
+
 ## What is deferred, and why: the flip
 
 Moving the readers onto `wiki.page_links` and leaving `wiki.pages.links` as the compiler's artefact is

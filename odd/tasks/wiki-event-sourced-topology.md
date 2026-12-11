@@ -4135,15 +4135,15 @@ SURVIVED, and where:
 
 GONE, each as a decision rather than an omission:
 
-- **The pages-side from-filter (`page_directory = 'concepts'`, `orphaned = false`) and the
-  qualified-target passthrough: GONE BUT PRE-EXISTING.** The same two rules existed in the deleted SQL
+- **GONE-1 and GONE-2 — the pages-side from-filter (`page_directory = 'concepts'`, `orphaned = false`)
+  and the qualified-target passthrough: GONE BUT PRE-EXISTING.** The same two rules existed in the deleted SQL
   with **no corpus exercising either** — an orphaned page was never staged beside the pages side, and no
   stored link target was ever already-qualified — so this is an UNCOVERED rule that moved into
   TypeScript, not coverage that was lost. **Settle instruction:** stage (i) an orphaned `concepts` page
   that HOLDS a link and assert its edge is absent from `pages.edges`, (ii) a page in another directory
   holding a link and assert the same, and (iii) a target stored ALREADY qualified (`concepts/x`) and
   assert the prefix is not applied twice.
-- **The raw-SQL-versus-store read of `wiki.pages.links`: GONE, ADVISORY.** The deleted code selected
+- **GONE-3 — the raw-SQL-versus-store read of `wiki.pages.links`: GONE, ADVISORY.** The deleted code selected
   `links` through `unnest(p.links)`; the fixture reads it through `listStoredPagesUnfiltered`, so the
   page store's own mapping is now the SOLE reader in both suites — a mapping that dropped or reshaped a
   link would move both sides of the comparison the same way. **What would settle it:** one case that
@@ -4156,13 +4156,28 @@ GONE, each as a decision rather than an omission:
   beside the intact comparison, in the file's own voice: `expect(intact.pages.excluded, "no link here
   names a retired identity, so the narrowing removed nothing")`. That assertion is the standing red line
   for the latent F13 shape in suite B, and it moved the file to **391 code lines**.
-- **The two INDEPENDENT READERS becoming one: A DESIGN PROPERTY LOST ON PURPOSE.** A SQL `EXCEPT` and an
-  in-memory set difference were two ways of computing the same pages side, and their agreement was a
-  cross-check: a defect inside `comparePagesTopology` is now invisible to BOTH suites at once, where
-  before it would have shown up as two suites disagreeing. That is the price of one implementation, and it
-  is stated here rather than discovered later. What still holds the comparison honest is that neither
-  side is computed by the suite that asserts it: the read model comes from the store, the membership from
-  the rule module, and each suite's log side from its own independent reader.
+- **GONE-4 — the two INDEPENDENT READERS becoming one: A DESIGN PROPERTY LOST ON PURPOSE, and THE
+  RESIDUAL IS A PARTITION OF ONE GAP rather than a list of losses.** A SQL `EXCEPT` and an in-memory set
+  difference were two ways of computing the same pages side, and their agreement was a cross-check: a
+  defect inside `comparePagesTopology` is now invisible to BOTH suites at once, where before it would
+  have shown up as two suites disagreeing. That is the price of one implementation, and it is stated here
+  rather than discovered later. **"A defect is invisible" is too wide to act on, so the residual is
+  partitioned by WHAT one reader leaves unobservable:** (a) **the MAPPING** — the page store's
+  row-to-`Page` conversion, which both sides of both suites now share — covered by **GONE-3**'s raw read
+  of the same row both ways; and (b) **the `asPageId` PREFIXING and the ORPHAN FILTER inside the
+  function** — covered by **GONE-1**'s and **GONE-2**'s settle cases. **After all three, what remains
+  genuinely uncovered is ONLY the narrowing logic itself, which the pin already tests**: targets only,
+  never the log side, with the excluded edges returned by name. So the four items above are NOT a list of
+  losses but **a partition of ONE gap**, and **the three cases are written in this unit**, in
+  `test/topology-comparison-coverage.test.ts`, whose header states the same partition from the test side.
+  **One stage is pinned as a REFUSAL rather than as an absent edge:** GONE-1's other-directory stage
+  (`page_directory` other than `concepts`) cannot be staged at all — `wiki.pages` admits one category —
+  so the case asserts the database's `23514` and the unchanged pages side, because an absent edge over a
+  row the schema will not hold would assert nothing.
+  What still holds the comparison honest is unchanged and is now wider: neither side is computed by the
+  suite that asserts it — the read model comes from the store, the membership from the rule module, each
+  suite's log side from its own independent reader — and GONE-3's case gives the read model a second
+  reader of its own.
 
 #### (f) THE NAMED SPLIT FOR FILE B — decided at 391, not chosen by the linter at 400
 
@@ -4214,6 +4229,22 @@ on NO row of this table** — 4 cells changed, 4 occurrences removed.
 | T13 | `9d2d79b5` "fix(wiki): stop the reconcile fold seeing merge-closed edges as held" | The row names one fix and one test file, and the commit is both: NEW `test/topology-reconcile-vs-projection.test.ts` (334 lines) and `topology-events.ts` (119 changed lines) carrying the node state folded beside the edge state in the same single pass, with `retireNode`'s CONDITIONAL close mirrored. |
 | T14 | `68619418` "test(wiki): measure what the reconcile backstop costs, and record the bound" | The row names `test/topology-cost-bound.test.ts` and the split under the 400-line rule; the commit CREATES that file (473 lines) and MOVES the measurement out of `test/genesis-emission.test.ts` (155 changed lines there). The adjacent `681aa877` restores the contextual type the hoisted `execute` lost (L23(f)) and is not this row. |
 | T15 | `c02e77e1` "fix(wiki): derive ONE index membership, and prove the backstop owns F12" | Every element the row names is in the diff: NEW `packages/wiki/src/compiler/index-membership.ts` (62 lines), `PageTopologyRewrite` losing `known` with `topology-emission.ts` deriving it lazily (77 changed lines there), `link-repair.ts` / `link-review.ts` / `trust/page-apply.ts` no longer passing one, `page-scan-source.ts` gaining `createIndexMembershipSource`, `resolver.ts` routed through the rule, and NEW `test/index-membership-f12.test.ts` (340 lines) with the shared `test/fixtures/wiki-case.ts`. |
+
+**A RECORD FULL OF CITATIONS IS ONLY AS GOOD AS SOMEONE RE-RESOLVING THEM AT WRITE TIME**, because a
+citation nobody re-reads is a claim about a tree the writer no longer holds, and the document cannot say
+whether its own numbers were RE-READ or INHERITED. **The ship step for this close-out did exactly that
+before committing:** the four task commits were re-resolved WITH THEIR SUBJECTS (`7fa417e7` "feat(wiki):
+project the node half of the wiki topology, and retire vanished nodes", `9d2d79b5` "fix(wiki): stop the
+reconcile fold seeing merge-closed edges as held", `68619418` "test(wiki): measure what the reconcile
+backstop costs, and record the bound", `c02e77e1` "fix(wiki): derive ONE index membership, and prove the
+backstop owns F12"), **both trees** were re-read (`aae2521b`'s `c2afc7e4` and `f7ac34cb`'s `e2eaf6ab`)
+with **the two-`.md` diff** between them re-run under clause 3 of (b), **both blob shas** were re-resolved
+(`odd/tasks/kg-event-sourced-graph.md` `0c505aa2` → `a3d4fca4` and this document `5247ba47` →
+`52ca69b4`), and **`packages/wiki/src/compiler/resolver.ts:249`** was opened to confirm it is the
+`isIndexMember` filter inside `indexFromSource` — the citation (d) rests on — and not a line that had
+since moved. **The citations are checkable by anyone holding the repository; the STEP is not**, which is
+the reason the step is recorded rather than assumed: **before committing a record of citations,
+re-resolve every one of them, and say that you did.**
 
 #### (b) THE DRIFT RULE — three clauses, and a count that is BOOKKEEPING and never evidence
 
