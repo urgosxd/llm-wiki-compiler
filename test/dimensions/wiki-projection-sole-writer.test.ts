@@ -64,11 +64,21 @@ const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /**
  * The production source roots S3's claim is made over, repository-relative.
  *
- * `src` is the conventional top-level production tree and does not exist in this checkout; a root
- * that is absent is SKIPPED rather than treated as an empty measurement, so the day it appears its
- * writers are scanned without anyone remembering to add it here.
+ * The claim is about the WHOLE production tree, not about one package: a second writer is a defect
+ * wherever it lives, and `packages/llmwiki-kg/ts/src` and `packages/foundation/src` are as capable of
+ * naming `wiki.page_links` as `packages/wiki/src` is (the KG dimension is the dimension this one is
+ * modelled on, and the shared event store already lives in `foundation`). `src` is the conventional
+ * top-level production tree and does not exist in this checkout; a root that is absent is SKIPPED
+ * rather than treated as an empty measurement, so the day it appears its writers are scanned without
+ * anyone remembering to add it here. The inventory and the pattern are unchanged by this widening:
+ * only the population the same claim is measured over grew.
  */
-const SCAN_ROOTS: readonly string[] = ["packages/wiki/src", "src"];
+const SCAN_ROOTS: readonly string[] = [
+  "packages/wiki/src",
+  "packages/llmwiki-kg/ts/src",
+  "packages/foundation/src",
+  "src",
+];
 
 /**
  * A write statement over either projection table, whatever its line breaks and letter case.

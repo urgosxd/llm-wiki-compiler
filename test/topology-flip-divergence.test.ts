@@ -16,6 +16,34 @@
  * The NODE divergence is an OPEN residual, never absorbed: T3 decided node membership stays the PAGE SET
  * in this slice and no ruling settles narrowing it. S8: every line says AGREEMENT between the log and the
  * NARROWED pre-flip topology over that population, NEVER that the log is complete.
+ *
+ * ## No case tolerates an absent database (F3)
+ *
+ * The four number-carrying cases used to be `it.skipIf(!harness.reachable)`, and that was a silent
+ * skip: a Docker-less run was GREEN with four skips, printed no number at all, and nothing asserted
+ * that a number had ever been taken. The default here is the opposite, and it is the one
+ * `test/topology-flip-witnesses.test.ts` applies: {@link requireDatabase} FAILS the case when the
+ * database is absent, before any assertion runs. No case in this file legitimately tolerates a
+ * missing database — every one of them exists to assert a number — so a run is either a number or
+ * RED, never a quiet green with nothing printed.
+ *
+ * ## The curated-links exclusion BITES (F2)
+ *
+ * The S5 declaration excludes `wiki.curated_links` because curated links were never in this graph.
+ * An exclusion nobody has observed REMOVING something is a sentence, not a check, so one case below
+ * writes CURATED rows through the PRODUCTION curated-links store, asserts that no captured surface
+ * carries their edges, and then shows that a comparison which DID look at them reports exactly them —
+ * a non-zero number built from the same corpus against the same log, differing by those rows alone.
+ *
+ * ## The right-hand membership is the resolver's index, and that is asserted (F4)
+ *
+ * The comparison's right-hand side is `indexMembershipOf(corpus)` — the DECLARED corpus, not the
+ * resolver's index. Drift between the two would silently narrow the bodies side using a rule that
+ * describes a different wiki, and the comparison would then agree with the log for that reason.
+ * {@link expectMembershipIsTheResolverIndex} closes it with one equality against
+ * `createIndexMembershipSource`: the resolver's own index membership, read from the same rows
+ * unfiltered and narrowed by `isIndexMember`, the predicate `resolver.ts:248` applies to every entry
+ * of the title index.
  */
 import { expect, it } from "vitest";
 
@@ -37,10 +65,29 @@ import {
   type TopologySurface,
 } from "./fixtures/wiki-flip-surfaces.js";
 import { indexMembershipOf } from "../packages/wiki/src/compiler/index-membership.js";
+import {
+  createCuratedLink,
+  emptyCuratedLinkCounts,
+  type CuratedLinkRecord,
+} from "../packages/wiki/src/compiler/curated-links.js";
+import { createRowCuratedLinkStore } from "../packages/wiki/src/dimensions/wiki/curated-links-row-store.js";
+import { wikiPageId } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
+import { createIndexMembershipSource } from "../packages/wiki/src/dimensions/wiki/page-scan-source.js";
 import { slugFromPageId } from "../packages/wiki/src/utils/page-id.js";
 
 const harness = await createKgPostgresHarness("wiki-flip-divergence");
 const rootOf = useWikiCase(harness, "wiki-flip-divergence-");
+
+/**
+ * Refuse to continue without a database: a number taken over no Stack proves nothing.
+ *
+ * Called at the TOP of every number-carrying case, before any assertion, so an absent database is
+ * a FAILURE that says why instead of a green suite that returned early and printed nothing (F3).
+ */
+function requireDatabase(): void {
+  expect(harness.reachable, "no database reached this worker: the number-carrying case is void")
+    .toBe(true);
+}
 
 /**
  * How many pages the larger corpus's chain holds: `page-01` .. `page-20`.
@@ -129,6 +176,48 @@ export const LARGE_CORPUS: readonly CorpusPage[] = [
   retiredPage("retired-handbook", "Retired Handbook"),
   retiredPage("retired-appendix", "Retired Appendix"),
 ];
+
+/**
+ * The CURATED edges the exclusion's bite is measured with, as `[source, target]` pairs.
+ *
+ * Both are `wiki.curated_links` rows' own key columns, and NEITHER is an edge any body of corpus 1
+ * states: `gamma-topic`'s body says it stands alone, and the bodies' only edges are `alpha -> beta`
+ * and `beta -> gamma`. That is exactly the S5 declaration's stated bite — "a fixture carrying
+ * curated rows whose edge set differs from the body's" — and the pair is declared HERE, before the
+ * number is seen, so it cannot be a set chosen to make a count come out right.
+ */
+const CURATED_EDGES: readonly Edge[] = [
+  [wikiPageId("gamma-topic"), wikiPageId("alpha-topic")],
+  [wikiPageId("gamma-topic"), wikiPageId("beta-topic")],
+];
+
+/**
+ * The two curated records, built by the PRODUCTION constructor and keyed by the production key.
+ *
+ * `createCuratedLink` is what `link-review` builds a record with before it calls the store's
+ * `record` (`link-review.ts:552`), so the row this case stores is the row a review run stores — no
+ * SQL is written here and no column is invented. `createdAt` is a fixed instant, not a clock read:
+ * the store column takes a timestamp and a wall-clock value would be the one part of the case that
+ * could differ between two runs.
+ *
+ * The ANCHOR is the mention the record was justified by, and no body in this corpus carries it any
+ * more. That is the DEAD-RECORD state the row store's own header describes ("a dead record that
+ * stayed behind would be re-dropped and re-reported on every later run"): the page was regenerated
+ * from a changed source, the words went, and the row waits for the overlay's next `drop`. The
+ * overlay is the operation that would remove it and the file-backed seam this fixture builds never
+ * reaches the row store, so the row stands — which is what makes the edge it names an edge the
+ * curated table holds and no body does.
+ */
+const CURATED_RECORDS: readonly CuratedLinkRecord[] = ([
+  [CURATED_EDGES[0], "Alpha Topic"],
+  [CURATED_EDGES[1], "Beta Topic"],
+] as const).map(([edge, text]) => createCuratedLink({
+  sourcePageId: edge[0],
+  targetPageId: edge[1],
+  anchor: { text, before: "Gamma Topic cites ", after: " in the earlier draft." },
+  provenance: "model-verdict",
+  createdAt: "2024-01-01T00:00:00.000Z",
+}));
 
 /**
  * One direction of a divergence: the rows one surface holds and the other does not.
@@ -379,6 +468,8 @@ interface CorpusNumber {
   readonly label: string;
   readonly population: { readonly preFlip: PStackedSurface; readonly log: PStackedSurface };
   readonly narrowing: { readonly membership: readonly string[]; readonly removed: readonly Edge[]; readonly narrowedEdges: number };
+  /** The surface the comparison is taken over: `P_stack` of the pre-flip bodies, targets narrowed. */
+  readonly narrowed: TopologySurface;
   /** Over the NARROWED pre-flip surface: what the comparison actually looks at. */
   readonly divergence: Divergence;
   readonly exemption: Exemption;
@@ -398,12 +489,14 @@ function numberFor(label: string, corpus: readonly CorpusPage[], surfaces: Captu
   const membership = indexMembershipOf(corpus);
   const ghostKeys = new Set(surfaces.bodies.ghosts.map(edgeKey));
   const narrowed = narrowedTargetsOf(preFlip.kept.edges, ghostKeys, membership);
-  const divergence = divergenceOf({ edges: narrowed.kept, nodes: preFlip.kept.nodes }, log.kept);
+  const compared: TopologySurface = { edges: narrowed.kept, nodes: preFlip.kept.nodes };
+  const divergence = divergenceOf(compared, log.kept);
   const exemption = ghostExemptionOf(surfaces.bodies, divergence);
   return {
     label,
     population: { preFlip, log },
     narrowing: { membership: [...membership].sort(), removed: narrowed.removed, narrowedEdges: narrowed.kept.length },
+    narrowed: compared,
     divergence,
     exemption,
     narrowingLifted: divergenceOf(preFlip.kept, log.kept),
@@ -502,23 +595,56 @@ async function takeNumber(label: string, corpus: readonly CorpusPage[]): Promise
 }
 
 /**
- * The population must be stated FIRST, with the ruled narrowing beside it, and be a real one.
+ * The population must be stated FIRST, then the narrowing, then the raw divergence, the exemption,
+ * the edge number and the node residual — in that ORDER, and over a real population.
  *
- * The order assertion is on the `linesOf` output, which is exactly what the record quotes, so a later
- * edit cannot quietly print the number before the population it is about. Non-emptiness on both
- * surfaces is asserted because an equality between two empty sets would pass while proving nothing.
+ * The assertion is on the relations between the lines, never on fixed indices: an index number pins
+ * the CURRENT line count and says nothing about the order, so inserting a line would move the index
+ * and the "order" would still be "green" for a document that prints its number before its
+ * population. The labels below are the ones `linesOf` prints, and each must appear after the one
+ * before it. Non-emptiness on both surfaces is asserted because an equality between two empty sets
+ * would pass while proving nothing.
  *
  * @param number - The corpus's number.
  */
 function expectARealPopulationFirst(number: CorpusNumber): void {
   const lines = linesOf(number);
-  expect(lines[0], `${number.label}: the population is printed before anything else`).toContain("[POPULATION");
-  expect(lines[2], `${number.label}: the ruled narrowing is printed with it, before the number`)
-    .toContain("[NARROWING");
+  const printed = ["[POPULATION", "[NARROWING", "[RAW", "[EXEMPTION", "[NUMBER", "[NODE RESIDUAL"]
+    .map((label) => ({ label, at: lines.findIndex((line) => line.includes(label)) }));
+  for (const { label, at } of printed) {
+    expect(at, `${number.label}: the record prints ${label}, and it prints it somewhere`)
+      .toBeGreaterThanOrEqual(0);
+  }
+  for (let index = 1; index < printed.length; index += 1) {
+    const [before, after] = [printed[index - 1], printed[index]];
+    expect(after.at, `${number.label}: ${after.label} must print AFTER ${before.label}, whatever`
+      + ` the line count is: the record quotes ${JSON.stringify(lines)}`).toBeGreaterThan(before.at);
+  }
   for (const population of [number.population.preFlip, number.population.log]) {
     expect(population.counts.edges, `${number.label}: the compared population holds edges`).toBeGreaterThan(0);
     expect(population.counts.nodes, `${number.label}: the compared population holds nodes`).toBeGreaterThan(0);
   }
+}
+
+/**
+ * The membership the comparison narrows with IS the resolver's index membership for that corpus.
+ *
+ * The comparison's right-hand side is `indexMembershipOf(corpus)` — derived from the DECLARED corpus,
+ * not read from the index — so the two could drift into describing different wikis while every count
+ * still balanced, and the direction of that drift narrows the bodies side into agreement with the log.
+ * `createIndexMembershipSource` is the resolver's own index membership (the rows read UNFILTERED and
+ * then narrowed by `isIndexMember`, the predicate `resolver.ts:248` applies to every title-index
+ * entry), so one equality closes both directions: a change to the corpus declaration, or to the
+ * index's rule, fails here.
+ *
+ * @param number - The corpus's number, already taken.
+ */
+async function expectMembershipIsTheResolverIndex(number: CorpusNumber): Promise<void> {
+  const resolverIndex = await createIndexMembershipSource(harness.db, harness.stackId).membership();
+  const report = `${number.label}: the membership the comparison narrows with must BE the resolver's`
+    + ` index membership. compared ${JSON.stringify(number.narrowing.membership)}`
+    + ` resolver ${JSON.stringify([...resolverIndex].sort())}`;
+  expect([...resolverIndex].sort(), report).toEqual([...number.narrowing.membership].sort());
 }
 
 /**
@@ -594,43 +720,133 @@ function expectOpenNodeResidual(number: CorpusNumber, corpus: readonly CorpusPag
     + " lacks").toEqual([]);
 }
 
-it.skipIf(!harness.reachable)(
+it(
   "corpus 1: population, ruled narrowing, raw divergence, GHOSTS, then ZERO EDGES and an OPEN node residual — AGREEMENT, never sufficiency",
   async () => {
+    requireDatabase();
     const number = await takeNumber("CORPUS-1", CAPTURE_CORPUS);
     expectARealPopulationFirst(number);
+    await expectMembershipIsTheResolverIndex(number);
     expectZeroEdgeDivergence(number);
     expectOpenNodeResidual(number, CAPTURE_CORPUS);
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "corpus 1: the GHOSTS exemption and the RULED NARROWING each BITE — lifting one moves the edge divergence by exactly its count",
   async () => {
+    requireDatabase();
     const number = await takeNumber("CORPUS-1", CAPTURE_CORPUS);
     expectGhostsBite(number);
     expectNarrowingBites(number);
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "the LARGER corpus separately: population, narrowing, GHOSTS, ZERO EDGES and an OPEN node residual — never summed with corpus 1",
   async () => {
+    requireDatabase();
     const number = await takeNumber("CORPUS-2", LARGE_CORPUS);
     expectARealPopulationFirst(number);
+    await expectMembershipIsTheResolverIndex(number);
     expectZeroEdgeDivergence(number);
     expectOpenNodeResidual(number, LARGE_CORPUS);
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "the larger corpus: both mechanisms BITE, and its population is larger than a handful of pages",
   async () => {
+    requireDatabase();
     const number = await takeNumber("CORPUS-2", LARGE_CORPUS);
     expectGhostsBite(number);
     expectNarrowingBites(number);
     expect(number.population.log.counts.nodes, "the larger corpus's log population is larger than five")
       .toBeGreaterThan(5);
+  },
+);
+
+/**
+ * Record the curated rows through the PRODUCTION store, and assert the store actually holds them.
+ *
+ * A bite measured against records the store refused would be a bite measured against nothing, so the
+ * tally and a `load` of the rows are both asserted: the population the case is about is the one the
+ * production writer committed.
+ *
+ * @param root - The scratch root the corpus was staged into.
+ */
+async function recordCuratedRows(root: string): Promise<CapturedSurfaces> {
+  await stageFlipCorpus({ harness, root });
+  const store = createRowCuratedLinkStore(harness.db, harness.stackId);
+  const tally = emptyCuratedLinkCounts();
+  await store.record(CURATED_RECORDS, tally);
+  const stored = await store.load();
+  const report = "the curated store must HOLD the rows this bite is measured with, through the"
+    + ` production writer; refused ${JSON.stringify(tally.truncated)} truncated`;
+  expect(tally.recorded, report).toBe(CURATED_RECORDS.length);
+  expect(stored.map((record) => [record.sourcePageId, record.targetPageId]), report)
+    .toEqual(CURATED_EDGES.map((edge) => [edge[0], edge[1]]));
+  return await captureSurfaces({ harness, root });
+}
+
+/**
+ * No captured surface carries a curated edge, and each surface says so for itself.
+ *
+ * One assertion per surface rather than one over a union: a union would report "somewhere", and the
+ * sentence that matters is WHICH surface the exclusion stopped holding on. An excluded table that
+ * leaked into the bodies side and one that leaked into the log side are different defects.
+ *
+ * @param surfaces - The three surfaces of the run plus the materialized tables.
+ */
+function expectNoCuratedEdgeCaptured(surfaces: CapturedSurfaces): void {
+  const curatedKeys = new Set(CURATED_EDGES.map(edgeKey));
+  const captured: readonly (readonly [string, readonly Edge[]])[] = [
+    ["bodies edges", surfaces.bodies.edges],
+    ["bodies ghosts", surfaces.bodies.ghosts],
+    ["log fold edges", surfaces.fold.edges],
+    ["materialized table edges", surfaces.tables.edges],
+  ];
+  for (const [name, edges] of captured) {
+    expect(edges.filter((edge) => curatedKeys.has(edgeKey(edge))), `the CURATED edge reached the ${name}`
+      + " surface, so the exclusion that declares it out of the compared surface is a fiction")
+      .toEqual([]);
+  }
+}
+
+/**
+ * The SAME corpus and log, compared WITH the curated rows: the number is non-zero, and by exactly them.
+ *
+ * This is the bite. The real number is zero over the declared surface; adding the table the
+ * declaration excludes — and changing nothing else — makes it report those rows and no others, so the
+ * exclusion is load-bearing and not a sentence about a table that happened to be empty.
+ *
+ * @param number - The corpus's real number, taken over the declared surface.
+ * @param surfaces - The surfaces it was taken over, for the bodies-side ghost exemption.
+ */
+function expectCuratedComparisonNonZero(number: CorpusNumber, surfaces: CapturedSurfaces): void {
+  const withCurated = divergenceOf(
+    { edges: [...number.narrowed.edges, ...CURATED_EDGES], nodes: number.narrowed.nodes },
+    number.population.log.kept,
+  );
+  const compared = residualOf(withCurated, [ghostExemptionOf(surfaces.bodies, withCurated)]);
+  console.log(divergenceLine("WITH THE CURATED TABLE COMPARED CORPUS-1", compared));
+  expect(compared.bodiesNotInLog.edges, "COMPARING the curated rows must report exactly them: the zero"
+    + " above is zero BECAUSE the declaration excludes this table, and nothing else").toEqual(CURATED_EDGES);
+  expect(compared.bodiesNotInLog.nodes, "a curated EDGE adds no node: the node residual is the same"
+    + " retired identities the real number reports").toEqual(number.residual.bodiesNotInLog.nodes);
+  expect(compared.logNotInBodies.edges, "the curated rows are the bodies side's, never the log's")
+    .toEqual([]);
+}
+
+it(
+  "corpus 1: the CURATED-LINKS exclusion BITES — the curated rows reach NO captured surface, and a comparison that looked at them reports them",
+  async () => {
+    requireDatabase();
+    const surfaces = await recordCuratedRows(rootOf());
+    expectNoCuratedEdgeCaptured(surfaces);
+    const number = numberFor("CORPUS-1 CURATED", CAPTURE_CORPUS, surfaces);
+    expectZeroEdgeDivergence(number);
+    expectCuratedComparisonNonZero(number, surfaces);
   },
 );
 

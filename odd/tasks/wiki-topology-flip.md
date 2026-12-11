@@ -209,7 +209,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 
 | ID | Serves | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T0 | S9 (enabling) | worker | pending | n/a — gitignored install |
+| T0 | S9 (enabling) | worker | done | n/a — gitignored install |
 | T1 | S2, S5, S6 | verify + worker (doc edit) | done | this commit (docs-only: the declaration above) |
 | T2 | S3, S5 | worker | done | pending close-out |
 | T3 | S2, S15 | worker | done | pending close-out |
@@ -222,13 +222,17 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T7 | S10 | worker | done | pending close-out |
 | T8 | S11 | worker (route changed from `verify (read-only)` — see L12) | done | pending close-out |
 | T9 | S12 | worker | done | pending close-out |
-| T10 | S13 | verify (read-only) | pending | pending close-out |
+| T10 | S13 | verify (read-only) | pending — the gate is commissioned separately and MUST run on the FINAL tree, after every other row of this table is closed | pending close-out |
 | T11 | S3, S15 | worker | done | pending close-out |
 | T12 | S3, S15 | worker | done | pending close-out |
+| T13 | S5, S6, S11 | worker | done | pending close-out — see L16 |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
-committed; the tree stays clean.
+committed; the tree stays clean. **Done, and observed rather than assumed (L16, F5):** the install was
+satisfied by the repository's pre-commit hook, and the resulting install was measured — `.pnpm`
+present, `.package-lock.json` absent, four `@repo` links in `node_modules`, `pnpm-lock.yaml`
+byte-identical to the committed one. Fourteen suites have run against it since.
 
 T1 — MEASURE, do not implement. Produce the pre-flip surface record: which reader populates
 `DefaultViewerPage.outgoingLinks`; the verbatim columns of `WikiPageLinkRow` /
@@ -305,6 +309,9 @@ T8 — Reversibility check: before/after state and the exact restore command.
 T9 — The engineering record updated to describe the flipped behaviour.
 
 T10 — The gate of record on the final tree, inside an agreed window, reporting every item S13 names.
+STILL PENDING, on purpose and not by omission: the gate is commissioned separately and it MUST run on
+the FINAL tree, so running it from this row — with T13's own edits landing after it — would produce a
+verdict about a tree nobody will ship. Nothing in this feature may report T10 as done by proxy.
 
 T11 — THE FLIP'S MISSING WRITE SIDE, added after an independent verifier CONFIRMED by demonstration
 that the projection had no production materializer: with a 3-row wiki log and no rebuild call,
@@ -320,6 +327,18 @@ so the derived tables and the log facts are ONE unit of work — no window where
 the tables, no second transaction — and the fixture stops doing production's job. Serves S3 (`the graph
 surface is derived state written ONLY by the projector`) and S15 (`keep working wherever a projection
 exists` — on a real Stack, that must be always). See L13.
+
+T13 — THE CLOSE-READ'S TWO BLOCKERS AND THREE ADVISORIES, closed in one slice because they are five
+statements about ONE instrument and the record that describes it. F1 (S11): the restore procedure in
+L12 was measured before T12 changed two more production files, so re-measured at HEAD it missed
+`packages/wiki/src/compiler/link-repair.ts` and `link-review.ts` and left T12's `materialize()` calls
+against a restored-away port member. F2 (S5): the curated-links exclusion's stated bite — "a fixture
+carrying curated rows whose edge set differs from the body's" — had no witness anywhere. F3: the
+number-carrying cases were `it.skipIf(!harness.reachable)`, so a Docker-less run was green, printed no
+number, and asserted nothing. F4: the comparison's right-hand membership was the DECLARED corpus's,
+not the resolver's index's, so drift between them could narrow the bodies side into agreement. F5: the
+table above still showed T0 and T10 pending. This task changes NO production file: two test files, one
+fixture, and this record. See L16.
 
 ## Log
 
@@ -1941,12 +1960,14 @@ state before and after are recorded, and the command that restores the previous 
 the record.` T8 changed NO production file and NO test file.
 
 **PART 1 — WHAT PRODUCTION READS, AND THE COMMAND THAT PUTS IT BACK.** The feature's production
-surface, verbatim from `git diff --name-only 9af40d05 HEAD -- packages src` (12 paths; `9af40d05` is
-confirmed the merge-base: `git merge-base 9af40d05 HEAD` printed
-`9af40d0575cd2b9c5a142bd371d00c858ad01271`):
+surface, verbatim from `git diff --name-only 9af40d05 HEAD -- packages src` (**13 paths**, RE-MEASURED
+at `897e387b` — see the correction below; `9af40d05` is confirmed the merge-base: `git merge-base
+9af40d05 HEAD` printed `9af40d0575cd2b9c5a142bd371d00c858ad01271`):
 
 ```
 packages/wiki/src/compiler/link-anchoring.ts
+packages/wiki/src/compiler/link-repair.ts
+packages/wiki/src/compiler/link-review.ts
 packages/wiki/src/compiler/resolver.ts
 packages/wiki/src/context/resolve-target.ts
 packages/wiki/src/dimensions/wiki/topology-emission.ts
@@ -1960,18 +1981,47 @@ packages/wiki/src/viewer/snapshot.ts
 packages/wiki/src/viewer/types.ts
 ```
 
-`git diff --name-status 9af40d05 HEAD -- packages src` classifies them as ELEVEN `M` plus ONE `A`
-(`packages/wiki/src/dimensions/wiki/topology-rows.ts`); zero `D`, zero `R`. One further changed path
-is DECLARED OUTSIDE this restore set on purpose: `eslint-baseline.json`, a lint baseline. It is not
-something production reads at runtime — restoring it would change no behaviour — and the restore set
-below is exactly what the assignment named (`packages src`). A person who also wants the lint gate at
-its pre-feature shape restores it separately and knows they are restoring a check, not behaviour.
+That is FOURTEEN paths, and `git diff --name-status 9af40d05 HEAD -- packages src` classifies them as
+THIRTEEN `M` plus ONE `A` (`packages/wiki/src/dimensions/wiki/topology-rows.ts`); zero `D`, zero `R`.
+One further changed path is DECLARED OUTSIDE this restore set on purpose: `eslint-baseline.json`, a
+lint baseline. It is not something production reads at runtime — restoring it would change no
+behaviour — and the restore set below is exactly what the assignment named (`packages src`). A person
+who also wants the lint gate at its pre-feature shape restores it separately and knows they are
+restoring a check, not behaviour.
 
-**THE COMMAND, in the paste-able form that was MEASURED TO APPLY.** The single-list form the
-assignment proposed — `git checkout 9af40d05 -- <all twelve paths>` — **DOES NOT APPLY**, and that
+**CORRECTION AT HEAD (T13, F1).** This procedure was first measured at `7737967d` and its set said
+ELEVEN `M` + ONE `A` (twelve paths). T12 (`fd13f104`) then changed TWO MORE production files —
+`packages/wiki/src/compiler/link-repair.ts` and `packages/wiki/src/compiler/link-review.ts`, which now
+call `topology.materialize()` after their writes — and the recorded set was never re-measured. Applying
+the twelve-path version at HEAD therefore left those two files at their HEAD state against a
+`PageTopologyEmitter` restored to the base, and `tsc --noEmit` failed. The failure and its repair were
+BOTH observed on a scratch clone, in the foreground, at `897e387b`:
+
+```
+$ git checkout 9af40d05 -- <the ELEVEN M paths of the old set> && git rm -q …/topology-rows.ts
+checkout exit 0, git rm exit 0
+$ node node_modules/typescript/bin/tsc --noEmit
+packages/wiki/src/compiler/link-repair.ts(505,20): error TS2339: Property 'materialize' does not exist on type 'PageTopologyEmitter'.
+packages/wiki/src/compiler/link-review.ts(613,20): error TS2339: Property 'materialize' does not exist on type 'PageTopologyEmitter'.
+tsc exit status: 2
+$ git checkout 9af40d05 -- packages/wiki/src/compiler/link-repair.ts packages/wiki/src/compiler/link-review.ts
+checkout exit 0
+$ node node_modules/typescript/bin/tsc --noEmit
+tsc exit status: 0
+$ git diff --stat 9af40d05 -- packages src
+(EMPTY)
+$ git diff --name-status 9af40d05 -- packages src | wc -l
+0
+```
+
+So the two missing paths were the ONLY difference: adding them alone made the same clone compile and
+its production tree byte-identical to `9af40d05`.
+
+**THE COMMAND, in the paste-able form that was MEASURED TO APPLY AT HEAD.** The single-list form the
+assignment proposed — `git checkout 9af40d05 -- <all fourteen paths>` — **DOES NOT APPLY**, and that
 measurement is why this record does not simply write it down: `git checkout` is all-or-nothing over
-its pathspec list, and `topology-rows.ts` DOES NOT EXIST at `9af40d05`, so the whole command refused
-and restored NOTHING. Observed verbatim, in the scratch copy at `7737967d`:
+its pathspec list, and `topology-rows.ts` DOES NOT EXIST at `9af40d05`, so the whole command refuses
+and restores NOTHING. Observed verbatim, in the scratch copy at `7737967d`:
 
 ```
 $ git checkout 9af40d05 -- packages/wiki/src/compiler/link-anchoring.ts … packages/wiki/src/viewer/types.ts
@@ -1986,9 +2036,12 @@ Nothing was restored by that run — the only `git status` line is the scratch c
 restored by a checkout, it is restored by its ABSENCE:
 
 ```bash
-# 1. the ELEVEN files the feature MODIFIED go back to 9af40d05, byte for byte
+# 1. the THIRTEEN files the feature MODIFIED go back to 9af40d05, byte for byte
+#    (re-measured at HEAD 897e387b; link-repair.ts and link-review.ts joined the set in fd13f104/T12)
 git checkout 9af40d05 -- \
   packages/wiki/src/compiler/link-anchoring.ts \
+  packages/wiki/src/compiler/link-repair.ts \
+  packages/wiki/src/compiler/link-review.ts \
   packages/wiki/src/compiler/resolver.ts \
   packages/wiki/src/context/resolve-target.ts \
   packages/wiki/src/dimensions/wiki/topology-emission.ts \
@@ -2004,7 +2057,30 @@ git checkout 9af40d05 -- \
 git rm -q packages/wiki/src/dimensions/wiki/topology-rows.ts
 ```
 
-**WHAT THAT RESTORES, stated plainly.** Two production reads move, and both are named:
+**PROVED AT HEAD, on a scratch clone, not asserted.** A fresh clone at `897e387b`
+(`mktemp -d /tmp/t13-f1b-XXXXXX` → `git clone -q --no-tags --single-branch --branch
+feature/wiki-topology-flip <worktree> <scratch>/repo`, `node_modules` SYMLINKED and never copied) was
+put through exactly the two statements above, in the foreground, inside the copy:
+
+```
+$ node node_modules/typescript/bin/tsc --noEmit      # BASELINE, copy at 897e387b, before any revert
+tsc exit status: 0
+$ <statement 1, the thirteen paths>
+checkout exit status: 0
+$ <statement 2, git rm -q>
+git rm exit status: 0
+$ git diff --stat 9af40d05 -- packages src
+(EMPTY — the production tree is byte-identical to 9af40d05)
+$ git diff --name-status 9af40d05 -- packages src | wc -l
+0
+$ node node_modules/typescript/bin/tsc --noEmit      # AFTER the revert
+tsc exit status: 0
+```
+
+So: baseline `0`, checkout `0`, `git rm` `0`, an EMPTY diff against `9af40d05`, and `tsc` `0` with the
+production tree reconstructed at `9af40d05` — the revert COMPILES, with no diagnostic to report.
+
+**WHAT THAT RESTORES, stated plainly.** Three production reads move, and all three are named:
 
 1. **The graph's edge source goes back to the BODY PARSE.** `buildGraphData` stops taking a required
    positional edge list and reads `DefaultViewerPage.outgoingLinks` / `.danglingLinks` again, both
@@ -2021,40 +2097,34 @@ git rm -q packages/wiki/src/dimensions/wiki/topology-rows.ts
    (`page-apply.ts:141`) / `PageTopologyIndexEntry.links` (`:233`) carry that absolute set again. That
    is S4's RED shape still present, which is exactly what "restore the previous state" means: the
    wrong shape becomes expressible again.
+3. **THE MATERIALIZATION SEAM GOES AWAY WITH THE PORT MEMBER IT CALLS.** T11 and T12 made the compile
+   seam, the repair stage and the review stage call `topology.materialize()`; restoring
+   `trust/page-apply.ts`, `topology-emission.ts`, `resolver.ts`, `link-repair.ts` and
+   `link-review.ts` together removes the member AND every call to it in one step. That "together" is
+   the whole of F1: restoring four of those five files left `link-repair.ts(505,20)` and
+   `link-review.ts(613,20)` naming a member the restored port does not have, which is why
+   `tsc --noEmit` exited `2` until the two paths were added. Nothing downstream of the log depends on
+   the seam: with it gone the derived tables simply stop being rebuilt, and `rebuildWikiPageLinks`
+   remains callable exactly as PART 3 describes.
 
-**THE PROOF IT APPLIES, and how the copy was made.** A copy WITHOUT `.git` cannot run a checkout, and a
-copied `.git` FILE would point back at the real repository's `gitdir` — a `git checkout` run through
-that could have moved the REAL index. So the isolation used is a clone, which is idle toward the
-source:
+**HOW THE COPY IS MADE, and why a clone.** A copy WITHOUT `.git` cannot run a checkout, and a copied
+`.git` FILE would point back at the real repository's `gitdir` — a `git checkout` run through that
+could have moved the REAL index. So the isolation used is a clone, which is idle toward the source:
 
 ```
-mktemp -d /tmp/t8-revert-XXXXXX              -> /tmp/t8-revert-rhQUJb
+mktemp -d /tmp/t13-f1b-XXXXXX
 git clone -q --no-tags --single-branch --branch feature/wiki-topology-flip \
   /home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feature-wiki-topology-flip \
-  /tmp/t8-revert-rhQUJb/repo                            # exit 0
-cd /tmp/t8-revert-rhQUJb/repo && git log --oneline -1   # 7737967d docs(odd): pin that the flip's comparison can fail in both directions (T7)
+  <scratch>/repo                                        # exit 0
+cd <scratch>/repo && git log --oneline -1               # 897e387b (the HEAD this procedure is valid at)
 ln -s <worktree>/node_modules ./node_modules            # symlinked, never copied
 ```
 
-Every command below ran in the FOREGROUND, INSIDE the copy, and nothing wrote to the worktree:
-
-```
-$ node node_modules/typescript/bin/tsc --noEmit     # BASELINE, copy at 7737967d, before any revert
-tsc exit status: 0
-exit status 0 (no diagnostics)
-$ git checkout 9af40d05 -- <the eleven MODIFIED paths>
-checkout exit status: 0
-$ git rm -q packages/wiki/src/dimensions/wiki/topology-rows.ts
-git rm exit status: 0
-$ git diff --stat 9af40d05 -- packages src
-(EMPTY — the production tree is byte-identical to 9af40d05)
-$ node node_modules/typescript/bin/tsc --noEmit     # AFTER the revert
-tsc exit status: 0
-exit status 0 (no diagnostics)
-```
-
-So: baseline `0`, checkout `0`, `git rm` `0`, and `tsc` `0` with the production tree reconstructed at
-`9af40d05` — the revert COMPILES, with no diagnostic to report.
+The measurement taken this way at `7737967d` (eleven `M` + one `A`, `tsc` `0`, empty diff) is
+SUPERSEDED by the one quoted above, which is the same procedure re-measured and re-proved at
+`897e387b`; both ran in the FOREGROUND, INSIDE the copy, and neither wrote to the worktree. The
+`7737967d` run is not repeated here because a proof of a procedure the tree has outgrown is the exact
+defect F1 found.
 
 **THE HONEST LIMIT, in one sentence.** Reverting PRODUCTION ALONE leaves the tests at HEAD asserting
 the FLIPPED behaviour, and they will fail against the reverted code, so the tests follow the behaviour
@@ -2063,10 +2133,11 @@ copy `test/dimensions/wiki-topology-rows.test.ts:46` still imports
 `../../packages/wiki/src/dimensions/wiki/topology-rows.js` (the file step 2 deleted) and
 `test/answer-citation-viewer-stack.test.ts:7` still imports `unavailableGraphData` (count `0` in the
 reverted `graph.ts`). The full-revert form, for the record, is the same two steps over the whole
-diff — `git checkout 9af40d05 -- $(git diff --diff-filter=M --name-only 9af40d05 7737967d)` plus
-`git rm -q` of the EIGHT files the feature added outside this document
-(`packages/wiki/src/dimensions/wiki/topology-rows.ts` and the seven new `test/` files, enumerated by
-`git diff --diff-filter=A --name-only 9af40d05 HEAD`).
+diff — `git checkout 9af40d05 -- $(git diff --diff-filter=M --name-only 9af40d05 HEAD)` plus
+`git rm -q` of the TWELVE files the feature added outside this document
+(`packages/wiki/src/dimensions/wiki/topology-rows.ts` and eleven new `test/` files, enumerated at HEAD
+by `git diff --diff-filter=A --name-only 9af40d05 HEAD`, whose thirteen lines are this document plus
+those twelve).
 
 **PART 2 — WHETHER ANY STORED STATE CHANGED. IT DID NOT.**
 
@@ -2095,14 +2166,16 @@ diff — `git checkout 9af40d05 -- $(git diff --diff-filter=M --name-only 9af40d
    `rebuildWikiPageLinks(store, tx: DatabaseHandle, stackId)` takes the transaction as a PARAMETER and
    never opens one; its doc block, verbatim: "The delete and the insert are one unit on `tx`, so a
    failure leaves the previous projection untouched and a commit moves both tables to exactly what the
-   log states." The only callers measured are tests and fixtures — **no production caller**:
-   `grep -rn "rebuildWikiPageLinks(" --include=*.ts packages` outside the definition file is EMPTY, the
-   wider `grep -rn "rebuildWikiPageLinks\|projectWikiTopology" --include=*.ts packages test scripts`
-   returns only comment mentions plus `test/` call sites (and `scripts/` returns nothing), and no
-   package index re-exports it. The reader side IS wired (`viewer/snapshot.ts:55` imports
-   `readWikiTopologyRows`), so at HEAD production READS a projection whose rebuild nothing in
-   production invokes; the restore below is therefore a callable function on the harness seam, not a
-   shipped CLI command.
+   log states." WHEN THIS ENTRY WAS MEASURED (`7737967d`) the only callers were tests and fixtures —
+   **no production caller** — and the reader side was already wired (`viewer/snapshot.ts:55` imports
+   `readWikiTopologyRows`), so production READ a projection whose rebuild nothing invoked. **That half
+   of the measurement is SUPERSEDED at `897e387b`:** T11 and T12 gave the projection a production
+   caller, `topology.materialize()` on the compile, repair and review seams
+   (`topology-emission.ts:503` → `materializeProjection` → `rebuildWikiPageLinks`), so production now
+   both reads and rebuilds it. What this PART still establishes — and the only thing the restore
+   depends on — is unchanged: `rebuildWikiPageLinks` takes its transaction as a PARAMETER, no CLI ships
+   it, and the derived tables are reconstructible from the log through the harness seam below rather
+   than through a command an operator runs.
    The fixture's `rebuild()` opens the transaction like this, verbatim
    (`test/fixtures/topology-window-suite.ts:299-301`):
 
@@ -2928,3 +3001,180 @@ five others), both ancestors of it — so that checkout returns all six byte-exa
 counter or derived table is touched by it.
 
 The T9 row is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed.
+
+**L16** (T13, worker): THE CLOSE-READ'S TWO BLOCKERS AND THREE INSTRUMENT ADVISORIES, closed. Serves
+**S5** (a declared exclusion shown to BITE), **S6** (zero over a derived population whose exemptions
+are each exercised) and **S11** (a restore procedure valid at HEAD). **No production file changed**:
+the whole task is two test files, one fixture (`test/fixtures/wiki-flip-surfaces.ts`, inspected and
+left BYTE-IDENTICAL — its digest below is the digest it had before this task), and this record. The
+close-read's five findings are taken in its own order.
+
+**F1 (blocker, S11) — THE RESTORE PROCEDURE IS RE-MEASURED AND NOW VALID AT HEAD.**
+`git diff --name-status 9af40d05 HEAD -- packages src` at `897e387b` answers `13 M + 1 A` = FOURTEEN
+paths, not the twelve (eleven `M` + one `A`) L12 recorded: `packages/wiki/src/compiler/link-repair.ts`
+and `packages/wiki/src/compiler/link-review.ts` joined the set in `fd13f104` (T12), after L12 was
+measured at `7737967d`, and the record was never re-measured. The blocker was real and was REPRODUCED
+before it was repaired, on a scratch clone (`mktemp -d /tmp/t13-f1-XXXXXX`, `git clone --no-tags
+--single-branch --branch feature/wiki-topology-flip`, `node_modules` symlinked):
+
+```
+$ git checkout 9af40d05 -- <the ELEVEN M paths the record listed>   # exit 0
+$ git rm -q packages/wiki/src/dimensions/wiki/topology-rows.ts      # exit 0
+$ node node_modules/typescript/bin/tsc --noEmit
+packages/wiki/src/compiler/link-repair.ts(505,20): error TS2339: Property 'materialize' does not exist on type 'PageTopologyEmitter'.
+packages/wiki/src/compiler/link-review.ts(613,20): error TS2339: Property 'materialize' does not exist on type 'PageTopologyEmitter'.
+tsc exit status: 2
+$ git checkout 9af40d05 -- packages/wiki/src/compiler/link-repair.ts packages/wiki/src/compiler/link-review.ts
+$ node node_modules/typescript/bin/tsc --noEmit                        # exit 0
+$ git diff --stat 9af40d05 -- packages src                             # EMPTY
+```
+
+So the two missing paths were the ONLY difference. L12 was then rewritten with the corrected
+procedure and proved STANDING ALONE on a FRESH clone (`/tmp/t13-f1b-XXXXXX`) put through exactly the
+two statements it now records — THIRTEEN `M` paths, then `git rm -q` of the one `A` path:
+
+```
+$ node node_modules/typescript/bin/tsc --noEmit     # baseline, copy at 897e387b: exit 0
+$ <statement 1: git checkout 9af40d05 -- 13 paths>  # checkout exit 0
+$ <statement 2: git rm -q …/topology-rows.ts>       # git rm exit 0
+$ git diff --stat 9af40d05 -- packages src          # EMPTY
+$ git diff --name-status 9af40d05 -- packages src | wc -l   # 0
+$ node node_modules/typescript/bin/tsc --noEmit     # after the revert: exit 0
+```
+
+Three further statements inside L12 were corrected in the same edit, because a restore record that is
+right in its command and wrong around it is still wrong: the proof block taken at `7737967d` is marked
+SUPERSEDED and not repeated (a proof of a procedure the tree has outgrown is the defect F1 found); the
+full-revert form's added-file count moved from EIGHT to TWELVE (`topology-rows.ts` plus eleven `test/`
+files, enumerated at HEAD); and PART 3's "no production caller" measurement is marked superseded at
+`897e387b`, since T11/T12 gave `rebuildWikiPageLinks` a production caller through
+`topology.materialize()` — the part the restore depends on (the function takes its transaction as a
+PARAMETER and no CLI ships it) stands unchanged. PART 1 also gained item 3: what restoring the port
+member's five call sites TOGETHER restores, and why restoring four of the five was F1's failure.
+
+**F2 (blocker, S5) — THE CURATED-LINKS EXCLUSION NOW BITES, through the PRODUCTION store.**
+`grep -rin curated test/topology-flip-* test/fixtures/wiki-flip-surfaces.ts` had zero matches: the
+declaration promised "a fixture carrying curated rows whose edge set differs from the body's" and no
+case carried any. The rows are now written by `createRowCuratedLinkStore(harness.db, stackId).record(…)`
+— the exact call `link-review.ts:552` makes — with records built by `createCuratedLink`, production's
+own constructor and key, and a FIXED `createdAt` so nothing in the case reads a clock. No SQL is
+written by the test and no column is invented. The two edges are `gamma-topic -> alpha-topic` and
+`gamma-topic -> beta-topic`, declared BEFORE the number is seen, and no body of the corpus states
+either. The state is production's own DEAD-RECORD state, named in the row store's header: the anchor
+mention has gone from the body, `drop` is the operation that would remove the row, and the file-backed
+seam this fixture builds never reaches the row store. Asserted, in this order: the store HOLDS the
+rows (`recorded` = 2 and a `load` returns both pairs); NO captured surface carries either edge —
+`bodies edges`, `bodies ghosts`, `log fold edges`, `materialized table edges` each asserted
+SEPARATELY, so a failure names the surface that leaked; the real number's edges are ZERO; and the SAME
+corpus against the SAME log, compared WITH those rows, reports them — printed for the record:
+
+```
+[WITH THE CURATED TABLE COMPARED CORPUS-1] bodies_not_in_log edges 2 nodes 1 ["concepts/gamma-topic -> concepts/alpha-topic","concepts/gamma-topic -> concepts/beta-topic","concepts/retired-note"] | log_not_in_bodies edges 0 nodes 0 []
+```
+
+The `narrowed` surface became a field of `CorpusNumber` so the synthetic comparison is built from the
+very surface the number is taken over rather than from a reconstruction, and the comparison's nodes
+are asserted unchanged: a curated EDGE adds no node, so the open node residual is the same retired
+identities.
+
+**F3 (advisory) — NO SILENT SKIP. THE NUMBER IS ASSERTED OR THE RUN IS RED.** The four
+number-carrying cases were `it.skipIf(!harness.reachable)`: a Docker-less run was GREEN with four
+skips, printed no number, and nothing asserted that a number had ever been taken. Each is now a plain
+`it` whose first statement is `requireDatabase()`, which asserts `harness.reachable === true` with the
+witnesses suite's own sentence and fails BEFORE any assertion. NO case in the file legitimately
+tolerates an absent database — every one of them exists to assert a number — so the header says so and
+carries no exception. Evidence: no EXECUTABLE `it.skipIf` survives — `grep -c "it\.skipIf"` answers `1`
+and that single occurrence is the literal inside the header paragraph above — and the run reports
+`Tests 22 passed (22)` with no `skipped` line.
+
+**F4 (advisory) — THE COMPARISON'S MEMBERSHIP IS ASSERTED EQUAL TO THE RESOLVER'S INDEX.**
+`expectMembershipIsTheResolverIndex` runs in BOTH corpus number cases and compares
+`number.narrowing.membership` (what `numberFor` derived via `indexMembershipOf(corpus)`, i.e. the
+DECLARED corpus) with `createIndexMembershipSource(harness.db, stackId).membership()`: the resolver's
+own index membership, its rows read UNFILTERED and then narrowed by `isIndexMember` — the predicate
+`resolver.ts:248` applies to every entry of the title index. That seam is the one REACHABLE from a
+suite: `buildTitleIndex` is not exported, and a second spelling of its file-system filter inside a
+test would be the very drift the assertion exists to catch. One equality, both directions: a change to
+the corpus declaration or to the index's rule fails it.
+
+**F5 (advisory) — THE ROWS.** T0 is `done` on MEASURED evidence, taken now rather than inherited:
+`node_modules/.pnpm` present, `node_modules/.package-lock.json` ABSENT, `node_modules/@repo` holding
+four links (`api`, `foundation`, `kg`, `wiki`), and `pnpm-lock.yaml` byte-identical to the base
+(`git diff --name-only 9af40d05 HEAD -- pnpm-lock.yaml` → 0 paths). T10 stays `pending`, with the note
+the row now carries: the gate is commissioned separately and must run on the FINAL tree.
+
+**The close-read's three durable probes.** (a) APPLIED: `SCAN_ROOTS` is now `['packages/wiki/src',
+'packages/llmwiki-kg/ts/src', 'packages/foundation/src', 'src']` — the regex, the inventory and the
+statement count are untouched, so only the population the same claim is measured over grew, and the
+widened walk still finds exactly the projector with its four statements
+(`grep -rniE "(insert|update|delete)\s+(into\s+|from\s+)?wiki\.page_(links|nodes)" --include=*.ts
+packages/ src` → four hits, all in `topology-projection.ts`). Measured population: 860 production files
+scanned, 456 test-shaped skipped, `src/` absent and therefore skipped. (b) APPLIED:
+`expectARealPopulationFirst` no longer reads fixed indices; it locates each of the six labels
+(`POPULATION`, `NARROWING`, `RAW`, `EXEMPTION`, `NUMBER`, `NODE RESIDUAL`) and asserts the pairwise
+ORDER, so inserting a line can no longer move an index and leave an unordered document green. (c)
+nothing was duplicated: (a) is a widening of the existing pin and (b) is a rewrite of the existing
+helper, and neither F2's bite nor F4's equality restates either.
+
+**CHECKS ACTUALLY RUN, exact commands and observed results.**
+
+- The six-file comparison suite, BEFORE any edit (`/tmp/t13-before/run.log`): exit 0,
+  `Test Files 6 passed (6)`, `Tests 21 passed (21)`, 41 `[`-prefixed lines.
+- The same command AFTER every edit: exit 0, `Test Files 6 passed (6)`, `Tests 22 passed (22)`, 42
+  `[`-prefixed lines. `diff` of the two `[`-only captures → exactly TWO differences: the
+  `[test-database]` container line (its generated name and port differ per run and are asserted
+  nowhere) and the ONE new `[WITH THE CURATED TABLE COMPARED CORPUS-1]` line quoted above. Every
+  pre-existing population, narrowing, raw, exemption, number and node-residual line is BYTE-IDENTICAL
+  and in the same order.
+- MUTATION (i), on the scratch clone with final content: the bodies surface made to READ
+  `wiki.curated_links` (`bodiesSurfaceOf` loads the row store and appends its pairs) →
+  `FAIL … corpus 1: the CURATED-LINKS exclusion BITES …` with
+  `AssertionError: the CURATED edge reached the bodies edges surface, so the exclusion that declares it
+  out of the compared surface is a fiction: expected [ …(2) ] to deeply equal []`, `Tests 1 failed |
+  5 passed (6)`. Fixture restored byte-exactly; `sha256` before and after both
+  `61c99ec6f297a994d7fa7897ec143cd207bda3277606071064d6df09ce119ba8`, and the re-run is
+  `Tests 6 passed (6)`.
+- MUTATION (ii), same clone: `numberFor`'s membership narrowed away from the resolver's index
+  (`indexMembershipOf(corpus)` filtered to drop `gamma-topic`) →
+  `FAIL … corpus 1: population, ruled narrowing …` with
+  `AssertionError: CORPUS-1: the membership the comparison narrows with must BE the resolver's index
+  membership. compared ["alpha-topic","beta-topic"] resolver ["alpha-topic","beta-topic","gamma-topic"]`,
+  `Tests 3 failed | 3 passed (6)`. Restored byte-exactly; `sha256` both before and after
+  `7f3ef1b70dde2a84d8fcbc97dd712fd229c631b3616081cd35c79e1c5e91e205`, re-run `Tests 6 passed (6)`.
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics.
+  `tsc --noEmit -p tsconfig.test.json` reports 0 errors attributable to either touched test file (the
+  tree's pre-existing baseline is unchanged by this task).
+- `./node_modules/.bin/fallow --root . audit --gate new-only` → exit 0,
+  `✓ No issues in 49 changed files (2.82s)`; scope note, declared rather than glossed: the tool printed
+  `Audit scope: 49 changed files vs main (897e387b..HEAD)`, i.e. it measured the branch range and not
+  the uncommitted working tree.
+- `corepack pnpm run lint` was ALSO run, though the assignment did not name it, because a new
+  `max-lines-per-function` violation on the new case was observed and had to be cleared: the first run
+  reported `test/topology-flip-divergence.test.ts:777 max-lines-per-function … (43). Maximum allowed is
+  39`, then `max-lines File has too many lines (400). Maximum allowed is 399` after the first fix. Both
+  are cleared by splitting the case into three helpers rather than by loosening anything: re-run →
+  ZERO lines mention either touched file, and the ten inherited excesses L4's addendum names are the
+  only ones left (still red at the base, still not this feature's to fix).
+- `git status --short` → exactly three paths, all inside the allowed surfaces:
+  `M odd/tasks/wiki-topology-flip.md`, `M test/dimensions/wiki-projection-sole-writer.test.ts`,
+  `M test/topology-flip-divergence.test.ts`. The fixture is byte-identical and does not appear.
+
+**NOT RUN, declared rather than implied.** The full-suite gate (`turbo run test --filter=//`) is
+T10's and needs the Manager's window; the mutation pins above are focused, not the gate of record.
+`tsconfig.test.json`'s full run has a pre-existing baseline this task did not move. No production file
+was touched, so no behaviour changed and there is nothing to re-pin: the flip's own witnesses stand
+exactly as L4, L10, L13 and L14 recorded them.
+
+**SCRATCH, and it was removed.** Six directories were created OUTSIDE the worktree and all six were
+deleted in the same command that took the last checks: `/tmp/t13-before/` and `/tmp/t13-after/` (the
+two suite logs the byte comparison quotes above), `/tmp/t13-scratch/` (the clone that carried both
+mutations and their digests), the two F1 clones `/tmp/t13-f1-vd6IsL/` (the reproduced blocker and
+its one-step repair) and `/tmp/t13-f1b-zKvDy5/` (the corrected procedure proved standing alone), and
+`/tmp/t13-mut-OGQLv4/` (both mutations repeated against the final content).
+Both mutations were then REPEATED against the FINAL byte content of the two files — the case was
+refactored twice to clear the lint ratchet after the first pair of runs — in a fresh clone
+(`/tmp/t13-mut-OGQLv4`), with the same two failures observed verbatim and the same two digests
+(`7f3ef1b7…` for the test, `61c99ec6…` for the fixture) verified before and after restoration.
+`ls -d /tmp/t13-*` now answers nothing.
+
+T13 is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed.
