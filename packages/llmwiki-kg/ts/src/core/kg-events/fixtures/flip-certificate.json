@@ -1,0 +1,2057 @@
+{
+  "producedBy": "bc5920ff",
+  "provenance": "these are what bc5920ff wrote, not a spec; when the projection is the only writer, every change to a write rule must update the certificate deliberately",
+  "producer": {
+    "commit": "bc5920ff770f6e458018e4b8e2dd8a6900f529e1",
+    "tree": "25ead6bf1a237857e118ae3d7ce69f96b589b19c",
+    "schema": {
+      "path": "packages/llmwiki-kg/db/schema.sql",
+      "blob": "b5f7539991a2f0f56def717f0e0f89173f0f56c6"
+    },
+    "image": "pgvector/pgvector:pg16"
+  },
+  "stackId": "00000000-0000-4000-8000-00000000f11f",
+  "events": [
+    {
+      "seq": "1",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.718Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+        "name": "Alpha",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "properties": {},
+        "description": "",
+        "identityKey": "alpha",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "10",
+      "streamKey": "[\"acme\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.743Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
+        "name": "Acme",
+        "type": "ALIEN",
+        "class": {
+          "reason": "UNKNOWN_ENTITY_TYPE",
+          "verdict": "rejected",
+          "offending": "ALIEN"
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.5,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "properties": {},
+        "description": "",
+        "identityKey": "acme",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "11",
+      "streamKey": "[\"acme\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.744Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "ALIEN",
+        "reason": "UNKNOWN_ENTITY_TYPE",
+        "eventType": "NodeTypeRejected",
+        "identityKey": "acme"
+      }
+    },
+    {
+      "seq": "12",
+      "streamKey": "[\"acme\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.746Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "acme"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    },
+    {
+      "seq": "13",
+      "streamKey": "[\"zed\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.750Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
+        "name": "Zed",
+        "type": "BLOB",
+        "class": {
+          "reason": "UNKNOWN_ENTITY_TYPE",
+          "verdict": "rejected",
+          "offending": "BLOB"
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.5,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "properties": {},
+        "description": "",
+        "identityKey": "zed",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "14",
+      "streamKey": "[\"zed\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.752Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "BLOB",
+        "reason": "UNKNOWN_ENTITY_TYPE",
+        "eventType": "NodeTypeRejected",
+        "identityKey": "zed"
+      }
+    },
+    {
+      "seq": "15",
+      "streamKey": "[\"zed\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.754Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "zed"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    },
+    {
+      "seq": "16",
+      "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.765Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
+        "to": "beta",
+        "from": "alpha",
+        "type": "RELATES_TO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeDeclared",
+        "predicate": "relates to",
+        "confidence": 0.7,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "description": "",
+        "identityKey": "relates to",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "17",
+      "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.767Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "beta",
+            "from": "alpha",
+            "type": "RELATES_TO",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    },
+    {
+      "seq": "18",
+      "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.771Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "61102d42-920d-4d3a-af6b-1dac9d954293",
+        "to": "beta",
+        "from": "alpha",
+        "type": "DEJA_SIN_EFECTO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeDeclared",
+        "predicate": "deja sin efecto",
+        "confidence": 0.7,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "description": "",
+        "identityKey": "deja sin efecto",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "19",
+      "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.773Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "beta",
+            "from": "alpha",
+            "type": "DEJA_SIN_EFECTO",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    },
+    {
+      "seq": "2",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.721Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "alpha"
+      }
+    },
+    {
+      "seq": "20",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.796Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "alpha"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "21",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.799Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.6,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "Alpha pays the invoices for every tenant",
+        "identityKey": "alpha"
+      }
+    },
+    {
+      "seq": "22",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 6,
+      "occurredAt": "2026-12-11T05:37:34.800Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "alpha"
+      }
+    },
+    {
+      "seq": "23",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.804Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "beta"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "24",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.806Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.7,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "",
+        "identityKey": "beta"
+      }
+    },
+    {
+      "seq": "25",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 6,
+      "occurredAt": "2026-12-11T05:37:34.807Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "beta"
+      }
+    },
+    {
+      "seq": "26",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.811Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "gamma"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "27",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.812Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.9,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "",
+        "identityKey": "gamma"
+      }
+    },
+    {
+      "seq": "28",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 6,
+      "occurredAt": "2026-12-11T05:37:34.814Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "gamma"
+      }
+    },
+    {
+      "seq": "29",
+      "streamKey": "[\"acme\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.817Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "acme"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "3",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.723Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "alpha"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    },
+    {
+      "seq": "30",
+      "streamKey": "[\"acme\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.819Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.7,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "",
+        "identityKey": "acme"
+      }
+    },
+    {
+      "seq": "31",
+      "streamKey": "[\"acme\"]",
+      "streamVersion": 6,
+      "occurredAt": "2026-12-11T05:37:34.820Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "COMPANY",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "acme"
+      }
+    },
+    {
+      "seq": "32",
+      "streamKey": "[\"zed\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.823Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "zed"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "33",
+      "streamKey": "[\"zed\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.825Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.7,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "",
+        "identityKey": "zed"
+      }
+    },
+    {
+      "seq": "34",
+      "streamKey": "[\"zed\"]",
+      "streamVersion": 6,
+      "occurredAt": "2026-12-11T05:37:34.826Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "THING",
+        "reason": "SUBJECT_TYPE_NOT_IN_DOMAIN",
+        "eventType": "NodeTypeRejected",
+        "identityKey": "zed"
+      }
+    },
+    {
+      "seq": "35",
+      "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.836Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "beta",
+        "from": "alpha",
+        "type": "RELATES_TO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeCorroborated",
+        "confidence": 0.9,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "the second source says more about the relation"
+      }
+    },
+    {
+      "seq": "36",
+      "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.837Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "beta",
+            "from": "alpha",
+            "type": "RELATES_TO",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "37",
+      "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.840Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "beta",
+        "from": "alpha",
+        "type": "DEJA_SIN_EFECTO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeCorroborated",
+        "confidence": 0.9,
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50",
+        "description": "the absorbed assertion own words"
+      }
+    },
+    {
+      "seq": "38",
+      "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:34.842Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "beta",
+            "from": "alpha",
+            "type": "DEJA_SIN_EFECTO",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "034c59ee-5335-4e83-919c-ab08505e0b50"
+      }
+    },
+    {
+      "seq": "39",
+      "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.874Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "beta",
+        "from": "alpha",
+        "type": "RELATES_TO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeCorroborated",
+        "confidence": 0.7,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "description": ""
+      }
+    },
+    {
+      "seq": "4",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.727Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+        "name": "Beta",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "properties": {},
+        "description": "",
+        "identityKey": "beta",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "40",
+      "streamKey": "[\"alpha\",\"beta\",\"deja_sin_efecto\",null,null]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:34.878Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "beta",
+        "from": "alpha",
+        "type": "DEJA_SIN_EFECTO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeCorroborated",
+        "confidence": 0.7,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "description": ""
+      }
+    },
+    {
+      "seq": "41",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 7,
+      "occurredAt": "2026-12-11T05:37:34.899Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "alpha"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24"
+      }
+    },
+    {
+      "seq": "42",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 8,
+      "occurredAt": "2026-12-11T05:37:34.901Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.7,
+        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+        "description": "",
+        "identityKey": "alpha"
+      }
+    },
+    {
+      "seq": "43",
+      "streamKey": "[\"alpha\"]",
+      "streamVersion": 9,
+      "occurredAt": "2026-12-11T05:37:34.903Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "alpha"
+      }
+    },
+    {
+      "seq": "44",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 7,
+      "occurredAt": "2026-12-11T05:37:34.906Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "beta"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24"
+      }
+    },
+    {
+      "seq": "45",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 8,
+      "occurredAt": "2026-12-11T05:37:34.907Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeCorroborated",
+        "confidence": 0.7,
+        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+        "description": "",
+        "identityKey": "beta"
+      }
+    },
+    {
+      "seq": "46",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 9,
+      "occurredAt": "2026-12-11T05:37:34.909Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "beta"
+      }
+    },
+    {
+      "seq": "47",
+      "streamKey": "[\"alpha\",\"beta\",\"opposes\",null,null]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.919Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "6e149d13-229c-4b99-bf7f-af22704b28e3",
+        "to": "beta",
+        "from": "alpha",
+        "type": "OPPOSES",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeDeclared",
+        "predicate": "opposes",
+        "confidence": 0.8,
+        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+        "description": "the retyped claim",
+        "identityKey": "opposes",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "48",
+      "streamKey": "[\"alpha\",\"beta\",\"opposes\",null,null]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.920Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "beta",
+            "from": "alpha",
+            "type": "OPPOSES",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "ab2b57d0-5d34-4064-a474-e0701ec50d24"
+      }
+    },
+    {
+      "seq": "49",
+      "streamKey": "[\"solo one\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.943Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
+        "name": "Solo One",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b",
+        "properties": {},
+        "description": "",
+        "identityKey": "solo one",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "5",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.728Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "beta"
+      }
+    },
+    {
+      "seq": "50",
+      "streamKey": "[\"solo one\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.945Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "solo one"
+      }
+    },
+    {
+      "seq": "51",
+      "streamKey": "[\"solo one\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.946Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "solo one"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "52",
+      "streamKey": "[\"solo two\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.951Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+        "name": "Solo Two",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b",
+        "properties": {},
+        "description": "",
+        "identityKey": "solo two",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "53",
+      "streamKey": "[\"solo two\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.952Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "solo two"
+      }
+    },
+    {
+      "seq": "54",
+      "streamKey": "[\"solo two\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.953Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "solo two"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "55",
+      "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.962Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "daf87202-8e7b-4169-87b3-ea692090d140",
+        "to": "solo two",
+        "from": "solo one",
+        "type": "RELATES_TO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeDeclared",
+        "predicate": "relates to",
+        "confidence": 0.7,
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b",
+        "description": "",
+        "identityKey": "relates to",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "56",
+      "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.964Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "solo two",
+            "from": "solo one",
+            "type": "RELATES_TO",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "57",
+      "streamKey": "[\"review alpha\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.983Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "ef6de515-3dc1-45ee-a242-f95ed6e1166b",
+        "name": "Review Alpha",
+        "type": "service",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": null,
+        "properties": {},
+        "provenance": {
+          "pipeline": "human-review",
+          "verified": true,
+          "sourceKind": "backfeed"
+        },
+        "description": "declared by a reviewer",
+        "identityKey": "review alpha",
+        "extractedByModel": null
+      }
+    },
+    {
+      "seq": "58",
+      "streamKey": "[\"review beta\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.987Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "9b1c344d-334f-4b6c-b5ae-39d3b1a0cf25",
+        "name": "Review Beta",
+        "type": "service",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.7,
+        "documentId": null,
+        "properties": {},
+        "provenance": {
+          "pipeline": "human-review",
+          "verified": true,
+          "sourceKind": "backfeed"
+        },
+        "description": null,
+        "identityKey": "review beta",
+        "extractedByModel": null
+      }
+    },
+    {
+      "seq": "59",
+      "streamKey": "[\"review alpha\",\"review beta\",\"relates_to\",null,null]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.997Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "60f00d4f-935d-4b57-8405-5f996a3ca027",
+        "to": "review beta",
+        "from": "review alpha",
+        "type": "RELATES_TO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeDeclared",
+        "predicate": "RELATES_TO",
+        "confidence": 0.7,
+        "documentId": null,
+        "provenance": {
+          "pipeline": "human-review",
+          "verified": true,
+          "sourceKind": "backfeed"
+        },
+        "description": "the reviewer says so",
+        "identityKey": "relates_to",
+        "extractedByModel": null
+      }
+    },
+    {
+      "seq": "6",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.730Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "beta"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    },
+    {
+      "seq": "60",
+      "streamKey": "[\"review alpha\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:35.000Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeApproved",
+        "confidence": 0.7,
+        "provenance": {
+          "pipeline": "human-review",
+          "verified": true,
+          "sourceKind": "backfeed"
+        },
+        "description": "the reviewer described this service at length",
+        "identityKey": "review alpha"
+      }
+    },
+    {
+      "seq": "61",
+      "streamKey": "[\"review alpha\",\"review beta\",\"relates_to\",null,null]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:35.006Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "review beta",
+        "from": "review alpha",
+        "type": "RELATES_TO",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeCorroborated",
+        "confidence": 0.9,
+        "documentId": null,
+        "provenance": {
+          "pipeline": "human-review",
+          "verified": true,
+          "sourceKind": "backfeed"
+        },
+        "description": "the reviewer restated the relation with more confidence"
+      }
+    },
+    {
+      "seq": "62",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 7,
+      "occurredAt": "2026-12-11T05:37:35.038Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeDescriptionSynthesized",
+        "description": "Gamma, compiled.",
+        "identityKey": "gamma"
+      }
+    },
+    {
+      "seq": "63",
+      "streamKey": "[\"beta\"]",
+      "streamVersion": 10,
+      "occurredAt": "2026-12-11T05:37:35.073Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeClassificationRecorded",
+        "identityKey": "beta",
+        "classification": {
+          "state": "classified",
+          "readout": {
+            "model": "model-v1",
+            "choice": "COMPANY",
+            "confidence": 0.82,
+            "topProbability": 0.91
+          },
+          "supportState": "supported",
+          "canonicalType": "COMPANY",
+          "catalogVersion": "catalog-v1",
+          "classifierVersion": "classifier-v1"
+        }
+      }
+    },
+    {
+      "seq": "64",
+      "streamKey": "[\"alpha\",\"beta\",\"relates_to\",null,null]",
+      "streamVersion": 6,
+      "occurredAt": "2026-12-11T05:37:35.078Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "beta",
+        "from": "alpha",
+        "type": "RELATES_TO",
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeClassificationRecorded",
+        "classification": {
+          "state": "classified",
+          "readout": {
+            "model": "model-v1",
+            "choice": "RELATES_TO",
+            "confidence": 0.66,
+            "topProbability": 0.77
+          },
+          "supportState": "supported",
+          "canonicalType": "RELATES_TO",
+          "compatibility": "compatible",
+          "catalogVersion": "catalog-v1",
+          "classifierVersion": "classifier-v1"
+        }
+      }
+    },
+    {
+      "seq": "65",
+      "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:35.097Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "to": "solo two",
+        "from": "solo one",
+        "type": "RELATES_TO",
+        "modality": null,
+        "polarity": null,
+        "eventType": "EdgeRetired"
+      }
+    },
+    {
+      "seq": "66",
+      "streamKey": "[\"solo one\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:35.101Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeRetired",
+        "identityKey": "solo one"
+      }
+    },
+    {
+      "seq": "67",
+      "streamKey": "[\"solo two\"]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:35.103Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "NodeRetired",
+        "identityKey": "solo two"
+      }
+    },
+    {
+      "seq": "68",
+      "streamKey": "[\"solo one\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:35.107Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "solo one"
+        },
+        "eventType": "DocumentDetached",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "69",
+      "streamKey": "[\"solo two\"]",
+      "streamVersion": 5,
+      "occurredAt": "2026-12-11T05:37:35.109Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "solo two"
+        },
+        "eventType": "DocumentDetached",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "7",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:34.735Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
+        "name": "Gamma",
+        "type": "concept",
+        "class": {
+          "reason": null,
+          "verdict": "accepted",
+          "offending": null
+        },
+        "eventType": "NodeDeclared",
+        "confidence": 0.6,
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+        "properties": {},
+        "description": "gamma is stated first",
+        "identityKey": "gamma",
+        "extractedByModel": "claude-sonnet-4-5"
+      }
+    },
+    {
+      "seq": "70",
+      "streamKey": "[\"solo one\",\"solo two\",\"relates_to\",null,null]",
+      "streamVersion": 4,
+      "occurredAt": "2026-12-11T05:37:35.111Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "edge",
+          "identity": {
+            "to": "solo two",
+            "from": "solo one",
+            "type": "RELATES_TO",
+            "modality": null,
+            "polarity": null
+          }
+        },
+        "eventType": "DocumentDetached",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "71",
+      "streamKey": "[\"document:90348646-aad2-441d-b458-74662daa6d9b\"]",
+      "streamVersion": 1,
+      "occurredAt": "2026-12-11T05:37:35.114Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "eventType": "DocumentForgotten",
+        "documentId": "90348646-aad2-441d-b458-74662daa6d9b"
+      }
+    },
+    {
+      "seq": "8",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 2,
+      "occurredAt": "2026-12-11T05:37:34.737Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "type": "concept",
+        "eventType": "NodeTypeClassified",
+        "identityKey": "gamma"
+      }
+    },
+    {
+      "seq": "9",
+      "streamKey": "[\"gamma\"]",
+      "streamVersion": 3,
+      "occurredAt": "2026-12-11T05:37:34.738Z",
+      "stackId": "00000000-0000-4000-8000-00000000f11f",
+      "payload": {
+        "subject": {
+          "kind": "node",
+          "identityKey": "gamma"
+        },
+        "eventType": "DocumentAttached",
+        "documentId": "17b5e9b6-db3b-432f-9323-1e554d5b1adb"
+      }
+    }
+  ],
+  "tables": [
+    {
+      "table": "ontology_entities",
+      "keyOf": "entity.identity_key",
+      "rows": [
+        {
+          "key": "acme",
+          "cells": {
+            "id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Acme",
+            "type": "COMPANY",
+            "description": "",
+            "confidence": "0.55",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "acme",
+            "proposed_type": "ALIEN",
+            "retired_at": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "updated_at": "2026-12-11T05:37:34.788Z",
+            "last_seen_at": "2026-12-11T05:37:34.788Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "alpha",
+          "cells": {
+            "id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Alpha",
+            "type": "concept",
+            "description": "Alpha pays the invoices for every tenant",
+            "confidence": "0.8",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "alpha",
+            "proposed_type": "concept",
+            "retired_at": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "updated_at": "2026-12-11T05:37:34.893Z",
+            "last_seen_at": "2026-12-11T05:37:34.893Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "beta",
+          "cells": {
+            "id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Beta",
+            "type": "concept",
+            "description": "",
+            "confidence": "0.8",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "beta",
+            "proposed_type": "concept",
+            "retired_at": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": "classified",
+            "canonical_type": "COMPANY",
+            "support_state": "supported",
+            "jev_choice": "COMPANY",
+            "jev_confidence": "0.82",
+            "jev_top_probability": "0.91",
+            "jev_model": "model-v1",
+            "catalog_version": "catalog-v1",
+            "classifier_version": "classifier-v1",
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "updated_at": "2026-12-11T05:37:34.893Z",
+            "last_seen_at": "2026-12-11T05:37:34.893Z",
+            "jev_classified_at": "2026-12-11T05:37:35.070Z",
+            "classification_updated_at": "2026-12-11T05:37:35.070Z"
+          }
+        },
+        {
+          "key": "gamma",
+          "cells": {
+            "id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Gamma",
+            "type": "concept",
+            "description": "Gamma, compiled.",
+            "confidence": "0.65",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "gamma",
+            "proposed_type": "concept",
+            "retired_at": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "updated_at": "2026-12-11T05:37:35.035Z",
+            "last_seen_at": "2026-12-11T05:37:34.788Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "review alpha",
+          "cells": {
+            "id": "ef6de515-3dc1-45ee-a242-f95ed6e1166b",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Review Alpha",
+            "type": "service",
+            "description": "the reviewer described this service at length",
+            "confidence": "0.8",
+            "properties": "{}",
+            "verified": "true",
+            "source_kind": "backfeed",
+            "pipeline": "human-review",
+            "extracted_by_model": null,
+            "identity_key": "review alpha",
+            "proposed_type": "service",
+            "retired_at": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.979Z",
+            "extracted_at": "2026-12-11T05:37:34.979Z",
+            "updated_at": "2026-12-11T05:37:34.979Z",
+            "last_seen_at": "2026-12-11T05:37:34.979Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "review beta",
+          "cells": {
+            "id": "9b1c344d-334f-4b6c-b5ae-39d3b1a0cf25",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Review Beta",
+            "type": "service",
+            "description": null,
+            "confidence": "0.7",
+            "properties": "{}",
+            "verified": "true",
+            "source_kind": "backfeed",
+            "pipeline": "human-review",
+            "extracted_by_model": null,
+            "identity_key": "review beta",
+            "proposed_type": "service",
+            "retired_at": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.979Z",
+            "extracted_at": "2026-12-11T05:37:34.979Z",
+            "updated_at": "2026-12-11T05:37:34.979Z",
+            "last_seen_at": "2026-12-11T05:37:34.979Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "solo one",
+          "cells": {
+            "id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Solo One",
+            "type": "concept",
+            "description": "",
+            "confidence": "0.7",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "solo one",
+            "proposed_type": "concept",
+            "retired_at": "2026-12-11 05:37:35.0922+00",
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.936Z",
+            "extracted_at": "2026-12-11T05:37:34.936Z",
+            "updated_at": "2026-12-11T05:37:34.936Z",
+            "last_seen_at": "2026-12-11T05:37:34.936Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "solo two",
+          "cells": {
+            "id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Solo Two",
+            "type": "concept",
+            "description": "",
+            "confidence": "0.7",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "solo two",
+            "proposed_type": "concept",
+            "retired_at": "2026-12-11 05:37:35.0922+00",
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.936Z",
+            "extracted_at": "2026-12-11T05:37:34.936Z",
+            "updated_at": "2026-12-11T05:37:34.936Z",
+            "last_seen_at": "2026-12-11T05:37:34.936Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        },
+        {
+          "key": "zed",
+          "cells": {
+            "id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "name": "Zed",
+            "type": "BLOB",
+            "description": "",
+            "confidence": "0.55",
+            "properties": "{}",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "identity_key": "zed",
+            "proposed_type": "BLOB",
+            "retired_at": null,
+            "ontology_verdict": "rejected",
+            "ontology_rejection_reason": "UNKNOWN_ENTITY_TYPE",
+            "ontology_offending_type": "BLOB",
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "updated_at": "2026-12-11T05:37:34.788Z",
+            "last_seen_at": "2026-12-11T05:37:34.788Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null
+          }
+        }
+      ]
+    },
+    {
+      "table": "ontology_relationships",
+      "keyOf": "source_entity.identity_key || '|' || target_entity.identity_key || '|' || edge.type || '|' || coalesce(edge.polarity, '') || '|' || coalesce(edge.modality, '')",
+      "rows": [
+        {
+          "key": "alpha|beta|DEJA_SIN_EFECTO||",
+          "cells": {
+            "id": "61102d42-920d-4d3a-af6b-1dac9d954293",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "from_entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "to_entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "type": "DEJA_SIN_EFECTO",
+            "polarity": null,
+            "modality": null,
+            "predicate": "deja sin efecto",
+            "identity_key": "deja sin efecto",
+            "description": "the absorbed assertion own words",
+            "confidence": "0.9",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "retired_at": null,
+            "compatibility": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null,
+            "superseded_at": null,
+            "superseded_by": null,
+            "superseded_reason": null
+          }
+        },
+        {
+          "key": "alpha|beta|OPPOSES||",
+          "cells": {
+            "id": "6e149d13-229c-4b99-bf7f-af22704b28e3",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "from_entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "to_entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "type": "OPPOSES",
+            "polarity": null,
+            "modality": null,
+            "predicate": "opposes",
+            "identity_key": "opposes",
+            "description": "the retyped claim",
+            "confidence": "0.8",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "retired_at": null,
+            "compatibility": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.893Z",
+            "extracted_at": "2026-12-11T05:37:34.893Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null,
+            "superseded_at": null,
+            "superseded_by": null,
+            "superseded_reason": null
+          }
+        },
+        {
+          "key": "alpha|beta|RELATES_TO||",
+          "cells": {
+            "id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "from_entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "to_entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "type": "RELATES_TO",
+            "polarity": null,
+            "modality": null,
+            "predicate": "relates to",
+            "identity_key": "relates to",
+            "description": "the second source says more about the relation",
+            "confidence": "0.9",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "retired_at": null,
+            "compatibility": "compatible",
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": "classified",
+            "canonical_type": "RELATES_TO",
+            "support_state": "supported",
+            "jev_choice": "RELATES_TO",
+            "jev_confidence": "0.66",
+            "jev_top_probability": "0.77",
+            "jev_model": "model-v1",
+            "catalog_version": "catalog-v1",
+            "classifier_version": "classifier-v1",
+            "created_at": "2026-12-11T05:37:34.705Z",
+            "extracted_at": "2026-12-11T05:37:34.705Z",
+            "jev_classified_at": "2026-12-11T05:37:35.070Z",
+            "classification_updated_at": "2026-12-11T05:37:35.070Z",
+            "superseded_at": null,
+            "superseded_by": null,
+            "superseded_reason": null
+          }
+        },
+        {
+          "key": "review alpha|review beta|RELATES_TO||",
+          "cells": {
+            "id": "60f00d4f-935d-4b57-8405-5f996a3ca027",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "from_entity_id": "ef6de515-3dc1-45ee-a242-f95ed6e1166b",
+            "to_entity_id": "9b1c344d-334f-4b6c-b5ae-39d3b1a0cf25",
+            "type": "RELATES_TO",
+            "polarity": null,
+            "modality": null,
+            "predicate": "RELATES_TO",
+            "identity_key": "relates_to",
+            "description": "the reviewer restated the relation with more confidence",
+            "confidence": "0.9",
+            "verified": "true",
+            "source_kind": "backfeed",
+            "pipeline": "human-review",
+            "extracted_by_model": null,
+            "retired_at": null,
+            "compatibility": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.979Z",
+            "extracted_at": "2026-12-11T05:37:34.979Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null,
+            "superseded_at": null,
+            "superseded_by": null,
+            "superseded_reason": null
+          }
+        },
+        {
+          "key": "solo one|solo two|RELATES_TO||",
+          "cells": {
+            "id": "daf87202-8e7b-4169-87b3-ea692090d140",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "from_entity_id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
+            "to_entity_id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+            "type": "RELATES_TO",
+            "polarity": null,
+            "modality": null,
+            "predicate": "relates to",
+            "identity_key": "relates to",
+            "description": "",
+            "confidence": "0.7",
+            "verified": "false",
+            "source_kind": "document",
+            "pipeline": "llamaindex-schema-extraction",
+            "extracted_by_model": "claude-sonnet-4-5",
+            "retired_at": "2026-12-11 05:37:35.0922+00",
+            "compatibility": null,
+            "ontology_verdict": "accepted",
+            "ontology_rejection_reason": null,
+            "ontology_offending_type": null,
+            "classification_state": null,
+            "canonical_type": null,
+            "support_state": null,
+            "jev_choice": null,
+            "jev_confidence": null,
+            "jev_top_probability": null,
+            "jev_model": null,
+            "catalog_version": null,
+            "classifier_version": null,
+            "created_at": "2026-12-11T05:37:34.936Z",
+            "extracted_at": "2026-12-11T05:37:34.936Z",
+            "jev_classified_at": null,
+            "classification_updated_at": null,
+            "superseded_at": null,
+            "superseded_by": null,
+            "superseded_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "table": "entity_source_documents",
+      "keyOf": "subject.identity_key || '|' || document.source_hash",
+      "rows": [
+        {
+          "key": "acme|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "entity_id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "acme|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "entity_id": "f8ee97a2-c65f-4a10-8d0f-de5047b25b31",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        },
+        {
+          "key": "alpha|b228c55f4c7272939e4f49d8c6652f949d5daa050bf09fb02b67d5573e2614cb",
+          "cells": {
+            "entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "document_id": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.893Z"
+          }
+        },
+        {
+          "key": "alpha|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "alpha|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "entity_id": "ddd72656-7361-4a6a-9c8e-b975fa0a6a8e",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        },
+        {
+          "key": "beta|b228c55f4c7272939e4f49d8c6652f949d5daa050bf09fb02b67d5573e2614cb",
+          "cells": {
+            "entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "document_id": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.893Z"
+          }
+        },
+        {
+          "key": "beta|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "beta|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "entity_id": "b7c03015-7e93-4fdd-aa51-069e98cc4577",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        },
+        {
+          "key": "gamma|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "entity_id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "gamma|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "entity_id": "e55dca72-c294-41de-acd6-c5d4bc385f47",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        },
+        {
+          "key": "solo one|faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6",
+          "cells": {
+            "entity_id": "c4a4e110-0af4-4893-ad6d-30546b4436ed",
+            "document_id": "90348646-aad2-441d-b458-74662daa6d9b",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": "2026-12-11 05:37:35.0922+00",
+            "contributed_at": "2026-12-11T05:37:34.936Z"
+          }
+        },
+        {
+          "key": "solo two|faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6",
+          "cells": {
+            "entity_id": "0ca9d02d-5b45-41d8-a7ba-384c052fae69",
+            "document_id": "90348646-aad2-441d-b458-74662daa6d9b",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": "2026-12-11 05:37:35.0922+00",
+            "contributed_at": "2026-12-11T05:37:34.936Z"
+          }
+        },
+        {
+          "key": "zed|e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "entity_id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "zed|ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "entity_id": "818646ba-39df-401f-aad4-b2d9a1574cfa",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        }
+      ]
+    },
+    {
+      "table": "relationship_source_documents",
+      "keyOf": "source_entity.identity_key || '|' || target_entity.identity_key || '|' || edge.type || '|' || coalesce(edge.polarity, '') || '|' || coalesce(edge.modality, '') || '|' || document.source_hash",
+      "rows": [
+        {
+          "key": "alpha|beta|DEJA_SIN_EFECTO|||e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "relationship_id": "61102d42-920d-4d3a-af6b-1dac9d954293",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "alpha|beta|DEJA_SIN_EFECTO|||ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "relationship_id": "61102d42-920d-4d3a-af6b-1dac9d954293",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        },
+        {
+          "key": "alpha|beta|OPPOSES|||b228c55f4c7272939e4f49d8c6652f949d5daa050bf09fb02b67d5573e2614cb",
+          "cells": {
+            "relationship_id": "6e149d13-229c-4b99-bf7f-af22704b28e3",
+            "document_id": "ab2b57d0-5d34-4064-a474-e0701ec50d24",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.893Z"
+          }
+        },
+        {
+          "key": "alpha|beta|RELATES_TO|||e7126d5ed821c885cf63dea750823c493267350b30d5ef9c8cdd5092fcd153a8",
+          "cells": {
+            "relationship_id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
+            "document_id": "17b5e9b6-db3b-432f-9323-1e554d5b1adb",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.705Z"
+          }
+        },
+        {
+          "key": "alpha|beta|RELATES_TO|||ef18f71abb9d2f765c684e1a2c01c46a8d1a62be20a507d062ebc4b6cb5d0fae",
+          "cells": {
+            "relationship_id": "4cf9946f-9f0b-4045-9c7a-9f1630e7dc2c",
+            "document_id": "034c59ee-5335-4e83-919c-ab08505e0b50",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": null,
+            "contributed_at": "2026-12-11T05:37:34.788Z"
+          }
+        },
+        {
+          "key": "solo one|solo two|RELATES_TO|||faa41a5e0a2c5f25956aacf799d8dd0a34dcda125ea0d1a5f803a9f472b1a2b6",
+          "cells": {
+            "relationship_id": "daf87202-8e7b-4169-87b3-ea692090d140",
+            "document_id": "90348646-aad2-441d-b458-74662daa6d9b",
+            "stack_id": "00000000-0000-4000-8000-00000000f11f",
+            "detached_at": "2026-12-11 05:37:35.0922+00",
+            "contributed_at": "2026-12-11T05:37:34.936Z"
+          }
+        }
+      ]
+    }
+  ],
+  "purity": {
+    "sameEstateByteIdentical": true,
+    "note": "the same estate captured twice in one transaction is byte-identical, so a difference between two captures is the WRITE's and never the READ's"
+  }
+}
