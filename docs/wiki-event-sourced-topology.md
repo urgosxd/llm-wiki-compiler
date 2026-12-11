@@ -980,7 +980,10 @@ this gate postdates both, so it certifies neither, and **no sentence above is re
   `.llmwiki/build-stamp.json` mtime **07:49:42Z** and `dist/api.js` **07:49:33Z** both predate START, and those
   mtimes are labelled **INFERENCE, not evidence** — the same label the aborted run's note carries.
 - the claim cites `odd/tasks/gate-of-record-d2ddc3cf.md`, the ~45-line summary the retention section above demands on
-  the COMMITTED rung — **cited by path here, and by path and commit once it lands.**
+  the COMMITTED rung — **and it HAS LANDED, in commit `9357de33ca9171edc8649f6f823ae05018683ce8` (tree
+  `544e771c`), so the citation is BY PATH AND BY COMMIT rather than by path alone: the path
+  `odd/tasks/gate-of-record-d2ddc3cf.md` at commit `9357de33` resolves, and the 45 lines are inside that commit
+  rather than only in this worktree.**
 
 **THE DURATION, STATED AS A FACT AND NOT AS AN EXPLANATION: THIS RUN TOOK 15m37s AGAINST A 23m23s REFERENCE**
 (`odd/tasks/kg-event-sourced-graph.md`, run 3 at `23m23.207s`). **THAT IT WAS FASTER IS A FACT; THAT CONTENTION
@@ -1020,6 +1023,72 @@ produced at all**, and no sentence in this record may be read as if the other tw
 
 **AND NONE OF THIS MOVES S7.** A full-suite population is not a production consumer, so **S7 stays OBSTRUCTED with
 ONE reason**, the absent production reader, which no run closes.
+
+## `main` moved, and its tree's label is MEASURED MODULO AN `.md`-ONLY DELTA — not "gated"
+
+**THE RECORD KEEPS BOTH STATES, EACH AT ITS OWN TENSE.** The sentences above that call `main`'s tree **`2faf8c22`
+UNGATED** were true when they were written and are kept as history: that tree, behind commit
+`ee16794e5f713b301c14b4be5abd1a11887bbda1`, was never measured by the gate of record, and no later gate reaches back
+to certify it. What changed is the pointer and the tree behind it; **a record of a past state is kept, and a record
+of a current fact is corrected** — this section is the correction, and it deletes none of the history. **A SUPERSEDED
+STATE IS HISTORY; ONLY A FALSE STATE IS PROSE TO BE REPLACED** — so "`ee16794e` WAS UNGATED" stays a true sentence
+about a past state, and rewriting it into the past perfect of a system that always knew better would destroy the
+record of what was actually true when.
+
+**THE MOVEMENT, MEASURED AT THE INSTANT RATHER THAN RECONSTRUCTED AFTERWARDS: `main` went from
+`ee16794e5f713b301c14b4be5abd1a11887bbda1` (tree `2faf8c22…`) to
+`9357de33ca9171edc8649f6f823ae05018683ce8` (tree `544e771c07b25e216928f7fd019e600503967679`), by ONE
+fast-forward**, and six predicates were satisfied in that order, at that instant: **`main`'s sha read AT THAT
+MOMENT**, **the branch tip**, `git merge-base --is-ancestor` exit **0**, `git merge-base` **EQUALS** `main`'s sha —
+exit **0** — **`main`'s worktree clean on `main`**, and the `git merge --ff-only` exit **0**. Six predicates for one
+landing is the atomicity the section above demands, discharged rather than asserted.
+
+**THE GATED TREE IS `7686e37b8a597c34ce47dd75c8f4bf4174bb5da5`, AND `main`'s TREE DIFFERS FROM IT BY EXACTLY
+THREE `.md` PATHS.** One command states it, and that command IS the invalidation test:
+
+```text
+$ git diff --stat 7686e37b 544e771c
+ docs/wiki-event-sourced-topology.md  | 111 ++++++++++++++++++++++++++++++++++-
+ odd/tasks/gate-of-record-c584484.md  |   6 +-
+ odd/tasks/gate-of-record-d2ddc3cf.md |  45 ++++++++++++++
+ 3 files changed, 158 insertions(+), 4 deletions(-)
+```
+
+**EVERY PATH IN THAT DELTA IS MARKDOWN, so the tree diff that invalidates a gate claim is EMPTY on every non-`.md`
+path** — and that empty set is why **the gate of record on `7686e37b` SURVIVES the commit that landed it.** **Two
+readings of the same command, stated so neither is mistaken for the other:** the per-file column above is
+**insertions PLUS deletions** (`108 + 3 = 111`), so the same delta read as numstat is `108/3`, `5/1` and `45/0`
+over the three paths — **"+111/−1" for one path is a misreading of `--stat`, not a second measurement.**
+
+**THEREFORE THE HONEST LABEL FOR `main`'s TREE IS *MEASURED MODULO AN `.md`-ONLY DELTA*, AND IT IS NOT "GATED".**
+The distinction is not pedantry: "gated" names a tree a run read, `7686e37b` is that tree, and `544e771c` is a
+different tree that **no run in this record has read**. What the diff licenses is narrower and sufficient for its
+purpose — **Markdown did not change the population the gate measured**, so the claim travels with the tree; what it
+does not license is a certificate, a second gate's worth of authority, or a green on `main`'s own tree.
+
+**THE SHAPE OF THE CLAIM `main` NOW CARRIES, in one sentence: the population of `1364` files / `9579` tests with `0`
+failed and `0` cached was measured on `7686e37b` (commit `d2ddc3cf`), and the distance from that tree to `main`'s is
+three Markdown files, checkable with one command — `git diff --stat 7686e37b 544e771c`.**
+
+**AND THE CLOSING STATEMENT OF WHAT `main` NOW CARRIES IS THE WEAKEST SENTENCE THAT IS FULLY TRUE, WHICH IS WHY IT
+SURVIVES A REVIEWER: THIS TREE'S NON-MARKDOWN CONTENT WAS MEASURED ON A CLEAN INTERVAL AT `7686e37b`; THE DISTANCE
+FROM THAT TREE TO THIS ONE IS THREE MARKDOWN PATHS GENERATED BY GIT; AND THE FIXES' REACH IS THAT RUN'S REACH RATHER
+THAN ANYTHING RE-VERIFIED SINCE.** Every clause is checkable and none claims more than the evidence — **non-Markdown
+content** measured rather than the whole tree, **at a named tree** rather than at `main`, the distance **named as
+three paths GENERATED BY GIT** rather than asserted, and the reach **bounded to that run** rather than extended by
+hope. **"Gated" would be false and "measured" alone would hide the delta; this sentence pays for both and buys
+nothing on credit.**
+
+**THE TREE-DIFF NOTE, KEPT SO THE SURVIVAL IS NOT READ BROADER THAN IT IS: THE SURVIVAL ASSERTED ABOVE IS ASSERTED
+AGAINST THE TREE DIFF OF THIS COMMIT ONLY** — the three `.md` paths of `7686e37b → 544e771c` — **and the reach of
+the EARLIER code and test commits is covered by that run and is NOT re-verified here.** The note therefore answers
+exactly one question (did landing THIS commit change what the gate measured), and it answers it from the diff: it
+does not re-open the gate, and it is not a second reading of the tree.
+
+**AND NO ATTRIBUTION IS TAKEN FROM ANY OF IT.** A later gate on a later tree supplies **one conjunct** of the
+three-part argument stated above, so nothing here turns `main`'s movement into a licence to call another branch's
+failures its own. **S7 stays OBSTRUCTED with ONE reason — the absent production consumer, which no run closes — and
+the landing does not touch it:** a population is not a reader, and a fast-forward is not a consumer.
 
 ## One candidate, two findings: a suite that cannot describe what it did
 
