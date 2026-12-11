@@ -22,8 +22,8 @@
  *    prefixed edge as a qualified one and the case would otherwise pass on a corpus that proved
  *    nothing.
  *
- * It is a third file rather than a case in `topology-reconcile-vs-projection.test.ts`, which is at 391
- * of its 399 code lines and whose next case is that concern's named split, and rather than one in
+ * It is a third file rather than a case in `topology-projection.test.ts`, which holds the read model's
+ * side of the comparison and is the half the shared suite was split into, and rather than one in
  * `topology-projection-diff.test.ts`, whose headroom is 37 lines and which compares the LOG side. The
  * concern here is neither: it is the harness's own fidelity.
  *

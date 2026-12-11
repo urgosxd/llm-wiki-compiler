@@ -501,7 +501,7 @@ export function closeIncidentEdges(
  * fold it compares against would have stopped holding it first. So the state is MIRRORED here
  * rather than re-decided: {@link DECLARING_EVENT} makes a node current, {@link RETIRING_EVENTS}
  * end it, and only a retirement with an identity to end closes anything. The invariant that buys is
- * testable and tested (`test/topology-reconcile-vs-projection.test.ts`): the fold's valid edges are
+ * testable and tested (`test/topology-projection.test.ts`): the fold's valid edges are
  * exactly the projector's `valid_to is null` rows.
  *
  * It is also free: the same single pass over the same single read, one set membership and no stream

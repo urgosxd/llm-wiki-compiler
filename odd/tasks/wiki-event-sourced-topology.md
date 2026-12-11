@@ -2371,7 +2371,7 @@ reconcile.
 remain non-empty and a COUNTER-CASE that must stay empty. The volume case fails if the source ever
 emits per page; the tampering pair fails if the healing fact becomes a backfill (i.e. if the
 `sourced` flag stops covering handed-but-unwritten pages, which is exactly the regression a colour
-change of that assertion would hide); and `test/topology-reconcile-vs-projection.test.ts`'s merge case
+change of that assertion would hide); and `test/topology-reconcile.test.ts`'s merge case
 and `test/topology-node-diff.test.ts`'s merged-alias case still pin the absences (zero rows after a
 merge, no deprecation for a merged alias) that a widening sweep would break.
 
@@ -2442,7 +2442,7 @@ of the tests above. The probes, in the order they matter:
 1. **`sourced` is set by the HANDING, not by the write.** Read `gateFinalBodies`: the `facts.set` sits
    before `rewritePage`. Then break it — move the call after `if (write === null) continue` — and watch
    `test/resolver-emission.test.ts`'s F10 case and
-   `test/topology-reconcile-vs-projection.test.ts`'s tampering pair go RED on the FLAG (`false` →
+   `test/topology-projection.test.ts`'s tampering pair go RED on the FLAG (`false` →
    `true`), not on a count. That mutation is the whole task in one line.
 2. **The source states nothing per page.** Break the log comparison in `factsOf` (e.g. compare the
    approved set against itself) and watch the volume case's in-sync run emit N facts instead of 0.
@@ -4103,7 +4103,7 @@ inside `comparePagesTopology`, before the return. It becomes:
 +  return { pages, log: narrowed, differences: differencesOf(pages.edges, narrowed) };
 ```
 
-**THE TWO ASSERTIONS IT MUST BREAK**, both in the F13 pin case of `topology-reconcile-vs-projection`, and
+**THE TWO ASSERTIONS IT MUST BREAK**, both in the F13 pin cases of `test/topology-reconcile.test.ts`, and
 neither of them a count of anything:
 
 1. `expect(narrowed.log, "the log side is the population the projection is checked against")` — the log
@@ -4181,9 +4181,9 @@ GONE, each as a decision rather than an omission:
 
 #### (f) THE NAMED SPLIT FOR FILE B — decided at 391, not chosen by the linter at 400
 
-`test/topology-reconcile-vs-projection.test.ts` is at **391 code lines** with **9 lines of headroom**,
-fewer than the 15 this record treats as room to work. **So the NEXT case does not go into that file.** It
-splits BY CONCERN — PROJECTION versus RECONCILE — and the assignment is named now:
+`test/topology-reconcile-vs-projection.test.ts` was at **391 code lines** with **9 lines of headroom**,
+fewer than the 15 this record treats as room to work. **So the NEXT case did not go into that file**, and the
+split has since happened: it split BY CONCERN — PROJECTION versus RECONCILE — the assignment was named then:
 
 - **PROJECTION** (what the log folds and writes into `wiki.page_links` / `wiki.page_nodes`):
   "rebuilds the projection BYTE-IDENTICALLY twice over a log that holds a merge" — the rows, instants
@@ -4343,3 +4343,262 @@ agree today are not a bijection, and a command that fails on divergence is.
 **No S# claimed new.** This entry changes no behaviour, no event type, no criterion and no gate. S7's pages
 half remains REPAIRED BY CONSTRUCTION WITH ITS EVIDENCE OWED, exactly as L31(g) states it, and F13's three
 debts are unchanged by anything here: this entry writes about them, it does not discharge them.
+
+### L33 — THE MESSAGE THAT ASSERTED A PROPERTY THE TREE DID NOT HAVE, the gate that happened to read the tree instead, and the waiver that would have made the claim a misstatement
+
+This entry records a **SEQUENCE** and the two rules it earned. It changes no behaviour, no event type, no
+criterion and no gate; **no suite, no build and no gate ran in this unit.** What it adds is the part of the
+split that a commit message cannot carry, and the reason that message is kept exactly as written.
+
+#### (a) THE FALSE MESSAGE, and why it belongs HERE rather than in the commit
+
+**The commit message for the split asserted that the shared setup was "hoisted once into
+`test/fixtures/topology-window-suite.ts` rather than duplicated" — AND THAT WAS FALSE AT THE MOMENT IT WAS
+WRITTEN.** The fixture hoisted the **corpora** and left the **twelve-line vitest lifecycle copied verbatim
+into both new files**, `test/topology-projection.test.ts` and `test/topology-reconcile.test.ts`. The claim
+was about the artifact, and it was made in the artifact's own description. The artifact did not have the
+property.
+
+**THE SEQUENCE, in order, because the order is the whole of it:**
+
+1. The message was written, and it named a hoist that had been performed for the corpora only.
+2. **`fallow:ci` then reported 1 duplication introduced**, and the hook refused the commit — **at gate ONE
+   of `.husky/pre-commit`, under `sh -e`, so `tsc --noEmit` and `typecheck:foundation` were never reached**
+   rather than passed, exactly as the hook-sequence rule in `docs/wiki-event-sourced-topology.md` requires
+   every citation of this hook to say.
+3. The lifecycle was hoisted **for real**: the fixture's factory now installs the calling file's own
+   `beforeEach` and `afterAll` while that file is still being collected
+   (`test/fixtures/topology-window-suite.ts`), and both split files import it from there.
+4. **That made the message TRUE RATHER THAN MERELY UNUSED.** The message file was therefore **deliberately
+   kept and reused unchanged** — not rewritten to describe the repaired tree, and not discarded because of
+   the tree it had described. **The paragraph is honest in the commit that carries it, and the two sentences
+   between writing and landing are recorded here**, because a commit message states its own commit's claim
+   and has no room for the sequence that made the claim true.
+
+**THE KIND OF ERROR, named because it is NOT the day's other kind.** Every other false instrument this
+feature recorded described a **COMPUTATION**: a gate that compared zero files, a print that named the wrong
+assertion, a count whose population was unstated. **THIS ONE WAS A COMMIT MESSAGE ASSERTING A PROPERTY THE
+TREE DID NOT HAVE — a claim about the artifact, made in the artifact's own description.** The instrument
+here is prose, and prose about an artifact is falsifiable by the artifact.
+
+#### (b) THE ACCIDENT: a gate read the TREE and never the MESSAGE, and that is not a designed capability
+
+**THE ONLY REASON THAT CLAIM DID NOT LAND IS THAT A GATE READ THE TREE INSTEAD OF THE MESSAGE.** `fallow:ci`
+runs on the **STAGED TREE** — `scripts/fallow-ci.sh` runs `fallow --root . audit --gate new-only` over the
+changeset's file CONTENT — so it measured the duplication the message denied. The message itself was never
+read by anything: `.husky/commit-msg` takes `$1` and **ignores it deliberately** ("the verdict depends on
+the wiring, not on what is being committed"), and `.husky/pre-commit` runs `fallow:ci`, `tsc --noEmit` and
+`typecheck:foundation`, none of which opens a commit message. **So no gate in this repository checks a commit
+message at all, and the gate that caught the false claim was not looking for it.**
+
+**STATED PLAINLY: THIS IS NOT A DESIGNED CAPABILITY BUT AN ACCIDENT OF WHAT `fallow:ci` HAPPENS TO RUN
+OVER.** It caught what no prose review, **no hook that reads a commit message** and no amount of care could
+have caught — the
+divergence between what a message said about the tree and what the tree was — and it caught that as a side
+effect of measuring duplication over the files the changeset touches.
+
+**RULE: WHEN SOMETHING THAT GOOD HAPPENS BY ACCIDENT, THE RECORD SAYS IT WAS AN ACCIDENT, SO THAT SOMEBODY
+EVENTUALLY MAKES IT DELIBERATE.** A record that describes an accident as a mechanism teaches the next reader
+to rely on something nothing guarantees; then the accident stops happening and nobody knows a check was
+lost.
+
+#### (c) THE SUPPRESSION RULE: a suppression comment is a waiver of the finding, not a fix
+
+**A SUPPRESSION COMMENT IS A WAIVER OF THE FINDING, NOT A FIX.** The instance: **`fallow` offered
+`suppress-line` for the twelve duplicated lines**, and taking it would have left the tree exactly as it was
+while the message went on asserting the hoist — which would have made the claim a **MISSTATEMENT rather than
+an error.** An error is corrected by the hoist; a misstatement is protected by the waiver. **It belongs to
+the same family as the type-check baseline**, where an allowance added to absorb an inherited red would
+defeat the one file whose purpose is to record allowances DELIBERATELY — and to the same rule that says **a
+green obtained by quieting the gate is a green about the gate.**
+
+#### (d) S#
+
+**No S# claimed new.** This entry changes no behaviour, no event type, no criterion and no gate, and it fixes
+nothing: the hoist, the message and the refused commit are as they stand. It records a sequence and two
+rules, and its only operative sentences are about reading evidence — a message is not a measurement of the
+tree, and a waiver is not a fix.
+
+## S7: obstructed, and what instrumentation scope means for it
+
+This section writes down what stands between S7 and a demonstration. It adds no requirement and re-scopes no
+spec. S7's wording below is the spec's, quoted and not restated.
+
+### 1. S7, verbatim — quoted as the spec it is
+
+> **S7 Criterio de aceptacion** (`## Specs`, this document)
+>
+> Criterio de aceptacion: La topologia reconstruida tiene que ser identica a la que el resolvedor produce hoy, y el render de paginas tiene que seguir dando el mismo markdown.
+
+Nothing here summarizes it, narrows it or rewrites it. S1-S6 and S8 stand exactly as written, and D1-D6 are
+untouched.
+
+### 2. THE OBSTRUCTION, stated concretely
+
+S7 is two clauses, and they stand in two different states of evidence. **The markdown clause is observed, and
+the topology clause is now PARTLY observed: the comparison ran, and its own report of the mutation that names
+the rule was MISATTRIBUTED. What the remainder needs is a state no run of this feature can produce — a
+production reader — and that part cannot be observed at feature scope at all.**
+
+**PART (a): THE OBSTRUCTION THAT REMAINS, AND IT IS NOW MEASURED RATHER THAN ASSUMED — the instrument HAS
+RUN, and what it cannot do is REPORT the rule it names.** That instrument is `comparePagesTopology`
+(`test/fixtures/wiki-topology-diff.ts:238`), and it executed at branch tip `89190a2a` on a database the harness
+STARTED and whose SCHEMA IT REPLAYED: `[test-database] started pgvector/pgvector:pg16 container
+determined_goldwasser on postgres://…/test; … schema replayed`. **GREEN observed:
+`test/topology-comparison-coverage.test.ts` 3/3 passed** — CASE 1, the store's mapping and the raw column state
+the same edges read BOTH ways; CASE 2, the orphaned-page rule plus the SQLSTATE `23514` refusal; CASE 3, the
+qualified-target passthrough. **RED observed on the cross-check:** a one-line reshape of the store mapping
+(`[from, asPageId(target)]` → `[from, target]`) reddened CASE 1 with *"the store's mapping and the raw column
+state the SAME edges, so a mapping that dropped or reshaped a link moves one side and not the other"*, **and
+reddened CASES 2 and 3 with it — 3 failed of 3.** So the cross-check bites, and its mutation is **not isolated
+to CASE 1.**
+
+**THE SOURCE-NARROWING MUTATION FIRES BUT IS MISATTRIBUTED.** On
+`test/topology-reconcile-vs-projection.test.ts` it produced **1 failed / 6 passed**, and the failing assertion
+was `unnarrowed.differences` at **:694** — evaluated BEFORE `narrowed.differences` (**:699**) and `narrowed.log`
+(**:701**) — so vitest aborts there and **NEVER REACHES the two named pins.** **The pin is real even though it
+cannot report, measured through the suite's own print:** under the mutation `narrowed.log` was ONE edge and
+`rows=[]`; after the byte-exact revert `log` was TWO edges and `rows` one `log_not_in_pages` row. **The revert is
+proved as a DIGEST rather than as a green:** `sha256sum test/fixtures/wiki-topology-diff.ts` =
+`e4910e622ab7a3236ef583eea7d60d07211b6706b4b237192804ac5fb53d3ae3`, `git status --porcelain` empty and
+`git diff --stat` empty; post-revert `test/index-membership-f12.test.ts` is 6/6 and
+`test/topology-reconcile-vs-projection.test.ts` is 7/7. **And ONE MEASUREMENT OF NOTHING, named as the class it
+is:** `test/index-membership-f12.test.ts` was 6/6 GREEN UNDER the mutation **because it does not import
+`comparePagesTopology` at all** — so the suite assignment, and not the tool, produced a green about nothing.
+
+**PART (b): THE PART NO RUN CAN CLOSE — the unavailable property is a state in which the reconstruction is
+what a reader reads.** The engineering record states it in one paragraph: *"the wiki dimension has no production pages-side comparison, and will not
+have one until the flip. Nothing reads `wiki.page_links` or `wiki.page_nodes` in production; `buildGraphData`
+(`packages/wiki/src/viewer/graph.ts:95`) still reads `wiki.pages.links`; and the byte-identity proof of the
+markdown cannot be re-run through a new read path because that path does not exist yet. The edge and node
+diffs that ARE certified compare the log against the resolver's index, and the pages side against
+`wiki.pages.links` **inside tests**"* (`docs/wiki-event-sourced-topology.md` §"What is certified and what is
+NOT").
+
+**So the demonstration S7's topology clause asks for needs a state no run of this feature can produce, and
+the reason is a missing READER rather than a missing measurement.** In phases 1-2 the reconstruction has no
+production consumer at all: every comparison of it against "lo que el resolvedor produce hoy" is performed by
+a test, on a corpus the test staged, inside the test's own transaction. The only run in which the equivalence
+is observed *through the path production uses* — the render and the comparison both reading the
+reconstruction — is a run after the flip, and the flip is excluded by S2's scope as a **user constraint fixed
+at the start**: *"Moving the readers onto `wiki.page_links` … is the flip, and it is not in this delivery …
+It is therefore the first obligation of the next wiki feature"* (`docs/wiki-event-sourced-topology.md`
+§"What is deferred, and why: the flip"). **A state no run can produce is not a gap a worker can close by
+running more.**
+
+The record says the same thing in its own final section, and this section does not improve on the wording, it
+only names why: *"the pages-side comparison is repaired and **has run once, over one file, with its
+source-narrowing pins still unreported**; and the acceptance criterion's pages half is therefore OBSERVED AT
+INSTRUMENTATION SCOPE and not satisfied as a property of production"*
+(`docs/wiki-event-sourced-topology.md` §"What this record does not claim").
+
+### 3. THE RE-SHAPING: what instrumentation scope changes about the S7 claim
+
+**Instrumentation scope moves the claim from "S7 is proven" to "S7 is exercised, over named populations, by
+named instruments, with named exclusions — and its own run observed ONCE, in one file, with the rule it names
+left unreported".** What follows is the whole of what can and cannot be asserted at that scope, and nothing
+outside it.
+
+**What CAN be asserted today, each traceable to a checkpoint:**
+
+- **The diff between the log and the resolver's index is EMPTY IN BOTH DIRECTIONS across every measured
+  population** — single compile, after ADD, after REMOVE, replay/rebuild, genesis-only, generation-typed,
+  generation-dropped (T4's row, this document).
+- **The node half is measured with the same anti-join shape**, both directions empty with the population
+  printed, after `ConceptDeprecated` gained a producer (T12/L17, with the before and after lines quoted:
+  `index=2 node(s), page_nodes=3 … | log_not_in_index=1` then `index=2 … page_nodes=2 … | log_not_in_index=0 |
+  index_not_in_log=0 | rows=[]`).
+- **A tampered fact HEALS, quoted in both suites** — the edge fact deleted from the log and re-stated by the
+  next reconcile, and the node fact likewise (`L22(c)`).
+- **The markdown clause holds on real bytes**: `test/markdown-byte-identity.test.ts`, both halves, "3/3 pages,
+  1466 bytes each, `differing=0`" and "1377 bytes each, `differing=0`" (T5/L16).
+- **The coverage checkpoints, as a ledger rather than a feeling**: the four deleted queries and where each
+  assertion lives now, the SURVIVED list, and the GONE items with the instruction that would settle each
+  (`L31(e)`; the same ledger is in `docs/wiki-event-sourced-topology.md` §"What is certified and what is
+  NOT"), with `test/topology-comparison-coverage.test.ts` stating the same partition from the test side —
+  "the four items above are NOT a list of losses but **a partition of ONE gap**".
+
+**What therefore CANNOT be asserted, stated as four separations rather than as one hedge:**
+
+1. **NOT that the rule the mutation names was OBSERVED to fail.** The instrument has run and its cross-check
+   bites (subsection 2 above), so the old shape of this objection is dead — but the SOURCE-NARROWING mutation's
+   red named `unnarrowed.differences` at `:694`, **the assertion that does not name the rule**, so the two pins
+   never reported. **The measurement of nothing still stands as the standard:** `test/index-membership-f12.test.ts`
+   was 6/6 GREEN UNDER the mutation **and does not import `comparePagesTopology` at all** — *"6/6 green UNDER
+   THE MUTATION WAS A MEASUREMENT OF NOTHING"* (`docs/wiki-event-sourced-topology.md` §"The window's evidence
+   dies with the worktree, and the rules it earned"). **A green from a suite that cannot see the change is not
+   a measurement, and a red on a neighbouring assertion is not a report about the rule.**
+2. **NOT that an empty diff proves the source is complete.** This is the feature's own sentence, current at
+   `L22(a)`: *"an empty diff over them proves the pipeline is consistent and NOT that the emitter is
+   complete"*. S7 is met INDEPENDENTLY over the HANDED page set and **BY CONSTRUCTION** over the pages no
+   stage hands the resolver — F11, still **UNMEASURED**.
+3. **NOT that every link is inside the comparison.** F13's target narrowing excludes links naming retired
+   identities by construction and reports what it excluded, so an empty result is empty **over narrowed
+   targets**; and the pages-side from-filter and the qualified-target passthrough are **UNCOVERED rules that
+   moved** (GONE-1/GONE-2), with settle instructions named and not staged.
+4. **NOT that anything reads the reconstruction.** No production consumer exists
+   (`docs/wiki-event-sourced-topology.md` §"What is certified and what is NOT"), so the equivalence is never
+   observed outside a test.
+
+**THE DISTINCTION THE WHOLE RECORD TURNS ON, in one sentence each.** *The rule is exercised* — a code path
+that implements the comparison runs over a corpus, and its instrument is the same one the checkpoint cites.
+*The rule is proven* — that comparison was observed, on a named population, **to be able to fail**: the
+mutation that breaks it goes RED on the case that names the rule, the state is restored byte-exactly, and the
+provenance or population assertion is what moved rather than a total. **S7 at instrumentation scope may claim
+the first. The second is short by ONE CLAUSE of the definition now, not by a missing run** — and the record
+already knows why a total cannot stand in for it: *"A count cannot fail for a fact that was never considered"*
+(`L22(i)`, this document).
+
+**APPLIED TO THE WINDOW'S OWN RESULT, the definition yields a precise verdict rather than a mood.** The
+source-narrowing mutation **DID fire**, the population is **named** (the corpus the suite stages), and the
+restore was **byte-exact** (the digest above) — and **THE THIRD CLAUSE FAILS**: the red named `:694`, **THE
+ASSERTION THAT DOES NOT NAME THE RULE.** **So S7 is EXERCISED AND NOT PROVEN, and the reason is now precisely one
+clause of the definition rather than a missing run.**
+
+**TWO REASONS S7 IS UNPROVEN, separated because only the first is fixable in this feature.**
+
+1. **THE SHADOWING.** `unnarrowed.differences` at `:694` is evaluated before `narrowed.differences` (`:699`) and
+   `narrowed.log` (`:701`), so vitest aborts and the case that names the rule never reports. **FIXABLE**, by the
+   split by concern already named at 391 of 399 non-comment lines (`L31(f)`).
+2. **THE ABSENT PRODUCTION CONSUMER.** `buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) still reads
+   `wiki.pages.links` and the flip is out of scope, so nothing READS the reconstruction at instrumentation
+   scope. **NO RUN CLOSES IT**; it is the honest scope limit.
+
+**AND WHAT THE SPLIT IS WORTH, in those terms: THE SPLIT CONVERTS A TWO-REASON DEBT INTO A ONE-REASON DEBT,
+leaving only the scope limit** — which is why it is now on the path to S7's proof rather than a quality nicety.
+
+### 4. WHAT WOULD UNBLOCK IT
+
+**EXECUTING THE THREE RUNS IS DONE.** RED, GREEN and the source-narrowing mutation all ran, their numbers are
+in subsection 2, and the revert is proved by digest. **The smallest remaining step is therefore the SPLIT BY
+CONCERN already named at 391 of 399 non-comment lines (`L31(f)`)** — projection out of the reconcile suite, so
+that each pin is its own case and no neighbouring assertion can abort it. It is one case move and the rig that
+travels with it: no new case, no new requirement, no production change, no schema, no event type, and no edit to
+the comparison — the digest above is what a later reader checks to prove nothing in it moved.
+
+**It belongs to THIS feature, and to no other.** It is the last of the debts `L32(e)` names, and the residual
+the `Risk: item 6` on `bc764650` carries — *"what discharges it is the commit that lands the window's evidence,
+so UNTIL THAT COMMIT EXISTS THE RISK LINE STANDS UNRESOLVED"* (`docs/wiki-event-sourced-topology.md` §"What is
+certified and what is NOT"): the evidence now exists and is quoted, the commit that lands it with the record is
+the owner's, and the two pins unreported above are what remains inside it. **It is NOT the KG landing's:**
+nothing in this obstruction is KG's. The only KG contact in this feature is `public.graph_events`, consumed
+and never modified (feature header, D1), and the KG branch's own contract move — the retirement write walking
+into the projector — is a different tree's obligation, stated as such in
+`docs/wiki-event-sourced-topology.md` §"What the failing test encodes, and whose change it is".
+
+**The second lock is NOT discharged by that step, and it is not this feature's.** The strongest reading of S7
+— identical *through the path production reads*, with the render reading the reconstruction — needs the flip,
+which is *"the first obligation of the next wiki feature"*
+(`docs/wiki-event-sourced-topology.md` §"What is deferred, and why: the flip"), together with the four
+things that section names a flip would need: F13's remaining debt closed and its narrowing accepted as the rule,
+F11's population measured, F7's provenance-and-cadence question answered, and the viewer moved off
+`pages.links` (F1). **So the honest split is: the split by concern moves S7's topology clause from a TWO-REASON
+debt to a ONE-REASON debt inside this feature, and the clause's strongest reading stays obstructed until the
+flip, in a later feature.**
+
+### 5. Status
+
+**Status: S7 stands OBSTRUCTED — instrumentation scope, not feature scope: TWO of the three debts `L31(b)`
+named are DISCHARGED (RED and GREEN observed, with the revert proved by digest), and the THIRD — the
+source-narrowing mutation's red naming the rule it tests — REMAINS, owed to the shadowing at `:694` that the
+split by concern removes; the scope limit behind it no run can close.**

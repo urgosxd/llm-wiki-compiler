@@ -117,9 +117,9 @@ zero facts are the EMISSION and not the price.
 
 1. **A link to a retired identity lives in `pages.links` and never in the log** (F13), by design, so
    the pages-side comparison must narrow TARGETS or S7's pages half has to say render-only. The
-   narrowing exists — `test/fixtures/wiki-topology-diff.ts` — and it IS NOT EXECUTED: its three debts
-   are owed, stated below. The backstop cannot repair this either: it is not a disagreement about the
-   log.
+   narrowing exists — `test/fixtures/wiki-topology-diff.ts` — and it HAS NOW BEEN EXECUTED, once, with its
+   two named pins still unreported (stated below). The backstop cannot repair this either: it is not a
+   disagreement about the log.
 2. **A page no stage hands over in a given run** is the backstop's to state, and how often that happens
    is **UNMEASURED** (F11). No number exists for that population, so no reader may substitute one.
 3. **It pays for its comparison whether or not it emits**, so the honest question is no longer whether
@@ -199,6 +199,14 @@ retirement write itself**, so it holds **even where the copy's identity could no
 all**: the retention rule bit — the stamp that named the tree was destroyed with the copy — and the finding
 survived anyway.
 
+**And today's staleness is the rule's THIRD FORM, which is the one that COMPLETES it.** A section of the
+feature document asserted that the pages-side comparison **had never been executed**, quoting this record's own
+sentence; the window then executed it, and the assertion became false **while nobody had done anything wrong** —
+the writer could not have caught it, because the window's results were not yet anywhere that writer could read.
+**THE RULE THEREFORE COMPLETES ITSELF: KEEP THE ARTIFACT, PREFER A FINDING THAT DOES NOT DEPEND ON IT, AND PUT
+THE RESULT WHERE THE NEXT READER READS IT.** The sharp consequence, in one sentence: **AN ARTIFACT ON DISK THAT
+THE RECORD HAS NOT ABSORBED IS, TO THE NEXT WORKER, AN ARTIFACT THAT DOES NOT EXIST.**
+
 ## What is certified and what is NOT
 
 **NOT certified: the wiki dimension has no production pages-side comparison, and will not have one
@@ -208,15 +216,59 @@ byte-identity proof of the markdown cannot be re-run through a new read path bec
 exist yet. The edge and node diffs that ARE certified compare the log against the resolver's index, and
 the pages side against `wiki.pages.links` **inside tests**.
 
-**NOT certified: F13's three debts are OWED, not paid.** The F13 instrumentation —
-`test/fixtures/wiki-topology-diff.ts`, one `comparePagesTopology`, target narrowing only — exists and
-**has never been executed**: RED unobserved, GREEN unobserved, and the source-narrowing mutation RED
-unobserved. Read the repair as repaired BY CONSTRUCTION with its evidence owed.
+**OBSERVED: the F13 instrumentation HAS RUN.** One `comparePagesTopology` in
+`test/fixtures/wiki-topology-diff.ts`, target narrowing only, executed at branch tip `89190a2a` on a database the harness STARTED and whose SCHEMA IT REPLAYED: `[test-database] started
+pgvector/pgvector:pg16 container determined_goldwasser on postgres://…/test; … schema replayed`. **GREEN:
+`test/topology-comparison-coverage.test.ts` 3/3 passed** — CASE 1, the store's mapping and the raw column state
+the same edges, read BOTH ways; CASE 2, the orphaned-page rule plus the SQLSTATE `23514` refusal; CASE 3, the
+qualified-target passthrough.
+
+**RED: the cross-check BITES, and its blast radius is the whole file rather than the case that states the
+rule.** A one-line reshape of the store mapping (`[from, asPageId(target)]` → `[from, target]`) reddened CASE 1
+with *"the store's mapping and the raw column state the SAME edges, so a mapping that dropped or reshaped a
+link moves one side and not the other"* — **and reddened CASES 2 and 3 with it: 3 failed of 3.**
+
+**THE SOURCE-NARROWING MUTATION FIRES BUT IS MISATTRIBUTED, which is a deficit of the REPORT and not of the
+pin.** On `test/topology-reconcile-vs-projection.test.ts` it produced **1 failed / 6 passed**, and the failing
+assertion was `unnarrowed.differences` at **:694** — evaluated BEFORE `narrowed.differences` (**:699**) and
+`narrowed.log` (**:701**), so vitest aborts there and **NEVER REACHES the two named pins** (the feature
+document's `L31(d)`). **The pin is real even though it cannot report, measured through the suite's own print:**
+under the mutation `narrowed.log` was ONE edge and `rows=[]`; after the byte-exact revert `log` was TWO edges and
+`rows` one `log_not_in_pages` row.
+
+**BYTE-EXACT REVERT, proved as a DIGEST rather than as a green:**
+`sha256sum test/fixtures/wiki-topology-diff.ts` prints
+`e4910e622ab7a3236ef583eea7d60d07211b6706b4b237192804ac5fb53d3ae3`, `git status --porcelain` is empty and
+`git diff --stat` is empty; post-revert `test/index-membership-f12.test.ts` is **6/6** and
+`test/topology-reconcile-vs-projection.test.ts` is **7/7**.
+
+**AND ONE MEASUREMENT OF NOTHING, kept as the class it is:** `test/index-membership-f12.test.ts` was **6/6
+GREEN UNDER the mutation because it does not import `comparePagesTopology` at all** — the same defect as a gate
+that compared zero files, arriving through a suite assignment rather than through a tool.
+
+**WHAT REMAINS OWED, stated so no reader can turn this into a green.** **The two named pins are unobserved until
+the split by concern** makes them reachable ahead of `unnarrowed.differences`; **the coverage ledger's uncovered
+rules are UNCHANGED** — GONE-1's and GONE-2's settle cases and GONE-3's second reader are what they were; and
+**the cross-check's mutation is NOT isolated**, so an edit that reshapes the mapping fails three cases and names
+no rule. **Two reasons stand between this and a proof, and only one is fixable here:** the SHADOWING above,
+which the split removes, and THE ABSENT PRODUCTION CONSUMER, which no run closes (the paragraph above). **The
+split therefore converts a TWO-REASON debt into a ONE-REASON debt, leaving only the scope limit.**
+
+**REPORTING A DEFECT IS NOT THE SAME AS APPLYING THE STANDARD TO YOUR OWN EVIDENCE.** The mutation was run, it
+failed on the assertion that does not name the rule, **the misattribution was reported accurately — and the
+conclusion the exercised-versus-proven definition forces was not drawn.** **DESCRIBING THE WORLD AND JUDGING
+YOUR OWN CLAIM AGAINST THE WORLD ARE DIFFERENT ACTS, AND THE SECOND ONE IS THE ONE THAT COSTS SOMETHING.** The
+definition lives where it was written, in `odd/tasks/wiki-event-sourced-topology.md`, `## S7 …` §3, and it has
+three clauses: the rule is exercised when the comparison runs over a corpus; it is proven when it was observed
+**to be able to fail**, on a named population, **with the red naming the rule**. **The third clause is the one
+that failed here, so S7 is EXERCISED AND NOT PROVEN** — and the reason is one clause of the definition rather
+than a missing run.
 
 **`bc764650` carries `Risk: item 6` because three runs were owed when it was committed — RED, GREEN and
-the mutation RED — and item 6 is literally "no test would catch a regression in what changes", which is
-exactly the state of a change whose runs are owed; what discharges it is the commit that lands the
-window's evidence, so UNTIL THAT COMMIT EXISTS THE RISK LINE STANDS UNRESOLVED.**
+the mutation RED — and item 6 is literally "no test would catch a regression in what changes". Those three
+runs NOW EXIST and are quoted above; what is still missing is the commit that lands them with this record, and
+what is still owed INSIDE them is the two named pins. So the line reads: `Risk: item 6` STANDS UNRESOLVED UNTIL
+THAT COMMIT EXISTS, and its residual is the shadowing rather than an unrun instrument.**
 
 **THE DEBTS WERE ALWAYS THERE; WHAT CHANGED IS THAT THEY ARE NAMED — a branch with ONE UNNAMED DEBT is
 worse than a branch with FIVE NAMED ONES, because the first cannot be discharged in a window and the
@@ -292,6 +344,29 @@ three, and **THAT** is why the second attempt can be cited.
 **The requirement, in one operative sentence: WHENEVER A HOOK IS CITED AS EVIDENCE, SAY WHICH GATES
 EXECUTED AND WHICH WERE NEVER REACHED.**
 
+## A ratchet's output names what crossed the line, not what it scanned
+
+**A RATCHET'S OUTPUT NAMES WHAT CROSSED THE LINE, NOT WHAT IT SCANNED.** `typecheck:tests` scanned **86
+distinct paths and 235 diagnostics, of which EXACTLY ONE was above baseline**, and **the gate printed ONE
+line** — the path and count of that one diagnostic. So the report is silent about the other 234 diagnostics:
+the stored allowance holds **234 across 85 paths** (`test-typecheck-baseline.json`), and the live scan
+returned 235 across 86, one of them above. A reader who takes that one printed line for a summary of the
+codebase has inferred health from a report that never claimed it.
+
+**THE COROLLARY, IN THE IMPERATIVE: WHENEVER A RATCHET IS CITED, STATE THE SCANNED POPULATION ALONGSIDE THE
+CROSSED COUNT.** The reason is one sentence long: **"235 diagnostics scanned, 1 above baseline" is a sentence
+about the CODE, while "one type error" is a sentence about the REPORT.** The scanned count is what makes the
+crossed count's denominator visible, and a crossed count without it is a fraction with the bottom line torn
+off.
+
+**AND THE ONLY CLAIM WORTH MAKING ABOUT A RATCHET YOU HAVE JUST FAILED is that the defect was FIXED rather
+than MOVED, stated with the population and the allowance in the same sentence.** The lint evidence for the
+cap fix in the shared fixture reads, verbatim: **`2547 files scanned; 550 baseline violations in 392 files
+across 417 rule/file entries; no regression`**, exit **0**. **550 in 392 across 417 is the stored allowance,
+and it is the figure the feature document quotes at every earlier checkpoint of the feature**, so the
+`max-lines-per-function` excess came out of the function and did not go into the baseline. **A ratchet that
+turns green because the allowance grew is a gate that was paid, not passed.**
+
 ## The window rule, and the fifth clause it was missing
 
 A run is evidence only if the host could have served it, so the rule states five clauses. Four of them are
@@ -356,7 +431,7 @@ caught it**, and the run that actually held the pins had to be named by the work
 EXIST IS SATISFIED BY ITS INTENT, WITH THE MISMATCH REPORTED — NEVER BY MANUFACTURING THE ARTIFACT THE
 INSTRUCTION ASSUMED.** The instance: a printed diagnostic was expected in a suite that emits none, and the
 correct handling was to **report the absence and quote the print from the file that does emit it** — the
-`[topology-diff] F13:` line in `test/topology-reconcile-vs-projection.test.ts`, which carries the values.
+`[topology-diff] F13:` line in `test/topology-projection.test.ts`, which carries the values.
 
 **ONE WINDOW-RULE CLAUSE EARNED BY MEASUREMENT: `vmstat`'s FIRST data row is the since-boot CUMULATIVE
 average, so the window is judged on the INTERVAL row.** That first row is **identical in every reading** —
@@ -385,7 +460,8 @@ no claim at all.**
 ancestry**, and **`main` IS that ancestry** — so a **sibling-provenance error** of the kind recorded in this
 file, whose four failing runs measured a tree outside all three, **CANNOT REACH any of them.** That is why the landing is
 **unaffected** rather than merely unalarming: no run cited for the landing read the tree those failures read,
-and the certificate's own invalidation test — the tree diff — never sees it.
+and the certificate's own invalidation test — the tree diff — never sees it. **And being unaffected by a failure
+is not being measured: `main`'s current tree is UNGATED, and those are two different facts.**
 
 ## A repetition is read by which world it landed in, not by the count of greens
 
@@ -545,7 +621,8 @@ SAME CODE in the passing and the failing runs, and the member that differs is th
 writes `retired_at`.
 
 **CONCLUSION: THE FOUR FAILURES MEASURED A TREE THAT IS NOT `81bcfec6`, AND NEITHER THE GATE OF RECORD NOR
-`main` WAS EVER RED.**
+`main` WAS EVER RED — a sentence that clears a FAILURE and certifies no green: `main`'s current tree is
+UNGATED.**
 
 **And the assertion was the evidence, and it was the last thing anyone read.** "still served, `retired_at` is
 null" is a statement about **WHICH CODE RAN**, not about timing, load or provenance. **Every hypothesis
@@ -647,8 +724,9 @@ the scope of this work is phases 1 and 2 — and not a judgement taken here. It 
 obligation of the next wiki feature**, and the byte-identity re-proof **moves with it**, because that
 proof has no new read path to run through until the flip exists.
 
-A flip would need, each named: F13's three debts closed and its target narrowing accepted as the
-comparison's rule; F11's post-seam population measured; F7's provenance-and-cadence question answered;
+A flip would need, each named: F13's remaining debt closed — the two named pins reported after the split by
+concern — and its target narrowing accepted as the comparison's rule; F11's post-seam population measured;
+F7's provenance-and-cadence question answered;
 and the viewer moved off `pages.links` (F1), since `buildGraphData` is the one production consumer whose
 shape the flip changes.
 
@@ -671,6 +749,68 @@ while a command that exits non-zero when they diverge is.** Nothing here gates a
 `AGENTS.md` explains why certifying a document's form is worse than leaving it unverified — so this is
 a check a reader runs, not a check CI runs.
 
+## The landing owes a gate, and main's green is two landings old — UNGATED
+
+**THE LANDING IS A FACT, and it is one atomic fast-forward.** `main` moved from
+`f7ac34cb084822508ccdf1b40d8cc8dec040861e` to `ee16794e5f713b301c14b4be5abd1a11887bbda1`, **tree
+`2faf8c227c13d485b54cc5fccf13ce7a4f961a08`**, in **ONE** operation gated **six ways on the right
+question**: **(a)** main's sha read **at that instant**; **(b)** `git merge-base --is-ancestor main HEAD`
+exit 0; **(c)** **the merge-base itself equal to main's sha, exit 0** — **ancestry**, rather than "the
+history passes through"; **(d)** main's worktree clean; **(e)** main checked out on branch `main`; and
+**(f)** `merge --ff-only` exit 0. **NOTHING WAS FORCED, NOTHING WAS CREATED, NOTHING WAS PUSHED** — this
+checkout has **no remotes** (`git remote -v` prints nothing) — so the landing is a local fast-forward and
+nothing more.
+
+**THE 8-FILE FACT, WITH ITS REASON, because it is the shape that would otherwise be read as a smuggled
+change.** main was **BEHIND the branch's previous tip**, so the fast-forward legitimately carried **the
+whole branch — SEVEN commits, not one**: `bc764650` (one pages-side comparison, narrowed on targets only),
+`0688b1ec` (the record, the task rows, the coverage ledger), `7760d6bd` (the comparison's restored
+cross-checks and the fifth window clause), `58d47638` (the hook-sequence rule and the named-debts
+principle), `e05ce13e` (the population arithmetic, the log-retention rule, the database-provenance
+hypothesis), `89190a2a` (the environment hypotheses replaced by what the measurements established), and
+`ee16794e` (the ordering hazard, and the rules the window earned). The landing diff is therefore **8 files,
+1704 insertions, 118 deletions** (`git diff --shortstat f7ac34cb ee16794e`), **while the final commit
+alone touches two files** — `docs/wiki-event-sourced-topology.md` and
+`test/topology-reconcile-vs-projection.test.ts`. **THE WIDTH IS NOT A DISCREPANCY TO EXPLAIN AWAY: gates
+(b) and (c) proved main a FULL ANCESTOR of the branch tip, so NOTHING WAS SKIPPED, REORDERED OR CREATED**
+— a fast-forward from a full ancestor carries every commit in between by construction, which is the same
+fact the atomic-landing rule above turns into a prohibition on partial landings.
+
+**THE TRUE SENTENCE, stated plainly and kept: MAIN'S GREEN IS CURRENTLY A CLAIM ABOUT A TREE TWO LANDINGS
+OLD.** The certificate of record is valid for **`aae2521b`**, **tree `c2afc7e4`**; main is **`ee16794e`**,
+**tree `2faf8c22`**; **clause (iii) of the drift rule invalidates the claim for the tree that landed**, and
+the measurement is mechanical rather than argued — `git diff --name-only c2afc7e4 2faf8c22` returns **9
+paths, 5 of them NOT `.md`** (`test/fixtures/wiki-case.ts`, `test/fixtures/wiki-topology-diff.ts`,
+`test/topology-comparison-coverage.test.ts`, `test/topology-projection-diff.test.ts`,
+`test/topology-reconcile-vs-projection.test.ts`), and **one non-`.md` path is enough**. The atomic-landing
+rule above already named the consequence for exactly this case, so the two rules agree rather than
+compound: **A THIRD TREE INHERITS NO CLAIM AT ALL.**
+
+**WHY NO GATE WAS RUN AT THE LANDING is a reason and not an omission: A GATE MEASURES A TREE, AND D4 AND
+D7 CAN STILL CHANGE THIS ONE** — so gating now would pay twice for the same population and buy a claim the
+next commit voids. **What was measured instead was THREE FOCUSED FILES, AND THREE FOCUSED FILES ARE NOT A
+POPULATION:** the window's coverage suite **3/3**, `test/index-membership-f12.test.ts` **6/6**, and
+`test/topology-reconcile-vs-projection.test.ts` **7/7**. **THOSE ARE THREE FILE CLAIMS.** The gate of
+record's count is **1362 files**, and no run cited for this landing measured anything of that size — a
+green whose scope excludes the code that changed is a statement about the excluded scope.
+
+**THE RULE, in the imperative: A LANDING OWES A GATE ON THE RESULTING TREE BEFORE THE NEXT CLAIM IS MADE
+ABOUT IT.** It stays affordable because it is not owed **per landing**: **SEVERAL LANDINGS FOLLOWED BY ONE
+GATE IS PERMITTED, PROVIDED NOBODY CLAIMS THE INTERMEDIATE TREES ARE GATED** — and because the certificate
+that follows **names THAT sha and THAT tree**, which is the only form in which a gate spanning more than
+one landing can be honest. **The negative half is what does the work: the intermediate trees are STATED AS
+UNGATED, not left unmentioned.** **THE RULE, IN THESE WORDS: AN UNMENTIONED TREE READS AS A CERTIFIED ONE**, and
+the reason is one clause long — **SILENCE ABOUT A TREE IS INDISTINGUISHABLE FROM A CLAIM ABOUT IT TO ANYONE WHO
+WAS NOT PRESENT.** Its consequence is a discipline rather than a warning: **EVERY PLACE THE RECORD MENTIONS
+`main` MUST SAY UNGATED** — the same discipline as naming the population of a count, and it costs one word.
+
+**THE OBLIGATION, named concretely so that it is a debt rather than an absence: ONE FULL-SUITE GATE ON THE
+FINAL TIP, AFTER D4, D7 AND ANY FIXES THEY FORCE.** **THE KG LANDING JOINS THAT SAME SINGLE GATE RATHER
+THAN OWING ITS OWN**, because two gates over two trees that will both be superseded is precisely the
+doubled payment the rule exists to prevent. **And the shape of the claim that follows is fixed before it is
+earned: the certificate names the FINAL sha and the FINAL tree, and EVERY INTERMEDIATE LANDING IS STATED AS
+UNGATED** — `ee16794e` and tree `2faf8c22` among them, which is why this section exists at all.
+
 ## Named follow-ups
 
 1. **F1 — move the viewer off `pages.links`.** `buildGraphData`, `packages/wiki/src/viewer/graph.ts:95`.
@@ -683,8 +823,9 @@ a check a reader runs, not a check CI runs.
    answered.
 4. **F11 — the post-seam population is UNMEASURED.** Pages edited after the resolution seam hold edges
    only the next run's backstop states; how often that happens has no number.
-5. **F13's three debts** — RED, GREEN and the source-narrowing mutation RED — plus the coverage ledger
-   above. This is what stands between a repair and an observation.
+5. **F13's remaining debt** — the two named pins of the source-narrowing mutation, unreachable until the
+   split by concern — plus the coverage ledger above. RED, GREEN and the mutation's run are observations now;
+   what is missing is their REPORT, and the split is what buys it.
 6. **The two instrument defects** — the fallow base label and the missing `pre-merge-commit` hook.
    Neither is fixed here and neither belongs to this feature.
 
@@ -692,6 +833,8 @@ a check a reader runs, not a check CI runs.
 
 No behaviour described here was observed in production. The event log has a producer and, for the wiki,
 no production consumer; the topology tables are written by a projector and read by tests; the pages-side
-comparison is repaired and **unexecuted**; and the acceptance criterion's pages half is therefore
-REPAIRED BY CONSTRUCTION WITH ITS EVIDENCE OWED, not satisfied. The certificate in "What the gate of
-record certified" covers the tree it names and nothing else.
+comparison is repaired and **has run ONCE, over one file, with its source-narrowing pins still unreported**;
+and the acceptance criterion's pages half is therefore OBSERVED AT INSTRUMENTATION SCOPE and not satisfied as a
+property of production. The certificate in "What the gate of record certified" covers the tree it names and
+nothing else — and `main`'s current tree `2faf8c22` is UNGATED, so this record certifies no tree it has not
+measured.

@@ -36,8 +36,9 @@
  * ## Why the pages side is not read here (F13)
  *
  * The pages side, the target narrowing and the two directions live in
- * `test/fixtures/wiki-topology-diff.ts`, which this suite and `topology-reconcile-vs-projection`
- * both reach. Two readings of `wiki.pages.links` — one as SQL, one in memory — agreed by
+ * `test/fixtures/wiki-topology-diff.ts`, which this suite and `test/fixtures/topology-window-suite.ts`
+ * — the rig both halves of the split window stage through — both reach. Two readings of
+ * `wiki.pages.links` — one as SQL, one in memory — agreed by
  * coincidence, and the day they disagreed each suite would have been green about a different
  * corpus. What stays HERE is the half that genuinely differs between the suites: the LOG side, read
  * from the projection's own table, so the comparison is against a table this suite does not compute.
