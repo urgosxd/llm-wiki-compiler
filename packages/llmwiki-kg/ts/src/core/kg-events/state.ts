@@ -17,7 +17,7 @@
  * `id` is `null` for a declaration written before S26, and absence stays ABSENT (S25c's rule): the
  * fold does not invent an id, and `declared-ids.ts` is what refuses to build a projection on a hole.
  *
- * ## The ownership rule (S30), which is what makes the fold linear
+ * ## The ownership rule (S30), which is what makes the fold linear — and the guarantee is OWNERSHIP, not purity
  *
  * The fold MUTATES the state it is handed: the maps and sets here are mutable and `withNode` /
  * `withEdge` / `withMember` write in place. It used to copy the whole map per event, which cost O(N²)
@@ -25,6 +25,12 @@
  * moved the constant and kept the exponent. Determinism and order-freedom are untouched, because they
  * are properties of the SEQUENCE; what changes is who owns the maps, and {@link cloneKgState} is the
  * explicit way to keep an earlier state.
+ *
+ * **Read this before calling the fold: the guarantee is OWNERSHIP, not purity.** `apply` mutates the state
+ * you hand it, so a caller that keeps one across events is writing into the projection it kept, not into a
+ * copy of it. `cloneKgState` per SNAPSHOT restores "the fold left my state alone" — once, at the boundary
+ * the caller chooses — and that is what makes corruption snapshot-bounded instead of caller-dependent. The
+ * old purity contract is gone; nothing here should be read as promising it.
  *
  * ## Why attribution is TWO sets, and why that is the whole of R3's subtlety
  *
@@ -180,6 +186,16 @@ export interface KgGraphState {
   readonly forgottenDocuments: Set<string>;
   /** Stream key → the highest `streamVersion` this projection has consumed from it. */
   readonly appliedVersions: Map<string, number>;
+  /**
+   * The identities ONE event has written so far — the cross-check's witness (S32).
+   *
+   * It is run telemetry, not a fact of the graph: {@link initialKgState} starts it empty, the projector
+   * clears it at the start of every event, and it is deliberately absent from `canonicalJson` (which
+   * enumerates the fields it serializes). Its purpose is the guarantee `stampClocks` used to get by
+   * rendering the whole projection: an arm may WRITE only the record its payload names, and recording
+   * each write's identity costs one `Set.add` instead of a render of the world.
+   */
+  readonly touched: Set<string>;
 }
 
 /** A step applied to a folded projection, so a measurement can prove itself able to fail. */
@@ -202,6 +218,7 @@ export function initialKgState(): KgGraphState {
     edges: new Map(),
     forgottenDocuments: new Set<string>(),
     appliedVersions: new Map(),
+    touched: new Set<string>(),
   };
 }
 
@@ -225,12 +242,24 @@ export function initialKgState(): KgGraphState {
  * @param node - The record to store under its own identity.
  * @returns The same map, so an arm can state it in one expression.
  */
-export function withNode(
-  nodes: Map<string, KgNodeState>,
-  node: KgNodeState,
-): Map<string, KgNodeState> {
-  nodes.set(node.identityKey, node);
-  return nodes;
+export function withNode(state: KgGraphState, node: KgNodeState): KgGraphState {
+  state.nodes.set(node.identityKey, node);
+  state.touched.add(touchedIdentity("node", node.identityKey));
+  return { ...state };
+}
+
+/**
+ * The identity one write recorded, as the touched set spells it.
+ *
+ * The kind travels WITH the key because the two stream spaces are separate: a node identity and an edge's
+ * composite key are both strings, and one could spell the other.
+ *
+ * @param kind - Which graph record.
+ * @param key - The node's identity key, or the edge's stream key.
+ * @returns The identity as the cross-check compares it.
+ */
+export function touchedIdentity(kind: "node" | "edge", key: string): string {
+  return `${kind}:${key}`;
 }
 
 /**
@@ -240,12 +269,10 @@ export function withNode(
  * @param edge - The record to store under its own stream key.
  * @returns The same map.
  */
-export function withEdge(
-  edges: Map<string, KgEdgeState>,
-  edge: KgEdgeState,
-): Map<string, KgEdgeState> {
-  edges.set(edge.streamKey, edge);
-  return edges;
+export function withEdge(state: KgGraphState, edge: KgEdgeState): KgGraphState {
+  state.edges.set(edge.streamKey, edge);
+  state.touched.add(touchedIdentity("edge", edge.streamKey));
+  return { ...state };
 }
 
 /**
@@ -307,6 +334,8 @@ export function cloneKgState(state: KgGraphState): KgGraphState {
     edges,
     forgottenDocuments: new Set(state.forgottenDocuments),
     appliedVersions: new Map(state.appliedVersions),
+    // The witness is per-event telemetry: a clone starts a fresh one.
+    touched: new Set<string>(),
   };
 }
 

@@ -442,6 +442,48 @@ the shadow diff reds the nodes and edges surfaces `1/1` while B2's narrow scope 
 and the replay writer's per-column report names all nine node columns and all ten edge columns and nothing
 else.
 
+S32. **The arm cross-check returns, at O(1) per write, and the fold's guarantee is OWNERSHIP rather than
+purity** — ruled by the Manager after S30 traded the whole-projection comparison for speed. The ruling,
+verbatim:
+> stampClocks no longer cross-checks the arm, so an arm that changes a record other than the one its payload
+> names would escape. On a read-only fold that is a pin-coverage gap. Under the flip the fold BECOMES THE
+> WRITER, and the same defect writes a fact onto the wrong row - so it stops being a gap in a test and
+> becomes the worst failure mode this feature can produce, against in-place mutation where the damage lands
+> in the snapshot rather than in a fresh copy.
+>
+> Restore the guarantee the cheap way, since rendering the world is what made it expensive in the first
+> place: have each arm record the IDENTITY it touched into a touched set, and assert that set equals the
+> payload's target. Identity tracking is O(1) per arm and needs no render, so the cross-check returns
+> without the quadratic term. Pin it with the mutant that makes an arm touch a neighbouring record and
+> expect the assertion to red, naming both identities.
+>
+> Your "a corpus that does not contain it" caveat is exactly what that mutant supplies: the case does not
+> have to exist in real data for a test to construct it.
+>
+> Also, the mutation change is accepted on your terms - cloneKgState per snapshot, ownership stated in three
+> headers - but only because a snapshot clone makes corruption snapshot-bounded. Say in the record that the
+> guarantee is now ownership rather than purity, so no future caller reads the old contract.
+
+S32a. **Tracking lives in the WRITE, not in the arm's discipline.** `withNode` / `withEdge` — the only two
+ways an arm can write a record — add the identity they wrote (`node:<identityKey>`, `edge:<streamKey>`) to
+`KgGraphState.touched`, which is per-event telemetry: the factory starts it empty, the projector clears it
+at the start of every event, it is absent from `canonicalJson`, and a clone starts a fresh one. An arm
+cannot forget to record, which is the point: the rule is structural, not a checklist.
+
+S32b. **The projector asserts after every arm** (`assertArmTouched`): the recorded set must be a subset of
+the payload's target — an arm may write its own record (once or repeatedly) or nothing at all, because a
+no-op arm states no fact — and never a neighbour. The failure names BOTH identities, because "the arm
+touched something else" is not actionable and ``the fold arm touched "node:alpha", "node:beta" where its
+event names "node:alpha"`` is. The check allocates only on the failure path, so the cost stays O(1) per
+write: the instrument at the four sizes is unchanged and still linear (L47).
+
+S32c. **The guarantee is OWNERSHIP, not purity** (stated in `state.ts`'s header, `cloneKgState`'s doc, the
+projector's header and here): `apply` mutates the state it is handed; `cloneKgState` per SNAPSHOT restores
+"the fold left my state alone" once, at a boundary the caller chooses, which is what makes corruption
+snapshot-bounded. No caller may read the old purity contract into this fold.
+
+| T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -4864,3 +4906,72 @@ boundary deliberately excludes — the clocks, the review markers, `proposed_typ
 the attribution's `document_hash` — and each is named with its reason in `## Compared-column inventory`. Not
 measured: the fold's MEMORY footprint. It is linear in the projection's size rather than in the log's, and no
 case pins that; only time is measured here.
+
+### L47 — The arm cross-check returns at O(1): every record write records its identity, the projector asserts it against the payload's target, and the guarantee is stated as OWNERSHIP rather than purity
+
+One ruling landed, measured. No (a)+(c) in this unit: no live projector writer, no SQL deleted, no DDL, no row
+deleted, no data dropped, `packages/foundation/` byte-untouched, no baseline, no cast, no `any`, no suppression.
+Nothing committed (head stays `bc5920ff`).
+
+**1. The tracking lives in the WRITE (S32a).** `withNode` / `withEdge` — the only two ways an arm can write a
+record — add the identity they wrote (`node:<identityKey>` / `edge:<streamKey>`) to `KgGraphState.touched`. It
+is per-event telemetry: the factory starts it empty, `apply` clears it at the start of every event, `cloneKgState`
+starts a fresh one, and `canonicalJson` never sees it (it enumerates its fields). An arm cannot forget to
+record, which is the point — the rule is structural rather than a checklist an arm author has to remember.
+
+**2. The assertion, and the mutant that proves it bites (S32b).** After every arm the projector requires the
+recorded set to be a SUBSET of the payload's target: an arm may write its own record (once or repeatedly) or
+nothing at all, because a no-op arm states no fact, and never a neighbour. The mutant — `retireNode` made to
+also write the first other node it can find — reds it, verbatim:
+
+```text
+Error: the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)
+```
+
+BOTH identities are in the message. The arm was restored byte-for-byte: `sha256 ca0d5190…` before the mutant and
+`sha256 ca0d5190…` after (same digest), and the four unit cases are green again. The permanent pins
+(`arm-touch.test.ts`) cover four halves: the witness records what an arm wrote and `apply` clears it; a neighbour
+write reds naming both identities; a document-level fact may write NO record and reds if it writes one (naming
+the identity it did write, with "no record (a document-level fact)" as the target); and a real arm sequence —
+declaration, rename, retirement — passes WITH a neighbour present, which is the case living data did not supply.
+
+**3. The contract sentence, in code and in this record (S32c).** Stated in `state.ts`'s header, in
+`cloneKgState`'s doc, in the projector's header and here:
+
+> **The guarantee is OWNERSHIP, not purity.** `apply` mutates the state you hand it, so a caller that keeps one
+> across events is writing into the projection it kept, not into a copy of it. `cloneKgState` per SNAPSHOT
+> restores "the fold left my state alone" — once, at the boundary the caller chooses — and that is what makes
+> corruption snapshot-bounded instead of caller-dependent. The old purity contract is gone.
+
+**4. Nothing got slower, and both determinism instruments are green (S32b's claim, measured).** Same instrument,
+same four sizes, after the change:
+
+```text
+fold-cost: events=106    fold-ms=4.7     pass-ms=24.6
+fold-cost: events=406    fold-ms=10.3    pass-ms=27.1
+fold-cost: events=1006   fold-ms=14.8    pass-ms=38.1
+fold-cost: events=10006  fold-ms=127.4   pass-ms=166.3
+```
+
+LINEAR, indistinguishable from L46's run (`4.1 / 5.1 / 9.7 / 115.1`): the check allocates only on the failure
+path and costs one `Set.add` per write. And the two instruments the ruling protected:
+
+```text
+clocks replayed twice: rows=74 identical=true
+order-free: events=71 source-clocks=74 reordered-clocks=74
+```
+
+**Gates on this tree.** `vitest run …/src/core/` → **207 files, 1_562 tests, 0 failed** (`arm-touch.test.ts` is the
+new file, 4 cases). `tsc --noEmit` exit 0. `typecheck:kg` → `766 files checked; 0 diagnostics … no regression`.
+`lint` → `2538 files scanned; 550 baseline violations in 392 files … no regression`. `FALLOW_BASE=bc5920ff pnpm
+run fallow:kg` → `0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)`. **Gate of record**
+(`TURBO_TELEMETRY_DISABLED=1 … turbo run test --filter=//`, Node 24): `Test Files 1357 passed | 4 skipped (1361)`,
+`Tests 9562 passed | 5 skipped (9567)`, **`1 successful`** — one file and four tests more than `bc5920ff`'s
+`1356 / 9558`, zero failures.
+
+**Named follow-ups.** (a)+(c) remain. The cross-check asserts a SUBSET rule, so an arm that writes its own record
+twice is accepted (idempotent re-statements are legal and common); it cannot tell "wrote it once" from "wrote it
+three times", and nothing needs it to. What it does NOT cover: a write that does not go through
+`withNode`/`withEdge` — a direct `state.nodes.set(...)` inside an arm — because the witness is recorded by those
+two functions. That is the same structural property that makes the rule reliable, stated here so the reliance is
+explicit rather than assumed.

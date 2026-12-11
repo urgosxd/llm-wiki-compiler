@@ -30,7 +30,7 @@
 import type { StoredEvent } from "@repo/foundation/graph-events";
 
 import { edgeKeyOf } from "./streams.js";
-import { withEdge, withNode } from "./state.js";
+import { touchedIdentity, withEdge, withNode } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState, RecordClocks } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
 
@@ -226,6 +226,49 @@ function assertNever(value: never): never {
   throw new Error(`unhandled KG event payload: ${JSON.stringify(value)}`);
 }
 
+/**
+ * The identity one subject stands for, as the touched set spells it, or `null` for a document-level fact.
+ *
+ * @param subject - The record the payload names.
+ * @returns `node:<identityKey>`, `edge:<streamKey>`, or `null` when the fact dates no record.
+ */
+function subjectIdentity(subject: ChangedSubject): string | null {
+  return subject.kind === "document" ? null : touchedIdentity(subject.kind, subject.key);
+}
+
+/**
+ * Assert that the arm wrote ONLY the record its payload names (S32).
+ *
+ * ## Why this exists, and why it is not the render it replaced
+ *
+ * The stamping used to find its record by comparing EVERY record before and after the arm, and that
+ * comparison doubled as a cross-check: an arm that changed a second record could not have gone unnoticed.
+ * The copy-free fold traded that away for speed, and the trade is not acceptable under the flip, where the
+ * fold BECOMES THE WRITER: an arm that writes a neighbouring record writes a fact onto the wrong row, and
+ * with in-place mutation the damage lands in the snapshot rather than in a discarded copy.
+ *
+ * So each record write records its IDENTITY (`withNode` / `withEdge` add it to `state.touched`), which is
+ * O(1) per arm and needs no render, and this asserts the recorded set is a subset of the payload's target:
+ * an arm may write its own record (once or several times) or nothing at all — a no-op arm states no fact —
+ * but never a neighbour. On failure it names BOTH identities, because "the arm touched something else" is
+ * not actionable and "the arm touched node:alpha where its event names node:beta" is.
+ *
+ * @param state - The projection after the arm, with its touched set populated.
+ * @param subject - The record the payload names.
+ * @throws {Error} Naming the identities the arm wrote and the identity its event names.
+ */
+export function assertArmTouched(state: KgGraphState, subject: ChangedSubject): void {
+  const expected = subjectIdentity(subject);
+  if (state.touched.size === 0) return;
+  if (state.touched.size === 1 && expected !== null && state.touched.has(expected)) return;
+  const touched = [...state.touched].sort();
+  throw new Error(
+    `the fold arm touched ${touched.map((one) => `"${one}"`).join(", ")} where its event names ` +
+      `${expected === null ? "no record (a document-level fact)" : `"${expected}"`}: an arm may write ` +
+      "only the record its payload names (S32)",
+  );
+}
+
 /** The record an event can change, and its content BEFORE the arm ran — the change witness. */
 export interface PreviousRecord {
   readonly record: KgNodeState | KgEdgeState | undefined;
@@ -277,12 +320,12 @@ export function stampClocks(
   if (subject.kind === "node") {
     const node = state.nodes.get(subject.key);
     if (node === undefined || unchanged(previous, node)) return state;
-    withNode(state.nodes, { ...node, ...stamped(previous.record, occurredAt, event.payload, true) });
+    withNode(state, { ...node, ...stamped(previous.record, occurredAt, event.payload, true) });
     return state;
   }
   const edge = state.edges.get(subject.key);
   if (edge === undefined || unchanged(previous, edge)) return state;
-  withEdge(state.edges, { ...edge, ...stamped(previous.record, occurredAt, event.payload, true) });
+  withEdge(state, { ...edge, ...stamped(previous.record, occurredAt, event.payload, true) });
   return state;
 }
 

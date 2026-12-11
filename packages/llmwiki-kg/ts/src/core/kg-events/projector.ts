@@ -60,7 +60,12 @@ import {
   recordNodeClassification,
   synthesizeDescription,
 } from "./folds-writers.js";
-import { changedSubjectOf, previousRecordOf, stampClocks } from "./clock-projection.js";
+import {
+  assertArmTouched,
+  changedSubjectOf,
+  previousRecordOf,
+  stampClocks,
+} from "./clock-projection.js";
 import { initialKgState } from "./state.js";
 import type { KgGraphState } from "./state.js";
 import type { KgEventPayload } from "./vocabulary.js";
@@ -89,10 +94,16 @@ function applyKgEvent(
   // "did it change" has to be witnessed first — one record, never the whole projection.
   const subject = changedSubjectOf(event.payload);
   const previous = previousRecordOf(state, subject);
+  // The witness is per event: cleared here so a throw cannot leak one arm's writes into the next check.
+  state.touched.clear();
   const folded = foldPayload(state, event.payload);
+  // S32: the arm wrote identities into the witness; all of them must be the record the payload names. This
+  // is the cross-check the whole-projection render used to give, at O(1) per write instead of O(n) per arm.
+  assertArmTouched(folded, subject);
   // The clocks are dated by the SAME event's `occurredAt` and never by a clock reading: the arm decided
   // WHAT the record is, this decides WHEN each dated column became true (see `clock-projection.ts`).
   const stamped = stampClocks(folded, subject, previous, event);
+  stamped.touched.clear();
   return {
     ...stamped,
     appliedVersions: withVersion(stamped.appliedVersions, event.streamKey, event.streamVersion),

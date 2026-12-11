@@ -133,7 +133,7 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
     extractedByModel: payload.extractedByModel ?? null,
     retired: false,
   };
-  return { ...state, nodes: withNode(state.nodes, node) };
+  return withNode(state, node);
 }
 
 /**
@@ -151,7 +151,7 @@ export function declareNode(state: KgGraphState, payload: NodeDeclaredPayload): 
 function revivedNode(state: KgGraphState, node: KgNodeState): KgGraphState {
   const retired = restatedValidity(node.retired);
   if (retired === node.retired) return state;
-  return { ...state, nodes: withNode(state.nodes, { ...node, retired }) };
+  return withNode(state, { ...node, retired });
 }
 
 /**
@@ -164,7 +164,7 @@ function revivedNode(state: KgGraphState, node: KgNodeState): KgGraphState {
 function revivedEdge(state: KgGraphState, edge: KgEdgeState): KgGraphState {
   const retired = restatedValidity(edge.retired);
   if (retired === edge.retired) return state;
-  return { ...state, edges: withEdge(state.edges, { ...edge, retired }) };
+  return withEdge(state, { ...edge, retired });
 }
 
 /**
@@ -197,7 +197,7 @@ export function corroborateNode(
     contributors: withMember(node.contributors, payload.documentId),
     retired: restatedValidity(node.retired),
   };
-  return { ...state, nodes: withNode(state.nodes, next) };
+  return withNode(state, next);
 }
 
 /**
@@ -210,7 +210,7 @@ export function corroborateNode(
 export function renameNode(state: KgGraphState, payload: NodeRenamedPayload): KgGraphState {
   const node = state.nodes.get(payload.identityKey);
   if (node === undefined) return state;
-  return { ...state, nodes: withNode(state.nodes, { ...node, name: payload.name }) };
+  return withNode(state, { ...node, name: payload.name });
 }
 
 /**
@@ -236,7 +236,7 @@ function applyNodeClass(
     ...classFields(mergedClass(stored, incoming)),
     type: mergedNodeType(stored.verdict, incoming.verdict, node.type, incomingType),
   };
-  return { ...state, nodes: withNode(state.nodes, next) };
+  return withNode(state, next);
 }
 
 /**
@@ -279,7 +279,7 @@ export function rejectNode(state: KgGraphState, payload: NodeTypeRejectedPayload
 export function retireNode(state: KgGraphState, payload: NodeRetiredPayload): KgGraphState {
   const node = state.nodes.get(payload.identityKey);
   if (node === undefined) return state;
-  return { ...state, nodes: withNode(state.nodes, { ...node, retired: true }) };
+  return withNode(state, { ...node, retired: true });
 }
 
 /**
@@ -319,7 +319,7 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     extractedByModel: payload.extractedByModel ?? null,
     retired: false,
   };
-  return { ...state, edges: withEdge(state.edges, edge) };
+  return withEdge(state, edge);
 }
 
 /**
@@ -353,7 +353,7 @@ export function corroborateEdge(
     provenance: payload.provenance ?? edge.provenance,
     retired: restatedValidity(edge.retired),
   };
-  return { ...state, edges: withEdge(state.edges, next) };
+  return withEdge(state, next);
 }
 
 /**
@@ -366,7 +366,7 @@ export function corroborateEdge(
 export function retireEdge(state: KgGraphState, payload: EdgeRetiredPayload): KgGraphState {
   const edge = state.edges.get(edgeKeyOf(payload));
   if (edge === undefined) return state;
-  return { ...state, edges: withEdge(state.edges, { ...edge, retired: true }) };
+  return withEdge(state, { ...edge, retired: true });
 }
 
 /**
@@ -391,28 +391,22 @@ export function attachDocument(
   if (subject.kind === "node") {
     const node = state.nodes.get(subject.identityKey);
     if (node === undefined) return revived;
-    return {
-      ...revived,
-      nodes: withNode(state.nodes, {
-        ...node,
-        documents: withMember(node.documents, payload.documentId),
-        // A document that was detached and is a source again RE-OPENS its attribution, exactly as a
-        // re-stated subject re-opens a retired row (L20's revival rule, one level down).
-        detached: withoutMember(node.detached, payload.documentId),
-      }),
-    };
+    return withNode(revived, {
+      ...node,
+      documents: withMember(node.documents, payload.documentId),
+      // A document that was detached and is a source again RE-OPENS its attribution, exactly as a
+      // re-stated subject re-opens a retired row (L20's revival rule, one level down).
+      detached: withoutMember(node.detached, payload.documentId),
+    });
   }
   const streamKey = edgeKeyOf(subject.identity);
   const edge = state.edges.get(streamKey);
   if (edge === undefined) return revived;
-  return {
-    ...revived,
-    edges: withEdge(state.edges, {
-      ...edge,
-      documents: withMember(edge.documents, payload.documentId),
-      detached: withoutMember(edge.detached, payload.documentId),
-    }),
-  };
+  return withEdge(revived, {
+    ...edge,
+    documents: withMember(edge.documents, payload.documentId),
+    detached: withoutMember(edge.detached, payload.documentId),
+  });
 }
 
 /**
@@ -446,24 +440,18 @@ export function detachDocument(
     // An attribution the log never stated cannot be closed: the document was not a source, so a
     // reader would otherwise see a closed attribution to a document `documents` does not hold.
     if (node === undefined || !node.documents.has(payload.documentId)) return state;
-    return {
-      ...state,
-      nodes: withNode(state.nodes, {
-        ...node,
-        detached: withMember(node.detached, payload.documentId),
-      }),
-    };
+    return withNode(state, {
+      ...node,
+      detached: withMember(node.detached, payload.documentId),
+    });
   }
   const streamKey = edgeKeyOf(subject.identity);
   const edge = state.edges.get(streamKey);
   if (edge === undefined || !edge.documents.has(payload.documentId)) return state;
-  return {
-    ...state,
-    edges: withEdge(state.edges, {
-      ...edge,
-      detached: withMember(edge.detached, payload.documentId),
-    }),
-  };
+  return withEdge(state, {
+    ...edge,
+    detached: withMember(edge.detached, payload.documentId),
+  });
 }
 
 /**

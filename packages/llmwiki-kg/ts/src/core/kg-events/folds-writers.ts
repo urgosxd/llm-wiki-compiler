@@ -74,7 +74,7 @@ export function approveNode(state: KgGraphState, payload: NodeApprovedPayload): 
     provenance: payload.provenance,
     retired: restatedValidity(node.retired),
   };
-  return { ...state, nodes: withNode(state.nodes, next) };
+  return withNode(state, next);
 }
 
 /**
@@ -95,10 +95,7 @@ export function synthesizeDescription(
 ): KgGraphState {
   const node = state.nodes.get(payload.identityKey);
   if (node === undefined) return state;
-  return {
-    ...state,
-    nodes: withNode(state.nodes, { ...node, description: payload.description }),
-  };
+  return withNode(state, { ...node, description: payload.description });
 }
 
 /**
@@ -118,10 +115,7 @@ export function recordNodeClassification(
 ): KgGraphState {
   const node = state.nodes.get(payload.identityKey);
   if (node === undefined) return state;
-  return {
-    ...state,
-    nodes: withNode(state.nodes, { ...node, classification: payload.classification }),
-  };
+  return withNode(state, { ...node, classification: payload.classification });
 }
 
 /**
@@ -138,8 +132,5 @@ export function recordEdgeClassification(
 ): KgGraphState {
   const edge = state.edges.get(edgeKeyOf(payload));
   if (edge === undefined) return state;
-  return {
-    ...state,
-    edges: withEdge(state.edges, { ...edge, classification: payload.classification }),
-  };
+  return withEdge(state, { ...edge, classification: payload.classification });
 }
