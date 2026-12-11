@@ -212,9 +212,23 @@ function attributionColumns(subjectKey: string): readonly PolicyColumn[] {
     plain(subjectKey, "folded-state"),
     plain("document_id", "folded-state"),
     plain("stack_id", "writer-constant"),
-    plain("detached_at", "folded-state"),
+    detachedAt(),
     clock("contributed_at", ATTRIBUTION_FACTS),
   ];
+}
+
+/**
+ * `detached_at` — when ONE attribution closed. `folded-state`, and the INSTANT changes meaning across
+ * the flip: before it the writer stamped wall time of write (`set detached_at = now()`); after it the
+ * projection writes the dating fact's own instant (`DocumentDetached.occurredAt`). The label is right
+ * on both sides because the column is a fact's instant and the fact is the event — S22b's rule for the
+ * clocks, one column outside the clock class. A certificate frozen before the flip therefore names this
+ * column, and that is a meaning change, not a bug (S34f).
+ *
+ * @returns The column, labelled `folded-state`.
+ */
+function detachedAt(): PolicyColumn {
+  return plain("detached_at", "folded-state");
 }
 
 /** The declaration: every live column of the four tables, and nothing else. */

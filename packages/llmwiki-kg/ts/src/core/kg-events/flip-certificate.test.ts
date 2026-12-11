@@ -25,12 +25,8 @@ import {
   FROZEN_CERTIFICATE_PATH,
 } from "./flip-capture.js";
 import type { FlipCapture } from "./flip-capture.js";
-import {
-  compareCaptures,
-  describeNonDeterminism,
-  describeReport,
-  readCertificate,
-} from "./flip-certificate.js";
+import { compareCaptures, describeReport, readCertificate } from "./flip-certificate.js";
+import { assertStampsAreDeclared, describeStability, stabilityOf } from "./flip-stability.js";
 import { inTransaction, shadowFixtureContext } from "./shadow-emission-harness.js";
 import { writeAllWritersCorpus } from "./writer-corpus-harness.js";
 
@@ -83,19 +79,26 @@ it.skipIf(skipped)(
 );
 
 it.skipIf(skipped)(
-  "two captures of one estate agree, so the frozen expectations are stable (S34)",
+  "two captures of one estate are STABLE, with the wall-clock class classified rather than totalled (S34g)",
   async () => {
+    // A column the policy no longer classifies must fail by name instead of staying exempt by inertia.
+    assertStampsAreDeclared();
     const { stackId } = await writeAllWritersCorpus(context.url, driver);
     const producedBy = process.env["KG_FLIP_CAPTURE_PRODUCED_BY"] ?? "working-tree";
     const [first, second] = await inTransaction(context.url, (tx) =>
       captureStackTwice(tx, stackId, producedBy),
     );
-    // The report names the finding, not a number: a disagreement here IS the producing commit's
-    // non-determinism, and the fixture must not be frozen from it.
-    const finding = describeNonDeterminism(first, second);
-    console.log(finding);
-    expect(finding).not.toContain("conflicts=1");
-    expect(compareCaptures(first, second).total).toBe(0);
+    const verdict = stabilityOf(first, second);
+    console.log(describeStability(verdict));
+
+    // The freeze decision, which is what this case is for: a disagreement outside the wall-clock class is
+    // real non-determinism, and the certificate must not be frozen from it. This corpus is captured
+    // post-flip, where every instant is written once from its dating fact, so nothing is exempted here.
+    expect(verdict.freezable).toBe(true);
+    expect(verdict.nonDeterminism).toEqual([]);
+    expect(verdict.meaningChanges).toEqual([]);
+    // And no exclusion is silent: the exemption set is reported whole, with its class and its stamp.
+    expect(verdict.exemptColumns.length).toBeGreaterThan(0);
   },
 );
 

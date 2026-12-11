@@ -598,6 +598,44 @@ compared this timestamp and never will). The writer of the instant is the projec
 So the meaning change is invisible to every consumer that exists, and the capture entry states the outcome
 either way: prediction confirmed, or prediction wrong and what the mapping actually does.
 
+
+S34g. **The double capture is a STABILITY TEST WITH A CLASSIFIED EXCEPTION, not a total — S34c's
+`total=0` is AMENDED by this line and by nothing else.** The Manager amended his own rule, verbatim:
+> AND I HAVE TO AMEND MY OWN RULE, BECAUSE AS WRITTEN IT WOULD MAKE THE CERTIFICATE UNFREEZABLE. I said:
+> freeze only if the two captures agree, total=0. But if the pre-flip writer stamps detached_at with
+> now(), TWO PRE-FLIP CAPTURES WILL DIFFER ON THAT COLUMN - so the comparison can never be total=0 and
+> the certificate would be blocked by the very finding it is supposed to capture.
+>
+> The corrected rule: THE DOUBLE CAPTURE IS A STABILITY TEST WITH A CLASSIFIED EXCEPTION, NOT A TOTAL.
+> - A disagreement on a column whose PRE-FLIP WRITER IS WALL-CLOCK STAMPED is EXPECTED, and it is itself
+>   the evidence that the column's value was never reproducible - which is precisely why the flip
+>   re-dates it. Record it as the meaning-change finding, per column, with the two differing values.
+> - A disagreement on ANY OTHER column is real non-determinism: do not freeze, report it, and investigate.
+> - No column may be excluded silently. Every excluded column appears in the record with its class and
+>   its two values.
+
+S34g-i. **The classification is read from the pre-flip write path, not assumed** (`git show bc5920ff:`):
+the twelve `event-clock` columns come from `default now()` on the column plus an explicit `now()` in the
+UPDATE (`document-consolidation.ts:264-265` for `last_seen_at`/`updated_at`,
+`persist-classification.ts:221-222` and `:277-278` for `jev_classified_at`/`classification_updated_at`),
+and `detached_at` on both attribution tables from `set detached_at = now()`
+(`attribution-detach.ts:217` and `:252`). That is the WHOLE exemption set — fourteen columns, declared in
+`flip-stability.ts` as `PRE_FLIP_WALL_CLOCK_COLUMNS`, each entry naming the write that stamped it — and
+nothing else the policy declares was wall stamped, so a disagreement anywhere else is real
+non-determinism.
+
+S34g-ii. **Both values, per column, and no silence.** `stabilityOf` reports `exemptColumns` for all
+fourteen (class and stamp, `differed` true or false), `meaningChanges` for the ones that differed (key
+count, bounded sample with BOTH captures' values), and `nonDeterminism` for anything outside the set —
+`freezable` is false only for that last kind (and for a row one capture holds and the other does not,
+which is never exempt).
+
+S34g-iii. **The asymmetry that makes the rule coherent, stated rather than left implicit.** After the flip
+the projection writes such an instant ONCE and only while it is NULL (`live-projection.ts`:
+`… where detached_at is null`), so the post-flip side is stable BY CONSTRUCTION; the pre-flip side
+re-stamped `now()` on every write and therefore differs. The same column is exempt on one side of the
+certificate and compared by value on the other, and that is the flip's own doing.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5358,6 +5396,24 @@ the outcome either way — prediction confirmed, or prediction wrong and this is
 does** — and the failure message names the missing fixture by path
 (`src/core/kg-events/fixtures/flip-certificate.json`) rather than only that one is absent, so an owed
 capture is actionable on sight.
+
+
+**The stability rule, AMENDED — and the amendment is recorded as one.** `S34c`'s `total=0` is replaced by
+`S34g`: the double capture is a stability test with a CLASSIFIED exception, because a total would have made
+the certificate unfreezable by the very finding it exists to capture. Two pre-flip captures cannot agree on
+a column the pre-flip writer stamped with wall clock, so a disagreement there is EXPECTED, is itself the
+evidence that the value was never reproducible, and is reported as a meaning change per column with BOTH
+values; a disagreement on any other column is real non-determinism and blocks the freeze. The exemption set
+was read off `git show bc5920ff:` and is exactly fourteen columns — the twelve `event-clock` ones
+(`default now()` plus the explicit `now()` in the change clocks) and `detached_at` on the two attribution
+tables (`set detached_at = now()`, attribution-detach.ts:217 and :252) — declared as
+`PRE_FLIP_WALL_CLOCK_COLUMNS` with the stamping write named per entry, so nothing is exempted silently and
+`exemptColumns` reports all fourteen with their class. The asymmetry is recorded with it: post-flip the
+projection sets such an instant once and only while NULL, so that side is stable by construction while the
+pre-flip side differs. And the column's MEANING now lives beside its label: `column-policy.ts`'s
+`detachedAt()` documents that the instant moves from wall-time-of-write to `DocumentDetached.occurredAt`
+across the flip and that the label stays `folded-state` because the fact is the event — the next reader
+looks at the policy, not at a migration comment.
 
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
