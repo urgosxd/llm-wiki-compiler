@@ -101,10 +101,14 @@ it.skipIf(skipped)(
     // its stamp. The split is pinned because it is the reconciliation of the backward grep: twelve
     // `event-clock` columns carrying `defect_being_fixed` and four `folded-state` instants carrying
     // `meaning_change` (the two `detached_at` and the two `retired_at` the grep found).
-    const byFinding = (finding: string): number =>
-      verdict.exemptColumns.filter((column) => column.finding === finding).length;
+    // Counted by membership: `last_seen_at` carries BOTH findings (its value was never the event's time,
+    // and its subject moved from "last attempted" to "the latest fact"), so the two counts do not add up
+    // to the sixteen.
+    const byFinding = (finding: "defect_being_fixed" | "meaning_change"): number =>
+      verdict.exemptColumns.filter((column) => column.findings.includes(finding)).length;
     expect(byFinding("defect_being_fixed")).toBe(12);
-    expect(byFinding("meaning_change")).toBe(4);
+    expect(byFinding("meaning_change")).toBe(5);
+    expect(verdict.exemptColumns).toHaveLength(16);
   },
 );
 

@@ -54,7 +54,16 @@ export const FINDING_SENTENCE: Readonly<Record<WallClockFinding, string>> = {
 export interface WallClockStamp {
   readonly table: PolicyTable;
   readonly column: string;
-  readonly finding: WallClockFinding;
+  /**
+   * EVERY finding this column carries — a set, because one column can carry both.
+   *
+   * `last_seen_at` is the case that forced it: its stored value was never the event's time (the clock
+   * class's defect) AND its subject moved from "last attempted" to "the time of the latest fact" (a
+   * mention that agrees everywhere states nothing). The first is about where the number came from, the
+   * second about what it counts; neither implies the other, so both are recorded rather than one being
+   * picked to keep the label singular.
+   */
+  readonly findings: readonly WallClockFinding[];
   readonly stampedBy: string;
 }
 
@@ -70,28 +79,47 @@ const FOLDED_STATE_INSTANTS: readonly WallClockStamp[] = [
   {
     table: "entity_source_documents",
     column: "detached_at",
-    finding: "meaning_change",
+    findings: ["meaning_change"],
     stampedBy: "`set detached_at = now()`, attribution-detach.ts at bc5920ff (closeNodeAttributions)",
   },
   {
     table: "relationship_source_documents",
     column: "detached_at",
-    finding: "meaning_change",
+    findings: ["meaning_change"],
     stampedBy: "`set detached_at = now()`, attribution-detach.ts at bc5920ff (closeEdgeAttributions)",
   },
   {
     table: "ontology_entities",
     column: "retired_at",
-    finding: "meaning_change",
+    findings: ["meaning_change"],
     stampedBy: "`set retired_at = now()`, source-forget.ts at bc5920ff (retireGraphRowsOnlySupportedBy)",
   },
   {
     table: "ontology_relationships",
     column: "retired_at",
-    finding: "meaning_change",
+    findings: ["meaning_change"],
     stampedBy: "`set retired_at = now()`, source-forget.ts at bc5920ff (retireRelationshipsOnlySupportedBy)",
   },
 ];
+
+/**
+ * The findings one `event-clock` column carries.
+ *
+ * Every clock was wall-stamped where its meaning was event time, so every one carries
+ * `defect_being_fixed`. `last_seen_at` carries `meaning_change` as well, and the record already said so
+ * before this set existed: pre-flip the column moved on a new or revived contribution and meant "last
+ * attempted"; under the projection a mention that agrees everywhere states no fact, so it reports the time
+ * of the latest FACT (its consumers are `core/health/staleness.ts`, `core/health/report.ts` and the served
+ * field at `dto.ts:543`). Both statements are true and neither implies the other.
+ *
+ * @param column - The clock column's name.
+ * @returns Its findings, in declaration order.
+ */
+function findingsForClock(column: string): readonly WallClockFinding[] {
+  return column === "last_seen_at"
+    ? ["defect_being_fixed", "meaning_change"]
+    : ["defect_being_fixed"];
+}
 
 /**
  * Every column the pre-flip write path stamped with wall clock, with the evidence per cause.
@@ -107,8 +135,9 @@ export const PRE_FLIP_WALL_CLOCK_COLUMNS: readonly WallClockStamp[] = [
   ...CLOCK_COLUMNS.map((column) => ({
     table: column.table,
     column: column.column,
-    // The clock class always MEANT event time; wall time was the defect the flip repairs.
-    finding: "defect_being_fixed" as const,
+    // The clock class always MEANT event time; wall time was the defect the flip repairs. `last_seen_at`
+    // carries a SECOND finding: its subject moves too (see `WallClockStamp.findings`).
+    findings: findingsForClock(column.column),
     stampedBy: "`default now()` on the column, and an explicit `now()` for the change clocks (bc5920ff)",
   })),
   ...FOLDED_STATE_INSTANTS,
@@ -119,9 +148,9 @@ export interface MeaningChange {
   readonly table: PolicyTable;
   readonly column: string;
   readonly policyClass: ColumnLabel;
-  readonly finding: WallClockFinding;
-  /** The sentence this finding carries, so the certificate states WHICH kind it is. */
-  readonly sentence: string;
+  readonly findings: readonly WallClockFinding[];
+  /** The sentence EVERY finding carries, so the certificate states which kinds it is. */
+  readonly sentences: readonly string[];
   /** How many keys differed, exactly; `sample` is bounded. */
   readonly keys: number;
   readonly sample: readonly { readonly key: string; readonly first: CapturedCell; readonly second: CapturedCell }[];
@@ -132,7 +161,7 @@ export interface ExemptColumn {
   readonly table: PolicyTable;
   readonly column: string;
   readonly policyClass: ColumnLabel;
-  readonly finding: WallClockFinding;
+  readonly findings: readonly WallClockFinding[];
   readonly stampedBy: string;
   readonly differed: boolean;
 }
@@ -161,13 +190,13 @@ export function isWallClockStamped(table: PolicyTable, column: string): boolean 
   );
 }
 
-/** Which finding one exempted column carries, or a failure naming a column outside the set. */
-function findingOf(table: PolicyTable, column: string): WallClockFinding {
+/** The findings one exempted column carries, or a failure naming a column outside the set. */
+function findingsOf(table: PolicyTable, column: string): readonly WallClockFinding[] {
   const stamp = PRE_FLIP_WALL_CLOCK_COLUMNS.find(
     (candidate) => candidate.table === table && candidate.column === column,
   );
   if (stamp === undefined) throw new Error(`"${table}.${column}" carries no wall-clock finding`);
-  return stamp.finding;
+  return stamp.findings;
 }
 
 /** One column's label, read from the policy rather than restated. */
@@ -201,13 +230,13 @@ function meaningChangesOf(
   return [...seen.entries()].map(([id, group]) => {
     const head = group[0];
     if (head === undefined) throw new Error(`the exemption set lost "${id}"`);
-    const finding = findingOf(head.table, head.column);
+    const findings = findingsOf(head.table, head.column);
     return {
       table: head.table,
       column: head.column,
       policyClass: labelOf(head.table, head.column),
-      finding,
-      sentence: FINDING_SENTENCE[finding],
+      findings,
+      sentences: findings.map((finding) => FINDING_SENTENCE[finding]),
       keys: group.length,
       sample: group.slice(0, SAMPLE_KEYS).map((conflict) => ({
         key: conflict.key,
@@ -247,7 +276,7 @@ export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityV
     table: stamp.table,
     column: stamp.column,
     policyClass: labelOf(stamp.table, stamp.column),
-    finding: stamp.finding,
+    findings: stamp.findings,
     stampedBy: stamp.stampedBy,
     differed: differing.has(`${stamp.table}|${stamp.column}`),
   }));
@@ -267,8 +296,10 @@ export function stabilityOf(first: FlipCapture, second: FlipCapture): StabilityV
  * @returns A readable, multi-line report.
  */
 export function describeStability(verdict: StabilityVerdict): string {
+  // Counted by MEMBERSHIP, not one label per column: `last_seen_at` is in both counts, and a report that
+  // added the two counts up would double it.
   const countOf = (finding: WallClockFinding): number =>
-    verdict.exemptColumns.filter((column) => column.finding === finding).length;
+    verdict.exemptColumns.filter((column) => column.findings.includes(finding)).length;
   const head =
     `stability: freezable=${String(verdict.freezable)} exempt=${String(verdict.exemptColumns.length)} ` +
     `defect_being_fixed=${String(countOf("defect_being_fixed"))} ` +
@@ -276,13 +307,14 @@ export function describeStability(verdict: StabilityVerdict): string {
     `disagreements=${String(verdict.meaningChanges.length)} non_determinism=${String(verdict.nonDeterminism.length)}`;
   const exempt = verdict.exemptColumns.map(
     (column) =>
-      `  exempt[${column.finding}] ${column.table}.${column.column} (${column.policyClass}) ` +
-      `differed=${String(column.differed)} — ${FINDING_SENTENCE[column.finding]}; ${column.stampedBy}`,
+      `  exempt[${column.findings.join("+")}] ${column.table}.${column.column} (${column.policyClass}) ` +
+      `differed=${String(column.differed)} — ` +
+      `${column.findings.map((finding) => FINDING_SENTENCE[finding]).join("; ")}; ${column.stampedBy}`,
   );
   const changes = verdict.meaningChanges.map(
     (change) =>
-      `  ${change.finding} ${change.table}.${change.column} (${change.policyClass}) keys=${String(change.keys)} ` +
-      `sentence="${change.sentence}" ` +
+      `  ${change.findings.join("+")} ${change.table}.${change.column} (${change.policyClass}) keys=${String(change.keys)} ` +
+      `sentence="${change.sentences.join(" / ")}" ` +
       change.sample
         .map((entry) => `[${entry.key}] first=${JSON.stringify(entry.first)} second=${JSON.stringify(entry.second)}`)
         .join(" "),

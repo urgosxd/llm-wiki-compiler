@@ -733,6 +733,47 @@ delete the SQL write path while keeping the blindfold over exactly the values th
 reproducible — a boundary that certifies existence and calls it state, which is the shape of every false
 green this feature has spent the day refusing.
 
+
+S35c-i. **ALL TWELVE are bound; the eight was a memory error, recorded rather than absorbed.** The
+Manager's correction, verbatim: *"ALL TWELVE, and my eight was a memory error … Do not narrow S35c. Record
+my correction as part of it if that helps a future reader see why the number is written down rather than
+recalled."* It is recorded, and the pattern is now twice over in this document: 46 versus 54 for
+`folded-state`, and 8 versus 12 here — both a number recalled in prose against a number DERIVED from
+`column-policy.ts` (`policyCounts()`, `CLOCK_COLUMNS.length`). The obligation binds twelve, and the four
+birth clocks (`created_at` / `extracted_at` on both graph tables) are inside it, not outside by arithmetic.
+
+S35c-ii. **`last_seen_at` carries BOTH findings, and the collision was resolved by reading rather than by
+picking.** The record already said (L42's `last_seen_at`: the one to watch) that under the projection the
+column *"just stops meaning 'last attempted'"* — it reports the time of the latest FACT, because a mention
+that agrees everywhere states nothing, with `core/health/staleness.ts`, `core/health/report.ts` and the
+served field at `dto.ts:543` as its consumers. That is a `meaning_change`, and it does not falsify the
+clock class's `defect_being_fixed`: the stored value was ALSO never the event's time, because the pre-flip
+writer stamped `now()`. **The two statements are not the same claim, and neither implies the other:** the
+first is about WHERE the number came from (wall time of a write versus the fact's instant), the second is
+about WHAT the column counts (the latest attempt versus the latest fact). A column can be event-timed and
+still change subject, and can keep its subject while being wall-stamped — so both are true and both are
+recorded. `flip-stability.ts` therefore carries a SET of findings per column (`WallClockStamp.findings`),
+`last_seen_at` is declared with `["defect_being_fixed", "meaning_change"]`, and the report counts by
+MEMBERSHIP: `exempt=16 defect_being_fixed=12 meaning_change=5`, printed per line as
+`exempt[defect_being_fixed+meaning_change] ontology_entities.last_seen_at (event-clock) …`.
+
+S35c-iii. **The widening is a SECOND CALLER of one comparison, never a third implementation.** `ClockFact`
+already implements the form this obligation requires, and `flip-certificate.ts`'s `auditClocks` is that
+form applied; after (c) the boundary calls the same comparison for its `event-clock` columns rather than
+growing its own. That is F11's lesson applied forward: **two implementations that agree today are the
+defect class**, because the day they disagree nobody can say which one is the rule.
+
+S35f. **The gate is a STRUCTURAL TEST that lands WITH (c), not before it and not as prose.** (c)'s pin
+reads the policy and the surface and requires the boundary's COMPARATOR KIND for every policy column to
+match its declared class: `folded-state` and `writer-constant` and `trigger-owned` ⇒ VALUE equality;
+`event-clock` ⇒ the `ClockFact` rule (the comparison `auditClocks` already implements, called not copied);
+`ceases-to-be-stored` ⇒ the NULL expectation. The concrete case the Manager named is the one that would
+have caught today's defect: **no `folded-state` column is compared as existence** — RED on `retired_at`
+and `detached_at` before the widening, and the permanent pin after it. It certifies STRUCTURE rather than
+prose, which is why it belongs in this repository's gate set instead of a documentation-level obligation:
+a sentence can be read past, a per-column comparator-kind assertion fails by name. **It lands in (c)'s own
+change and never before**, so it is never committed red — a pin committed red is a pin somebody suppresses.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5559,6 +5600,36 @@ revival bit this feature once already (R7). Nothing was implemented this round: 
 surface narrowed, no test written, no suite run. The obligation is a gate on (c)'s completeness, and (c)
 has not started.
 
+### L54 — the eight was a memory error, `last_seen_at` carries two findings, and the docs-level gate became a structural pin
+
+**Three corrections to the record; the label set changed in code, nothing else did.** No suite ran.
+
+1. **ALL TWELVE `event-clock` columns are bound.** The ruling's "eight" was a memory error, recorded rather
+   than absorbed, and it is the second instance in this document of a number recalled in prose against one
+   derived from the declaration (46 vs 54 for `folded-state` was the first). `S35c` is not narrowed;
+   `S35c-i` carries the correction verbatim and the reason the number is written down at all.
+
+2. **`last_seen_at` collided with a RECORDED meaning change, and both are true.** The record already said
+   the column "just stops meaning 'last attempted'" under the projection — the time of the latest FACT,
+   because a mention that agrees everywhere states nothing — with `core/health/staleness.ts`,
+   `core/health/report.ts` and `dto.ts:543` as consumers. That does not falsify the clock class's defect
+   sentence: its stored value was ALSO never the event's time. **The two claims are different in kind** —
+   where the number came from, versus what the column counts — and neither implies the other, so the label
+   is now a SET per column: `last_seen_at` carries `defect_being_fixed` and `meaning_change`, the report
+   counts by membership (`exempt=16 defect_being_fixed=12 meaning_change=5`, so the two counts do not add
+   to sixteen), and each exempt line prints its findings as a bracketed set. Neither sentence was softened
+   to make the other fit; the collision was resolved by reading the earlier record, not by picking a winner.
+
+3. **The docs-level gate is replaced by a structural test recorded as `S35f`.** After (c) the boundary's
+   COMPARATOR KIND per policy column must match its declared class — `folded-state` ⇒ value equality,
+   `event-clock` ⇒ the `ClockFact` rule — read from the policy and the surface so a disagreement fails by
+   name. The case that would have caught today's defect is *no folded-state column is compared as
+   existence*: RED on `retired_at` and `detached_at` before the widening, the pin after it. It certifies
+   structure, not prose, which is why it belongs in the gate set; and it lands WITH (c), never before, so
+   it is never committed red. The widening also reuses `auditClocks`' form as a SECOND CALLER of one
+   comparison rather than a third implementation — F11's lesson, that two implementations which agree today
+   are the defect class.
+
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 
 1. **(a) wire the projector as the writer.** `projectionTarget` gains exactly one live target whose
@@ -5574,7 +5645,11 @@ has not started.
    comparison), and every `event-clock` column is handled per its class — the policy's `ClockFact` rule as
    `flip-certificate.ts` implements it — not skipped. The reason, in the ruling's words: the boolean was a
    workaround for the defect the flip removes, and existence cannot surface "the value is not the event's
-   time". (c) also waits on the frozen certificate (S34e).
+   time". The gate for it is NOT this paragraph: it is `S35f`'s structural test, landed in the same change —
+   the boundary's comparator kind per policy column must match the declared class, `folded-state` ⇒ value
+   equality and `event-clock` ⇒ the `ClockFact` rule, with *no folded-state column is compared as existence*
+   as its named case (RED on `retired_at`/`detached_at` before the widening, the pin after). (c) also waits
+   on the frozen certificate (S34e).
 4. **(d) rebuild-diff zero again, and the shadow boundary green AFTER the deletion** — four surfaces
    `0/0` in both scopes, replay-twice byte-identical, tamper still `1/1, 1/1, 0/1, 0/1`.
    **A green that exists because a surface stopped being compared is a failure, not a pass.**
