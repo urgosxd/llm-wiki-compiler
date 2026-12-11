@@ -3133,9 +3133,26 @@ settled.
 
 #### State of this work unit, and what is still a DEPENDENCY of closure
 
-F14 is committed as **ONE work unit** — the two source files, the one test file and this entry — and its
-commit boundary is recorded as **`Commit: pending close-out`**; no SHA is invented, guessed or reserved
-here, and the real one is filled at close-out.
+F14 is committed as **ONE work unit** at **`226e170e88fb486dc6012bf4f32d224fac7715c2`**, one commit on
+parent `c02e77e1`, **four files**, `465 insertions / 21 deletions`, with the pre-commit hook **GREEN in
+CHANGESET mode** (`fallow:ci` with `FALLOW_BASE`, then `tsc --noEmit` and `typecheck:foundation`, both
+silent) — and the commit message itself DECLARES the de-duplication unexecuted, so the checkpoint claims
+no run it did not have.
+
+The de-duplication that commit carries is a code motion in the test file: the same-scope merge setup —
+`stageCorpus`, the establishing run, `port.merge`, the orphaned row, and the follow-up run through the
+SAME port — is EXTRACTED into ONE helper, `stageSameScopeMerge`, which **asserts nothing (zero `expect(`
+calls)** and returns the observations; each case's claims stay in its own case. The caps moved DOWN: the
+file from **274 to 273 code lines** against 399, the largest case from **36 to 23 raw lines** (**26 to 21
+code lines**) against 39, and the F14 case from **27 to 18 raw** (**25 to 17 code**). One behavioural
+delta is named rather than buried: the F12-merge case now makes ONE extra `graph_events` SELECT — the
+helper's baseline read — a read that mutates nothing.
+
+**THE DEBT IS NAMED AGAINST THE SHA, and it is three items:** commit `226e170e` carries (i) the helper
+extraction **UNEXECUTED** — no suite and no `tsc` read it; (ii) the breadth run, `pnpm run lint` and
+`fallow:ci` under the base convention (j) now fixes; and (iii) the gate of record. A checkpoint carries
+its own limitations in its own message, and its debt is named against the SHA rather than left to be
+inferred from a green hook.
 
 **Withheld under the host-wide hold, and therefore DEPENDENCIES OF CLOSURE, NOT PASSES:** the breadth run
 of the `vitest related` population (its single attempt carried two 30-second timeouts in suites this diff
@@ -3160,12 +3177,74 @@ have.
 
 The consequence is recorded as the **rule for this clone**: `FALLOW_BASE` naming a **LOCAL** sha is
 **MANDATORY** for the fallow gates here, not a workaround — environment variables reach pre-commit hooks,
-so the base belongs in them. The base for this unit's commit is the full local sha of `HEAD` **at the time
-of the commit**, which isolates exactly this unit's changeset; that sha is filled at close-out beside
-`Commit: pending close-out`, and **no value is invented here** because the commit has not happened.
-Reproducing it is a one-line form: `FALLOW_BASE=<full local HEAD sha> git commit …`.
+so the base belongs in them. **The base ACTUALLY USED for `226e170e` was
+`c02e77e1bbf398d816f188453226128b37ef376b`**, the full local sha of `HEAD` at commit time, and the reason
+a LOCAL sha is required is unchanged: there is no remote, so no `origin/main` exists to name.
+
+**That base was accepted, and `fallow:ci` STILL printed its vacuous-base warning** — which is a fact about
+the WARNING and not about the gate: `refuse_vacuous_base` (`scripts/fallow-ci.sh:123`, git-only test at
+`:132`: `merge-base(ref, HEAD)` equals `HEAD`) cannot see a dirty index, so it warned about a comparison
+that was in fact not vacuous. **The warning was a FALSE ALARM ABOUT THE COMPARISON**, never a report of a
+vacuous gate.
+
+**THE COUNT IS NOW A READ, NOT AN INFERENCE, and the mechanism is two lines long.**
+`scripts/fallow-ci.sh:148` runs the analyzer in JSON mode and pipes it into the checker —
+`./node_modules/.bin/fallow --root . audit --format json --gate new-only -q "$@" | node scripts/check-fallow-report.mjs`
+— and `scripts/check-fallow-report.mjs:77` reads it:
+`const compared = count(report.changed_files_count, "changed_files_count")`. It is used at ONE place,
+`:78` (`if compared === 0 -> exit 2`), while the success line at `:83-86` prints the introduced/inherited
+counters and `base_ref` and **never interpolates that count** — that is the entire gap: the value is
+present and validated, it is simply not printed.
+
+The reads, one per base, command shape `fallow --root . audit --format json --gate new-only -q --no-cache
+--changed-since <base>`, stdout captured under `/tmp` (the one deviation from the gate's argv is
+`--no-cache`, so the probe wrote nothing into the worktree):
+
+- Base `c02e77e1bbf398d816f188453226128b37ef376b` — the base `226e170e`'s hook used:
+  **`changed_files_count = 4`**, introduced **0 dead-code / 0 complexity / 0 duplication**, verdict
+  **pass**. Corroborated by git independently of fallow: `git diff --name-only c02e77e1 HEAD | wc -l` → `4`,
+  and `git diff --stat` → `+465/-21`.
+- Base `bc5920ff770f6e458018e4b8e2dd8a6900f529e1` — `= git merge-base main HEAD`, the standing convention
+  below: **`changed_files_count = 20`**, introduced **0/0/0**, verdict **pass**. Corroborated by
+  `git diff --name-only bc5920ff HEAD | wc -l` → `20`.
+
+**So the hook's exit 0 was over FOUR compared files and not over zero:** the refusal path was never reached
+because the count was non-zero, and the count is READ rather than deduced.
+
+**NAMED FOLLOW-UP, recorded and NOT done here — this unit is not authorised to change a gate:**
+`scripts/check-fallow-report.mjs:83-86` does not print the compared count. Printing it is a
+ONE-INTERPOLATION change to the success line and would remove this ambiguity permanently for every future
+commit.
+
+And one property of the tool bounds what these numbers can ever mean: **`fallow audit`'s JSON carries
+`changed_files_count` but NO per-file path array**, so any future need to NAME the compared files requires
+`git diff --name-only <base> HEAD` alongside it.
+
+**THE STANDING CONVENTION, DECIDED AND NOT PROPOSED, applies from the next unit on:**
+
+```bash
+FALLOW_BASE=$(git merge-base main HEAD)
+```
+
+Three reasons, each a property of that expression rather than a preference: the base-versus-`HEAD`
+collision disappears, because the merge-base cannot equal `HEAD` once the branch has commits, so the
+warning cannot fire; the number becomes the BRANCH's debt against `main` instead of one unit's; and it is
+STABLE across units rather than re-derived per commit. **The accepted cost is exact: it reports the WHOLE
+BRANCH's changeset rather than one unit's**, so a red under it must be attributed to a unit by reading the
+paths it names and never by assuming the last commit is the culprit.
 
 **And the framing is corrected, because it changes what safety here is:** "nothing pushed" is not a
 discipline this unit honoured; in this clone it is a **PHYSICAL PROPERTY** — there is nowhere to push. The
 safety comes from having no remote at all, which is worth recording precisely because it will not be true
 in every clone, and a later reader must not infer from this entry that a push was declined.
+
+**THE FIRST RELEASED WINDOW WAS REFUSED BY ITS OWN HOST SELF-CHECK, not spent.** At
+`2026-12-10T22:53:19-05:00` swap stood at **4092 / 4095 MB** and loadavg at **7.16 8.69 14.79**, and a gate
+of record from a FOREIGN worktree (`chore-merge-kg-slice-3`, `turbo run test --filter=// -- --maxWorkers=1`)
+was in flight; **nothing of this unit ran** in that window, and the numbers are recorded from the window's
+own self-check as relayed by the Manager — nothing was executed to re-measure them. The window is
+classified **CONTENDED**, on the same rule this feature already applies: a result obtained beside another
+measurement is not evidence about this diff. **The rule the next window's self-check must use is swap
+ACTIVITY, not swap OCCUPANCY**, because occupancy may be STRUCTURAL on this host — `4092 / 4095 MB` with
+`loadavg` falling is not the same condition as the same occupancy while pages are moving, and only the
+latter starves a spawned suite.
