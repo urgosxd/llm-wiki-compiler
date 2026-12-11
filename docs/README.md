@@ -24,7 +24,7 @@ Internal refactors do not need docs unless they change an observable contract.
 
 ## The engineering records
 
-Twenty plain `.md` files sit in this directory as maintainer and agent reference. They are **not** part of the published site: `docs.json` never lists them, they carry no YAML frontmatter, and nothing in the site build reads them. Several say so about themselves — `kg-mcp.md`, `turborepo.md`, `fallow-gates.md`.
+Twenty-one plain `.md` files sit in this directory as maintainer and agent reference. They are **not** part of the published site: `docs.json` never lists them, they carry no YAML frontmatter, and nothing in the site build reads them. Several say so about themselves — `kg-mcp.md`, `turborepo.md`, `fallow-gates.md`.
 
 Two rules:
 
@@ -53,6 +53,7 @@ Two rules:
 | `graph-event-store.md` | What the shared, dimension-agnostic graph event log is today: the two time axes, stream identity, the append-only barriers, what a replay can answer, and what is not built yet. |
 | `vitest-worker-rpc-timeout.md` | Why a full run exits 1 with "Timeout calling `onTaskUpdate`" and zero failed tests: the hard-coded 60 s worker deadline, the `spawnSync` inside a test that outlives it, and how to tell which side went deaf. |
 | `kg-event-sourced-graph.md` | How the KG graph became an event-sourced projection, what the shadow diff and the replay-twice criterion measured, and the module-boundary rule the `core/kg-events` barrel obeys: an index re-exports only what a consumer imports through it, and adding a name requires a consumer. |
+| `wiki-event-sourced-topology.md` | How the wiki's topology became an event-sourced projection in shadow: the identity rule and where it is applied, the two projection tables and who owns each, the reconcile backstop and where it stops, what the gate of record certified and what it did not, the coverage the consolidation traded away, and the flip this delivery deliberately does not take. |
 
 Nothing here gates anything. Do not add a test, a gate or a CI check that fails because a record drifted — the root `AGENTS.md` explains why certifying a document's form is worse than leaving it unverified.
 

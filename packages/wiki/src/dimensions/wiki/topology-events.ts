@@ -428,6 +428,44 @@ function nodeSubjectOf(event: StoredEvent<unknown>): string | undefined {
 }
 
 /**
+ * Close every edge the log currently holds that is incident to a page whose identity ENDED.
+ *
+ * THE PROJECTION'S OWN RULE, stated once. `retireNode` (`topology-projection.ts`) closes every
+ * interval incident to the retired page in either direction, so this is not a rule this module may
+ * choose: it is the rule `wiki.page_links` already applies, mirrored here so the emitter's answers
+ * cannot disagree with the table's. Two callers share it and that is the point of it — the FOLD
+ * (every stored retirement) and an emission SCOPE's own advance (the retirement it appended a moment
+ * ago), which must not be two copies free to drift.
+ *
+ * The caller decides WHETHER a retirement has anything to close; that guard is each side's own state
+ * (the fold's `currentNodes`, the scope's `nodes` map) and is the projector's `retiredAt !== null`
+ * early return. It is never made unconditional here: closing an edge the projection still holds
+ * current is the divergence in the other direction.
+ *
+ * The closed edges are RETURNED so a caller that keeps a derived index over them advances that index
+ * from the same state change. The emission scope's per-page `held` map is exactly such an index, and
+ * a scope that closed `edges` without closing `held` would still state the withdrawal the merge
+ * already made true — the F14 defect, one level down at the incremental state.
+ *
+ * @param edges - The edge state to close in, mutated in place.
+ * @param slug - The page whose identity ended.
+ * @returns Every edge this closed, as it now stands, in the map's own order.
+ */
+export function closeIncidentEdges(
+  edges: Map<string, WikiEdgeStreamState>,
+  slug: string,
+): readonly WikiEdgeStreamState[] {
+  const closed: WikiEdgeStreamState[] = [];
+  for (const [key, edge] of edges) {
+    if (edge.fromSlug !== slug && edge.toSlug !== slug) continue;
+    const ended = { ...edge, valid: false };
+    edges.set(key, ended);
+    closed.push(ended);
+  }
+  return closed;
+}
+
+/**
  * Advance the fold's NODE state by one event: the node's newest fact, and the edges a retirement
  * ends.
  *
@@ -463,7 +501,7 @@ function nodeSubjectOf(event: StoredEvent<unknown>): string | undefined {
  * fold it compares against would have stopped holding it first. So the state is MIRRORED here
  * rather than re-decided: {@link DECLARING_EVENT} makes a node current, {@link RETIRING_EVENTS}
  * end it, and only a retirement with an identity to end closes anything. The invariant that buys is
- * testable and tested (`test/topology-reconcile-vs-projection.test.ts`): the fold's valid edges are
+ * testable and tested (`test/topology-projection.test.ts`): the fold's valid edges are
  * exactly the projector's `valid_to is null` rows.
  *
  * It is also free: the same single pass over the same single read, one set membership and no stream
@@ -496,10 +534,7 @@ function foldNodeState(
   // An identity already ended (or never stated) has nothing left to close, which is the projector's
   // own guard.
   if (!currentNodes.delete(pageId)) return;
-  for (const [key, edge] of edges) {
-    if (edge.fromSlug !== slug && edge.toSlug !== slug) continue;
-    edges.set(key, { ...edge, valid: false });
-  }
+  closeIncidentEdges(edges, slug);
 }
 
 /**

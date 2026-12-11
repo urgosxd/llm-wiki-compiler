@@ -219,11 +219,15 @@ import type {
   PageTopologyMerge,
   PageTopologyPageFacts,
   PageTopologyReconcile,
+  PageTopologyRewrite,
 } from "../../trust/page-apply.js";
+import { resolvedTargets } from "../../compiler/resolved-targets.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
+import { createIndexMembershipSource } from "./page-scan-source.js";
 import { wikiEdgeStreamKey, wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
   appendWikiTopology,
+  closeIncidentEdges,
   loadWikiStreamVersions,
   wikiTopologyFact,
   type WikiEdgeStreamState,
@@ -235,13 +239,24 @@ import {
 /**
  * What the emitter may be configured with.
  *
- * Only one thing so far, and it is not a preference: the fold loader is injected so a test can
- * prove the log is folded ONCE for a run touching several pages. A per-page fold would be a full
- * log scan per page and would stay invisible to every assertion about the rows themselves.
+ * Two things, and neither is a preference: the fold loader is injected so a test can prove the log
+ * is folded ONCE for a run touching several pages (a per-page fold would be a full log scan per page
+ * and would stay invisible to every assertion about the rows themselves), and the membership loader
+ * is injected for the same reason one level down — the derivation that decides what a mention NAMES
+ * is the port's own, never a caller's, so a test that wants to prove it is loaded once per scope has
+ * to be able to measure the loader.
  */
 export interface PageTopologyEmissionOptions {
   /** The fold loader; defaults to {@link loadWikiStreamVersions}. */
   readonly loadVersions?: (store: EventStore, stackId: string) => Promise<WikiLogFold>;
+  /**
+   * The index-membership loader, asked at most once per emission scope.
+   *
+   * DEFAULTS TO THE RESOLVER'S OWN ROWS through `createIndexMembershipSource`: the same corpus the
+   * title index is built from, narrowed by the same rule (`index-membership.ts`). It is never a
+   * parameter a stage supplies, because a stage that supplies one can supply a different one.
+   */
+  readonly loadIndexMembership?: () => Promise<ReadonlySet<string>>;
 }
 
 /**
@@ -349,6 +364,10 @@ function holdEdge(held: Map<string, Set<string>>, from: string, to: string): voi
  * delta of a page it also rewrote asks "has this been stated" a moment later, and a state that only
  * knew about committed rows would declare it twice.
  *
+ * AND A RETIREMENT ADVANCES BOTH HALVES, which is F14: the state change is the node fact, the edge
+ * closure it implies is the fold's own rule ({@link markNodeState}), and a scope that advanced only
+ * the node half would state a withdrawal the projection never needed.
+ *
  * @param folded - The scope's fold.
  * @param inputs - The facts, in domain terms, that were just appended.
  */
@@ -372,6 +391,38 @@ function stateAppended(folded: FoldedLog, inputs: readonly WikiTopologyInput[]):
  * facts that are about an edge, and nothing is recorded for `SourceAttached`: it states provenance
  * about a page, not whether the page exists.
  *
+ * A RETIREMENT ALSO ENDS THE EDGES INCIDENT TO THE PAGE, and that half is the difference F14
+ * measured: `loadWikiStreamVersions` already closes them (`foldNodeState`, through the same
+ * {@link closeIncidentEdges}), so a scope that recorded only the node half disagreed with its OWN
+ * fold the moment a merge landed in it — the projection closed the interval, the table was right,
+ * and the next reconcile in the SAME scope appended a `LinkWithdrawn` for an edge the merge had
+ * already closed. ONE STATE CHANGE ADVANCES THE STATE ONCE: the closure and the `held` update are
+ * derived from the one call, never re-derived here, so the two cannot drift.
+ *
+ * THE GUARD IS THE FOLD'S, not a convenience: a retirement ends the edges of a node the log
+ * CURRENTLY declares, and the projector's `retireNode` refuses one that has no interval to end. A
+ * close that ran unconditionally would report an edge gone while the projection still holds it, and
+ * the next reconciliation would never withdraw it because the state it compares against had stopped
+ * holding it first.
+ *
+ * ## Why a MERGE closes the incident edges here and a DEPRECATION does not
+ *
+ * The asymmetry is about WHEN the retirement reaches the log, and it is the reason this is not a
+ * blanket rule. A `ConceptMerged` is stated by the compile's orphan pass, BEFORE the resolution seam
+ * of the same run, so by the time this run's reconciliation and its per-page deltas decide an edge,
+ * the fold they are reading has already applied the merge — that is what the loaded fold does
+ * (`foldNodeState`), and closing it here is the scope catching up to the state it claims to hold.
+ *
+ * A `ConceptDeprecated` is stated BY reconciliation, in the same pass that decides the edges of the
+ * pages it is deprecating, and the edges are decided from the state as it stood BEFORE that
+ * deprecation (`reconcileFacts` computes every fact before anything is appended). Its incident edges
+ * are closed by their own `LinkWithdrawn` facts — the sweep's for a page no stage hands, the source's
+ * for a page a stage does (the two-fact rule T12 pins in `test/genesis-emission.test.ts` and
+ * `test/resolver-emission.test.ts`) — so closing them HERE would erase the statement the pass is
+ * about to make, and a vanished page's edge would go unstated. That is not a preference: it was
+ * measured as the regression this narrowing fixes (the same-scope merge turned
+ * `emits no edge for a target the resolver's index does not hold` red, with the withdrawal gone).
+ *
  * @param folded - The scope's fold.
  * @param input - One fact this scope just appended.
  */
@@ -379,7 +430,14 @@ function markNodeState(folded: FoldedLog, input: WikiTopologyInput): void {
   const retired = input.type === "ConceptDeprecated" || input.type === "ConceptMerged";
   if (!retired && input.type !== "ConceptDeclared") return;
   const slug = input.type === "ConceptMerged" ? input.aliasSlug : input.slug;
-  folded.nodes.set(wikiNodeStreamKey(slug), { slug, current: input.type === "ConceptDeclared" });
+  const key = wikiNodeStreamKey(slug);
+  const current = folded.nodes.get(key)?.current === true;
+  folded.nodes.set(key, { slug, current: !retired });
+  if (input.type !== "ConceptMerged" || !current) return;
+  // The derived per-page index is advanced from WHAT WAS CLOSED, never by a second scan of its own.
+  for (const edge of closeIncidentEdges(folded.edges, slug)) {
+    folded.held.get(edge.fromSlug)?.delete(edge.toSlug);
+  }
 }
 
 /**
@@ -424,7 +482,17 @@ export function createPageTopologyEmitter(
   // The emission scope's fold. Loaded at most once, whatever it cost: `cursor` is `Map` and not
   // `ReadonlyMap` because T3's append ADVANCES it, and every append of this scope shares it.
   let fold: Promise<FoldedLog> | undefined;
-  const scope: EmissionScope = { store, versions: () => (fold ??= foldOf(load, store, stackId)) };
+  // The membership a post-seam `rewrite` is judged against. LAZY, because the resolver states every
+  // fact it makes from its own index and never asks: a run that writes only through the resolution
+  // seam pays no extra read, and a run that repairs or reviews pays exactly one for the scope.
+  const membership = options.loadIndexMembership ??
+    createIndexMembershipSource(db, stackId).membership;
+  let index: Promise<ReadonlySet<string>> | undefined;
+  const scope: EmissionScope = {
+    store,
+    versions: () => (fold ??= foldOf(load, store, stackId)),
+    known: () => (index ??= membership()),
+  };
   return Object.assign(
     async (request: PageTopologyPageFacts) => await emitPageFacts(scope, request),
     {
@@ -445,6 +513,15 @@ interface EmissionScope {
   readonly store: EventStore;
   /** The fold, loaded at most once for the scope and shared by every append. */
   readonly versions: () => Promise<FoldedLog>;
+  /**
+   * The resolver's index membership, loaded at most once for the scope.
+   *
+   * It is what a post-seam `rewrite`'s two bodies are narrowed by, and it is the PORT's to derive:
+   * the repair and review stages run outside the resolution seam and used to pass the slugs of their
+   * own listing, which keeps orphaned rows. A membership a caller supplies is a second answer to
+   * what a mention names, and the defect it produced was an edge to a page the index does not hold.
+   */
+  readonly known: () => Promise<ReadonlySet<string>>;
   /** The scope's one instant, fixed the first time it emits. */
   occurredAt?: Date;
 }
@@ -689,12 +766,36 @@ function pageFacts(
  * @param request - The page, and the link set its approved body resolves.
  */
 async function emitPageFacts(scope: EmissionScope, request: PageTopologyPageFacts): Promise<void> {
-  const declared = request.created;
-  const deltaForm =
-    (request.established?.length ?? 0) > 0 || (request.withdrawn?.length ?? 0) > 0;
-  if (!declared && !deltaForm && request.links === undefined) return;
+  if (!hasFactsToDecide(request)) return;
   const folded = await scope.versions();
-  await appendFacts(scope, folded, factsOf(request, folded), `"${request.slug}"`);
+  // ONLY the two-bodies form needs the membership: the resolver's `links` form is ALREADY narrowed by
+  // its own index, so asking for it there would charge every emitting run a read nothing uses.
+  const known = request.rewrite === undefined ? NO_MEMBERSHIP : await scope.known();
+  await appendFacts(scope, folded, factsOf(request, folded, known), `"${request.slug}"`);
+}
+
+/**
+ * The membership a request that supplies its own link set is compared before.
+ *
+ * A module constant rather than a fresh `Set` per call, and it is READ-ONLY by contract: the `links`
+ * form never consults it (`approvedLinks` returns before it is reached), so sharing it cannot leak a
+ * decision from one page into another.
+ */
+const NO_MEMBERSHIP: ReadonlySet<string> = new Set<string>();
+
+/**
+ * Whether this request carries anything a fact could be decided FROM.
+ *
+ * Three forms, one meaning: a declaration, the whole link set a gate approved, the two bodies a
+ * post-seam stage changed, or a delta a fixture declared. A request with none of them describes no
+ * change, and loading the fold for it would be a log read per silent page.
+ *
+ * @param request - The page's facts request.
+ * @returns True when at least one form is present.
+ */
+function hasFactsToDecide(request: PageTopologyPageFacts): boolean {
+  if (request.created || request.links !== undefined || request.rewrite !== undefined) return true;
+  return (request.established?.length ?? 0) > 0 || (request.withdrawn?.length ?? 0) > 0;
 }
 
 /**
@@ -722,20 +823,62 @@ async function emitMergedFact(
  * The link set a page's fact decision compares against the log.
  *
  * ONE FORM IS THE RULE. When the caller supplies the approved link set (the resolver always does),
- * that set IS the answer. A caller that drives the port with a DECLARED delta instead is answering
- * the same question from the other end — the edges the log holds, plus what its rewrite established
- * and minus what it withdrew — so the two forms cannot disagree about what becomes a fact.
+ * that set IS the answer. A POST-SEAM stage that holds the two bodies it changed hands those over
+ * instead, and the delta is derived here from the AFTER body — see {@link rewriteDelta} — so the
+ * statement of what a page means stays single. A caller that drives the port with a DECLARED delta
+ * is answering the same question from the other end — the edges the log holds, plus what its
+ * rewrite established and minus what it withdrew — so no form can disagree about what becomes a
+ * fact; the declared one exists for fixtures and is not used by any production stage (F11).
  *
  * @param request - The page's facts request.
  * @param held - The edges the log currently holds for this page.
+ * @param known - The resolver's index membership, which decides what a mention NAMES.
  * @returns The links the page ends with, as the comparison's left side.
  */
-function approvedLinks(request: PageTopologyPageFacts, held: ReadonlySet<string>): ReadonlySet<string> {
+function approvedLinks(
+  request: PageTopologyPageFacts,
+  held: ReadonlySet<string>,
+  known: ReadonlySet<string>,
+): ReadonlySet<string> {
   if (request.links !== undefined) return new Set(request.links);
+  const delta: { established?: readonly string[]; withdrawn?: readonly string[] } =
+    request.rewrite === undefined ? request : rewriteDelta(request.rewrite, known);
   const approved = new Set(held);
-  for (const to of request.established ?? []) approved.add(to);
-  for (const to of request.withdrawn ?? []) approved.delete(to);
+  for (const to of delta.established ?? []) approved.add(to);
+  for (const to of delta.withdrawn ?? []) approved.delete(to);
   return approved;
+}
+
+/**
+ * What a POST-SEAM rewrite changed in a page's link set, DERIVED from the two bodies it touched.
+ *
+ * THE EMITTER DOES THE DERIVING, and that is the whole point of this form. A stage that declared
+ * "this rewrite established beta" would be making a second statement of what its page means, and
+ * the emitter already makes the first — so a stage could state an edge its body does not hold and
+ * no diff of the log against itself would show it. Here the after body is resolved with the
+ * resolver's OWN rule (`resolvedTargets`), narrowed by the membership the PORT derived from the
+ * index's own rows, so the fact is a statement about the bytes the write stored AND about the pages
+ * this wiki holds. A repaired link naming an ORPHANED page therefore states nothing, which is the
+ * correction the caller-supplied set needed: the scan listing holds orphans, the index does not.
+ *
+ * ONLY THE DIFFERENCE IS ESTABLISHED OR WITHDRAWN. An edge the before body already held and the
+ * after body keeps is not this stage's to state: it was already true, and stating it again would
+ * make a rewrite of one mention re-state a page's whole link set.
+ *
+ * @param rewrite - The two bodies the stage changed.
+ * @param known - The resolver's index membership, from the scope.
+ * @returns What the rewrite added, and what it removed.
+ */
+function rewriteDelta(
+  rewrite: PageTopologyRewrite,
+  known: ReadonlySet<string>,
+): { readonly established: readonly string[]; readonly withdrawn: readonly string[] } {
+  const before = resolvedTargets(rewrite.before, known);
+  const after = resolvedTargets(rewrite.after, known);
+  return {
+    established: [...after].filter((slug) => !before.has(slug)),
+    withdrawn: [...before].filter((slug) => !after.has(slug)),
+  };
 }
 
 /**
@@ -747,11 +890,13 @@ function approvedLinks(request: PageTopologyPageFacts, held: ReadonlySet<string>
  *
  * @param request - The page, and the links its approved body resolves.
  * @param folded - The scope's fold: has this node been stated, and what edges does the log hold.
+ * @param known - The resolver's index membership, for the two-bodies form's derivation.
  * @returns The unversioned facts; empty when nothing is left to state.
  */
 function factsOf(
   request: PageTopologyPageFacts,
   folded: FoldedLog,
+  known: ReadonlySet<string>,
 ): WikiTopologyInput[] {
   const inputs: WikiTopologyInput[] = [];
   // The fold answers both "committed" and "stated a moment ago by this transaction's reconcile",
@@ -760,7 +905,7 @@ function factsOf(
     inputs.push({ type: "ConceptDeclared", slug: request.slug });
   }
   const held = folded.held.get(request.slug) ?? new Set<string>();
-  const approved = approvedLinks(request, held);
+  const approved = approvedLinks(request, held, known);
   for (const to of approved) {
     if (!held.has(to)) inputs.push({ type: "LinkEstablished", from: request.slug, to });
   }

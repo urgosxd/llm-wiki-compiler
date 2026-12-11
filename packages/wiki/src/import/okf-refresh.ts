@@ -42,10 +42,17 @@ export async function refreshAfterImport(
   // store travels with them for the same reason: the overlay this phase runs restores
   // records about those rows, so it must read them from the Stack rather than from
   // whatever `.llmwiki/curated-links.json` this checkout happens to hold.
+  //
+  // THE TOPOLOGY PORT AND THE BATCH TRANSACTION TRAVEL WITH THEM TOO (F11). This call used to
+  // pass neither, so a refresh composed and wrote the resolver's own bytes and stated nothing:
+  // every edge it established was left to the next run's backstop, which is F4's residual. It
+  // goes THROUGH the resolver, so it needs no delta of its own -- the resolver hands the port the
+  // full link set each refreshed body resolves, and the port states the difference against the
+  // log. Without them the resolver's no-port branch is unchanged, byte for byte.
   await withPageSeams(env, (seams) =>
     resolveAndApplyLinks(
-      root, env, slugs, slugs, seams.resolver, seams.sink, seams.remover, undefined, undefined,
-      seams.curatedLinks));
+      root, env, slugs, slugs, seams.resolver, seams.sink, seams.remover, seams.transaction,
+      undefined, seams.curatedLinks, seams.topologyEmission));
   await regenerateIndices(root, env);
   // Union the imported page-ids into the shared pending-marker drain (preserves
   // the existing changed-id set; the drain adds prior-pending ids on top).

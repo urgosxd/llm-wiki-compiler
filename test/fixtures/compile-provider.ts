@@ -73,3 +73,47 @@ export function stubCompileProvider(answers: CompileProviderAnswers): void {
     async (system: string) => answers.body(system),
   );
 }
+
+/**
+ * The title a page-generation prompt says it is writing about.
+ *
+ * Shared because every case that renders pages has to route on it: the prompt names ONE concept,
+ * and a case that matched titles itself would restate the prompt's shape and drift from it.
+ *
+ * @param system - The generation call's system prompt.
+ * @returns The concept title, or the empty string when the prompt does not name one.
+ */
+export function writingAbout(system: string): string {
+  return /Concept to write about: "([^"]+)"/.exec(system)?.[1] ?? "";
+}
+
+/** Everything a row-backed compile case has to answer, with the routing this file owns. */
+export interface WikiCompileAnswers {
+  /** One rendered body per concept, keyed by the title the generation prompt carries. */
+  readonly bodies: Readonly<Record<string, string>>;
+  /** The concept one source's text extracts; the case owns the markers it stages. */
+  readonly conceptOf: (system: string) => string;
+  /** The model's report on whether the extracted concept is new; defaults to `true`. */
+  readonly isNew?: boolean;
+}
+
+/**
+ * Install the provider environment AND the stub a row-backed compile case needs.
+ *
+ * The three `vi.stubEnv` calls and the two dispatch arrows are the same in every such case, and
+ * restating them per file made three copies that drifted. A case supplies only the answers it
+ * knows; the routing and the environment live here.
+ *
+ * @param answers - What each concept renders, and how a source's text extracts.
+ */
+export function stubWikiCompile(answers: WikiCompileAnswers): void {
+  vi.stubEnv("LLMWIKI_PROVIDER", "anthropic");
+  vi.stubEnv("ANTHROPIC_API_KEY", "offline-key");
+  vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
+  stubCompileProvider({
+    extraction: (system) => JSON.stringify({
+      concepts: [{ concept: answers.conceptOf(system), summary: "Summary.", is_new: answers.isNew ?? true }],
+    }),
+    body: (system) => answers.bodies[writingAbout(system)] ?? "",
+  });
+}

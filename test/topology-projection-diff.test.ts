@@ -28,9 +28,20 @@
  *
  * ## The diff is quoted, in both directions, whatever it says
  *
- * {@link topologyDiff} returns the rows on each side and {@link expectEmptyDiff} prints them, with
- * the population each side holds, before asserting. "Empty" is an observation about real output
- * here, and the population counts are what keep an empty DIFF from being an empty COMPARISON.
+ * {@link compare} returns the rows on each side and {@link expectEmptyDiff} prints them, with the
+ * population each side holds and what the target narrowing EXCLUDED, before asserting. "Empty" is an
+ * observation about real output here, and the population counts are what keep an empty DIFF from
+ * being an empty COMPARISON.
+ *
+ * ## Why the pages side is not read here (F13)
+ *
+ * The pages side, the target narrowing and the two directions live in
+ * `test/fixtures/wiki-topology-diff.ts`, which this suite and `test/fixtures/topology-window-suite.ts`
+ * — the rig both halves of the split window stage through — both reach. Two readings of
+ * `wiki.pages.links` — one as SQL, one in memory — agreed by
+ * coincidence, and the day they disagreed each suite would have been green about a different
+ * corpus. What stays HERE is the half that genuinely differs between the suites: the LOG side, read
+ * from the projection's own table, so the comparison is against a table this suite does not compute.
  *
  * ## Where the same-instant, merge and ambiguous logs come from
  *
@@ -58,9 +69,11 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { createEventStore } from "@repo/foundation/graph-events";
 
 import { DATABASE_URL, createKgPostgresHarness } from "./fixtures/kg-postgres.js";
-import { asAppRole, sqlStateOf } from "./dimensions/kg-runtime-app-role.js";
+import { asAppRole } from "./dimensions/kg-runtime-app-role.js";
 import { captureProcessIo } from "./fixtures/process-io.js";
-import { stubCompileProvider } from "./fixtures/compile-provider.js";
+import { stubWikiCompile } from "./fixtures/compile-provider.js";
+import { captureRefusal } from "./fixtures/wiki-case.js";
+import { clearStackTables, teardownCase } from "./fixtures/stack-tables.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import {
   resolveAndApplyLinks, type ResolverPage, type ResolverPageSource,
@@ -73,7 +86,10 @@ import {
   projectWikiTopology, rebuildWikiPageLinks,
   type WikiTopologyProjection,
 } from "../packages/wiki/src/dimensions/wiki/topology-projection.js";
-import { WIKI_PAGE_DIRECTORY, wikiPageId } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
+import { wikiPageId } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
+import {
+  comparePagesTopology, type TopologyComparison, type TopologyEdge,
+} from "./fixtures/wiki-topology-diff.js";
 import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 import type { CompileResult } from "../packages/wiki/src/utils/types.js";
 
@@ -150,9 +166,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-  await rm(root, { recursive: true, force: true });
+  await teardownCase(root);
 });
 
 afterAll(async () => {
@@ -163,17 +177,12 @@ afterAll(async () => {
  * Empty this Stack, so every case starts from a corpus IT created.
  *
  * A case that inherited another case's log would compare a projection it did not build, and the
- * exact counts and equality assertions below would depend on the order the cases ran in. Children
- * come first in the list: a member row and a page link outlive what they reference otherwise.
+ * exact counts and equality assertions below would depend on the order the cases ran in. The table
+ * list and its ordering live in `test/fixtures/stack-tables.ts`, shared with the sibling topology
+ * suites rather than restated here.
  */
 async function clearStack(): Promise<void> {
-  const tables = [
-    "public.graph_events", "wiki.page_nodes", "wiki.page_links", "wiki.category_members", "wiki.categories",
-    "wiki.curated_links", "wiki.pages", "wiki.fenced_block_chunks", "wiki.fenced_blocks",
-    "wiki.removed_fenced_blocks", "wiki.source_compile_state", "wiki.source_documents",
-    "wiki.compile_config",
-  ];
-  for (const table of tables) await db.execute(sql.raw(`delete from ${table} where stack_id = '${stackId}'`));
+  await clearStackTables(db, stackId);
 }
 
 /** Every source document this file stages, carrying the given instance of the corpus. */
@@ -189,11 +198,6 @@ function conceptOf(system: string): string {
   return [...SOURCES, DELTA].find((source) => system.includes(source.marker))?.concept ?? "Alpha Topic";
 }
 
-/** The title the generation prompt says it is writing about. */
-function writingAbout(system: string): string {
-  return /Concept to write about: "([^"]+)"/.exec(system)?.[1] ?? "";
-}
-
 /**
  * Stub the two model calls a compile makes: extraction and page rendering.
  *
@@ -206,13 +210,7 @@ function writingAbout(system: string): string {
  *   page looking freshly created.
  */
 function stubProvider(bodies: Bodies, isNew = true): void {
-  vi.stubEnv("LLMWIKI_PROVIDER", "anthropic");
-  vi.stubEnv("ANTHROPIC_API_KEY", "offline-key");
-  vi.stubEnv("LLMWIKI_EMBEDDINGS", "off");
-  stubCompileProvider({
-    extraction: (system) => JSON.stringify({ concepts: [{ concept: conceptOf(system), summary: "Summary.", is_new: isNew }] }),
-    body: (system) => bodies[writingAbout(system)] ?? "",
-  });
+  stubWikiCompile({ bodies, conceptOf, isNew });
 }
 
 /**
@@ -240,86 +238,63 @@ async function compileCorpus(bodies: Bodies, isNew = true): Promise<{ readonly r
   }
 }
 
-/** One row of the diff: which side holds it, and the edge it names. */
-type DiffRow = { readonly direction: string; readonly fromPageId: string; readonly toPageId: string };
-
 /**
- * The topology diff, in BOTH directions, as one query.
+ * The LOG side of the comparison: the projection's CURRENT intervals, as the table stored them.
  *
- * The pages side is the compiler's own artefact — `wiki.pages.links` over every non-orphaned
- * `concepts` page — expanded into `(from, to)` pairs. The log side is the projection's CURRENT
- * intervals (`valid_to is null`), because a closed interval is history rather than topology. Two
- * `EXCEPT`s, one per direction, so a row only the log holds and a row only the pages hold are
- * distinguishable instead of cancelling out.
+ * The TABLE rather than the fold's value, so this suite compares the log against a table it does not
+ * compute; `valid_to is null` because a closed interval is history rather than topology.
  *
- * The directory prefix is a bound parameter taken from the identity module, so this query states no
- * namespace of its own.
- *
- * @returns One row per difference, either direction; empty when the two topologies agree.
+ * @returns One edge per current interval, as qualified page ids.
  */
-async function topologyDiff(): Promise<DiffRow[]> {
-  const prefix = `${WIKI_PAGE_DIRECTORY}/`;
-  return (await db.execute(sql`
-    with page_edges as (
-      select p.slug as from_slug, link.target as to_target
-      from wiki.pages p, unnest(p.links) as link(target)
-      where p.stack_id = ${stackId}::uuid and p.page_directory = ${WIKI_PAGE_DIRECTORY} and p.orphaned = false
-    ), pages_topology as (
-      select ${prefix} || page_edges.from_slug as from_page_id,
-             case when strpos(page_edges.to_target, '/') > 0 then page_edges.to_target
-                  else ${prefix} || page_edges.to_target end as to_page_id
-      from page_edges
-    ), log_topology as (
-      select from_page_id, to_page_id from wiki.page_links
-      where stack_id = ${stackId}::uuid and valid_to is null
-    )
-    select 'log_not_in_pages' as direction, from_page_id as "fromPageId", to_page_id as "toPageId"
-    from (select * from log_topology except select * from pages_topology) as only_log
-    union all
-    select 'pages_not_in_log' as direction, from_page_id as "fromPageId", to_page_id as "toPageId"
-    from (select * from pages_topology except select * from log_topology) as only_pages
-    order by direction, "fromPageId", "toPageId"
-  `)) as unknown as DiffRow[];
+async function logTopology(): Promise<readonly TopologyEdge[]> {
+  const rows = (await db.execute(sql`
+    select from_page_id as "fromPageId", to_page_id as "toPageId"
+    from wiki.page_links
+    where stack_id = ${stackId}::uuid and valid_to is null
+    order by from_page_id, to_page_id
+  `)) as unknown as readonly { readonly fromPageId: string; readonly toPageId: string }[];
+  return rows.map((row) => [row.fromPageId, row.toPageId] as const);
 }
 
-/** How many edges each side holds, so an empty DIFF cannot be an empty COMPARISON. */
-type TopologyTotals = { readonly pagesEdges: number; readonly logEdges: number };
-
 /**
- * Count the two populations the diff compares, with the same definitions the diff uses.
+ * ONE comparison of the two topologies, through the pages-side implementation both suites share.
  *
- * @returns How many edges `wiki.pages.links` states, and how many the projection holds as current.
+ * The pages side is the compiler's own artefact — `wiki.pages.links` over every non-orphaned
+ * `concepts` page — and it arrives through `test/fixtures/wiki-topology-diff.ts` rather than as a
+ * second query here. The narrowing of its TARGET set is that module's work too, so a link it
+ * excluded is a number this suite prints instead of a rule it re-implements.
+ *
+ * @param narrowTargets - True for S7's comparison as it stands, false for the pre-F13 one.
+ * @returns The comparison, in both directions.
  */
-async function topologyTotals(): Promise<TopologyTotals> {
-  const rows = (await db.execute(sql`
-    select
-      (select count(*)::int from wiki.pages p, unnest(p.links) as link(target)
-        where p.stack_id = ${stackId}::uuid and p.page_directory = ${WIKI_PAGE_DIRECTORY}
-          and p.orphaned = false) as "pagesEdges",
-      (select count(*)::int from wiki.page_links
-        where stack_id = ${stackId}::uuid and valid_to is null) as "logEdges"
-  `)) as unknown as TopologyTotals[];
-  const totals = rows[0];
-  if (totals === undefined) throw new Error("the totals query returned no row, which a count never does");
-  return totals;
+async function compare(narrowTargets = true): Promise<TopologyComparison> {
+  return await comparePagesTopology({ db, stackId, logEdges: await logTopology(), narrowTargets });
 }
 
 /**
  * Assert the diff is EMPTY in both directions, printing what it actually is.
  *
+ * The line carries BOTH directions, both populations, and what the narrowing EXCLUDED — the rows as
+ * well as the count, because an empty diff over an empty comparison proves nothing and a phantom
+ * exclusion belongs in the output rather than in a silence.
+ *
  * @param label - Which measurement this is, quoted with the rows.
  * @param expectedEdges - The population BOTH sides must hold. A corpus's edge count, not zero.
  */
 async function expectEmptyDiff(label: string, expectedEdges: number): Promise<void> {
-  const totals = await topologyTotals();
-  const rows = await topologyDiff();
+  const { pages, log, differences } = await compare();
   console.log(
-    `[topology-diff] ${label}: pages.links=${totals.pagesEdges} edge(s), page_links=${totals.logEdges} current edge(s) | ` +
-      `log_not_in_pages=${rows.filter((r) => r.direction === "log_not_in_pages").length} | ` +
-      `pages_not_in_log=${rows.filter((r) => r.direction === "pages_not_in_log").length} | rows=${JSON.stringify(rows)}`,
+    `[topology-diff] ${label}: pages.links=${pages.links} edge(s), page_links=${log.length} current edge(s) | ` +
+      `targets_excluded=${pages.excluded.length} | ` +
+      `log_not_in_pages=${differences.filter((r) => r.direction === "log_not_in_pages").length} | ` +
+      `pages_not_in_log=${differences.filter((r) => r.direction === "pages_not_in_log").length} | ` +
+      `excluded=${JSON.stringify(pages.excluded)} | rows=${JSON.stringify(differences)}`,
   );
-  expect(rows, `the log's topology and wiki.pages.links must agree in both directions (${label})`).toEqual([]);
-  expect(totals, `both sides must hold the corpus's edges (${label})`).toEqual({ pagesEdges: expectedEdges, logEdges: expectedEdges });
+  expect(pages.excluded, `no link of this corpus may name a target outside the resolver's index (${label})`)
+    .toEqual([]);
+  expect(differences, `the log's topology and wiki.pages.links must agree in both directions (${label})`).toEqual([]);
+  expect({ pagesEdges: pages.links, logEdges: log.length }, `both sides must hold the corpus's edges (${label})`)
+    .toEqual({ pagesEdges: expectedEdges, logEdges: expectedEdges });
 }
 
 /**
@@ -524,14 +499,13 @@ it.skipIf(!reachable)(
     // And the database WOULD refuse the row this projection declines to build, asserted on the
     // SQLSTATE: drizzle wraps the driver failure, and the outer message cannot tell a check
     // violation (23514) from a policy refusal (42501). Without this the skip would be a preference.
-    const refused = await inTenant(async (tx) => {
+    const refusal = await captureRefusal(() => inTenant(async (tx) => {
       await tx.execute(sql`
         insert into wiki.page_links (stack_id, from_page_id, to_page_id, valid_from, valid_to)
         values (${stackId}::uuid, ${wikiPageId("alpha")}, ${wikiPageId("beta")},
                 ${established?.occurredAt ?? ""}::timestamptz, ${established?.occurredAt ?? ""}::timestamptz)`);
-    }).then(() => undefined, (error: unknown) => error);
-    expect(sqlStateOf(refused), `a zero-length interval must be refused, and was ${refused === undefined ? "ACCEPTED" : "refused"}`)
-      .toBe("23514");
+    }));
+    expect(refusal.sqlState, `a zero-length interval must be refused, and was ${refusal.verdict}`).toBe("23514");
 
     // The node stands, the edge does not: "valid for no time" and "never existed" are one fact, and
     // only one of them can be written down. ABSENCE — not a degenerate row and not a null.

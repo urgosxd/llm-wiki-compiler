@@ -51,8 +51,8 @@ import { applyCuratedOverlay } from "./curated-links-apply.js";
 import type { CuratedLinkStorePort } from "./curated-links.js";
 import type { ContextualLinkCounts, KnownPageIdentity, LinkPageSet } from "./link-anchoring.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
-import { extractWikilinkSlugs } from "../wiki/collect.js";
-import { WIKI_PAGE_DIRECTORY } from "../dimensions/wiki/page-topology-identity.js";
+import { indexMembershipOf, isIndexMember } from "./index-membership.js";
+import { resolvedTargets } from "./resolved-targets.js";
 import * as output from "../utils/output.js";
 
 /**
@@ -235,7 +235,10 @@ const aliasList = (raw: unknown): string[] =>
  *
  * The file path applies its own eligibility rule (a title is required and an orphaned
  * page is skipped); this applies the SAME rule to rows, so a page that could not be
- * linked from disk cannot be linked from the table either.
+ * linked from disk cannot be linked from the table either. Both go through
+ * `isIndexMember` (`index-membership.ts`), which is the ONE statement of that rule: the
+ * membership the post-seam stages' facts are filtered by is derived from it too, so the
+ * index and the emitter cannot describe different wikis.
  *
  * @param root - Project root, carried on each entry for the confined write.
  * @param pages - Pages with their text, as the source reported them.
@@ -243,7 +246,7 @@ const aliasList = (raw: unknown): string[] =>
  */
 function indexFromSource(root: string, pages: ResolverPage[]): PageInfo[] {
   return pages
-    .filter((page) => page.title !== "" && page.title.length > 0)
+    .filter((page) => isIndexMember({ slug: page.slug, title: page.title }))
     .map((page) => ({
       root,
       slug: page.slug,
@@ -392,9 +395,9 @@ export async function resolveLinks(
  * split is T11: comparing the approved body against the PREVIOUS body cannot see a link generation
  * typed or dropped, because generation has already stored the new body by the time this reads it.
  *
- * The extraction is {@link extractWikilinkSlugs}, the very function `buildPage` populates
- * `pages.links` with, so the fact is about what the row writer WOULD record rather than a rival
- * reading of the markdown, and it needs no log scan and no read of `wiki.page_links`.
+ * The extraction is `resolvedTargets` (`./resolved-targets.ts`), the very function `buildPage`
+ * populates `pages.links` with, so the fact is about what the row writer WOULD record rather than
+ * a rival reading of the markdown, and it needs no log scan and no read of `wiki.page_links`.
  *
  * @param root - Absolute project root the reads are confined under.
  * @param env - Environment naming the Stack this resolution reads candidates from.
@@ -423,9 +426,10 @@ async function resolveLinkWrites(
   const bodies = collectFinalBodies(titleIndex, changedSlugs, newSlugs);
   // The INDEX inside `known`, and not the gate's wider page set: an edge joins two pages this
   // resolver can read and rewrite, because those are the pages whose bodies this phase is about.
+  // Derived through the SAME rule the index was built with, so the two cannot disagree.
   const emission = topology === undefined ? undefined : {
     created: topology.created, facts: new Map<string, PageLinkFacts>(),
-    known: new Set(titleIndex.map((page) => page.slug)),
+    known: indexMembershipOf(titleIndex),
   };
   const writes = await gateFinalBodies(
     root, env, titleIndex, bodies, gate, source !== undefined, emission,
@@ -662,47 +666,6 @@ type PageLinkFacts = Parameters<PageTopologyEmitter>[0];
 
 /** Everything one link-resolution pass answers: the rewrites, the handed pages' facts, and the index. */
 type LinkResolution = { readonly writes: CompilePageWrite[]; readonly facts: ReadonlyMap<string, PageLinkFacts>; readonly pages: readonly PageTopologyIndexEntry[] };
-
-/**
- * The page slugs a body links to, as the ROW WRITER would record them.
- *
- * It is {@link extractWikilinkSlugs} — the function `buildPage` fills `pages.links` with — and
- * nothing else, so a delta is a comparison of two `pages.links` values rather than a second
- * interpretation of the markdown.
- *
- * A target is kept only when the resolver's index holds the page it names (S6), and a target
- * qualified by any namespace but {@link WIKI_PAGE_DIRECTORY} names no page here at all: the wiki
- * holds its pages in ONE directory, which is the same decision `isWikiPageDirectory` enforces at
- * the write boundary. An unresolved mention is not an edge -- it is a promise to a page that does
- * not exist, and it would put a node in the log that this wiki's topology does not have. The DROP
- * is a second line of defence rather than the rule itself: the final link gate has already demoted
- * every target that resolves to nothing (`unresolved-target`). What it actually catches is the
- * residue the gate legitimately keeps and a slug lookup cannot answer -- a link typed as a page
- * TITLE whose slug differs -- which stays in the body and stays out of the log.
- *
- * @param body - The body to read, frontmatter already stripped.
- * @param known - The slugs the resolver's index holds.
- * @returns The resolved target slugs, deduplicated by the extractor.
- */
-function resolvedTargets(body: string, known: ReadonlySet<string>): ReadonlySet<string> {
-  const slugs = extractWikilinkSlugs(body).map(pageSlugOfTarget);
-  return new Set(slugs.filter((slug): slug is string => slug !== null && known.has(slug)));
-}
-
-/**
- * The page slug a link target names, or null when it names another namespace.
- *
- * `[[networks]]` is a bare slug and `[[concepts/networks]]` is a page id; a target qualified by
- * any other namespace names no wiki page, because the wiki holds its pages in ONE directory.
- *
- * @param target - A normalized wikilink target, as the extractor produced it.
- * @returns The page's bare slug, or null.
- */
-function pageSlugOfTarget(target: string): string | null {
-  const separator = target.lastIndexOf("/");
-  if (separator === -1) return target;
-  return target.slice(0, separator) === WIKI_PAGE_DIRECTORY ? target.slice(separator + 1) : null;
-}
 
 /**
  * The facts one rewrite makes true: the link set its AFTER body resolves, as the log's comparison

@@ -5260,6 +5260,309 @@ the attribution's `document_hash` — and each is named with its reason in `## C
 measured: the fold's MEMORY footprint. It is linear in the projection's size rather than in the log's, and no
 case pins that; only time is measured here.
 
+### L47 — The fast-forward needed no fresh measurement, and two reds on a thrashing host say the tree carries no regression: five failures, no repeat, and one PRODUCT budget among them
+
+`main` was fast-forwarded `bc5920ff770f6e458018e4b8e2dd8a6900f529e1` -> `c02e77e1bbf398d816f188453226128b37ef376b` WITHOUT
+a fresh measurement. This entry is the evidence that justifies it, and it is a VERIFICATION RECORD only: no source file,
+no test, no Spec and no other task row is changed by it.
+
+All three runs measured the same tree: both reds ran detached at `c02e77e1` and the green ran `c02e77e1` in the wiki
+worktree, so every verdict in the table below is a verdict about tree `422b06b94adb0538193c7ec4cff7efda35dc46d9` — which is
+the tree `main` now holds, since `HEAD` is `c02e77e1` and therefore `HEAD^{tree}` = `c02e77e1^{tree}` = `422b06b9…`. The
+fast-forward itself carried three commits over `bc5920ff` — `ab8bd72c`, `bf91928c`, `c02e77e1` — whose tree is
+`25ead6bf1a237857e118ae3d7ce69f96b589b19c`, so the justification is the MEASURED tree, not an unchanged tree. `git status
+--short` on the primary was empty afterwards.
+
+**The population is IDENTICAL in all three runs — 1_362 files / 9_571 tests — and the two reds disagree on nothing but
+the clock.**
+
+| run | worktree | workers | wall | verdict |
+| --- | --- | --- | --- | --- |
+| 1 | `chore-merge-kg-slice-3` (detached `c02e77e1`) | `vitest.config.ts:73` pin = **4** | 15m5.265s (903.16s) | RED: files `1 failed \| 1357 passed \| 4 skipped (1362)`, tests `1 failed \| 9565 passed \| 5 skipped (9571)`, `Tasks 0 successful`, exit 1 |
+| 2 | same worktree, same detached commit | **4** | 29m16.498s (1753.96s) | RED: files `4 failed \| 1354 passed \| 4 skipped (1362)`, tests `4 failed \| 9562 passed \| 5 skipped (9571)`, `Tasks 0 successful`, exit 1 |
+| 3 | `feat-wiki-topology-delegated` | `--maxWorkers=2` **stated, NOT verified** (see below) | 23m23.207s | GREEN: `1358 passed \| 4 skipped (1362)` files, `9566 passed \| 5 skipped (9571)` tests, exit 0, `Tasks 1 successful`, `Cached 0`, live `pgvector/pgvector:pg16` with the schema replayed, 5 skips all opt-in with none database-availability |
+
+Run 3's provenance is stated because it is not this session's: it was measured by the supervising Manager in the wiki
+worktree, and only its numbers are quoted here.
+
+**The five failures, each with its own message.** 1 in run 1 and 4 in run 2, five failures, and NO test repeats across the
+two reds — no test repeats is what rules out a shared cause, and a shared cause is what a regression would need (1 from run
+1, 4 from run 2 — the run is named because each identity is greppable only in the log that produced it):
+
+- `test/fixtures/no-database-fails-loudly.test.ts > a database-backed run with no obtainable database > keeps the documented opt-out skipping green`
+  — `Error: Test timed out in 30000ms` (a meta-test that spawns nested suites via `runSuites(true)`);
+- `test/okf-mcp-stdio.test.ts > MCP stdio: export_okf produces a bundle > writes an OKF bundle to disk and returns a non-error response`
+  — `Error: Test timed out in 30000ms`;
+- `test/host/ingest-job-lint-payload.test.ts > the settled ingest job carries both dimensions' lint > records kg and wiki lint facts on the job payload read over HTTP`
+  — `Error: viewer readiness timeout after 30000ms`;
+- `test/mcp/stdio-closed-stdin-lg-call.test.ts > a piped serve session answers the graph call it ended with > answers query_stack from the live listener instead of a dead socket`
+  — `the piped session did not exit within 15000ms of its stdin closing`;
+- `packages/wiki/src/dimensions/wiki/corpus-lint.test.ts > a lint that completes (S1) > answers the corpus findings of a real walk and declares no unmeasured reason`
+  — `"detail": "the corpus lint exceeded its 5000 ms budget", "reason": "lint-timeout"`.
+
+**Run 2 closed on a thrashing host, and the numbers say so.** At its end: swap `4080/4095 MB`, `loadavg 24.83 26.23 24.31`,
+runqueue 8-11, and 29 resident `pi`/`herdr` processes; the pre-check before it read `loadavg 3.44`. The cost shows it too —
+run 2 cost `1.94x` run 1's wall clock (collect 3347.06s vs 1653.98s = 2.02x; tests 2685.24s vs 1390.34s = 1.93x), and
+`pswpout 3055264` pages were swapped out since boot (~11.6 GB). The classification: a tree whose failures do not repeat,
+whose only failure mode is a clock budget, and whose population is identical in every run, is being measured on a
+thrashing host rather than carrying a regression.
+
+**`corpus-lint` is called out separately, because it is a different shape.** Its `5000 ms` is a PRODUCT budget on a real
+corpus walk (`reason: lint-timeout`), not one of the 15-30 s harness timeouts the other four hit — so of the five failures
+it is the only one that would still matter if the load were not the cause, and it is the FIRST thing to investigate if
+these failures reappear on a quiet host.
+
+**The operational rule this buys: a SERIALISED gate is mandatory on this host.** `vitest.config.ts:73` pins
+`maxWorkers: 4` and `package.json:34`'s `--maxWorkers=2` belongs to `test:integration` ONLY — both verified at
+`c02e77e1` — so two concurrent gates mean **8 workers, not 4**, on a box where `AGENTS.md` already measured 6 workers at
+~400 MB of swap. Alongside it, this session adds a pre-check rule: **zero `vitest`/`turbo`/`tsup` processes at a stated and
+verified timestamp before any gate-of-record run**.
+
+**What is NOT measured, stated as unmeasured: the effective worker count.** NO run log states it — the transcript echoes
+only the package script (`$ vitest run`), never a worker number. A live sample of vitest's `node (vitest N)` process titles
+is the only thing that settles it. A `-- --maxWorkers=1` attempt was started and cancelled (below) before it sampled
+anything, so whether a `-- --maxWorkers=N` passthrough ever reached vitest is UNRESOLVED; if it never did, every "2
+workers" claim made that day was wrong and the real figure was 4+4=8. Neither side is asserted here.
+
+**And the third attempt produced NO verdict at all.** It started `2026-12-10T22:44:36-05:00` (pre-run `loadavg 6.35`, swap
+`4056/4095 MB`), was terminated by SIGTERM with its shell at `10m14.649s`, `Tasks: 0 successful, 1 total`, and no `Test
+Files` / `Tests` summary — therefore it is evidence about nothing in the tree. It left no orphaned database container: the
+only `pgvector` container on the host was the reusable one the suite adopts, up 12 hours.
+
+**Named follow-ups.** The gate needs a serialised run on a quiet host before any further reading of this log, with the
+process pre-check above; `corpus-lint`'s `5000 ms` is the first suspect if it reds there too; and the worker count stays
+UNRESOLVED until something samples the live process titles.
+
+### L48 — A green that measured nothing and a citation that never resolved: the base rule stated WITH its mechanism, and every quoted identity grepped on both sides
+
+This is a CONVENTION RECORD: no source file, no test, no Spec and no other task row is changed by it, and
+it lands as its own docs-only commit. It exists so that the next reader re-derives the correct rule instead of the
+broken one, which has already happened once. Each rule is therefore stated with the mechanism that produces it — a
+reader who learns only the command re-derives the version it replaced.
+
+**1. ALWAYS export `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` for the fallow gates, locally as well as in CI.** The mechanism
+is the vacuous shape, not the variable: a gate that compares zero files — `changed_files_count: 0`, `verdict: pass`,
+every introduced counter `0` — is indistinguishable from "compared and found nothing", and it exits 0 unless that
+variable makes the script REFUSE the shape (the fatal path is `scripts/fallow-ci.sh:139-141`, documented at
+`scripts/fallow-ci.sh:106`, and `scripts/check-fallow-report.mjs` independently fails closed on the same zero-file
+shape). A warning is not a refusal, and every gate repaired in this feature failed in exactly that way: a green that
+measured nothing. The refusal is the
+requirement because a warning depends on somebody noticing a line of output, and nobody notices a line of output on a
+run that already looks fine. That local strictness then equals CI strictness is the bonus, not the reason.
+
+**2. THE VERDICT RUN IS POST-COMMIT WITH `FALLOW_BASE=HEAD^`.** The mechanism is that `HEAD^` is the only base that is
+never `HEAD`, that exists on `main` and on a branch alike, and that measures exactly the commit's own changeset. Each
+other candidate fails one of those three: `main` IS `HEAD` once the commit lands on `main`; a branch name answers a
+branch-level question instead; a hand-typed SHA drifts away from the commit it was copied from.
+
+**3. PRE-COMMIT ON `main` IS NOT A VERDICT, and that is a fact about where a base can come from, not a workaround.**
+Before the commit `HEAD` has not moved, so `HEAD^` is `HEAD` and there is no non-vacuous base to name; the gate runs
+inside `.husky/pre-commit` as `pnpm run fallow:ci`, so the only comparison available at that instant is the tree
+against itself. The honest sequence is commit first, then verify with `FALLOW_BASE=HEAD^`. Item 1's export is what makes
+the hook say so — exit 2 — instead of printing a green over zero compared files.
+
+**4. ON A BRANCH, the merge-base with `main` stays useful for the branch-level view; the per-commit verdict still uses
+`HEAD^`.** The branch view answers "what did this branch introduce against its divergence point", which is a different
+question from "what did this commit change", and only the second is a verdict per commit. The base is chosen per
+question, not per preference.
+
+**The broken version this replaces, named so nobody re-derives it:** `FALLOW_BASE=$(git merge-base main HEAD)` is a
+NO-OP exactly when `HEAD` is `main`, which is precisely the scenario where commits land on the base branch: the fix
+reintroduced the bug it fixed, in the case nobody tested. That is why the rule is stated with its mechanism rather than
+as a command — the command was already known, and it was wrong in the one case the rule exists for.
+
+**The second thing a record has to survive is its citations.** For every quoted evidence — a test identity, a log line,
+a config value — grep it in BOTH the citing entry AND the cited source, and require a NON-ZERO count in each, per pair.
+Measured: four of five compressed test identities in L47 grepped to ZERO hits against their own log, because the entry
+had dropped the outer `describe` block and the identity it quoted never existed in that file. That is the class this
+repository calls convicting — a citation that never resolved at all, as opposed to one that resolved elsewhere and
+drifted. What a resolved citation looks like here, after the correction: `entry=1 log=2` on all five pairs.
+
+**Provenance, stated as it happened.** Both defects recorded above were found on this feature: the tree-claim defect by
+the implementing worker falsifying the Lead's own sentence with `git rev-parse bc5920ff^{tree}`, and the vacuous base at
+the pre-commit of `2fb88073`, when `FALLOW_BASE` equaled `HEAD` and the gate compared the tree to itself.
+
+### L49 — An AMENDMENT to L48's citation instrument: two commands, one for a construct and one for a line RANGE, and a third output that is neither drift nor origin — which reverses this feature's own verdict
+
+This AMENDS L48 and does not replace it. L48's rule stays exactly as it was written: grep every quoted evidence in the
+citing entry AND in the cited source, and require a non-zero count in each pair. What L48 leaves without an instrument is
+the citation that FAILS that grep, because "the count was zero" is a symptom and not yet a verdict. The classifier below
+turns the symptom into one, and it has three outputs, not two.
+
+**Two commands, because there are two shapes of citation.** When the citation names a CONSTRUCT — an identifier, a
+variable, a function — the question is whether that construct ever existed in that file and since which commit, and
+`git log -S'<construct>' --oneline -- <file>` answers exactly that question: it walks the revisions of one file and reports
+the commits that changed the number of occurrences of that string. When the citation names a RANGE instead, the question
+is what those line numbers held at each revision, and the exact form for that shape is `git log -L<a>,<b>:<file>`, which
+traces those lines through the file's history — the only one of the two that knows a line range is a moving target.
+
+**`git log -- <file>` is the wrong instrument, and that was measured.** It lists the commits that touched the file and
+cannot say whether the cited range ever contained the construct, so a verdict built on it is right by luck rather than
+by construction. Measured at `f1dbe06b`: `git log --oneline -- scripts/fallow-ci.sh` reports 9 commits for that file, a
+number that is silent about any particular range.
+
+**Three outputs.** Construct or range found in some revision -> DRIFT, re-anchor: recoverable, because there is a good
+state to return to. History present and the construct never found in that range -> ORIGIN, born wrong, unrecoverable: it
+can only be prevented at write time, because there is no good state to return to. History insufficient to decide ->
+UNVERIFIABLE, its own category, counted as neither of the other two. The cases of the third are named because they are
+ordinary rather than exotic: a shallow clone; a source that lives in another repository; a file deleted before the clone;
+a citation into an external document. And the third output is not a courtesy to the citation: **an unverifiable
+citation is NOT an origin finding**, because absence of evidence in the history this checkout can see is not evidence of
+absence, and forcing the classification archives a possibly-correct citation as the class that convicts the process.
+
+**Applied to this feature's own citation, the instrument reverses the verdict the L48 pass reached.** That pass classified
+`scripts/fallow-ci.sh:86-95` in its second class — origin, born wrong, unrecoverable (L48 names the class `convicting`) —
+and at `HEAD f1dbe06b` the instrument reads:
+
+```
+$ git show ed2285b1:scripts/fallow-ci.sh | sed -n '86,95p' | grep -c 'FALLOW_CI_REQUIRE_DISTINCT_BASE'
+2
+$ sed -n '86,95p' scripts/fallow-ci.sh
+# fallback below is reachable under `set -e`.
+BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)
+
+# One invocation for both paths: the base this script resolved is forwarded as
+# `--changed-since`, so the comparison the report describes is the one named here and
+# cannot be re-derived behind the checker's back. The checker additionally fails
+# closed (exit 2) when the report proves no new-only attribution, and fails (exit 2)
+# when the report says `changed_files_count: 0` — a pass over zero compared files.
+#
+# Handle the one base the checker CANNOT catch, in two modes. `audit` attributes
+```
+
+At `ed2285b1` the range held `refuse_vacuous_base()` with the guard inside it, while today the same range holds the
+`git merge-base` fallback AND the checker's `changed_files_count: 0` fail-closed prose, so today's range names neither
+the guard nor the fatal path — the wrong-construct shape, not the guard's. The range DID name the intended construct at
+one revision and does not now, so the verdict is DRIFT, re-anchor, recoverable — not origin. L48's "born wrong" label is
+falsified by that output, and the correction came from one command rather than from an argument, which is the entire
+point of having an instrument: a disagreement about a citation cannot be settled by re-reading the citation.
+
+**The taxonomy does not excuse the write-time obligation.** A range that drifted was still wrong at the revision the
+entry was written against, so that citation was owed a re-anchor when it was written; the verdict says WHICH repair
+applies, never that no repair was owed. Drift is a repair, not an acquittal, and "recoverable" describes the existence
+of the repair, not the severity of the defect.
+
+**The principle.** A measurement that cannot decide must say so and must be its own category, because a classifier with
+two outputs manufactures a verdict where the evidence supports none. This is the same discipline as leaving an effective
+worker count UNRESOLVED rather than asserting 2 or 8 — and every false green of this feature came from collapsing the
+third state into a yes or a no.
+
+### L50 — L49's classifier had ONE input and it was asked of the wrong subject: the citation's question is the revision it was written against, so this citation is BORN WRONG and not DRIFT — the third classification of one line range
+
+This AMENDS L49's classifier and reverses the verdict L49 reached with it. L49 kept L48's grep and turned "the count was
+zero" into a verdict, but that verdict rested on ONE input — the document's history — and one input is under-specified,
+because it can say that a construct once sat at those lines without ever saying what the citation was claiming when it
+was typed. L49 classified `scripts/fallow-ci.sh:86-95` as DRIFT, re-anchor. With the second input that is WRONG: the
+citation is BORN WRONG. Nobody changed their mind between the two entries: one instrument was completed, and the
+completed instrument returns the third classification of the same citation. The evidence is the output below, not an
+argument about the entry.
+
+**The flaw is in the question, and it is exact.** "Was the construct ever at those lines" answers a question about the
+DOCUMENT, not about the CITATION, and the two come apart as soon as a range is inherited from an earlier draft. A
+citation written TODAY that points at lines which happened to be correct earlier is NOT drift, because drift has a
+shape: it was right WHEN WRITTEN and the document moved afterwards, and the repair that restores the claim is
+re-anchoring. A citation that inherits an expired range was never right when written, and re-anchoring it would move
+the pointer onto a construct that no longer means what the record claims — so classifying it as drift authorises
+exactly the repair that cannot work. The two outputs are not two severities of one defect; they are two defects with
+two repairs, and only one of them is a repair.
+
+**Two inputs, because a citation is a claim about one revision.** INPUT 1 answers WHEN the citation was introduced:
+`git log -S'<distinctive text from the citing entry>' --oneline -- odd/tasks/kg-event-sourced-graph.md` names the commit
+that added it, and when that search returns the entry's own commit then the citation never landed as a standalone claim
+and the revision it was written against is the one that preceded it. INPUT 2 answers WHAT the cited file said AT THAT
+commit: `git show <that-commit>:<path> | sed -n '<a>,<b>p' | grep -c '<construct>'`. L49 had input 1's question — "which
+revisions changed this file" — asked of the wrong subject: it read the whole history instead of the revision the
+citation was written against, and a document's history contains a good state for almost any range that ever existed,
+which is why the wrong question yields a green-looking answer. The second input is what makes the classifier a
+statement about the citation.
+
+**Three outputs, now correctly gated on input 2.** Present at the introducing revision -> DRIFT, re-anchor: there is a
+good state and the claim can be restored to it. Absent at the introducing revision -> BORN WRONG, prevent at write time:
+the citation was wrong the moment it was typed, there is no good state to return to, and the only repair is that the
+next one is not written that way. History insufficient to reach that revision -> UNVERIFIABLE, its own category, counted
+as neither: L49 named its cases — a shallow clone, a source in another repository, a file deleted before the clone, a
+citation into an external document — and every one of them still holds at this gate, because an unreachable revision is
+not an absent construct.
+
+**Applied to this feature's own citation, with both inputs, the verdict is BORN WRONG.** Measured:
+
+```
+$ git show f1dbe06b:odd/tasks/kg-event-sourced-graph.md | grep -c '86-95'
+0
+$ git log -S'fallow-ci.sh:86-95' --oneline -- odd/tasks/kg-event-sourced-graph.md
+7823e6fc docs(kg): record the citation classifier as L49, amending L48
+$ git show f1dbe06b:scripts/fallow-ci.sh | sed -n '86,95p' | grep -c 'FALLOW_CI_REQUIRE_DISTINCT_BASE'
+0
+$ git show ed2285b1:scripts/fallow-ci.sh | sed -n '86,95p' | grep -c 'FALLOW_CI_REQUIRE_DISTINCT_BASE'
+2
+```
+
+Read as input 1: the citation never landed in a commit — the committed L48 at `f1dbe06b` cites `139-141`, and the string
+`86-95` enters the record only at `7823e6fc`, inside L49, as the defect being classified — so the revision the citation
+was written against is `f1dbe06b`. Read as input 2: at `f1dbe06b` the range held no guard (`0`), while at `ed2285b1` it
+held the guard (`2`). The range was therefore valid at `ed2285b1`, the guard later moved to line 139 — the commit
+`f2b2d96f`, which `git log --oneline -1 -L139,141:scripts/fallow-ci.sh` names — and the citation was drafted against
+`f1dbe06b`, where it was ALREADY WRONG. BORN WRONG, prevent at write time. Not drift. **And the consequence is what
+makes the distinction load-bearing rather than academic:** re-anchoring would have been the wrong repair here, because
+it would have carried the pointer from an expired range onto the guard's new home and produced a citation that still
+does not support the sentence it hangs from — the defect would have survived its own repair, with a fresh line number
+as its alibi.
+
+**The instrument this incident generalises to: A QUOTED BLOCK MUST BE DIFFED AGAINST THE COMMAND'S REAL OUTPUT, NOT
+EYEBALLED.** Fidelity in transcription does not protect against an unfaithful source. Here the Lead handed over a
+`sed -n '86,95p'` output truncated to two lines without an ellipsis, and the writer copied it faithfully, so the entry
+presented a partial output as a complete one — a class no amount of re-reading catches, because the source and the copy
+were internally consistent and only the comparison against the command can disagree with both. The recipe: send the
+command's output to a file, extract the quoted block from the entry, `diff -u` the two, and require EXACT MATCH. That is
+what reproduced all 10 lines of the range in the same order, blank line and em dash preserved, and the diff caught what
+re-reading did not.
+
+**The document-versus-tree distinction, recorded because the record keeps making it.** `main` is now `32b23e74` and
+`git diff --name-only c02e77e1 HEAD` lists exactly one path, `odd/tasks/kg-event-sourced-graph.md`; `git ls-tree -r`
+excluding that path yields 3100 identical lines on both commits, so every path outside the record is still the measured
+code tree `422b06b94adb0538193c7ec4cff7efda35dc46d9`. And `HEAD^{tree}` is `aed535255c49f611d75105e2451e73fb771f7ced`,
+NOT `422b06b9` — which is not a contradiction, because a commit tree that contains the changed record must differ from
+the tree that predates it. The two claims are "the code tree is unchanged" and "the commit tree is unchanged", and only
+the first is true. Keep them apart explicitly: collapsing them is how a docs-only commit gets read as a source change,
+and how a source change gets excused as docs-only.
+
+**The fourth instrument, and the one the other three depend on: THE FREEZE RULE — a gate window owns `main` for its
+duration.** It sits beside L48's base convention and the citation instruments of L48 and L49 because all four share one
+theme, and it is the theme rather than any single recipe: **an instrument has to be given the inputs its claim depends
+on.** A base has to be non-vacuous, or the gate compares nothing; a citation has to be gated on the revision it was
+written against, or the verdict is about the document instead of the citation; and a verdict has to be measured over the
+tree that will actually land, or the certificate describes a tree nobody shipped. Each rule removes one way of handing
+an instrument an input that excludes the thing it is claiming.
+
+1. **A gate window owns `main` for its duration.** While a gate of record runs, nobody commits, merges or lands on
+   `main` — not even a docs-only entry, and not one that touches only a file the gate does not read.
+
+2. **The reason is scope, one layer out.** A gate of record here takes about twenty-three minutes, and a merge that
+   lands inside that window means the gate measured a tree that does not contain the `main` that will land. That is the
+   same defect as a green whose scope excludes what changed, displaced in time instead of in space: in space the
+   comparison read the wrong paths, in time it read the right paths at the wrong commit. Nothing about the suite's
+   honesty changes; the certificate is simply about another tree.
+
+3. **The merge happens immediately before launch, never during the window.** Ordering is the mechanism: merge, then
+   launch, so the interval in which `main` theoretically could move is the interval in which the measurement is not
+   yet running. A merge placed anywhere inside the window has no such property.
+
+4. **Containment is confirmed, not assumed:** check that `git merge-base main HEAD` equals `main`'s sha. A successful
+   merge is not evidence that `main` has not moved since it landed — the merge was correct when it ran, and the branch
+   keeps calling it successful while `main` walks away from it.
+
+5. **The certificate names a SHA, never a branch name,** because a branch is a pointer that the next merge moves, and a
+   verdict attached to a moving pointer silently re-signs for a tree it never measured. The measured commit is the only
+   subject a gate of record can honestly have.
+
+6. **The incident this rule exists for.** On this feature two docs-only commits landed on `main` during the wiki
+   branch's own gate window, and each landing staled the measurement the window was waiting on — the work was already
+   correct, and the certificate kept being about a `main` that no longer existed by the time it was read. The freeze is
+   what makes the measurement and the landing agree without qualification: the run and the tree are the same object, so
+   the certificate needs no "approximately" and no re-run. Recorded as mechanism and not as blame — the failure is
+   structural, because nothing in the gate itself can observe that its own subject moved while it was executing, and a
+   rule is the only instrument that can supply that input.
+
 ### L51 — The arm cross-check returns at O(1): every record write records its identity, the projector asserts it against the payload's target, and the guarantee is stated as OWNERSHIP rather than purity
 
 One ruling landed, measured. No (a)+(c) in this unit: no live projector writer, no SQL deleted, no DDL, no row

@@ -28,6 +28,7 @@
 import { getStoredPage, listStoredPages, listStoredPagesUnfiltered } from "./page-store.js";
 import type { Page, PageDirectory } from "../../pages/list.js";
 import type { ResolverPageSource } from "../../compiler/resolver.js";
+import { indexMembershipOf } from "../../compiler/index-membership.js";
 import type { RawWikiPage } from "../../wiki/collect.js";
 import type { NamespacedPageRecord } from "../../utils/embeddings-pages.js";
 import path from "node:path";
@@ -183,6 +184,51 @@ export function createResolverPageSource(
           content: renderPageMarkdown(page),
           body: page.body ?? "",
         }));
+    },
+  };
+}
+
+/**
+ * Where the resolver's INDEX MEMBERSHIP comes from, for a port that must derive it itself.
+ *
+ * A capability rather than a set, because a set is what the defect was: the post-seam stages used
+ * to hand the emitter the slugs their own listing held, and a listing is not the index
+ * (`page-scan-source.ts:83-91` keeps ORPHANED rows deliberately). The port asks here instead, so
+ * no stage can be the thing that decides what a link resolves to.
+ */
+export interface IndexMembershipSource {
+  /**
+   * The slugs of the pages a mention can resolve to, right now.
+   *
+   * @returns The index's membership, orphans excluded by the ONE rule.
+   */
+  membership(): Promise<ReadonlySet<string>>;
+}
+
+/**
+ * Build the row-backed source of the resolver's index membership for one Stack.
+ *
+ * THE SAME SOURCE THE INDEX IS BUILT FROM, and the same rule: the rows of the concepts directory,
+ * read UNFILTERED and then narrowed by `isIndexMember` — the predicate `indexFromSource` applies to
+ * every entry of the title index. Filtering in the QUERY instead would be a second copy of the rule,
+ * and a second copy is exactly what both this file and the emitter have to stop carrying.
+ *
+ * @param db - Database handle.
+ * @param stackId - Stack whose pages to read.
+ * @returns A source the topology port can ask once per emission scope.
+ */
+export function createIndexMembershipSource(
+  db: PageStoreHandle,
+  stackId: string,
+): IndexMembershipSource {
+  return {
+    membership: async () => {
+      const pages = await listStoredPagesUnfiltered(db as never, stackId);
+      return indexMembershipOf(
+        pages
+          .filter((page) => page.pageDirectory === "concepts")
+          .map((page) => ({ slug: page.slug, title: page.title, orphaned: page.orphaned })),
+      );
     },
   };
 }
