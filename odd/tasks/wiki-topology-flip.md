@@ -219,7 +219,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T6a | S5, S6 | worker | done | pending close-out |
 | T6b | S1, S6, S8 | worker | done | pending close-out |
 | T6c | S2, S15 | worker | done | pending close-out |
-| T7 | S10 | worker | pending | pending close-out |
+| T7 | S10 | worker | done | pending close-out |
 | T8 | S11 | verify (read-only) | pending | pending close-out |
 | T9 | S12 | worker | pending | pending close-out |
 | T10 | S13 | verify (read-only) | pending | pending close-out |
@@ -1749,3 +1749,168 @@ still outstanding for this feature).
 
 Nothing was committed; the T6c row is marked done on the evidence above and keeps `Commit: pending
 close-out`.
+
+**L11** (T7, worker): THE NUMBER IS PROVEN ABLE TO FAIL IN BOTH DIRECTIONS, on a named population, by
+breaking PRODUCTION on a scratch copy — never the real tree. Serves S10, verbatim: `the rule is
+EXERCISED when a code path implementing it runs over a corpus; it is PROVEN when that comparison was
+OBSERVED, on a NAMED POPULATION, TO BE ABLE TO FAIL. Restore byte-exactly and record the digest.` T7
+changed NO production and NO test file: the only repository path this task edits is this document.
+
+**THE POPULATION, named, with the counts T6b printed and re-observed here.** Both mutations target
+**CORPUS-2**, the larger corpus, chosen because it is cheaper to reason about: it is the chain
+`page-01 -> … -> page-20` plus four ghosts and two retired identities, with NO `P_stack` exclusion, so a
+count that moves is a real row moving and never an exclusion interaction. Counts, verbatim from the
+pre-mutation baseline run of the unmutated copy:
+
+```
+[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 LOG FOLD] edges 19 nodes 20 excluded edges 0 excluded nodes 0
+[NARROWING CORPUS-2 RHS TARGETS] edges removed 2 ["concepts/page-04 -> concepts/retired-handbook","concepts/page-13 -> concepts/retired-appendix"] -> narrowed edges 23 | membership ["page-01",…,"page-20"] | rule index-membership.ts isIndexMember (title non-empty, orphaned !== true), applied to the TARGET of a resolved mention only — a source id is NEVER narrowed (S7)
+[RAW CORPUS-2] bodies_not_in_log edges 4 nodes 2 ["concepts/page-02 -> concepts/ghost-alpha","concepts/page-05 -> concepts/ghost-beta","concepts/page-07 -> concepts/ghost-gamma","concepts/page-17 -> concepts/ghost-delta","concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 []
+[EXEMPTION CORPUS-2 GHOSTS] edges 4 nodes 0 | a mention of a page that does not exist: resolvedTargets(body, known) keeps only slugs the index membership holds and a non-existent page is never a member, so no event kind can state this edge (T3 measured it leaving the graph)
+[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 [] (AGREEMENT between the log and the NARROWED pre-flip body-derived topology over this population, NEVER sufficiency: a complete log and an incomplete one can both agree with the bodies (S8))
+[NODE RESIDUAL CORPUS-2] bodies_not_in_log edges 0 nodes 2 ["concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 [] (OPEN, and NOT an exclusion: node membership is the PAGE SET by T3's decision; narrowing nodes to the log is a separate decision that no ruling settles)
+```
+
+So the population the number is taken over is **22 staged pages / 25 pre-flip body edges (after the
+ruled narrowing: 23) / 19 log-fold edges / 20 log-fold nodes**, with the GHOSTS exemption covering 4
+edges and the node residual standing at 2 ids. These are L9's numbers, re-observed, not restated.
+
+**THE MECHANISM.** Scratch copy: `mktemp -d /tmp/t7-mutation-XXXXXX` → `/tmp/t7-mutation-jwxIyq`,
+`rsync -a --exclude=.git --exclude=node_modules --exclude=dist --exclude=.turbo --exclude='*.log' ./
+"$SCRATCH"/`, and `node_modules` **symlinked** to the worktree's — no write of any kind could reach the
+real tree, and no copy of `node_modules` was made. Every run below is the exact command
+`node node_modules/vitest/vitest.mjs run test/topology-flip-divergence.test.ts`, executed INSIDE the
+copy, in the foreground. The one production file either mutation touches is
+`packages/wiki/src/dimensions/wiki/topology-emission.ts`, at the single append seam `appendFacts`, so a
+mutation removes/adds a fact where the log is written and nowhere else; the projector, the fixture and
+the test file were not touched by either mutation.
+
+**MUTATION A — the log is MISSING an edge the bodies have.** What changed in the copy, verbatim (the
+`appendFacts` head and tail; `inputs` replaced by the filtered list in BOTH the append and
+`stateAppended`, so the scope's fold cannot believe a dropped fact was stated):
+
+```ts
+  const dropped = inputs.filter((fact) => !(fact.type === "LinkEstablished"
+    && fact.from === "page-03" && fact.to === "page-04"));
+  if (dropped.length === 0) return;
+…
+    facts: dropped.map(wikiTopologyFact),
+  });
+  stateAppended(folded, dropped);
+```
+
+`page-03 -> page-04` is a link the chain's bodies state and every surface described before the mutation,
+so production dropping THAT fact is exactly the defect the number exists to catch. Observed, verbatim:
+
+```
+exit status 1
+[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 1 nodes 0 ["concepts/page-03 -> concepts/page-04"] | log_not_in_bodies edges 0 nodes 0 [] (AGREEMENT between the log and the NARROWED pre-flip body-derived topology over this population, NEVER sufficiency: a complete log and an incomplete one can both agree with the bodies (S8))
+AssertionError: CORPUS-2: AGREEMENT between the log and the NARROWED pre-flip body-derived topology over this population, NEVER sufficiency: a complete log and an incomplete one can both agree with the bodies (S8): expected [ [ 'concepts/page-03', …(1) ] ] to deeply equal []
+AssertionError: CORPUS-2: LIFTING GHOSTS must leave exactly its 4 rows: expected [ [ 'concepts/page-02', …(1) ], …(4) ] to deeply equal [ [ 'concepts/page-02', …(1) ], …(3) ]
+ Test Files  1 failed (1)
+      Tests  2 failed | 3 passed (5)
+```
+
+The log-fold population printed `edges 18 nodes 20` where it printed `19 / 20` intact — the dropped fact
+is visible in the population line too, not only in the number. `bodies_not_in_log` is **1** with the
+edge's ids named, `log_not_in_bodies` stays **0**, and the second failure is the GHOSTS bite moving by
+the same one row, i.e. the exemption's arithmetic follows the divergence instead of hiding it.
+**CORPUS-1 printed `edges 0 nodes 0 [] | edges 0 nodes 0 []` and stayed GREEN in this same run**: the
+untouched corpus is the within-run control that the failure is the mutation's and not the rig's.
+
+Digest pair for the mutated file, before / after the byte-exact restore (`cp` from the worktree then
+`cmp`, which printed `restored byte-exactly`), identical:
+
+```
+d59c6e865bffa2b70abebd6d60bb040ff918a25a75ba069473424c84e0b52470  packages/wiki/src/dimensions/wiki/topology-emission.ts
+d59c6e865bffa2b70abebd6d60bb040ff918a25a75ba069473424c84e0b52470  packages/wiki/src/dimensions/wiki/topology-emission.ts
+```
+
+**MUTATION B — the log holds an edge NO body has.** Restore FIRST (mutation A's file was `cmp`-identical
+to the worktree's before this one was written), then one fabricated fact, verbatim as inserted:
+
+```ts
+  const fabricated: WikiTopologyInput[] = inputs.some((fact) =>
+    fact.type === "LinkEstablished" && fact.from === "page-08")
+    ? [{ type: "LinkEstablished", from: "page-08", to: "page-19" }]
+    : [];
+  const stated = [...inputs, ...fabricated];
+  if (stated.length === 0) return;
+…
+    facts: stated.map(wikiTopologyFact),
+  });
+  stateAppended(folded, stated);
+```
+
+The guard makes it EXACTLY ONE extra fact (the append that states `page-08`'s own edge), and
+`page-08 -> page-19` is named by no page's prose: `page-08` names `page-09`, `page-19` names `page-20`.
+Observed, verbatim:
+
+```
+exit status 1
+[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 1 nodes 0 ["concepts/page-08 -> concepts/page-19"] (AGREEMENT between the log and the NARROWED pre-flip body-derived topology over this population, NEVER sufficiency: a complete log and an incomplete one can both agree with the bodies (S8))
+AssertionError: CORPUS-2: AGREEMENT between the log and the NARROWED pre-flip body-derived topology over this population, NEVER sufficiency: a complete log and an incomplete one can both agree with the bodies (S8): expected [ [ 'concepts/page-08', …(1) ] ] to deeply equal []
+AssertionError: expected [ [ 'concepts/page-08', …(1) ] ] to deeply equal []
+ Test Files  1 failed (1)
+      Tests  2 failed | 3 passed (5)
+```
+
+The log-fold population printed `edges 20 nodes 20` where it printed `19 / 20` intact. This is the
+MIRROR of mutation A: `log_not_in_bodies` is **1** with the fabricated edge named and `bodies_not_in_log`
+stays **0**, so the two directions are separately observable and neither can pay for the other. The
+second failure is the `expectGhostsBite` line's `lifted.logNotInBodies` arm, i.e. the exemption's
+arithmetic sees the extra row as well. **CORPUS-1 stayed GREEN in this run too.**
+
+Digest pair, before / after the byte-exact restore (`cmp` printed `mutation B restored byte-exactly`):
+
+```
+d59c6e865bffa2b70abebd6d60bb040ff918a25a75ba069473424c84e0b52470  packages/wiki/src/dimensions/wiki/topology-emission.ts
+d59c6e865bffa2b70abebd6d60bb040ff918a25a75ba069473424c84e0b52470  packages/wiki/src/dimensions/wiki/topology-emission.ts
+```
+
+and the three files this task did NOT mutate were hashed before the first mutation and after the last
+restore, unchanged in both readings:
+
+```
+5c64a19dd655ca6240d520d9181871d8423b7131f73e3eebc94c161df23bd8bb  test/topology-flip-divergence.test.ts
+044da95a62d0b4194bde64e7a4c35cea4f0b39bcf34e0d2ca7f4dcdcb4979767  test/fixtures/wiki-flip-surfaces.ts
+e93ab3f39c512014e97186df528d1a22a7789ec3bc509ecf4bc50391e2c755f3  packages/wiki/src/dimensions/wiki/topology-projection.ts
+```
+
+**THE CONTROL RUN, after the last restore, on the SAME copy**: `node node_modules/vitest/vitest.mjs run
+test/topology-flip-divergence.test.ts` → exit 0, `Test Files 1 passed (1)`, `Tests 5 passed (5)`, and the
+number is GREEN again in both directions over CORPUS-2. The printed lines are byte-identical to L9's,
+measured rather than asserted: a fixed-string count of each documented line against the control run's own
+output returned **2** occurrences for every one of them (one per case that takes that corpus's number) —
+the four `[POPULATION …]` lines, both `[NUMBER … EDGES]` lines, `[NARROWING CORPUS-2 RHS TARGETS] …
+narrowed edges 23`, `[RAW CORPUS-2] … 4 nodes 2 [ … ghost-delta, retired-appendix, retired-handbook ]`,
+and both `[NODE RESIDUAL …]` lines. Where L9 abbreviates a line with `…` (the trailing reason on
+`[EXEMPTION CORPUS-2 …]`, the parenthetical on `[NUMBER CORPUS-2 …]`, the `membership` array on
+`[NARROWING CORPUS-2 …]`), the compared prefix is everything through that abbreviation and the full text
+is the same constant sentence L9 quotes unsplit for CORPUS-1. The database line, verbatim:
+
+```
+[test-database] started pgvector/pgvector:pg16 container fervent_golick on postgres://test:test@localhost:34381/test; fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0; schema replayed
+```
+
+**WHAT THIS PROVES, AND WHAT IT DOES NOT.** It proves the instrument can DETECT a log that is missing an
+edge and a log that holds an extra edge over this named population — each direction observed failing on
+its own, with the offending ids printed and the other direction staying zero — and it does NOT prove the
+log is complete (S8: a complete log and an incomplete one can both agree with the bodies), and it does
+NOT close the node residual, which stays OPEN at the 2 named retired identities.
+
+**CHECKED AND CLEANED.** `ls -d /tmp/t7-mutation-*` → `No such file or directory` and the control log
+`/tmp/t7-control.log` was removed in the same command that printed the final digests (no scratch path,
+cache or temporary directory left anywhere). `git status --short` in the worktree: **EMPTY** before this
+entry was written — no production file, no test file, no fixture was changed, and the mutation never ran
+against the real tree. After the bookkeeping edit below the only path the worktree shows is this
+document.
+
+Not run, declared rather than implied: the full-suite gate (T10's, and it needs the Manager's agreed
+window), the reversibility record (T8's — this task stored nothing beyond the scratch Stack each case
+builds and the harness discards, and the copy is gone), the engineering-record update (T9's), `pnpm run
+lint` (red at the base with the ten inherited excesses L4's addendum names, and this task changed no
+source), and the `tsconfig.test.json` typecheck (nothing in the test tree was edited).
+
+T7 is marked done on the evidence above; `Commit: pending close-out`, and nothing was committed.
