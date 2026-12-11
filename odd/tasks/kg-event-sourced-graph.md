@@ -5734,3 +5734,17 @@ Closing a shape is not the same as verifying the content of the evidence, and th
 With (c), re-derive `## Writer inventory` from `writer-scan.ts`'s post-deletion population — one
 writer, former rows becoming readers or emitters, counts derived and never edited. Then an
 independent verifier per `S#`, its verdicts reported as given, including any it refuses.
+
+### L57 — the suite measurement, once, on the final state: 1363 files / 9576 tests, 5 failed, 5 skipped
+
+**Window (pinned clause), both samples pass:** P1 `si=0 so=0` (sums 0/0), `id=88`, swap `4094.7/4096.0 MiB`, available `4611.6 MiB`; P2 `si=0 so=0`, `id=88`, swap `4094.3/4096.0 MiB`, available `4594.5 MiB`; 18 s apart; zero `vitest`/`turbo`/`tsup` before launch. Gate: `node_modules/.bin/vitest run` under Node 24, detached to `/tmp/kg-suite.log` and polled; `Duration 867.41s`.
+
+**Population:** `Test Files 2 failed | 1357 passed | 4 skipped (1363)`, `Tests 5 failed | 9566 passed | 5 skipped (9576)`. Floor was **1362 files / 9572 tests** → **delta +1 file, +4 tests**. The file delta is `packages/llmwiki-kg/ts/src/core/kg-events/flip-certificate.test.ts`, added on this branch (3 cases); the fourth test is not attributable file by file because the floor was recorded as two numbers without its file list — stated rather than guessed.
+
+**Every skip name:** `test/fixtures/hatch-worker-env-probe.test.ts` (1 skipped) · `packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts` (1) · `packages/llmwiki-kg/ts/src/routes/ingest-gateway.test.ts` (1) · `packages/llmwiki-kg/ts/src/routes/pages-gateway.test.ts` (2). Five skipped tests, no silent skip.
+
+**The two failures in this feature's own file, and what each means:**
+1. `the projection reproduces what bc5920ff wrote, per policy class (S34)` — **fails on the non-empty-population guard**, not on a comparison: `empty population: entity_source_documents, relationship_source_documents compared ZERO cells … Refusing to report agreement it did not measure`. The case builds its estate through `writeAllWritersCorpus`, whose Stack id is random, so the attribution keys (subject + `document.source_hash`) never join against the frozen estate. **The guard converted a would-be `total=0` green into a named red** — the exact false green it exists to refuse. The case needs the pinned Stack the capture runner uses; that is a test-side fix, not a comparator one.
+2. `two captures of one estate are STABLE, with the wall-clock class classified rather than totalled (S34g)` — `meaningChanges` expected `[]`, received one entry, because this tree still writes the clocks with `now()`: `(c)` has not started, so the post-flip expectation the case was written with does not hold yet.
+
+**The three others are outside this diff:** `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts` — three cases under *a page removal retires the graph rows its source alone supported* (`expected { pages: [], entities: […2], … } to deeply equal { pages: [], … }`; `expected [ 'Shared-Concept->shared-page', …(1) ] to deeply equal [ 'Shared-Concept->shared-page' ]`). This round's diff touches only `flip-capture.ts`, `flip-certificate.ts`, `flip-stability.ts` and the frozen fixture, so those failures cannot be caused by it, and they are **not** claimed as pre-existing on `main` on the strength of a base run — no base run was taken.
