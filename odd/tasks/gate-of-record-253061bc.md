@@ -3,7 +3,7 @@
 - Commit: `253061bcc7f2eb3dd59fde71896878d5c1216f83`
 - Tree: `4076b81adb7f64a000564474fea37ae42186d933`
 - Command: `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//` (turbo `//#test`, never bare `pnpm test`)
-- Measured in: `/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/chore-gate-final-main`, detached at the commit; primary checkout on `main` at the same commit and tree.
+- Measured in: `/home/urgosxd/.herdr/worktrees/llm-wiki-compiler/chore-gate-final-main`, detached at the commit. This record names the tree it measured and its RELATION to `main`, never `main`'s tree — see "This record and the tree that carries it".
 
 ## Provenance — which tree was measured
 
@@ -77,6 +77,28 @@ Six clauses, all reported from measurement: interval-row `vmstat` idle 82, 84 an
 ## Verdict
 
 1368 files (1364 passed, 4 skipped), 9600 tests (9595 passed, 5 skipped), 0 failed, `onTaskUpdate` 0, exit code 0.
+
+## This record and the tree that carries it
+
+This measurement is of tree `4076b81adb7f64a000564474fea37ae42186d933`. `main` carries this file on top of that tree, and therefore main's tree differs from the measured tree by this file — and by any other `.md` that lands on top of it — and by nothing else. The command is the claim:
+
+```
+git diff --name-only 4076b81adb7f64a000564474fea37ae42186d933 "$(git -C <primary> rev-parse main^{tree})" | grep -v '\.md$' | wc -l
+```
+
+It printed `0` when this file landed, and prints `0` for the commit that carries this paragraph, in which a second `.md` — the window-rule amendment — landed beside it. **THE CLAIM IS `.md`-ONLY RATHER THAN SINGLE-FILE**: the number of differing files may grow with every later landing and the `0` does not move, which is the difference between a relation that stays checkable and a hash that quietly expires.
+
+**AND THE FORM IS DELIBERATE: A DOCUMENT THAT LANDS INSIDE THE THING IT DESCRIBES CANNOT NAME THAT THING'S IDENTITY, ONLY ITS RELATION TO IT.** Any sentence saying "main's tree is X" becomes false the moment the sentence lands, because landing changes the tree — while the relation plus its command stays checkable, and re-running the command after any later landing reports the true relation instead of a hash that has quietly expired.
+
+## The +1 inside the +21: not reconciled, and now excluded from two explanations
+
+Against the first conjunct (`d2ddc3cf`, tree `7686e37b`: 1364 files / 9579 tests) this tree reports 1368 files / 9600 tests. Diffed by name between the two trees:
+
+- **Files: +4, and all four are ADDED** — `kg-events/arm-touch` (4 tests), `kg-events/compared-surface-kinds` (6), `kg-events/flip-certificate` (3), `kg-events/live-projection` (3). **Zero deleted and zero renamed**: `git diff --name-status` reports no `D` and no `R` for any path, so **no test file was renamed**.
+- **Tests: +21, fully attributed by name** — +16 from those four added files, and +5 from three MODIFIED files: `catalog-compared` 2→4, `shadow-diff-validity` 11→13, `writer-inventory` 7→8. Static declaration counts reproduce the observed delta exactly (+21), and this run's observed per-file counts agree case by case.
+- **Wiki contributed ZERO**: exactly one path under `packages/wiki/` changed — the consumer file `dimensions/wiki/page-removal-retires-graph.test.ts` — and its count is **3 tests before and 3 after**, statically and in this run's log alike; its three cases were rewritten in place, not added.
+
+**So the +1 is not inside this merge's delta, and it is not a rename.** Its ORIGIN remains unexplained, and that exclusion is the evidence which narrows it: it cannot be a test added here, a test renamed here, or a wiki count that moved here. **A MERGE DELTA IS THE ONE THING THAT CAN ABSORB AN UNRECONCILED UNIT WITHOUT A TRACE** — which is why a larger population running clean does not answer it: +21 arriving together is exactly the shape in which a +1 hides.
 
 ## Limits of this record
 

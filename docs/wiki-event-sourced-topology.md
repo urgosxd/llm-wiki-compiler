@@ -496,6 +496,10 @@ DISQUALIFIES THE RUN — EVEN IF BOTH BOUNDARY SAMPLES WERE CLEAN.** The sample 
 taken; the interval is proved by `lstart` compared against it, and nothing else in the window's instrument
 set can prove it.
 
+**AMENDED BY ITS FIRST REAL APPLICATION: THE INTERVAL CHECK MUST USE ONE TIME BASE, AND THAT BASE IS `/proc` START TICKS BY DEFAULT — NEVER `lstart` AGAINST `date -u`.** `ps lstart` prints LOCAL TIME while `date -u` prints UTC, so on any host that is not UTC the comparison is **WRONG BY THE UTC OFFSET** — five hours on the host that found this — and wrong in the direction that **STILL PRINTS A CLEAN RESULT for any process whose start fell inside the shifted window.** A clause written as "by `lstart`" therefore named an instrument whose two readings were not in the same units. The instrument this rule names from now on is `btime` from `/proc/stat` plus field 22 of `/proc/<pid>/stat` divided by `getconf CLK_TCK`: **a MONOTONIC EPOCH COMPARISON with no locale, no DST and no `LC_TIME` dependency, and `getconf CLK_TCK` making the scale explicit.** If `lstart` is used at all, **its interval must be computed in the same local base and its parse pinned with `LC_ALL=C`** — because `lstart` is **BOTH local-time AND locale-formatted**, so `date -d "$lstart"` can silently parse differently under a different `LC_TIME`. **The timezone was the SMALLER half of that defect.**
+
+**AND THE REASON, WRITTEN WHERE THE CLAUSE IS, BECAUSE IT IS THE SENTENCE THAT MAKES IT STICK: A CHECK CAN BE WRONG IN THE DIRECTION THAT STILL PRINTS CLEAN.** It is the same shape as the rule recorded below — a wrong reading that prints absurdity gets questioned, and a wrong reading that prints cleanliness gets signed — arriving this time through units rather than through timing.
+
 **AND THE READ THAT MAKES THE CLAUSE HOLD: RE-READ THE CONTAMINATING PID AFTER THE RUN.** A killed parent
 can leave **POOL CHILDREN THAT RE-PARENT AND OUTLIVE THE KILL** — the same reparenting shape the `kill -0`
 guard above was written for — so **A PARENT THAT IS GONE IS NOT A SUITE THAT IS GONE.** A close that reads
