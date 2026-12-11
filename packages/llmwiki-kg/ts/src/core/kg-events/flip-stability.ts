@@ -40,12 +40,26 @@
  * CONSTRUCTION; the pre-flip side re-stamped `now()` on every write, so it differs. That is why the same
  * column is exempt on one side of the certificate and compared by value on the other.
  *
+ * ## The instance behind *a classified exemption can swallow a real non-determinism*
+ *
+ * It is not a hypothesis. The round that froze the first certificate read the captured log in
+ * LEXICOGRAPHIC order (`order by seq` bound the text alias), so the same corpus produced two DIFFERENT
+ * permutations, and the fold over each permutation dated some clocks and not others. Those `null`-vs-
+ * instant disagreements landed in the `event-clock` class, whose sentence is *the stored value was
+ * never the event's time*, and the verdict read `non_determinism=0`. **The classifier was consistent
+ * and the writer was fine; the READ was wrong, and the exemption had no way to see it.** A class that
+ * says "wall-time disagreements are expected" accepts "the two runs folded different logs" just as
+ * readily, so an exempt column is classified, never verified, until the log diff and the ordering
+ * assertion say the input was the same log.
+ *
  * ## The PURITY PROOF, which is what makes any of this attributable
  *
  * The same estate captured twice, in one transaction, is byte-identical (`PurityProof` in
  * `flip-capture.ts`). That is not a footnote to the stability test, it is its premise: without it a
  * value that differs between two captures could be a nondeterministic READ or a nondeterministic
- * WRITE and nothing in the artifact would say which. With it, every difference is the write's.
+ * WRITE and nothing in the artifact would say which. With it, every difference is the write's —
+ * **provided the read is also CORRECT, which purity does not establish**: the permuted-log round
+ * produced two byte-identical captures of a wrong order and the flag was `true`.
  *
  * ## The instrument PROPERTY, stated as a property and not as a story about one column
  *

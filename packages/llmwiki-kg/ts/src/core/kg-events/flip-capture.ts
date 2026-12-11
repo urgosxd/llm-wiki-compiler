@@ -117,6 +117,13 @@ export interface ProducerIdentity {
  * difference is ambiguous: a value that differs between two runs could be a nondeterministic read or
  * a nondeterministic write, and nothing in the artifact says which. With it, every difference between
  * two runs is attributed to the WRITE, because the READ is proved to repeat exactly.
+ *
+ * **AND IT PROVES REPEATABILITY, NEVER CORRECTNESS** — the rule, credited to the Manager's correction.
+ * The round that read the log in LEXICOGRAPHIC order (see {@link captureEvents}) produced two
+ * byte-identical captures of a PERMUTED log: the flag was `true` and the artifact was wrong. Two reads
+ * in the same wrong order agree perfectly. A purity proof says the instrument is stable and may never be
+ * quoted as evidence that it is right; correctness needs the independent check — the ordering and
+ * count assertion in {@link captureEvents} plus the non-empty population guard in the comparator.
  */
 export interface PurityProof {
   /** `serializeCapture(first) === serializeCapture(second)` on one estate, in one transaction. */
@@ -128,6 +135,19 @@ export interface PurityProof {
 /** The sentence every purity proof carries. */
 export const PURITY_NOTE =
   "the same estate captured twice in one transaction is byte-identical, so a difference between two captures is the WRITE's and never the READ's";
+
+/**
+ * A frozen certificate that was WITHDRAWN, recorded on the artifact so a later reader can see it existed.
+ *
+ * A fixture whose provenance includes a permuted read is not repaired in place: the artifact names the
+ * sha that was withdrawn and the reason, because every clock audit derived from it is VOID.
+ */
+export interface Withdrawal {
+  /** `sha256` of the withdrawn fixture text. */
+  readonly sha256: string;
+  /** Why it was withdrawn, in the terms that make its measurements void rather than merely old. */
+  readonly reason: string;
+}
 
 /** What one run of the harness produces. */
 export interface FlipCapture {
@@ -145,6 +165,8 @@ export interface FlipCapture {
   readonly producer?: ProducerIdentity;
   /** The purity proof for this capture's estate, when the runner measured it. */
   readonly purity?: PurityProof;
+  /** Earlier frozen certificates this artifact REPLACES, with the reason each was withdrawn. */
+  readonly withdrawn?: readonly Withdrawal[];
   readonly stackId: string;
   readonly events: readonly CapturedEvent[];
   readonly tables: readonly CapturedTable[];
@@ -286,23 +308,94 @@ type CaptureEvent = {
 /**
  * Capture the Stack's log, in `seq` order.
  *
+ * ## The ordering is the real column, and the projection is renamed so no alias can bind
+ *
+ * `ORDER BY` resolves a bare name against the SELECT list BEFORE the input columns, so
+ * `seq::text as "seq" … order by seq` bound the OUTPUT ALIAS however the cast was written, and the log
+ * came back sorted as TEXT: `"1", "10", "11", … "2", … "9"`. Two runs of one corpus were then
+ * permuted DIFFERENTLY (the second estate's seqs began at 100), so the fold over each saw a different
+ * permutation and dated clocks in one and returned `null` in the other for the same column and key.
+ *
+ * The fix is not a different cast — that leaves the same binding. The projection no longer exposes a
+ * column named `seq` at all: the inner query orders by the table's own `seq` (no alias in scope to bind)
+ * and the outer query orders by the numeric position, so `order by` cannot reach a text rendering.
+ *
+ * ## The ORDERED log is the fold's input, and both clauses of the assertion are load-bearing
+ *
+ * The invariant is NOT order-independence — `seq` ascending IS part of what a replay folds, and a fold
+ * that ignored it would be wrong for a different reason. The invariant is: **the fold is deterministic
+ * GIVEN `seq` order, and the capture feeds it that same order.** {@link assertCaptureCompleteness}
+ * holds both halves of the check: monotonic ascending integers catch a permutation, and the row count
+ * against `count(*)` catches a truncated read. Neither alone is enough.
+ *
  * @param tx - The caller's transaction.
  * @param stackId - The Stack to capture.
- * @returns One entry per committed event.
+ * @returns One entry per committed event, in ascending `seq`.
  */
 async function captureEvents(tx: DatabaseHandle, stackId: string): Promise<readonly CapturedEvent[]> {
   const rows = await tx.execute<CaptureEvent>(sql`
-    select seq::text as "seq",
-           stream_key as "streamKey",
-           stream_version as "streamVersion",
-           to_char(occurred_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as "occurredAt",
-           stack_id as "stackId",
-           payload
-    from graph_events
-    where stack_id = ${stackId}
-    order by seq
+    select ordered.seq_text as "seq",
+           ordered.stream_key as "streamKey",
+           ordered.stream_version as "streamVersion",
+           to_char(ordered.occurred_at at time zone 'UTC', ${sql.raw(ISO_UTC)}) as "occurredAt",
+           ordered.stack_id as "stackId",
+           ordered.payload
+    from (
+      select seq as seq_order,
+             seq::text as seq_text,
+             stream_key,
+             stream_version,
+             occurred_at,
+             stack_id,
+             payload
+      from graph_events
+      where stack_id = ${stackId}
+      order by seq
+    ) ordered
+    order by ordered.seq_order
   `);
+  const totals = await tx.execute<{ total: number }>(sql`
+    select count(*)::int as total from graph_events where stack_id = ${stackId}
+  `);
+  assertCaptureCompleteness(rows, totals[0]?.total ?? -1);
   return rows;
+}
+
+/**
+ * The captured log is COMPLETE and IN ORDER — both clauses, because each misses the other's failure.
+ *
+ * Monotonicity alone accepts a truncated read; a count alone accepts a permutation. The expression that
+ * produced the permutation was silently re-bound once, so the check names that cause when it fires.
+ *
+ * @param rows - The captured rows, as the query returned them.
+ * @param total - `count(*)` for the same Stack, read independently.
+ * @throws {Error} When a `seq` is not an integer, does not ascend strictly, or the read is short.
+ */
+function assertCaptureCompleteness(rows: readonly CaptureEvent[], total: number): void {
+  let previous: number | undefined;
+  for (const row of rows) {
+    const current = Number(row.seq);
+    if (!Number.isInteger(current)) {
+      throw new Error(
+        `capture_log_out_of_order: seq ${JSON.stringify(row.seq)} is not an integer, so the log is not ` +
+          "being read in seq order",
+      );
+    }
+    if (previous !== undefined && current <= previous) {
+      throw new Error(
+        `capture_log_out_of_order: seq ${String(current)} follows ${String(previous)} — the captured log is ` +
+          "not in ascending integer order, which permutes every fold over it (a text-order binding of the " +
+          "`seq` alias does exactly this)",
+      );
+    }
+    previous = current;
+  }
+  if (rows.length !== total) {
+    throw new Error(
+      `capture_log_truncated: the capture holds ${String(rows.length)} events where count(*) states ` +
+        `${String(total)}, so the log it folds is not the log the Stack holds`,
+    );
+  }
 }
 
 /**
