@@ -5,7 +5,7 @@
  *
  * ## What fails here on purpose, and why that is the right shape
  *
- * The frozen capture has not been taken (`S34`/`L52`: it is the first thing owed to the suite window),
+ * The frozen capture has not been taken (`S34`/`L56`: it is the first thing owed to the suite window),
  * so the first case throws instead of skipping. A skip would report the certificate as green while
  * asserting nothing, which is the failure mode the database gate in this package exists to refuse.
  *
@@ -97,7 +97,7 @@ function frozenText(): string | undefined {
  * and never leaves behind, and the LIVE graph tables are not read at all: the projection is built from
  * the log by `projectIntoScratchSchema`, which is the SAME `projectStack` body the live write runs. So
  * the comparison is "does replaying `graph_events` reproduce the frozen estate", not "do the tables
- * agree with themselves" — the distinction L57's empty-population guard was written for.
+ * agree with themselves" — the distinction L61's empty-population guard was written for.
  *
  * One live reference is unavoidable and is stated rather than hidden: `stack_documents` supplies the
  * `source_hash` an attribution key is built from. It is not one of the four projection tables and it is
