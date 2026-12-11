@@ -4986,3 +4986,59 @@ drifted. What a resolved citation looks like here, after the correction: `entry=
 **Provenance, stated as it happened.** Both defects recorded above were found on this feature: the tree-claim defect by
 the implementing worker falsifying the Lead's own sentence with `git rev-parse bc5920ff^{tree}`, and the vacuous base at
 the pre-commit of `2fb88073`, when `FALLOW_BASE` equaled `HEAD` and the gate compared the tree to itself.
+
+### L49 — An AMENDMENT to L48's citation instrument: two commands, one for a construct and one for a line RANGE, and a third output that is neither drift nor origin — which reverses this feature's own verdict
+
+This AMENDS L48 and does not replace it. L48's rule stays exactly as it was written: grep every quoted evidence in the
+citing entry AND in the cited source, and require a non-zero count in each pair. What L48 leaves without an instrument is
+the citation that FAILS that grep, because "the count was zero" is a symptom and not yet a verdict. The classifier below
+turns the symptom into one, and it has three outputs, not two.
+
+**Two commands, because there are two shapes of citation.** When the citation names a CONSTRUCT — an identifier, a
+variable, a function — the question is whether that construct ever existed in that file and since which commit, and
+`git log -S'<construct>' --oneline -- <file>` answers exactly that question: it walks the revisions of one file and reports
+the commits that changed the number of occurrences of that string. When the citation names a RANGE instead, the question
+is what those line numbers held at each revision, and the exact form for that shape is `git log -L<a>,<b>:<file>`, which
+traces those lines through the file's history — the only one of the two that knows a line range is a moving target.
+
+**`git log -- <file>` is the wrong instrument, and that was measured.** It lists the commits that touched the file and
+cannot say whether the cited range ever contained the construct, so a verdict built on it is right by luck rather than
+by construction. Measured at `f1dbe06b`: `git log --oneline -- scripts/fallow-ci.sh` reports 9 commits for that file, a
+number that is silent about any particular range.
+
+**Three outputs.** Construct or range found in some revision -> DRIFT, re-anchor: recoverable, because there is a good
+state to return to. History present and the construct never found in that range -> ORIGIN, born wrong, unrecoverable: it
+can only be prevented at write time, because there is no good state to return to. History insufficient to decide ->
+UNVERIFIABLE, its own category, counted as neither of the other two. The cases of the third are named because they are
+ordinary rather than exotic: a shallow clone; a source that lives in another repository; a file deleted before the clone;
+a citation into an external document. And the third output is not a courtesy to the citation: **an unverifiable
+citation is NOT an origin finding**, because absence of evidence in the history this checkout can see is not evidence of
+absence, and forcing the classification archives a possibly-correct citation as the class that convicts the process.
+
+**Applied to this feature's own citation, the instrument reverses the verdict the L48 pass reached.** That pass classified
+`scripts/fallow-ci.sh:86-95` in its second class — origin, born wrong, unrecoverable (L48 names the class `convicting`) —
+and at `HEAD f1dbe06b` the instrument reads:
+
+```
+$ git show ed2285b1:scripts/fallow-ci.sh | sed -n '86,95p' | grep -c 'FALLOW_CI_REQUIRE_DISTINCT_BASE'
+2
+$ sed -n '86,95p' scripts/fallow-ci.sh
+# fallback below is reachable under `set -e`.
+BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)
+```
+
+At `ed2285b1` the range held `refuse_vacuous_base()` with the guard inside it; today the same range holds the
+`git merge-base` fallback. The range DID name the intended construct at one revision and does not now, so the verdict is
+DRIFT, re-anchor, recoverable — not origin. L48's "born wrong" label is falsified by that output, and the correction came
+from one command rather than from an argument, which is the entire point of having an instrument: a disagreement about a
+citation cannot be settled by re-reading the citation.
+
+**The taxonomy does not excuse the write-time obligation.** A range that drifted was still wrong at the revision the
+entry was written against, so that citation was owed a re-anchor when it was written; the verdict says WHICH repair
+applies, never that no repair was owed. Drift is a repair, not an acquittal, and "recoverable" describes the existence
+of the repair, not the severity of the defect.
+
+**The principle.** A measurement that cannot decide must say so and must be its own category, because a classifier with
+two outputs manufactures a verdict where the evidence supports none. This is the same discipline as leaving an effective
+worker count UNRESOLVED rather than asserting 2 or 8 — and every false green of this feature came from collapsing the
+third state into a yes or a no.
