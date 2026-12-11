@@ -26,8 +26,8 @@ import { afterAll, expect, it } from "vitest";
 
 import { COMPARED_SURFACES, columnNames } from "./compared-columns.js";
 import type { ComparedSurface } from "./compared-columns.js";
-import { replayAgainstLive } from "./replay-writer.js";
-import { measureShadowDiff, oneForgedCatalog } from "./shadow-diff.js";
+import { describeReplay, replayAgainstLive } from "./replay-writer.js";
+import { measureShadowDiff, oneForgedCatalog, oneForgedClassificationState } from "./shadow-diff.js";
 import type { ShadowDiff, SurfaceDiff } from "./shadow-diff.js";
 import { shadowFixtureContext } from "./shadow-emission-harness.js";
 import { writeAllWritersCorpus } from "./writer-corpus-harness.js";
@@ -159,6 +159,54 @@ it.skipIf(skipped)(
     expect(moved(edges.columns)).toEqual([...EDGE_FAMILY]);
     // The report still compares every column of the surface: a column that reached zero by leaving the
     // report is the failure mode the per-column count exists to prevent.
+    const nodeSurface = COMPARED_SURFACES.find((surface) => surface.name === "nodes");
+    if (nodeSurface === undefined) throw new Error("the compared surfaces no longer declare nodes");
+    expect(nodes.columns.map((column) => column.column)).toEqual([...columnNames(nodeSurface)]);
+  },
+);
+
+/**
+ * S33's pin: `classification_state` is the ONE family column a birth declaration states, so the trap the
+ * Manager named three times is sharpest here — minting it without comparing it would be the answer
+ * without the check. The corruption moves that column and nothing else, so the red is attributable.
+ */
+it.skipIf(skipped)(
+  "forging ONLY `classification_state` reds both graph surfaces, narrow stays 0/0 (S33)",
+  async () => {
+    const { stackId } = await writeAllWritersCorpus(context.url, driver);
+    const honest = await measureShadowDiff(context.url, stackId);
+    const forged = await measureShadowDiff(context.url, stackId, oneForgedClassificationState);
+
+    // NON-VACUITY: the same corpus agrees on BOTH scopes before the corruption.
+    expectAllEmpty(honest.diff, "widened");
+    expectAllEmpty(honest.narrow, "narrow");
+    for (const name of ["nodes", "edges"] as const) {
+      expect(surfaceOf(forged.diff, name), name).toEqual({
+        logNotInTable: { count: 1, sample: expect.any(Array) },
+        tableNotInLog: { count: 1, sample: expect.any(Array) },
+      });
+    }
+    // ATTRIBUTION: the column is outside B2's narrow surface, so the red belongs to the widening that
+    // put `classification_state` there and to nothing else on the row.
+    expectAllEmpty(forged.narrow, "narrow");
+  },
+);
+
+it.skipIf(skipped)(
+  "the per-column report NAMES `classification_state` and nothing else (S33)",
+  async () => {
+    const { stackId } = await writeAllWritersCorpus(context.url, driver);
+    const report = await replayAgainstLive(context.url, [stackId], oneForgedClassificationState);
+    console.log(describeReplay(report));
+
+    const nodes = report.surfaces.find((surface) => surface.surface === "nodes");
+    const edges = report.surfaces.find((surface) => surface.surface === "edges");
+    if (nodes === undefined || edges === undefined) throw new Error("the report omits a surface");
+    // ONE column, on both tables: forging the state moved no other cell of the family.
+    expect(moved(nodes.columns)).toEqual(["classification_state"]);
+    expect(moved(edges.columns)).toEqual(["classification_state"]);
+    // And the column is still REPORTED beyond the corruption: a zero reached by leaving the report is
+    // the failure mode the per-column count exists to prevent.
     const nodeSurface = COMPARED_SURFACES.find((surface) => surface.name === "nodes");
     if (nodeSurface === undefined) throw new Error("the compared surfaces no longer declare nodes");
     expect(nodes.columns.map((column) => column.column)).toEqual([...columnNames(nodeSurface)]);

@@ -482,6 +482,48 @@ projector's header and here): `apply` mutates the state it is handed; `cloneKgSt
 "the fold left my state alone" once, at a boundary the caller chooses, which is what makes corruption
 snapshot-bounded. No caller may read the old purity contract into this fold.
 
+S33. **The fourth field-mint: `classification_state` rides the BIRTH declarations** — ruled by the
+Manager, and recorded here per the standing spec-change discipline. S1-S32c are not rewritten by this.
+The ruling, verbatim:
+> DECISION 1 - THE VOCABULARY EXTENSION IS APPROVED … Mint DeclarationFacts.classificationState? on
+> NodeDeclared and EdgeDeclared, add the fold arm, and take it as S26b or whatever the next S number
+> is - the same shape as S25's extractedByModel, one column earlier.
+>
+> AND THE TRAP COMES WITH IT, because it is the third time: IF THE COLUMN IS NOT COMPARED IN THE
+> BOUNDARY, YOU HAVE BUILT THE ANSWER AND NOT THE CHECK. classification_state must move from excluded
+> to compared in the same change, with the mutation pin that corrupts the fold and expects the boundary
+> to name it. A field minted and left outside the surface would let the shadow report empty while the
+> projection wrote NULL.
+>
+> AND ON THE CLASSIFICATION ITSELF … Say so in the log in exactly those terms: the ruling carried its
+> own falsifier and the falsifier fired.
+
+S33a. **Minted and folded birth-only, absence stays absent** (S25c's rule, unchanged): the field is
+`DeclarationFacts.classificationState?`, it is stated on `NodeDeclared` / `EdgeDeclared` and on no later
+event, and `declareNode` / `declareEdge` fold it through `statedClassification` /
+`statedEdgeClassification` into a one-field family (the state, with the other eight columns NULL — which
+is exactly the row the INSERT used to produce, and the difference `routes/reclassify/select.ts` and
+`routes/synthesize/description.ts` branch on). `document-consolidation.ts` hands it the entity's or the
+relationship's own value, so ONE derivation feeds the event: the declaring writer, no second call.
+
+S33b. **The trap's premise was already satisfied and the trap still fired, and that is the finding.**
+`classification_state` was ALREADY a compared column before this change: it is the first entry of
+`CATALOG_COLUMNS` in `compared-columns.ts`, vintage `catalog`, put there by S31. The boundary did not
+report empty because the column was missing from the surface; it reported `classification_state: 0`
+because BOTH SIDES held NULL — under the flip the live row IS the projection. So comparing a column
+proves the fold and the row AGREE; it cannot prove that a column the COMMAND bound was stated at all,
+because a fact no event carries is a fact both sides lack. The instruments that catch this class are a
+test that knows the writer's value (the three `classification-wiring` / `reclassify` assertions) and any
+probe that replays a log the RAISING path wrote. Recorded, not papered over: the mandate to compare was
+necessary and was already met; sufficiency was the missing half.
+
+S33c. **The dedicated pin moves that column and nothing else** (`oneForgedClassificationState` in
+`shadow-diff.ts`): it forges one node's and one edge's `classification_state`, requires the WIDENED
+surface to red both graph tables `1/1`, requires B2's narrow scope to stay `0/0` so the red is
+attributable, and requires the per-column report to name `classification_state` alone on both tables
+(`catalog-compared.test.ts`, two cases). It is written and it compiles; **its RED is OWED to the suite
+window** — this round was run with suites dark by host arbitration.
+
 | T18 | S32-S32c | Writer | The arm cross-check restored at O(1): `withNode`/`withEdge` record the identity they write into `state.touched`, the projector asserts the recorded set is a subset of the payload's target after every arm (naming both identities on failure), and the witness is per-event telemetry cleared by `apply`; pinned by the neighbour mutant and by four unit cases; the ownership-not-purity contract stated in code and record | Commit: pending close-out — DONE, measured: the neighbour mutant reds with `the fold arm touched "node:alpha", "node:beta" where its event names "node:alpha": an arm may write only the record its payload names (S32)` and the arm restored byte-for-byte (`sha256 ca0d5190…` before and after); cost unchanged and linear (`106 → 4.7 ms`, `406 → 10.3`, `1_006 → 14.8`, `10_006 → 127.4`); `clocks replayed twice: rows=74 identical=true` and `order-free: events=71 source-clocks=74 reordered-clocks=74` green after the change — L47 |
 
 ## Tasks
@@ -5044,6 +5086,110 @@ still cannot see an attribution-only writer, and `core/graph-support.ts` still h
 the nine route-tier tests this unit leaves red are the estate reconciliation the flip exposes (rows a
 fixture wrote by hand are outside the log, `detached_at` is not applied to a subject the log never
 declared, and the R1 case above); and the pass cost needs its own ruling before a big Stack ingests.
+
+### L50 — the nine, sorted A/B/C: five fixtures were bypassing emission, one projection rule was wrong, and the corpus case is WITHDRAWN rather than landed
+
+**This entry records a READING plus the runs that had completed when a host-arbitration stop
+interrupted the round; every unrun item is labelled as such.** The buckets are a reading of each
+fixture and the code path it reaches — the same reading the Manager's discriminator requires, not a
+suite result:
+
+| Test | Bucket | Why |
+| --- | --- | --- |
+| `documents-delete-attributed` — "keeps the attribution row, so the closure is replayable" | **B** | The fixture hand-inserted the entity and the attribution (`insert into ontology_entities`, `insert into entity_source_documents`), so the `DocumentDetached` the delete route states named a subject the log never declared and `live-projection`'s `closedClaims` — which walks the FOLD's records — found no pair to close; `detached_at` stayed NULL. The subject is the delete COMMAND, so the fixture is the bug. |
+| `pages-synthesis` — "synthesizes one entity and reports the stored description" | **A** | `pages-harness.createFixture` inserts 3 entities, 2 edges and 1 attribution by raw SQL, and the subject is the pages/synthesis ENDPOINT serving that graph: `writeSynthesizedDescription` decided from the fold, found no declaration for `Billing Service`, and stated nothing. An estate that predates the log is exactly what genesis is for. |
+| `ingest/classification-wiring` — "persists every candidate as pending and answers 200 (S25)" | **C** | A REAL ingest path, no bypass: `compile-chunks.ts:684` binds `classification_state = 'pending'` on every extracted entity and no event rebuilt it, so the projection wrote the fold's NULL — `Set{'null'}` where the run expects `Set{'pending'}`. The projection's rule was wrong, not the fixture. |
+| `ingest/classification-wiring` — "asks the classifier with no transaction open and the rows committed (S44)" | **C** | The same defect measured the other way: `pendingEntities: 0` where the run expects 3, because `routes/reclassify/select.ts` selects on `classification_state in ('pending','failed')` and no row carries one. |
+| `ingest/phase-flip` — "keeps a higher stored confidence when a second document corroborates the same edge lower" | **B** | NOT C, and measured: `holdStrongerEdge` raised the row with `update ontology_relationships set confidence = 0.9`, a fact no log states, so the flip's projection restored the DECLARED 0.7 and R1 had nothing stronger to keep. Re-seeded through the approval — the production producer the test's own docstring named — the row keeps `0.9` and R2's description with no production change at all. R1 was never wrong. |
+| `reclassify` — "leaves a human-verified row alone and records the refusal (S39, S43)" | **B** | `update ontology_entities set verified = true` forged a column whose fact is an approved proposal's `human-review` PROVENANCE; the projection rewrote it from the fold (`verified: false` received) and the refusal never fired. |
+| `reclassify` — "refuses to report a reclassification when no classifier is configured (S43)" | **C** | The same `classification_state` defect as the two wiring cases: `every(row => row.classification_state === 'pending')` was false because the fold held nothing. |
+| `reclassify/refusal-dedup` — "writes one refusal for a verified row and none on a second sweep under the same versions (S43)" | **B** | `verifyRow` did the same raw `set verified = true`; with the column rewritten from the fold the second sweep found no verified row and the endpoint answered 500 where the run expects 200. |
+| `reclassify/refusal-dedup` — "records a fresh refusal when the catalog version moves again (S43)" | **B** | Same helper, same cause, third sweep. |
+
+So the distribution is **A = 1, B = 5, C = 3** (counting the C defects as ONE rule, carried by three
+tests). Nothing was fixed by loosening an assertion, no test was skipped, and no raw-SQL fixture insert
+was added: all five B fixtures now reach the same producers they were imitating —
+`consolidateEntityRows` for the document/attribution pair, `consolidateBackfeedProposal` for the three
+human-review facts — and `pages-harness.createFixture` ends with `backfillGenesis(tx, stackId, t0)`.
+
+**Bucket C is one defect and it is a vocabulary FIELD, not a kind.** `classification_state` is bound on
+the INSERT by two writers with two different values (`'pending'` for the document path's undecided rows,
+nothing for an approved proposal), and no event rebuilt it, so the projection could only write NULL. The
+fix follows S25 exactly, because S25 is the same fact one column earlier: `DeclarationFacts` gains an
+OPTIONAL `classificationState`, `NodeDeclared` / `EdgeDeclared` state it, `declareNode` / `declareEdge`
+fold it into the record's one-field classification (`statedClassification` /
+`statedEdgeClassification`), and `document-consolidation.ts` hands it the entity's own value — one
+derivation, both sides, absence stays absent so a pre-field log still rebuilds NULL (S25c). RED observed
+first, from the two wiring assertions and the reclassify one above; GREEN observed after, in the three
+files themselves and in the routes tier. **This mints a payload field under S25's precedent and OWES AN
+S# appended by the Manager** — the round's document surface was one Log entry, so the record is here and
+the Spec is the next thing to write.
+
+**What was observed, and what the stop cut.** Run before the interruption and quoted as they printed:
+`routes/` **`Test Files 104 passed | 3 skipped (107)`**, **`Tests 622 passed | 4 skipped (626)`**, against
+the **6 failed files / 9 failed tests** the same tier measured at `d7b2bce5`; and per file,
+`phase-flip` 4/4, `documents-delete-attributed` 3/3, `pages-synthesis` 14/14, `classification-wiring`
+4/4, `reclassify/` 25/25, `typecheck:kg` **769 files, 0 diagnostics**. Then `core/` completed with
+**`2 failed | 206 passed (208)`**, **`4 failed | 1563 passed (1567)`**, and the four are the corpus-size
+pins — `expect(measured.events).toBe(CORPUS_EVENTS)` and `expect(events).toHaveLength(CORPUS_EVENTS)` in
+`shadow-diff.test.ts` and `shadow-diff-validity.test.ts` — not a divergence: the added document took the
+corpus from 71 to 79 events. **The corpus addition is therefore WITHDRAWN, not landed:** the edit would
+add one `LOWER_CORROBORATION` document after the approvals and one `replay-sufficiency` case asserting
+the row keeps R1's `0.9` while the corpus still replays `total=0` (that much WAS observed green, 6/6,
+`events=79 total=0`), and it also requires updating the `CORPUS_EVENTS` pins and every count that
+depends on them. It is unapplied because the stop forbids the suite run its verification needs, so (b)'s
+recorded numbers stay **L49's**: 71 events, `replay: total=0`, 18 compared columns per graph table at
+`0`, both scopes `0/0`, `rows=74 identical=true` — and the divergence `phase-flip` pins is now covered by
+that TEST, not by the corpus. One run was CUT, not completed: the targeted
+`shadow-diff.test.ts` + `shadow-diff-validity.test.ts` probe launched to attribute those four pins
+produced no output and was killed by the stop order together with every other suite. **Unverified on the
+final tree:** the whole `routes/` and `core/` tiers after the withdrawal (re-running them is what the
+stop forbids), and nothing was committed.
+
+### L51 — S33 minted with its pin: `classification_state` on the birth declarations, the compared-surface trap checked against the declaration, and a RED that is OWED
+
+**Checkpoint first, labelled.** `290c9a13` — `feat(kg): fix the nine red route tests by bucket, and
+state classification_state on birth`, 9 files, `+200/-43`. Its message carries the claim and the gap in
+one breath and is the record here too: each fix was observed green PER FILE in a completed run
+(`phase-flip` 4/4, `documents-delete-attributed` 3/3, `pages-synthesis` 14/14,
+`classification-wiring` 4/4, `reclassify/` 25/25) and the whole `routes/` tier was observed at
+`104 passed | 3 skipped (107)` / `622 passed | 4 skipped (626)`, 0 failed, against `6 failed files /
+9 failed tests` before — **and the post-withdrawal whole-tree tiers are NOT verified**, because a
+host-arbitration stop forbade suite runs. The shape of the nine, which is what tells the next reader
+whether they face three defects or one: **A = 1, B = 5, and C is ONE rule failing three tests.** A was
+an estate that predates the log (genesis). B was five fixtures bypassing emission — the phase-flip one
+included, so **R1 was never wrong: the fixture was**; re-seeded through the approval the row keeps
+`0.9` with no production change. C was `classification_state`: bound on the INSERT by two writers with
+two values and rebuilt by no event.
+
+**The extension, and why it was owed.** `classification_state` is bound two ways by two writers
+(`'pending'` from the document path, nothing from an approved proposal) and no event stated it, so the
+projection could only write the fold's NULL. Minted the S25 way one column earlier: `DeclarationFacts`
+gains an OPTIONAL `classificationState`, `NodeDeclared` / `EdgeDeclared` state it, `declareNode` /
+`declareEdge` fold it (`statedClassification` / `statedEdgeClassification`), `document-consolidation.ts`
+hands it the entity's own value — one derivation, both sides, and absence stays absent so a pre-field
+log still rebuilds NULL (S25c). S33 records the ruling verbatim.
+
+**The trap: the premise was already true, and the trap still fired.** `classification_state` was
+ALREADY compared — first entry of `CATALOG_COLUMNS`, vintage `catalog`, S31's widening — and the
+boundary reported `classification_state: 0` while the column was wrong, because under the flip BOTH
+sides are the projection: a fact no event carries is a fact both sides lack. So the mandate to compare
+was met before the field was minted, and comparing it could not have caught this defect; the three
+tests that know the writer's value did. That is recorded in S33b rather than reported as a move that
+happened here.
+
+**The pin, written, and its RED OWED.** `oneForgedClassificationState` (`shadow-diff.ts`) forges ONE
+node's and ONE edge's `classification_state` and nothing else, and `catalog-compared.test.ts` gains two
+cases: the widened surface must red both graph tables `1/1` with B2's narrow scope `0/0`, and the
+per-column report must name `classification_state` alone on both tables while still listing every
+compared column. It compiles — `typecheck:kg` **769 files, 0 diagnostics, no regression** — and it was
+NOT RUN: suites were dark this round by the Manager's host-arbitration order, so **the pin's RED is
+owed to the suite window**, as are the nine's whole-tree tiers and the enlarged corpus's count pins.
+
+**The Manager's sentence, recorded exactly as asked:** *the ruling carried its own falsifier and the
+falsifier fired.* The falsifier was "if the column is not compared, you built the answer and not the
+check"; the column WAS compared and the defect still passed the boundary, so the falsifier fired in the
+direction nobody priced — comparison proves agreement, never sufficiency.
 
 ## What `(a)+(c)` is when it resumes — the specification, unchanged
 

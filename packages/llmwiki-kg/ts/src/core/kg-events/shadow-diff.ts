@@ -326,6 +326,41 @@ export function oneForgedCatalog(state: KgGraphState): KgGraphState {
   return { ...state, nodes, edges };
 }
 
+/**
+ * The projection step that forges ONLY `classification_state` (S33).
+ *
+ * `oneForgedCatalog` moves every column of the family at once, which proves the FAMILY is compared but
+ * cannot tell `classification_state` from its eight neighbours. This column is the one member of the
+ * family a BIRTH declaration states — two writers bind it two ways ('pending' from the document path,
+ * nothing from an approved proposal), so the projection has to reproduce it on its own — and this step
+ * moves it and nothing else. A red therefore can only belong to it: the per-column report must name
+ * `classification_state` alone on both graph tables while B2's narrow scope stays `0/0`.
+ *
+ * @param state - The folded projection.
+ * @returns The same projection with one node's and one edge's state forged, every other cell intact.
+ */
+export function oneForgedClassificationState(state: KgGraphState): KgGraphState {
+  const node = [...state.nodes.values()][0];
+  const edge = [...state.edges.values()][0];
+  const nodes = new Map(state.nodes);
+  const edges = new Map(state.edges);
+  if (node !== undefined) {
+    const base = node.classification ?? NO_DECISION;
+    nodes.set(node.identityKey, {
+      ...node,
+      classification: { ...base, state: forgedState(base.state) },
+    });
+  }
+  if (edge !== undefined) {
+    const base = edge.classification ?? NO_DECISION;
+    edges.set(edge.streamKey, {
+      ...edge,
+      classification: { ...base, state: forgedState(base.state) },
+    });
+  }
+  return { ...state, nodes, edges };
+}
+
 /** One `column=value` line, so a failing diff says WHAT differs instead of only how many. */
 function describeRow(row: Record<string, unknown>): string {
   return Object.entries(row)
