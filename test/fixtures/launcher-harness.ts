@@ -51,8 +51,92 @@ const BUILD_COMMAND = "corepack pnpm run build";
 /** The line `host` mode prints once its listener has bound, captured to reach it. */
 const READY_LINE = /^Host ready at (http:\/\/\S+)$/m;
 
-/** Bound on the wait for readiness, and on the wait for a stopped child to be gone. */
-const HOST_DEADLINE_MS = 30_000;
+/**
+ * The timeout that governs ONE case in this tree, quoted by every expiry so the diagnosis carries
+ * BOTH sides of the pairing.
+ *
+ * It is `testTimeout` in `vitest.config.ts:4` — 30 000 ms — restated rather than imported: a test
+ * fixture is loaded by test modules, not by the runner's own module graph, so the config object is
+ * not reachable from here. The guard below is what keeps the restatement honest, so the pairing
+ * cannot invert back into "the runner reports, the wait does not", and
+ * `test/readiness-expiry-diagnosis.test.ts` checks the restatement against the runner's real
+ * `testTimeout` from the other side.
+ */
+export const GOVERNING_TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Admit a readiness budget only when it is STRICTLY below the test timeout that governs a case, and
+ * hand the budget back unchanged when it is.
+ *
+ * THIS IS A REFUSAL, NOT A RECOMMENDATION, AND IT IS A FUNCTION SO THAT IT CAN BE PINNED. The check
+ * used to be an anonymous `if (…) throw` at module scope, which nothing could exercise: a test
+ * cannot re-import this module with a bad pairing without a knob, and a knob that overrode the
+ * budget would restore exactly the race the budget exists to prevent. As a function it is still
+ * called at import, with the numbers this fixture actually ships, so a bad pairing still cannot
+ * load — and `test/readiness-expiry-diagnosis.test.ts` asserts the refusal directly.
+ *
+ * @param budgetMs - The readiness budget the wait would spend.
+ * @param governingTestTimeoutMs - The timeout the runner applies to ONE case.
+ * @returns The budget, unchanged, when the pairing is representable.
+ */
+export function readinessBudgetBelowTestTimeout(budgetMs: number, governingTestTimeoutMs: number): number {
+  if (!(budgetMs < governingTestTimeoutMs)) {
+    throw new Error(
+      `the readiness budget (${budgetMs}ms) must be strictly below the test timeout that governs a case (${governingTestTimeoutMs}ms, vitest.config.ts:4), or the wait can never report before the runner kills the case`,
+    );
+  }
+  return budgetMs;
+}
+
+/**
+ * Budget for ONE wait for a readiness announcement, in milliseconds. What it measures is the wait,
+ * never the case.
+ *
+ * STRICTLY BELOW THE TIMEOUT THAT GOVERNS THE CASE, WITH A STATED MARGIN — and the reason is that
+ * the two deadlines were EQUAL, not that one outlasted the other. `vitest.config.ts:4` defines
+ * `TEST_TIMEOUT_MS = 30_000` and `vitest.config.ts:45` assigns it to `testTimeout`; this constant
+ * replaces `HOST_DEADLINE_MS`, which was 30 000 as well. Equal deadlines expire at the same instant,
+ * so WHICH ONE FIRES IS A RACE rather than a designed distinction, and this suite is where the
+ * losing branch was observed: `packages/api/src/host/stacks-declaration.test.ts` reported
+ * `Test timed out in 30000ms` and nothing in it said what had been waited for or for how long.
+ *
+ * THE MULTIPLIER IS THE OTHER HALF OF THE DEFECT. That file's heaviest case — "SEEDS ONLY",
+ * `packages/api/src/host/stacks-declaration.test.ts:310` — makes TWO readiness waits, one per boot
+ * (`:315` and `:325`), after provisioning a throwaway database. Two waits each allowed to run to the
+ * governing deadline cannot both fit inside one case, so the coincidence stops being a coin flip.
+ * That is why this budget is applied PER CASE: the caller passes what is left of its own, and the
+ * arithmetic lives in that file (`remainingListenerBudget`, `:268`).
+ *
+ * The 10 000 ms margin is what the case needs around that waiting — the provisioning before it, the
+ * SQL assertions and the stop after it — plus the harness's own reporting (SIGTERM, format,
+ * surface). Measured on this host rather than guessed: the whole "SEEDS ONLY" case, both boots and
+ * the provisioning included, took 3,343 ms, so the margin is nearly three times the measured case.
+ *
+ * THE VALUE IS THE GUARD'S RETURN, NOT A LITERAL, and it is exported so the pin can prove the
+ * pairing: a budget that reached this constant without passing {@link readinessBudgetBelowTestTimeout}
+ * would be a pairing nobody refused.
+ */
+export const READINESS_BUDGET_MS = readinessBudgetBelowTestTimeout(20_000, GOVERNING_TEST_TIMEOUT_MS);
+
+/**
+ * Bound on the wait for a STOPPED child to be gone.
+ *
+ * Equal to `testTimeout`, so its expiry RACES the runner's deadline for exactly the reason
+ * {@link READINESS_BUDGET_MS} is kept below it — and it still reports something when it wins: the
+ * rejection quotes both of the child's streams. It is deliberately NOT changed here. It is reached
+ * only through {@link spawnHostToExit}, whose one caller is `packages/api/src/main.test.ts:305`, a
+ * case whose child is expected to exit within milliseconds of the signal; tightening a shared wait
+ * that no case in the suites this task covers waits on would alter behaviour in a suite outside
+ * this task's surfaces. Reported as a census finding instead.
+ */
+const STOP_DEADLINE_MS = 30_000;
+
+/**
+ * How many characters of each of the child's streams an expiry quotes back. Bounded because the
+ * diagnosis has to survive being printed; delimited at the formatting site so a reader can tell the
+ * child's output from the harness's own words.
+ */
+const OUTPUT_TAIL_CHARS = 2_000;
 
 /**
  * The part of a live child {@link waitForStdout} needs: its output so far and the promise that
@@ -60,6 +144,8 @@ const HOST_DEADLINE_MS = 30_000;
  * can share the same readiness wait.
  */
 interface Observable {
+  /** The exact command line the child was spawned with, so an expiry can quote it back. */
+  readonly argv: readonly string[];
   /** Raw bytes the process has written to stdout so far. */
   readonly stdout: () => string;
   /** Raw bytes the process has written to stderr so far. */
@@ -118,6 +204,8 @@ type PipedChild = ChildProcessByStdio<Writable, Readable, Readable>;
 interface Captured {
   /** The child process itself. */
   readonly child: PipedChild;
+  /** The exact command line the child was spawned with. */
+  readonly argv: readonly string[];
   /** Everything the child has written to stdout so far. */
   readonly stdout: () => string;
   /** Everything the child has written to stderr so far. */
@@ -138,12 +226,13 @@ function spawnCaptured(args: readonly string[], cwd: string, env: NodeJS.Process
   if (!existsSync(LAUNCHER)) {
     throw new Error(`${LAUNCHER} is missing, so the build has not run; run \`${BUILD_COMMAND}\``);
   }
+  const argv = [process.execPath, LAUNCHER, ...args];
   const child = spawn(process.execPath, [LAUNCHER, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-  return { child, stdout: () => stdout, stderr: () => stderr };
+  return { child, argv, stdout: () => stdout, stderr: () => stderr };
 }
 
 /** Start the launcher bundle with `args`, rooted at `cwd`. */
@@ -153,6 +242,7 @@ export function launch(args: readonly string[], cwd: string, env: NodeJS.Process
     captured.child.on("close", (code) => resolve({ code, stdout: captured.stdout(), stderr: captured.stderr() }));
   });
   return {
+    argv: captured.argv,
     stdout: captured.stdout,
     stderr: captured.stderr,
     exited,
@@ -187,8 +277,8 @@ export function spawnHostToExit(cwd: string, env: NodeJS.ProcessEnv = process.en
     const deadline = setTimeout(() => {
       captured.child.kill("SIGKILL");
       const seen = `stdout: ${captured.stdout()}; stderr: ${captured.stderr()}`;
-      reject(new Error(`host did not exit within ${HOST_DEADLINE_MS}ms; ${seen}`));
-    }, HOST_DEADLINE_MS);
+      reject(new Error(`host did not exit within ${STOP_DEADLINE_MS}ms; ${seen}`));
+    }, STOP_DEADLINE_MS);
     captured.child.once("close", (code, signal) => {
       clearTimeout(deadline);
       resolve({ code, signal, stdout: captured.stdout(), stderr: captured.stderr() });
@@ -197,14 +287,65 @@ export function spawnHostToExit(cwd: string, env: NodeJS.ProcessEnv = process.en
   return { ...captured, exited };
 }
 
+/** The last {@link OUTPUT_TAIL_CHARS} characters of one of the child's streams. */
+function outputTail(text: string): string {
+  return text.length <= OUTPUT_TAIL_CHARS ? text : text.slice(text.length - OUTPUT_TAIL_CHARS);
+}
+
 /**
- * Wait for `running.stdout()` to match `pattern`, or reject when it exits first.
+ * Build the expiry-failure error for one readiness wait: the time actually measured, the budget it
+ * exceeded, the pattern it waited for, the exact command line, and a bounded, delimited tail of BOTH
+ * streams. It has to be readable on its own, because the situation it describes is precisely the one
+ * where the runner's generic timeout used to be the only thing anyone saw.
+ *
+ * EXPORTED SO THE PAYLOAD CAN BE PINNED WITHOUT A SPAWNED CHILD. The measurement is a PARAMETER, so
+ * `test/readiness-expiry-diagnosis.test.ts` asserts the built text for a synthetic wait — instant
+ * and deterministic — and deleting a field from this builder fails that file instead of leaving
+ * every suite green.
+ */
+export function readinessBudgetExpired(input: {
+  running: Observable;
+  pattern: RegExp;
+  measuredMs: number;
+  budgetMs: number;
+}): Error {
+  const { running, pattern, measuredMs, budgetMs } = input;
+  const stdout = running.stdout();
+  const stderr = running.stderr();
+  return new Error(
+    [
+      `the host never printed its readiness line: measured ${measuredMs}ms waiting, against a ${budgetMs}ms readiness budget and a ${GOVERNING_TEST_TIMEOUT_MS}ms test timeout`,
+      `waited for: ${pattern.source}`,
+      `spawned: ${running.argv.join(" ")}`,
+      `child stdout (last ${OUTPUT_TAIL_CHARS} chars at most, ${stdout.length} in total):`,
+      "<<<stdout",
+      outputTail(stdout),
+      "stdout>>>",
+      `child stderr (last ${OUTPUT_TAIL_CHARS} chars at most, ${stderr.length} in total):`,
+      "<<<stderr",
+      outputTail(stderr),
+      "stderr>>>",
+    ].join("\n"),
+  );
+}
+
+/**
+ * Wait for `running.stdout()` to match `pattern`, or reject when it exits first or its readiness
+ * budget expires.
  *
  * A fixed sleep would be a race in both directions: too short flakes on a loaded machine, too long
- * costs every run. The process's own output is the signal.
+ * costs every run. The process's own output is the signal. The budget is
+ * {@link READINESS_BUDGET_MS} unless the caller has a reason of its own — a case that makes several
+ * such waits passes what is LEFT of its own deadline, so their sum cannot outlast the test timeout
+ * either.
  */
-async function waitForStdout(running: Observable, pattern: RegExp): Promise<RegExpMatchArray> {
-  const deadline = Date.now() + HOST_DEADLINE_MS;
+async function waitForStdout(
+  running: Observable,
+  pattern: RegExp,
+  readinessBudgetMs: number = READINESS_BUDGET_MS,
+): Promise<RegExpMatchArray> {
+  const startedAt = Date.now();
+  const deadline = startedAt + readinessBudgetMs;
   for (;;) {
     const matched = running.stdout().match(pattern);
     if (matched !== null) return matched;
@@ -212,7 +353,9 @@ async function waitForStdout(running: Observable, pattern: RegExp): Promise<RegE
     if (settled !== undefined && typeof settled === "object") {
       throw new Error(`the process exited before printing ${pattern}; stderr: ${running.stderr()}`);
     }
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${pattern}; stdout so far: ${running.stdout()}`);
+    if (Date.now() > deadline) {
+      throw readinessBudgetExpired({ running, pattern, measuredMs: Date.now() - startedAt, budgetMs: readinessBudgetMs });
+    }
   }
 }
 
@@ -245,18 +388,23 @@ export async function announcedOrEmpty(running: Observable): Promise<string> {
 }
 
 /**
- * Wait for the child to announce the listener it bound, or reject with its stderr.
+ * Wait for the child to announce the listener it bound, or reject with a diagnosis that names the
+ * measured wait, the budget it exceeded and what the child said meanwhile.
+ *
+ * The expiry message is the inner one on purpose: it carries the numbers. Wrapping it in a softer
+ * "never announced a listener" line is how the measurement got lost before.
  *
  * @param running - The spawned child.
+ * @param readinessBudgetMs - The budget this wait is measured against; defaults to
+ *   {@link READINESS_BUDGET_MS}, and a case that makes several waits passes what is left of its own.
  * @returns The base URL the child announced.
  */
-export async function waitForReady(running: Observable): Promise<string> {
-  return waitForStdout(running, READY_LINE).then(
-    (matched) => matched[1] as string,
-    () => {
-      throw new Error(`the host never announced a listener; stderr: ${running.stderr()}`);
-    },
-  );
+export async function waitForReady(
+  running: Observable,
+  readinessBudgetMs: number = READINESS_BUDGET_MS,
+): Promise<string> {
+  const matched = await waitForStdout(running, READY_LINE, readinessBudgetMs);
+  return matched[1] as string;
 }
 
 /** A host booted against a database with no Stack named, and the listener it announced. */

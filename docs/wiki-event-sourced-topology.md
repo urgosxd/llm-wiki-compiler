@@ -5,12 +5,16 @@ untouched, as for `docs/graph-event-store.md` and `docs/turborepo.md`). Code loc
 `path:line`; where a claim rests on a revision it names **a sha and a tree**, because a branch is a
 movable pointer and neither a sha nor a tree is.
 
-This is **phases 1 and 2 only** of the wiki half of the event-sourced migration: shadow emission
-beside the existing wiki write path, and a shadow topology projected from the log and diffed against
-what the link resolver produces today. `public.graph_events` is consumed exactly as
-`docs/graph-event-store.md` describes it and is never modified; the wiki contributes a vocabulary, a
-projector, and two projection tables — and **nothing in production reads those tables or writes them
-outside a test**. **The flip is deferred** and §"What is deferred, and why" states the reason.
+This record was written for **phases 1 and 2 only** of the wiki half of the event-sourced migration:
+shadow emission beside the existing wiki write path, and a shadow topology projected from the log and
+diffed against what the link resolver produces. **The flip has since LANDED**, so the shadow
+arrangement most sections below describe is **history, kept at its own tense**, and
+§"The flip: the graph reads its own projection" is the current-state description and the place to read
+first. `public.graph_events` is consumed exactly as `docs/graph-event-store.md` describes it and is
+never modified; the wiki contributes a vocabulary, a projector, and two projection tables — and, since
+the flip, **production reads those tables for its graph, and nothing writes them but the projector**.
+(The title's "in shadow" is the name of the delivery this record began as; it is not a description of
+the code at this commit.)
 
 Markdown on disk and git remain the source of truth for page text. The event store never governs
 `wiki.pages.body`, and that exclusion is what makes the feature viable at all: `wiki.pages` is written
@@ -90,6 +94,166 @@ Two consequences stated because a later reader will question them:
   `ConceptMerged` or a `ConceptDeprecated` retires a node, and `retireNode` closes every interval
   incident to that identity **only when there is an interval to end** — an unconditional close is the
   divergence in the other direction.
+
+## The flip: the graph reads its own projection
+
+**The flip has landed.** The wiki graph's edge set is the topology projection and the body parse is gone
+from graph membership. Everything above and below that states the shadow arrangement is kept at its own
+tense; this section is the current state, and the only section that describes the flipped behaviour.
+
+### What the graph reads, and what was deleted
+
+`buildGraphData` (`packages/wiki/src/viewer/graph.ts`) takes the edge set as a **required positional
+parameter** — `buildGraphData(pages, edges, opts?)` — so no caller can omit it and no option, flag,
+default or environment variable can put a body-derived edge back in. The edges come from
+`readWikiGraphEdges` (`packages/wiki/src/viewer/snapshot.ts`), built on the ONE resolver plus
+`readWikiTopologyRows(db, stackId)` (`packages/wiki/src/dimensions/wiki/topology-rows.ts`): two
+statements, `wiki.page_links` where `valid_to is null` and `wiki.page_nodes` where `retired_at is null`.
+`eval/graph-health.ts` calls the same helper, so the viewer and the eval cannot judge two different
+graphs. NODE membership stays the page set (the node residual below); EDGE membership is the
+projection's.
+
+**The deleted thing is body-derived graph membership, and only that.** `viewer/collect.ts` still assigns
+`outgoingLinks` (`:202`) and `danglingLinks` (`:203`) from the page body, deliberately: those fields have
+non-graph consumers (`viewer/api-pages.ts`, `viewer/server.ts`) and five parity pins. The grep that states
+the deletion is empty — `grep -rn "outgoingLinks\|danglingLinks\|extractWikilinkSlugs"
+packages/wiki/src/viewer/graph.ts packages/wiki/src/eval/graph-health.ts` returns nothing — while
+`collect.ts` keeps its assignment.
+
+**For the next maintainer, as an instruction: do NOT delete `collect.ts`'s body-derived link fields as a
+"cleanup".** They are kept ON PURPOSE as the instrument the flip's comparison is taken with — the
+pre-flip right-hand side of that comparison exists nowhere else, so deleting them destroys the only
+surface the number can be re-checked against, and the comparison would then have to be rebuilt from git
+history. If they are ever to go, re-source the comparison's right-hand side in the same change and
+re-take the number.
+
+**When there is no projection, the graph is UNAVAILABLE, never re-derived from bodies.** A Stack-less run
+reports `{ available: false, nodes: [], edges: [] }` (`unavailableGraphData()`, the one producer of that
+shape) and `graphSummary()` publishes the same `available` flag beside its three counts, so a metric that
+was never computed is never published as a zero. The viewer CLIENT has no affordance for that flag yet:
+the dashboard still prints `0 nodes · 0 edges` and the canvas stays empty. That display gap is recorded on
+the published pages (`docs/introduction.mdx`, "What llmwiki gives you"; `docs/troubleshooting/faq.mdx`,
+the viewer remote-server accordion; `docs/guides/clp/build-your-first-profile.mdx`, "Custom Profiles in
+This Build") rather than repaired here.
+
+### Who writes the projection, and from where
+
+`topology-projection.ts` is the only writer: `projectWikiTopology` folds the log and
+`rebuildWikiPageLinks` delete-then-inserts both tables on the caller's transaction, so a rebuild is
+idempotent and a rollback moves neither. A test, not the DDL, is what keeps a second writer out —
+`test/dimensions/wiki-projection-sole-writer.test.ts` declares the writer inventory as data and compares
+it against a fresh scan, because both migrations grant the application role all four privileges and no
+trigger refuses a statement from another module.
+
+**Before this flip nothing in production materialized the projection, and that gap was measured rather
+than assumed:** with a 3-row wiki log and no rebuild call, `buildViewerSnapshot` returned
+`available: true` with zero edges, and `grep -rn "rebuildWikiPageLinks"` over `packages/` found no
+production caller — only doc-block mentions and test call sites. It is closed at THREE seams, each at the
+END of its own batch and inside the transaction that batch already holds:
+
+- **the compile's resolution seam** — `resolveAndApplyLinks` (`packages/wiki/src/compiler/resolver.ts`)
+  runs `reconcile`, then every handed page's facts, then `topology.materialize()`, inside the one
+  `transaction(...)` it opened;
+- **the repair stage** — `repairAndApplyLinks` (`packages/wiki/src/compiler/link-repair.ts`) materializes at
+  the end of its batch, after `stateRepairs`;
+- **the review stage** — `reviewEarlierPages` (`packages/wiki/src/compiler/link-review.ts`) materializes at
+  the end of its batch, after its facts loop.
+
+So a compile that only REPAIRS or only REVIEWS no longer leaves the log ahead of the tables. `materialize`
+is a REQUIRED member of `PageTopologyEmitter` (`packages/wiki/src/trust/page-apply.ts`), takes NO
+arguments, and THROWS when there is no ambient page-batch transaction instead of opening one or quietly
+doing nothing: an optional capability is an implementation that silently omits the write side, which is
+the defect the capability exists to repair. The fold reads through `createEventStore(tx)` — the store
+built ON the ambient transaction — because a pooled fold cannot see the facts this unit of work just
+stated and would write tables that lag the log by exactly one compile. There is no guard, no flag, no
+"facts were emitted" condition: the rebuild is delete-then-insert from the log, so building it
+unconditionally is what lets a stale projection heal.
+
+**The cost, measured rather than implied**, on the 399-fact / 200-page corpus: ONE materialization is `5`
+statements (1 log fold, 2 deletes, 2 chunked inserts) and `399` rows written, and a compile that
+resolves, repairs and reviews pays three of them — `15` statements and `1197` rows — on a log that did
+not change. That is the price of the single-transaction property: there is no instant, not even a
+crash-bounded one, in which the log is ahead of `wiki.page_links`.
+
+### The number: ZERO divergence over `P_stack`
+
+`test/topology-flip-divergence.test.ts` takes the comparison over a population fixed BEFORE it ran.
+`P_stack` is the predicate the surface declaration fixed BEFORE the comparison ran — a row whose
+`from_page_id` / `page_id` satisfies `isWikiPageId` — applied to every surface the comparison reads, and
+excluded rows are RETURNED and printed rather than dropped. `isWikiPageId` is the projector's own
+guard, EXPORTED and imported rather than restated, so the population cannot drift from the rule that
+decides what the projector can address. Two corpora, each
+staged through the production sink and the production resolution seam with the real emitter, printed and
+asserted SEPARATELY and never summed:
+
+```text
+[POPULATION CORPUS-1 PRE-FLIP BODIES] edges 4 nodes 4 excluded edges 0 excluded nodes 1
+[POPULATION CORPUS-1 LOG FOLD] edges 2 nodes 3 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22 excluded edges 0 excluded nodes 0
+[POPULATION CORPUS-2 LOG FOLD] edges 19 nodes 20 excluded edges 0 excluded nodes 0
+```
+
+CORPUS-1 is **five** staged pages — a three-page chain, one ghost mention, one retired page, and one page
+whose id the qualified grammar cannot spell (the single excluded node, `concepts/Ratio 3:1`, which no
+event kind can name). CORPUS-2 is **twenty-two** staged pages — a twenty-page chain, four ghosts, two
+retired identities, and no `P_stack` exclusion.
+
+**The right-hand side is NARROWED by a rule that already existed, not by an exclusion chosen after the
+number was seen.** The pre-flip body surface is narrowed on the TARGET of a resolved mention only,
+through `index-membership.ts` (`isIndexMember`: title non-empty and `orphaned !== true`), because a
+retired identity is not topology — a rule `resolvedTargets` already enforces on the log side, so making
+the log state those edges instead would be the forbidden widening. The removed population is printed
+before the number: **1 edge** on CORPUS-1 (`concepts/beta-topic -> concepts/retired-note`, 4 narrowed to
+3) and **2 edges** on CORPUS-2 (`page-04 -> retired-handbook`, `page-13 -> retired-appendix`, 25 narrowed
+to 23). No SOURCE id is narrowed anywhere; narrowing a source is the defect, and two pinned arms hold
+that apart.
+
+**ONE declared exemption, GHOSTS, with its count and its bite:** `1` edge on CORPUS-1 and `4` on
+CORPUS-2 — a mention of a page that does not exist, which no event kind can state because the emitter
+keeps only slugs the index membership holds. Lifting it moves the EDGE divergence by exactly its count,
+asserted as a set equality, and the nodes it reports are asserted `0` so it cannot be covering a node by
+accident.
+
+**THE NUMBER, edges, both directions, over the narrowed surface:**
+
+```text
+[NUMBER CORPUS-1 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 []
+[NUMBER CORPUS-2 EDGES] bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes 0 []
+```
+
+ZERO on both corpora, in both directions, with the population and the narrowing counts printed beside it.
+**AND WHAT IT PROVES IS AGREEMENT, NEVER SUFFICIENCY (S8): under the flip both sides of the boundary are
+the projection, so this diff proves the log and the tables AGREE — it does not prove the log is complete,
+because a log missing every fact and a log holding all of them can both agree with the bodies.**
+`log_not_in_bodies` being empty is one measured direction, not a completeness claim. That the instrument
+can FAIL was taken separately, by breaking production on a scratch copy: dropping `page-03 -> page-04`
+reddened `bodies_not_in_log` by exactly one, and fabricating `page-08 -> page-19` reddened
+`log_not_in_bodies` by exactly one, each with the other direction staying zero and the untouched corpus
+staying green in the same run.
+
+**Two consequences of the identity rule reaching the graph, and neither is a new defect.** The graph no
+longer shows GHOST NODES derived from page bodies: `graph.ts` used to synthesise one from a dangling
+wikilink's typed label, and a ghost now exists only where the PROJECTION names a target no page backs,
+labelled with the slug its id names ("ghost", not the author's "Ghost Page"). And the graph shows NO
+EDGE INTO a RETIRED identity, because the emitter never states one — F13's ruled semantics arriving in
+the graph rather than a regression in it.
+
+### The node residual, and why it stays OPEN
+
+```text
+[NODE RESIDUAL CORPUS-1] bodies_not_in_log edges 0 nodes 1 ["concepts/retired-note"] | log_not_in_bodies edges 0 nodes 0 []
+[NODE RESIDUAL CORPUS-2] bodies_not_in_log edges 0 nodes 2 ["concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies edges 0 nodes 0 []
+```
+
+One and two retired identities, NAMED and asserted as EXACTLY the retired identities inside the
+population rather than absorbed into a count. **This is OPEN, and it is explicitly NOT an exclusion:
+node membership is the PAGE SET by design.** The graph builds a real node from every page the viewer
+lists, so a retired page still RENDERS as a node, and narrowing nodes to the log is a separate decision
+that no ruling settles. What the residual measures is the log's node fold being narrower than the page
+set — not a graph that lost a node.
+
+**One limit, named and not claimed:** a retired page's own OUTGOING links are outside this comparison's
+sight — neither corpus retires a page that links anywhere, and narrowing a source is forbidden.
 
 ## The reconcile backstop, and where it stops
 
@@ -246,12 +410,21 @@ THE RECORD HAS NOT ABSORBED IS, TO THE NEXT WORKER, AN ARTIFACT THAT DOES NOT EX
 
 ## What is certified and what is NOT
 
-**NOT certified: the wiki dimension has no production pages-side comparison, and will not have one
-until the flip.** Nothing reads `wiki.page_links` or `wiki.page_nodes` in production;
-`buildGraphData` (`packages/wiki/src/viewer/graph.ts:95`) still reads `wiki.pages.links`; and the
-byte-identity proof of the markdown cannot be re-run through a new read path because that path does not
-exist yet. The edge and node diffs that ARE certified compare the log against the resolver's index, and
-the pages side against `wiki.pages.links` **inside tests**.
+**NOT certified for THAT delivery, and kept at that tense: the wiki dimension had no production
+pages-side comparison, and would not have one until the flip.** Nothing read `wiki.page_links` or
+`wiki.page_nodes` in production; `buildGraphData` (`packages/wiki/src/viewer/graph.ts`) read
+`wiki.pages.links` through the page bodies; and the byte-identity proof of the markdown could not be
+re-run through a new read path because that path did not exist yet. The edge and node diffs that ARE
+certified compare the log against the resolver's index, and the pages side against `wiki.pages.links`
+**inside tests**.
+
+**CORRECTED, because the flip has landed:** production DOES read the projection — the viewer graph and
+`eval/graph-health.ts` read it through `readWikiGraphEdges` → `readWikiTopologyRows` — and
+`buildGraphData` takes its edge set as a REQUIRED parameter and reads no page body for membership; see
+§"The flip: the graph reads its own projection". What is still not certified is the half the flip did
+not change: the pages-side comparison remains a TEST instrument over `wiki.pages.links`, and the
+byte-identity proof of the markdown text is still not re-run through a new read path, because the flip
+moved the graph's EDGE source and not the page-text path.
 
 **OBSERVED: the F13 instrumentation HAS RUN.** One `comparePagesTopology` in
 `test/fixtures/wiki-topology-diff.ts`, target narrowing only, executed at branch tip `89190a2a` on a database the harness STARTED and whose SCHEMA IT REPLAYED: `[test-database] started
@@ -305,10 +478,11 @@ of `9e8aff47` (tree `ee514a5c`):** the split landed, the mutation now reddens ea
 report unread is **STRUCTURALLY GONE** rather than worked around. **The coverage ledger's uncovered rules are
 UNCHANGED** — GONE-1's and GONE-2's settle cases and GONE-3's second reader are what they were; and **the
 cross-check's mutation is NOT isolated**, so an edit that reshapes the mapping fails three cases and names no
-rule. **ONE reason stands between this and a proof, and it is not a fixable defect: THE ABSENT PRODUCTION
+rule. **ONE reason stood between this and a proof, and it was not a fixable defect: THE ABSENT PRODUCTION
 CONSUMER**, which no run closes (the paragraph above). **The split therefore CONVERTED a TWO-REASON debt into
-a ONE-REASON debt, and the one that is left is a SCOPE LIMIT rather than a defect** — the flip removes it,
-not a worker.
+a ONE-REASON debt, and the one that was left was a SCOPE LIMIT rather than a defect** — the flip removed it,
+not a worker: production reads the projection since §"The flip: the graph reads its own projection", so this
+paragraph is the state BEFORE the flip and is kept at that tense.
 
 **REPORTING A DEFECT IS NOT THE SAME AS APPLYING THE STANDARD TO YOUR OWN EVIDENCE.** The mutation was run, it
 failed on the assertion that does not name the rule, **the misattribution was reported accurately — and the
@@ -318,15 +492,17 @@ definition lives where it was written, in `odd/tasks/wiki-event-sourced-topology
 three clauses: the rule is exercised when the comparison runs over a corpus; it is proven when it was observed
 **to be able to fail**, on a named population, **with the red naming the rule**. **The third clause is the one
 that failed AT `89190a2a`, so S7 was EXERCISED AND NOT PROVEN there** — and **it is SATISFIED as of
-`9e8aff47`**, so what keeps S7 unproven now is neither a clause of the definition nor a missing run: it is the
-absent production reader.
+`9e8aff47`**, so what kept S7 unproven THEN was neither a clause of the definition nor a missing run: it was
+the absent production reader, which the flip has since supplied.
 
 **`bc764650` carries `Risk: item 6` because three runs were owed when it was committed — RED, GREEN and
 the mutation RED — and item 6 is literally "no test would catch a regression in what changes". Those three
 runs NOW EXIST and are quoted above; what is still missing is the commit that lands them with this record — and
 **the two named pins that were still owed INSIDE them are now OBSERVED (`9e8aff47`, above), so the residual is
 no longer the shadowing.** So the line reads: `Risk: item 6` STANDS UNRESOLVED UNTIL THAT COMMIT EXISTS, and
-its residual is the absent production consumer rather than an unrun instrument or an unreachable pin.**
+its residual is the absent production consumer rather than an unrun instrument or an unreachable pin. **That
+residual was the absent production consumer, and the flip has since supplied it; the line is kept as the
+state at `bc764650`.**
 
 **THE DEBTS WERE ALWAYS THERE; WHAT CHANGED IS THAT THEY ARE NAMED — a branch with ONE UNNAMED DEBT is
 worse than a branch with FIVE NAMED ONES, because the first cannot be discharged in a window and the
@@ -769,10 +945,11 @@ THAT BRANCH but THE CONTRACT CHANGE BECOMING VISIBLE**, and **THE TEST UPDATE BE
 THE SAME CHANGE as that move** — with the record saying **THE CONTRACT CHANGED rather than that a test was
 fixed.**
 
-**And the boundary for this branch, stated so nobody crosses it: WIKI'S BRANCH DOES NOT CARRY THE FLIP AND
-MUST NOT BE ASKED TO RECONCILE IT.** Reconciling another slice's contract here would put two landings'
-semantics in one change and make neither readable. **ANY PROPOSAL TO TOUCH THAT TEST ON THIS BRANCH IS THE
-WRONG BRANCH.**
+**And the boundary for that branch, stated so nobody crosses it: WIKI'S BRANCH DID NOT CARRY THE FLIP AT
+THAT POINT, AND WAS NOT ASKED TO RECONCILE IT** — the flip has since landed in a feature of its own, which
+changed no KG contract. Reconciling another slice's contract in the wiki's change would have put two
+landings' semantics in one change and made neither readable. **ANY PROPOSAL TO TOUCH THAT TEST IN THE
+WIKI'S FLIP IS THE WRONG CHANGE.**
 
 ## The input set includes what the module resolver does, not only what the import graph names
 
@@ -845,19 +1022,25 @@ is precisely the mechanism that would explain a stale-output failure in any CLI-
 `dist/`.** A stamp that matches inside a copy is not evidence of a fresh build; it is evidence that the copy
 explained itself with the tree it came from.
 
-## What is deferred, and why: the flip
+## What was deferred, and why: the flip
 
-Moving the readers onto `wiki.page_links` and leaving `wiki.pages.links` as the compiler's artefact is
-**the flip, and it is not in this delivery**. The reason is a **user constraint fixed at the start** —
-the scope of this work is phases 1 and 2 — and not a judgement taken here. It is therefore **the first
-obligation of the next wiki feature**, and the byte-identity re-proof **moves with it**, because that
-proof has no new read path to run through until the flip exists.
+**THIS SECTION IS THE DEFERRAL, AT ITS OWN TENSE.** It records why the flip was not in the shadow
+delivery, and **the flip has since landed** — §"The flip: the graph reads its own projection" states what
+it does now and what it measured.
 
-A flip would need, each named: F13's remaining debt closed — the two named pins reported after the split by
-concern — and its target narrowing accepted as the comparison's rule; F11's post-seam population measured;
-F7's provenance-and-cadence question answered;
-and the viewer moved off `pages.links` (F1), since `buildGraphData` is the one production consumer whose
-shape the flip changes.
+Moving the readers onto `wiki.page_links` and leaving `wiki.pages.links` as the compiler's artefact was
+**the flip, and it was not in that delivery**. The reason was a **user constraint fixed at the start** —
+the scope of that work was phases 1 and 2 — and not a judgement taken here. It was therefore **the first
+obligation of the next wiki feature**, and the byte-identity re-proof **moved with it**, because that
+proof had no new read path to run through until the flip existed. **That re-proof is still not taken:**
+the flip moved the graph's EDGE source, and page text still has one writer, so no new read path for the
+markdown exists to re-run it through.
+
+The four obligations the deferral named, and where each stands at this commit: F13's remaining debt —
+the two named pins were reported after the split by concern, and target narrowing is the comparison's
+rule; F11's post-seam population is **still UNMEASURED**; F7's provenance-and-cadence question is
+**still unanswered**; and the viewer's move off `pages.links` (F1) is **DONE**, so `buildGraphData` reads
+no page body (F1 below, and §"The flip: the graph reads its own projection").
 
 ## The index row, and why the two counts are checkable
 
@@ -1049,8 +1232,9 @@ that tree's run clean **on ITS OWN interval**, and **the only delta between the 
 **ONE GATE SUPPLIES ONE CONJUNCT.** **What exists now is THE BASELINE; the licence is produced later or it is not
 produced at all**, and no sentence in this record may be read as if the other two conjuncts had been measured.
 
-**AND NONE OF THIS MOVES S7.** A full-suite population is not a production consumer, so **S7 stays OBSTRUCTED with
-ONE reason**, the absent production reader, which no run closes.
+**AND NONE OF THIS MOVES S7** (the state at that gate): a full-suite population is not a production consumer, so
+**S7 was OBSTRUCTED with ONE reason**, the absent production reader, which no run closes — and which the flip,
+not a run, has since supplied (§"The flip: the graph reads its own projection").
 
 ## The delta has three clauses, and the third one is the base
 
@@ -1180,8 +1364,9 @@ agreement is what the prediction is allowed to be right about, and the list is w
 
 **AND NO ATTRIBUTION IS TAKEN FROM ANY OF IT.** A later gate on a later tree supplies **one conjunct** of the
 three-part argument stated above, so nothing here turns `main`'s movement into a licence to call another branch's
-failures its own. **S7 stays OBSTRUCTED with ONE reason — the absent production consumer, which no run closes — and
-the landing does not touch it:** a population is not a reader, and a fast-forward is not a consumer.
+failures its own. **S7 was OBSTRUCTED with ONE reason — the absent production consumer, which no run closes —
+and that landing did not touch it:** a population is not a reader, and a fast-forward is not a consumer. The
+flip, not a run, supplied the reader; this sentence is the state at `9357de33`.
 
 ## One candidate, two findings: a suite that cannot describe what it did
 
@@ -1215,8 +1400,9 @@ as its own candidate, not fixed in this unit, and no remedy proposed here beyond
 
 ## Named follow-ups
 
-1. **F1 — move the viewer off `pages.links`.** `buildGraphData`, `packages/wiki/src/viewer/graph.ts:95`.
-   Deliberately unchanged in this delivery; it is part of the flip.
+1. **F1 — move the viewer off `pages.links`.** `buildGraphData`, `packages/wiki/src/viewer/graph.ts`.
+   **CLOSED by the flip:** the edge set is a required parameter supplied from the projection, and the
+   body-derived edge, degree and ghost paths are deleted (§"The flip: the graph reads its own projection").
 2. **F5 — `SourceAttached` is the only declared event type with no producer.** Five of the six declared
    types are produced; the type union is not a coverage guarantee, and a reader must never infer
    coverage from it.
@@ -1235,8 +1421,12 @@ as its own candidate, not fixed in this unit, and no remedy proposed here beyond
 
 ## What this record does not claim
 
-No behaviour described here was observed in production. The event log has a producer and, for the wiki,
-no production consumer; the topology tables are written by a projector and read by tests; the pages-side
+**Most of this record describes a phase that ran in shadow, and that qualifier is spent where the flip
+landed.** Production now serves the wiki graph from the topology projection (§"The flip: the graph reads
+its own projection"), so "the event log has a producer and, for the wiki, no production consumer" is
+FALSE at this commit and survives here only as the state the shadow delivery measured. What remains
+true and unclaimed: page text is still written only by the markdown compiler and the event store still
+never governs `wiki.pages.body`, and the pages-side comparison is still a TEST instrument; that
 comparison is repaired and **ran ONCE, over one file, at `89190a2a`; its source-narrowing pins reported
 nowhere until `9e8aff47` split the file, and since then each one fails inside its own case (above)**; and the
 acceptance criterion's pages half is therefore OBSERVED AT INSTRUMENTATION SCOPE and not satisfied as a

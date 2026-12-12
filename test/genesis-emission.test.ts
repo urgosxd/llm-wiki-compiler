@@ -64,6 +64,7 @@ import type {
   PageSink,
   PageTopologyEmitter,
   PageTopologyIndexEntry,
+  PageTopologyPageFacts,
 } from "../packages/wiki/src/trust/page-apply.js";
 import { withPageBatchTransaction } from "../packages/wiki/src/dimensions/wiki/page-batch-transaction.js";
 import { createPageTopologyEmitter } from "../packages/wiki/src/dimensions/wiki/topology-emission.js";
@@ -308,6 +309,109 @@ it.skipIf(!reachable)("does not re-declare a node an OBSERVING run already state
   expect(declared).toEqual([wikiNodeStreamKey("alpha"), wikiNodeStreamKey("beta"), wikiNodeStreamKey("gamma")]);
 });
 
+/**
+ * One page of the resolver's index, as the resolver hands it to reconciliation.
+ *
+ * The entry carries the BODY the page's current bytes hold, never the link set those bytes resolve
+ * to. Which of a body's mentions is an EDGE belongs to the port, which answers it with its OWN
+ * membership (`resolvedTargets`), so no stage can state a membership the port would have to take on
+ * faith — the rule `PageTopologyRewrite` already carries since it lost its `known` field (S4).
+ *
+ * @param slug - The page's bare slug.
+ * @param body - The prose its stored bytes hold, frontmatter stripped.
+ * @returns The index entry.
+ */
+const indexEntry = (slug: string, body: string): PageTopologyIndexEntry => ({ slug, created: false, body });
+
+/**
+ * Run ONE emission scope the way the resolution seam builds it: the index is reconciled first, and
+ * the handed page's own facts follow it in the SAME scope.
+ *
+ * The order is the contract and not a convenience: reconciliation is what establishes the membership
+ * the handed body is judged with (`topology-emission.ts`), and a page's facts are stated after it so
+ * a page the backstop just declared is not declared again.
+ *
+ * @param alphaBody - The body the index's `alpha` entry holds.
+ * @param facts - The page's own facts request, when the case states one.
+ */
+async function scopeOverTwoPages(alphaBody: string, facts?: PageTopologyPageFacts): Promise<void> {
+  await inBatch(async () => {
+    const port = createPageTopologyEmitter(db, stackId);
+    await port.reconcile({
+      pages: [indexEntry("alpha", alphaBody), indexEntry("beta", "Beta Concept stands alone.")],
+    });
+    if (facts !== undefined) await port(facts);
+  });
+}
+
+it.skipIf(!reachable)(
+  "derives a page's edges from its approved BODY, and takes the rest of its set from the LOG",
+  async () => {
+    // `alpha`'s entry names no link, so the only edge this case can observe is the one the approved
+    // body below states.
+    await scopeOverTwoPages("Alpha Topic stands alone.", {
+      slug: "alpha", created: false, body: "Alpha Topic cites [[beta|Beta Concept]].",
+    });
+    expect(await counts()).toEqual({ ConceptDeclared: 2, LinkEstablished: 1 });
+    expect((await rows()).at(-1)).toMatchObject({ eventType: "LinkEstablished", streamKey: wikiEdgeStreamKey("alpha", "beta") });
+
+    // AND THE LOG IS THE OTHER SIDE OF THE COMPARISON. The SAME approved body in a later run states
+    // NOTHING, because the port subtracts the edges the log already holds: a caller states facts and
+    // never the membership those facts should produce.
+    await scopeOverTwoPages("Alpha Topic cites [[beta|Beta Concept]].", {
+      slug: "alpha", created: false, body: "Alpha Topic cites [[beta|Beta Concept]].",
+    });
+    expect(await counts(), "the log already holds the edge, so the same body states nothing again")
+      .toEqual({ ConceptDeclared: 2, LinkEstablished: 1 });
+  },
+);
+
+it.skipIf(!reachable)(
+  "states NO edge for a body mention that names no page of the index",
+  async () => {
+    // `[[gamma|Gamma Concept]]` names a page this index does NOT hold, so it is a mention and not an
+    // edge (S6). The port narrows the body itself, with the membership of the index it reconciled
+    // against; no caller-supplied set takes part in the decision.
+    await scopeOverTwoPages("Alpha Topic stands alone.", {
+      slug: "alpha", created: false,
+      body: "Alpha Topic cites [[gamma|Gamma Concept]] and [[beta|Beta Concept]].",
+    });
+    const edges = (await rows()).filter((row) => row.eventType === "LinkEstablished" || row.eventType === "LinkWithdrawn");
+    expect(edges.map((row) => [row.eventType, row.streamKey]), "one edge, and it is the one the index holds")
+      .toEqual([["LinkEstablished", wikiEdgeStreamKey("alpha", "beta")]]);
+    expect(await counts()).toEqual({ ConceptDeclared: 2, LinkEstablished: 1 });
+  },
+);
+
+it.skipIf(!reachable)(
+  "reconciles an index whose entries state BODIES, and derives their edges from them",
+  async () => {
+    await scopeOverTwoPages("Alpha Topic cites [[beta|Beta Concept]].");
+    expect(await counts(), "two declarations and the one edge the bodies resolve")
+      .toEqual({ ConceptDeclared: 2, LinkEstablished: 1 });
+    const edge = (await rows()).filter((row) => row.eventType === "LinkEstablished");
+    expect(edge.map((row) => [row.streamKey, row.metadata.genesis]))
+      .toEqual([[wikiEdgeStreamKey("alpha", "beta"), true]]);
+  },
+);
+
+it.skipIf(!reachable)(
+  "states NO edge for an INDEX body's mention that names no page the index holds (S4)",
+  async () => {
+    // The narrowing that applies to a handed page's body applies to an INDEX entry's body too:
+    // `[[gamma|Gamma Concept]]` names no page this index holds, so reconciliation states no edge for
+    // it — the caller states bytes, and the port decides which of their mentions are edges.
+    await inBatch(async () => {
+      const port = createPageTopologyEmitter(db, stackId);
+      await port.reconcile({
+        pages: [indexEntry("alpha", "Alpha Topic cites [[gamma|Gamma Concept]]."), indexEntry("beta", "Beta Concept stands alone.")],
+      });
+    });
+    expect(await counts()).toEqual({ ConceptDeclared: 2 });
+    expect((await rows()).filter((row) => row.eventType === "LinkEstablished")).toEqual([]);
+  },
+);
+
 it.skipIf(!reachable)(
   "decides provenance PER PAGE, and adds nothing of either population on a second pass",
   async () => {
@@ -439,7 +543,7 @@ it.skipIf(!reachable)(
 it.skipIf(!reachable)(
   "lets a genuine race SURFACE as ConcurrencyError instead of reading it as already stated",
   async () => {
-    const entries: PageTopologyIndexEntry[] = [{ slug: "alpha", created: false, links: ["beta"] }, { slug: "beta", created: false, links: [] }];
+    const entries: PageTopologyIndexEntry[] = [indexEntry("alpha", "Alpha Topic cites [[beta|Beta Concept]]."), indexEntry("beta", "Beta Concept stands alone.")];
     const release = deferred();
     const winnerStated = deferred();
     const winner = settle(reconcilePass(entries, release.promise, winnerStated));

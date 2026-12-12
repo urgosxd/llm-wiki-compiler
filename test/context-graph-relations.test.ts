@@ -33,7 +33,7 @@ function expandRelations(spec: {
   primary: string;
   depth: number;
 }) {
-  const graph = buildGraphData([], { entityPages: spec.entityPages, relations: spec.relations });
+  const graph = buildGraphData([], [], { entityPages: spec.entityPages, relations: spec.relations });
   return expandGraphNeighborhood({
     graph,
     pages: [],

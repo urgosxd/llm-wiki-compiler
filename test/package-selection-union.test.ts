@@ -107,6 +107,14 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/ci/fallow-report-gate.test.ts",
   "test/config-prose-rot-guard.test.ts",
   "test/dimensions/kg-config-laziness.test.ts",
+  // RETIRED as a DECREASE (T18b of `odd/tasks/wiki-topology-flip.md`), not as a relaxation: this file
+  // used to sit here because its import closure was empty BY DESIGN, and since T18b it imports its
+  // census scanner from `test/fixtures/`, which is a `META_ROOTS` directory — so the selection now
+  // attributes it to `meta`, the bucket that exists for "a test of the tooling", and the orphan entry
+  // became stale. A name DISAPPEARING is the decrease direction this ratchet's contract names. The
+  // argument the entry also carried — that a FOUR-roots census must not be relocated under one of the
+  // packages it censuses, or `turbo run test --filter=@repo/wiki` would run an assertion about kg and
+  // foundation — is still true and now lives in that file's own header, beside the thing it constrains.
   // LEGITIMATELY ORPHAN, investigated not pasted: test/engines-node-range.test.ts,
   // test/hook-node-selection.test.ts and test/hooks-wiring.test.ts are the hook-chain and
   // `engines` guards added by odd/tasks/fix-husky-gate-fails-open.md. Each imports no repo

@@ -463,14 +463,18 @@ async function seedTwoLinkedConcepts(): Promise<void> {
 }
 
 describe("buildContextPack — graph-neighbor reason annotation", () => {
-  it("two primary pages connected by a wikilink each gain `graph-neighbor` as an additional reason", async () => {
+  it("two primary pages connected by a wikilink gain NO `graph-neighbor` reason without a projection", async () => {
     await seedTwoLinkedConcepts();
     const pack = await buildContextPack({ root: tmpDir, prompt: "alpha beta" });
+    // The bodies DO link the two pages and both are primary, so the old graph-derived annotation
+    // applied here. A file-mode run has no topology projection to read, and the annotation is a
+    // graph read, so it must not be derived from the bodies the builder can plainly see.
     expect(pack.primary.length).toBe(2);
+    expect(pack.neighbors).toEqual([]);
     for (const entry of pack.primary) {
-      expect(entry.reasons).toContain("graph-neighbor");
-      // Additive only: every annotated entry still carries at least
-      // one non-graph signal (the ranking that earned its slot).
+      expect(entry.reasons).not.toContain("graph-neighbor");
+      // Additive only: every entry still carries at least one non-graph signal (the ranking that
+      // earned its slot), so an empty reason list cannot make the assertion above pass by default.
       const nonGraph = entry.reasons.filter((r) => r !== "graph-neighbor");
       expect(nonGraph.length).toBeGreaterThan(0);
       // Reasons remain alphabetically sorted and de-duped.

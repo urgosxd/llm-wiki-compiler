@@ -4,6 +4,7 @@
  */
 import { expect, it } from "vitest";
 import { renderPageHtml } from "../packages/wiki/src/viewer/render.js";
+import { unavailableGraphData } from "../packages/wiki/src/viewer/graph.js";
 import type { ViewerSnapshot } from "../packages/wiki/src/viewer/types.js";
 import { recognizedWikilinkTargets } from "../packages/wiki/src/wiki/wikilink-tokens.js";
 
@@ -13,7 +14,9 @@ const snapshot: ViewerSnapshot = {
   counts: { concepts: 0, sourceFiles: 1, pendingReviews: 0, compiledSources: 0, stale: 0, orphaned: 0, unowned: 0 },
   index: { available: false, href: "/#/index", body: "", outgoingLinks: [] },
   recentPages: [], pages: [], sourceFilenames: ["source.md"],
-  graph: { nodes: [], edges: [] },
+  // `renderPageHtml` never reads the graph, and this fixture read no projection, so the harness's
+  // own unavailable value is used rather than a hand-written empty: it conforms by construction.
+  graph: unavailableGraphData(),
 };
 
 it.each([

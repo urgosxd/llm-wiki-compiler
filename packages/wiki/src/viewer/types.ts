@@ -278,8 +278,40 @@ export interface GraphEdge {
   direction?: "directed" | "symmetric";
 }
 
-/** Adjacency data for the graph view. Built once at snapshot time. */
+/**
+ * One edge of the wiki topology PROJECTION, as the graph builder consumes it.
+ *
+ * The projection's own spelling (`concepts/<slug>` on both ends), handed over as VALUES: the
+ * builder accepts nothing else, so a page list or an `outgoingLinks` array cannot be passed in
+ * its place. Structurally the row store's `WikiTopologyEdge` (`dimensions/wiki/topology-rows.ts`),
+ * which is what a caller supplies — the viewer states the shape it needs rather than importing
+ * the store's module.
+ */
+export interface GraphTopologyEdge {
+  /** The linking page's qualified id. */
+  readonly fromPageId: string;
+  /** The linked page's qualified id. */
+  readonly toPageId: string;
+}
+
+/**
+ * Adjacency data for the graph view. Built once at snapshot time.
+ *
+ * ## `available` says whether a graph was READ, and is never inferred from a count
+ *
+ * The wiki graph's edges are the topology projection's (`wiki.page_links`), so a checkout that
+ * resolved no Stack has no graph to serve at all. `false` is that state and it is a DISTINCT
+ * signal, not a zero: the same shape `ViewerIndex.available` uses for an index that was never
+ * read (`snapshot.ts`, "no read is performed") and that `eval/stats.ts` uses for a metric it
+ * could not compute. There is deliberately no body-derived graph to fall back on — a fallback
+ * reachable from one state is the flag the flip forbids.
+ *
+ * When `available` is `false` both collections are EMPTY, and they are empty because nothing was
+ * read, never because the corpus had no edges.
+ */
 export interface GraphData {
+  /** Whether a topology projection was read. `false` ⇒ `nodes` and `edges` are empty. */
+  available: boolean;
   nodes: GraphNode[];
   edges: GraphEdge[];
 }

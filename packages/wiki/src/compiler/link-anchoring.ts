@@ -82,7 +82,8 @@ import {
 import * as output from "../utils/output.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
 import type { PageDirectory } from "../pages/list.js";
-import type { GraphData, GraphNode, GraphNodeId } from "../viewer/types.js";
+import type { GraphNode, GraphNodeId } from "../viewer/types.js";
+import type { ResolutionGraph } from "../context/resolve-target.js";
 
 /** `[[target]]` and `[[target|visible text]]`, capturing everything inside. */
 const WIKILINK_PATTERN = /\[\[([^\]]+)\]\]/g;
@@ -166,7 +167,7 @@ export interface LinkAnchoringIndex {
   /** The page whose body is being validated, so self-links are recognised. */
   page: LinkAnchorPage;
   /** Every real page of this wiki, as graph nodes the shared resolver accepts. */
-  graph: GraphData;
+  graph: ResolutionGraph;
   /** Canonical title key to the one page declaring it, when the caller knows it. */
   titles?: ReadonlyMap<string, string>;
   /** The wiki's own repair rule, when the caller supplies it. */
@@ -190,7 +191,7 @@ export interface LinkPageSet {
   /** Every page id of this wiki, e.g. `concepts/networks`. */
   readonly ids: readonly string[];
   /** The set as a graph the ONE shared target resolver accepts. */
-  readonly graph: GraphData;
+  readonly graph: ResolutionGraph;
   /** Reads one target's title and aliases, cached for the whole run. */
   readonly identity: (id: string) => Promise<LinkTargetIdentity | null>;
   /**
@@ -368,10 +369,15 @@ async function listPageIds(
  * a node's ID, so giving them real values would cost a read per page of the wiki
  * for information nothing consults.
  *
+ * The return type is the RESOLVER's view — nodes and edges — and not `GraphData`, on purpose: this
+ * index is built from a page listing, so no topology projection was read to produce it and none of
+ * `GraphData.available`'s two states would be true of it. Narrowing the declared type is how the
+ * claim is not made, rather than an `available: true` asserted about a graph nobody read.
+ *
  * @param ids - Page ids, e.g. `concepts/networks`.
  * @returns Graph data with one node per id and no edges.
  */
-function idGraph(ids: readonly string[]): GraphData {
+function idGraph(ids: readonly string[]): ResolutionGraph {
   const nodes: GraphNode[] = ids.map((id) => {
     const separator = id.indexOf(ID_SEPARATOR);
     return {

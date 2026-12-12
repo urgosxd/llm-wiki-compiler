@@ -1,16 +1,43 @@
 # The shared graph event store
 
-`public.graph_events` is one append-only log for **both** graphs this repository compiles — KG: `public.ontology_entities` / `public.ontology_relationships`; wiki: `wiki.pages` / `wiki.curated_links` — discriminated by `graph_kind in ('wiki', 'kg')`. One vocabulary, one stream-identity derivation, one set of version and provenance columns, and no per-dimension event table anywhere: a dimension that writes events writes this one.
+`public.graph_events` is one append-only log for **both** graphs this repository compiles — KG: `public.ontology_entities` / `public.ontology_relationships`; wiki: `wiki.page_links` / `wiki.page_nodes` (the wiki graph's projection, while `wiki.pages` holds page text and `wiki.curated_links` holds curated links) — discriminated by `graph_kind in ('wiki', 'kg')`. One vocabulary, one stream-identity derivation, one set of version and provenance columns, and no per-dimension event table anywhere: a dimension that writes events writes this one.
 
 Nothing here is a proposal. It records what is in the tree at this branch, and the parts that are deliberately not built yet.
 
-## It is additive, and it is not the source of truth yet
+## It is additive, and it is the write model for both graphs now
 
 The migration is `packages/llmwiki-kg/db/migration_graph_events.sql`, registered in `SCHEMA_FILES` and `REQUIRED_TENANT_TABLES`. It creates two tables and nothing else: no existing table is dropped, altered, backfilled or migrated, and re-running it is a no-op except for two intended consequences stated below — an earlier revision's UPDATE policy and write privileges are revoked, and the stream-version **constraint** is converged onto the declared shape.
 
-**`graph_events` is not the source of truth for either graph.** `public.ontology_entities`, `public.ontology_relationships`, `wiki.pages` and `wiki.curated_links` are still what reads answer from. The log is written beside those tables, and a dimension starts *reading* history through it as a separate change, per dimension, once it says so. So today the log is a record with a producer and no consumer of record: a fact can be in the log and not in a projection only if a caller wrote it there and did not write the projection, which is exactly the thing spec S8's single transaction prevents.
+**For BOTH graphs the log is the WRITE model at this commit, and the graph tables are derived state
+written only by their projector.** That is a change from the state this section was first written in, and
+it landed per dimension, each in a feature of its own:
 
-That is why the feature is additive: it can be reverted by not reading the log, without a data migration back.
+- **wiki** (`graph_kind = 'wiki'`): `wiki.page_links` and `wiki.page_nodes` are written ONLY by
+  `packages/wiki/src/dimensions/wiki/topology-projection.ts`, materialized at the end of each compile stage
+  that states facts, and the viewer graph and the graph eval READ them through `readWikiTopologyRows`
+  (`packages/wiki/src/dimensions/wiki/topology-rows.ts`). `wiki.pages.links` is still the compiler's
+  rendered artefact and is no longer an edge source; page TEXT stays the markdown compiler's and this log
+  never governs it. `docs/wiki-event-sourced-topology.md`, §"The flip: the graph reads its own projection",
+  is the record.
+- **kg** (`graph_kind = 'kg'`): `packages/llmwiki-kg/ts/src/core/kg-events/live-projection.ts` is the ONE
+  writer of `ontology_entities`, `ontology_relationships` and the two attribution tables, folding the
+  Stack's log through the caller's transaction; the command paths STATE a fact instead of writing a row
+  (`core/document-consolidation.ts` decides from that fold), and `projectStack` is called by the ingest,
+  reclassify, description-synthesis and consolidation paths.
+
+Reads still answer from the TABLES — that is what a projection is for — but the tables no longer decide
+what is true. What the two dimensions do differently, stated rather than flattened: the wiki's
+`rebuildWikiPageLinks` is delete-then-insert, so a row the log does not state is REMOVED by the next
+materialization; the kg projector never deletes, because absence of a fact is not a fact — forget is a
+mark, never an erasure. **A fact can be in the log and not in a projection only in the window before that
+projection is materialized, which is why the wiki's materialization runs inside the same transaction as
+the facts it derives from.** `docs/kg-event-sourced-graph.md` still describes the kg dimension's
+emission-only phase and is STALE at this commit; the paragraph above, not that page, is what holds for kg.
+
+The migration stays additive — nothing is dropped, altered or backfilled — and the sentence that used to
+follow it, that the feature can be reverted by not reading the log, is **no longer available for either
+dimension**: the tables are written only by the projectors, so reverting means reverting the writers, with
+no data migration back.
 
 ## An existing database converges onto the declaration — and the gate does not check that
 
@@ -127,7 +154,10 @@ The **primary graph's** projection is written in the SAME database transaction t
 **It cannot answer, today:**
 
 - **anything about facts that were never appended.** The log begins when a dimension starts writing it. There is no backfill of history that predates it, and no tool in the tree reconstructs one.
-- **which dimension's projection is right.** The store publishes no projector for a real dimension yet: `packages/foundation` ships the contract, one graph-agnostic harness, and the corpus. Wiki and KG projectors, and their checkpointed wiring, are per-dimension work.
+- **which dimension's projection is right.** The store publishes no projector of its own: `packages/foundation`
+  ships the contract, one graph-agnostic harness, and the corpus, and each dimension folds its own log in
+  its own package (`dimensions/wiki/topology-projection.ts`, `kg-events/projector.ts`). What is still
+  per-dimension work is the CHECKPOINTED wiring — follow-up 3 below.
 - **anything from a superseded payload without an upcaster.** `SCHEMA_VERSION` is 1, so nothing has changed shape yet; the first payload change obliges an upcaster for every event type it touches, and a replay without one raises `UpcastError` rather than guessing.
 - **"what did the primary graph look like according to the log" as an independent cross-check.** Because the primary projection is written in the appending transaction, a replay of it would only re-derive what that transaction already wrote; comparing the two is not an independent test of either.
 
@@ -227,7 +257,9 @@ are closed below rather than deleted.
 1. **README index row.** `docs/README.md` carries the engineering-records table this file belongs in. That file has uncommitted edits that are not this feature's, so the row was recorded in `odd/tasks/graph-event-store.md` instead of being added here. Exact row text:
    `| \`graph-event-store.md\` | What the shared, dimension-agnostic graph event log is today: the two time axes, stream identity, the append-only barriers, what a replay can answer, and what is not built yet. |`
 2. **`@repo/foundation` declares `postgres` as a devDependency** for `test/graph-events/event-store-harness.ts`, which builds the handle the way production does. The declaration and its `pnpm-lock.yaml` entry have to land together: with the manifest alone, `corepack pnpm install --frozen-lockfile` refuses with `ERR_PNPM_OUTDATED_LOCKFILE`, which is the command `AGENTS.md` documents as *the* install.
-3. **No per-dimension projector is wired.** Until one is, the checkpointed path is exercised only by the corpus suite — which is real evidence about the harness and no evidence about a dimension.
+3. **No per-dimension CHECKPOINTED wiring.** Both dimensions have a projector and both materialize their
+   projection in production; neither rides `projection_checkpoints`, so the checkpointed path is exercised
+   only by the corpus suite — which is real evidence about the harness and no evidence about a dimension.
 4. **`--check` is constraint-blind.** `scripts/schema-parity-check.ts` compares declared **columns** against `information_schema.columns` (`scripts/schema-parity-check.ts:574-580`) and states the omission itself (`:51-52`); its declaration parser skips table-level items (`:110-119`, `:324-329`). What it cannot see: a missing, renamed, duplicated or differently-columned `unique` / `check` / `foreign key` / `primary key` — including the obsolete `graph_events_stream_version_key` this branch now converges, which measured green on `--check` while the four-column key was absent. Adding a constraint half to the check is a review decision: whether `--check` should read `pg_constraint`, and how it would normalise `pg_get_constraintdef` output, is one decision about one gate, not a footnote to this feature.
 
 ## Follow-ups closed on this branch

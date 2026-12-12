@@ -188,15 +188,16 @@ async function writePages(): Promise<void> {
 
 /**
  * The index the resolver would hand reconciliation, as the resolver builds it: every page it can
- * see, with the links its current body resolves to.
+ * see, with the BODY its current bytes hold.
+ *
+ * A body and never a link set, which is why this helper cannot state the edges themselves: the port
+ * derives them with the rule the index is built with (S4).
  *
  * @param slugs - Which pages this index still holds.
  * @returns One entry per page, in the order given.
  */
 function indexOf(slugs: readonly string[]): PageTopologyIndexEntry[] {
-  return slugs.map((slug) => ({
-    slug, created: false, links: slug === "alpha-topic" ? ["beta-topic"] : [],
-  }));
+  return slugs.map((slug) => ({ slug, created: false, body: PAGE_PROSE[slug]?.[1] ?? "" }));
 }
 
 /** One row of the node diff: which side holds it, and the page id it names. */

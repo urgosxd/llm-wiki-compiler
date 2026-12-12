@@ -76,7 +76,6 @@ import type {
 } from "../packages/wiki/src/trust/page-apply.js";
 import { withPageBatchTransaction } from "../packages/wiki/src/dimensions/wiki/page-batch-transaction.js";
 import { createPageTopologyEmitter } from "../packages/wiki/src/dimensions/wiki/topology-emission.js";
-import { extractWikilinkSlugs } from "../packages/wiki/src/wiki/collect.js";
 import { wikiEdgeStreamKey, wikiNodeStreamKey } from "../packages/wiki/src/dimensions/wiki/page-topology-identity.js";
 import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 
@@ -217,25 +216,29 @@ interface CostNumbers {
   readonly semiJoin: Measured;
 }
 
-/** The index a pass reconciles against: one entry per page, links read by the resolver's extractor. */
+/** The index a pass reconciles against: one entry per page, carrying the BODY the page's bytes hold. */
 function bigIndex(pages: readonly ResolverPage[]): PageTopologyIndexEntry[] {
-  return pages.map((entry) => ({ slug: entry.slug, created: false, links: extractWikilinkSlugs(entry.body) }));
+  return pages.map((entry) => ({ slug: entry.slug, created: false, body: entry.body }));
 }
 
 /**
- * The same index with ONE page's resolved links REPLACED — the shape a generation stage produces.
+ * The same index with ONE page's BODY REPLACED — the shape a generation stage produces.
+ *
+ * A body and not a link set: generation stores bytes, and which of those bytes' mentions are edges is
+ * the port's rule (`resolvedTargets`, over the slugs this index holds), so the fixture states what a
+ * generation stage actually writes.
  *
  * @param index - The index to copy.
- * @param at - The entry whose links change.
- * @param links - The links that page now resolves to.
+ * @param at - The entry whose body changes.
+ * @param body - The body that page now holds.
  * @returns A new index; the input is not mutated.
  */
-function withLinks(
+function withBody(
   index: readonly PageTopologyIndexEntry[],
   at: number,
-  links: readonly string[],
+  body: string,
 ): PageTopologyIndexEntry[] {
-  return index.map((entry, where) => (where === at ? { ...entry, links: [...links] } : entry));
+  return index.map((entry, where) => (where === at ? { ...entry, body } : entry));
 }
 
 /**
@@ -257,6 +260,10 @@ async function measureCost(): Promise<CostNumbers> {
   // A first pass on a cold connection measures the connection, not the pass: warmed and dropped.
   await measurePass(index);
   const inSync = await measurePass(index);
+  expect(
+    await db.execute(sql`select 1 from wiki.pages where stack_id = ${stackId}::uuid and slug like 'gen-p%'`),
+    "S4: the corpus holds no wiki.pages row, so the reconciled index is the only membership in force",
+  ).toHaveLength(0);
 
   // The three selection probes, measured while the log still holds its 399 genesis facts.
   const shipped = await warmThenMeasure(foldLog);
@@ -264,10 +271,10 @@ async function measureCost(): Promise<CostNumbers> {
   const semiJoin = await warmThenMeasure((handle) => missingNodes(handle, big.map((entry) => entry.slug)));
 
   // 2a — GENERATION TYPED a link into gen-p001's body, so the log lacks that one direction.
-  const typedIndex = withLinks(index, 1, [...(index[1]?.links ?? []), "gen-p003"]);
+  const typedIndex = withBody(index, 1, "Cites [[gen-p002|Gen gen-p002]] and [[gen-p003|Gen gen-p003]].\n");
   const typed = await measurePopulation(typedIndex);
   // 2b — GENERATION DROPPED gen-p000's link, so the log holds a direction the pages no longer do.
-  const droppedIndex = withLinks(typedIndex, 0, []);
+  const droppedIndex = withBody(typedIndex, 0, "");
   const dropped = await measurePopulation(droppedIndex);
   // Both repairs are the log's state now, so the pass after them states NOTHING.
   const settled = await measurePass(droppedIndex);

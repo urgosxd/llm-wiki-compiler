@@ -231,6 +231,19 @@ describe("MCP deterministic surfaces", () => {
 
 describe("viewer deterministic surface", () => {
   it("captures the startup snapshot", async () => {
+    // THE GOLDEN'S `graph` IS `{ available: false, nodes: [], edges: [] }` ON PURPOSE, and this is
+    // the one surface here whose VALUE changed rather than its shape. This file runs in the named
+    // no-database mode (`useFileMode()`), so the snapshot resolves no Stack and therefore reads no
+    // topology log: `readWikiGraphEdges` answers `undefined` in that mode and the snapshot reports
+    // the graph unavailable instead of deriving one from page bodies, which is spec S15 of
+    // `odd/tasks/wiki-topology-flip.md`. The golden now PINS that honest signal (with `available`
+    // itself, which the pre-flip golden predates) and no longer pins a populated graph. That
+    // populated graph did not lose its pin: `test/wiki-topology-materialized-by-production.test.ts`
+    // asserts `available === true` and `edges.length > 0` over a real Stack through the production
+    // seam, `test/viewer-graph.test.ts` pins `buildGraphData` over a supplied projection, and
+    // `test/topology-flip-witnesses.test.ts` pins the projection-backed witnesses. Do not "repair"
+    // this golden by hand-deriving nodes and edges here: a body-derived graph at this surface is the
+    // flag S2 deletes.
     capture("viewer.snapshot", await buildViewerSnapshot(root), { volatile: VOLATILE });
   });
 });

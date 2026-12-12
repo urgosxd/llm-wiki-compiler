@@ -107,22 +107,30 @@ export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
  * What one page's REWRITE made true, as the emitter is told it.
  *
  * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this run
- * CREATED, and which pages its FINAL, gate-approved body resolves a link to. An unresolvable
- * mention is not an edge (S6) and never reaches this port.
+ * CREATED, and what the FINAL, gate-approved bytes of the page are. An unresolvable mention is not
+ * an edge (S6) and never reaches this port.
  *
- * THE LINK SET IS THE WHOLE SET, never a delta against the page's previous body, and that is the
- * point of this shape. Generation stores a page's new body BEFORE the resolver reads it, so a link
- * generation typed into — or dropped from — a page is present on BOTH sides of a before/after
- * comparison and would never be stated by the stage that owns the gate's verdict. The other side of
- * the comparison is the LOG, which only the emitter holds, so the caller answers "what does the
- * approved body link to" and the port answers "what does the log already hold". The previous body
- * stays the baseline for the WRITE decision and is no longer an input to the FACT decision.
+ * A CALLER STATES FACTS AND NEVER A MEMBERSHIP, and that is the point of this shape. The body it
+ * hands is the page's, not the edge set derived from it: which of the body's mentions is an EDGE is
+ * the PORT's question, answered with the port's OWN membership (`resolvedTargets` over the index this
+ * emission scope reconciled against), and the edges the log already holds are subtracted by the port
+ * too. A request carrying the whole link set would be a second, unchecked answer to that question —
+ * the defect `PageTopologyRewrite` closed when it lost its `known` field — which is why this
+ * interface has no `links` field AT ALL rather than a validated, defaulted or legacy one.
+ *
+ * WHY THE WHOLE BODY AND NOT A DELTA AGAINST THE PAGE'S PREVIOUS BYTES. Generation stores a page's
+ * new body BEFORE the resolver reads it, so a link generation typed into — or dropped from — a page
+ * is present on BOTH sides of a before/after comparison and would never be stated by the stage that
+ * owns the gate's verdict. The other side of the comparison is the LOG, which only the emitter
+ * holds, so the caller answers "what are the page's approved bytes" and the port answers "which
+ * edges do they state, and what does the log already hold". The previous body stays the baseline for
+ * the WRITE decision and is no longer an input to the FACT decision.
  *
  * `established`/`withdrawn` remain for a caller that drives the port with a DECLARED delta instead
- * (the projection's direct-drive cases do), and they answer the same question: the emitter applies
- * ONE rule to whichever form it is handed, comparing the set against the edges the log currently
- * holds. A declared delta is applied to the log's state before that comparison, so the two forms
- * cannot disagree about what becomes a fact.
+ * (the direct-drive fixtures do), and they answer the same question: the emitter applies ONE rule to
+ * whichever form it is handed, comparing the set against the edges the log currently holds. A
+ * declared delta is applied to the log's state before that comparison, so the two forms cannot
+ * disagree about what becomes a fact.
  */
 export interface PageTopologyPageFacts {
   /** Bare slug of the page the facts are about. */
@@ -130,21 +138,25 @@ export interface PageTopologyPageFacts {
   /** Whether this run created the page, so its node is declared. */
   readonly created: boolean;
   /**
-   * Every page slug the page's final, gate-approved body resolves a link to.
+   * The page's FINAL, gate-approved body, with frontmatter already stripped.
    *
-   * Supplied by the resolver, which owns the resolution rule (S6). When present it is the ONLY
-   * input to the edge decision; `rewrite` and `established`/`withdrawn` are then not read. It is
-   * supplied for EVERY page the resolver HANDS the gate, not only for the pages it writes (F10):
-   * the port decides the difference against the log, so a page in sync states nothing and a page
-   * whose link set moved states exactly what moved.
+   * The port derives the page's edge set from it — see this interface's own doc for why the body and
+   * never the links. When present it is the ONLY input to the edge decision; `rewrite` and
+   * `established`/`withdrawn` are then not read. It is supplied for EVERY page the resolver HANDS
+   * the gate, not only for the pages it writes (F10): the port decides the difference against the
+   * log, so a page in sync states nothing and a page whose body moved states exactly what moved.
+   *
+   * FRONTMATTER IS STRIPPED because `pages.links` is `extractWikilinkSlugs(body)` and a frontmatter
+   * block is not prose; a caller that passed full content would make a fact about bytes a reader
+   * never sees.
    */
-  readonly links?: readonly string[];
+  readonly body?: string;
   /**
    * The two bodies a POST-SEAM stage changed, so the emitter derives the delta ITSELF.
    *
    * THIS IS THE FORM THE POST-SEAM STAGES USE, and the reason is the defect a declared delta
    * carries: a caller saying "this rewrite established X" is a SECOND statement of what a body
-   * means, and the emitter already owns the first (it compares a page's link set against the log).
+   * means, and the emitter already owns the first (it compares a page's body against the log).
    * `link-repair` and the reference review both hold the before body when they write, so they hand
    * over the two bodies and the derivation stays in one place. No production caller declares a
    * delta; see {@link PageTopologyRewrite}.
@@ -210,12 +222,17 @@ export type PageTopologyMerge = (request: {
 }) => Promise<void>;
 
 /**
- * One page the resolver's index holds, and the links its CURRENT body resolves to.
+ * One page the resolver's index holds, and the body its CURRENT bytes carry.
  *
- * THE LINKS COME FROM THE RESOLVER, not from the emitter: which mention resolves to which page is
- * the resolver's rule (S6), and it is already computed here from the same extractor `pages.links`
- * is filled with. The emitter's question is a different one -- whether the log has ever stated
- * this node -- so it receives the answer to the first and decides only the second.
+ * A BODY, not the links it resolves to, and the constraint is S4's: reconciliation's `index` side is
+ * a set of edges, and receiving that set from the caller would be a membership the port could only
+ * take on faith. The port derives it here with the SAME rule the deltas use (`resolvedTargets`), over
+ * the SAME membership, so the two mechanisms cannot describe different wikis — which is the one
+ * property this boundary exists to hold.
+ *
+ * THE RESOLVER'S QUESTION IS STILL THE ONE THE EMITTER ASKS ITSELF: whether the log has ever stated
+ * this node, and which of the index's edges the log does not currently hold. It now receives the
+ * bytes and decides both, instead of receiving one of the two answers.
  */
 export interface PageTopologyIndexEntry {
   /** Bare slug of the page. */
@@ -229,16 +246,21 @@ export interface PageTopologyIndexEntry {
    * read out of the tables a previous run wrote.
    */
   readonly created: boolean;
-  /** Bare slugs of the pages this page's current body resolves a link to. */
-  readonly links: readonly string[];
+  /**
+   * The body the page's current bytes hold, frontmatter already stripped.
+   *
+   * The port derives the edge set from it; see this interface's own doc for why a body and never the
+   * links. Frontmatter is stripped for the same reason {@link PageTopologyPageFacts.body} states.
+   */
+  readonly body: string;
   /**
    * Whether the SOURCE speaks for this page's edge facts, because the run HANDED it to the resolver.
    *
    * The reader of this flag is the reconciliation backstop, and the rule it implements is the whole
    * boundary between the two mechanisms: a page whose final body this run READ and judged states its
-   * own edges from that verdict, and a page nothing handed is the backstop's domain. Both compare the
-   * same resolved link set against the same log state, so if they ever disagree the disagreement is a
-   * bug rather than two policies. Set by the resolver; absent means "this run did not hand it".
+   * own edges from that verdict, and a page nothing handed is the backstop's domain. Both resolve the
+   * same body with the same rule against the same log state, so if they ever disagree the disagreement
+   * is a bug rather than two policies. Set by the resolver; absent means "this run did not hand it".
    *
    * IT IS WIDER THAN "REWRITTEN" (F10), deliberately: a page whose generated body already carries the
    * link set the resolver composes is never written, and it is still a page this run read and judged.
@@ -269,11 +291,12 @@ export interface PageTopologyIndexEntry {
  * run handed to the resolver is the source's, and this backstop does not restate it. Every future
  * read of the read model inside this feature is a reportable event.
  *
- * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index, the
- * links each page currently resolves to and whether this run CREATED each page -- it holds all three,
- * and it must not be asked twice how a mention resolves. The implementation decides WHICH of those
- * facts the log is missing, and that is a question about the LOG (stream history and the edges it
- * currently holds), never about a count of rows and never about a flag this side could invent.
+ * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index — each
+ * page's slug, the body its current bytes hold and whether this run CREATED it — and nothing about
+ * which of those bytes' mentions is an edge: that is the port's rule. The implementation decides
+ * WHICH of those facts the log is missing, and that is a question about the LOG (stream history and
+ * the edges it currently holds), never about a count of rows and never about a flag this side could
+ * invent.
  * PROVENANCE is the caller's answer travelling with each entry: reconciliation COVERS a created page
  * but does not CLAIM it, so its facts are stated as the run's own observations rather than as a
  * backfill. See {@link PageTopologyIndexEntry.created}.
@@ -284,9 +307,36 @@ export interface PageTopologyIndexEntry {
  * Absent on the file backend, where there is no log.
  */
 export type PageTopologyReconcile = (request: {
-  /** Every page the resolver's index holds, with the links its current body resolves to. */
+  /** Every page the resolver's index holds, with the body its current bytes carry. */
   readonly pages: readonly PageTopologyIndexEntry[];
 }) => Promise<void>;
+
+/**
+ * Rewrite the topology PROJECTION from the log, after this port's facts were appended.
+ *
+ * THE PROJECTION IS DERIVED FROM THE FACTS, so it is materialized AFTER they are appended and INSIDE
+ * the same transaction: the tables are rewritten in the unit of work that stated them, and there is
+ * therefore no window in which the log is ahead of what the read model shows.
+ *
+ * WHY IT IS REQUIRED RATHER THAN OPTIONAL. An optional capability is an implementation that silently
+ * omits the write side, which is the defect this capability exists to repair, one level up: a Stack
+ * whose log gained facts and whose tables stayed empty serves an EMPTY graph to every surface that
+ * reads the projection, and does it with `available: true`. So every implementer states what it does,
+ * including a double, which says in one line why doing nothing is legitimate there.
+ *
+ * IT TAKES NO ARGUMENTS, on purpose. The Stack, the handle and the transaction are the
+ * IMPLEMENTATION's, exactly as they are for {@link PageTopologyEmitter}'s append and for
+ * {@link PageTopologyReconcile}: a caller that had to hand a handle in would be a caller that knows
+ * what a database is, which is what this port exists to prevent.
+ *
+ * NO GUARD DECIDES WHETHER TO RUN. The rebuild is idempotent (delete-then-insert, folded from the
+ * log), so rebuilding on every compile is what makes a previously stale projection self-heal: a
+ * "nothing was emitted" condition would leave exactly the Stack this repairs unrepaired.
+ *
+ * @throws Error when no page batch transaction is ambient, because the projection would then be
+ * rebuilt outside the unit of work that stated the facts it is derived from.
+ */
+export type PageTopologyMaterialize = () => Promise<void>;
 
 /**
  * Append the wiki TOPOLOGY facts one HANDED page's final body makes true.
@@ -305,8 +355,9 @@ export type PageTopologyReconcile = (request: {
  *
  * IT IS NOT CONFINED TO PAGES THE RUN WRITES (F10). A page can be handed to the gate and handed
  * back with the bytes it already had, and it is still a page this run READ: the request carries its
- * gate-approved link set, the implementation states the difference against the log, and a page in
- * sync states nothing. Binding the call to the write is what left that population to the backstop.
+ * gate-approved body, the implementation derives what those bytes state, states the difference
+ * against the log, and a page in sync states nothing. Binding the call to the write is what left
+ * that population to the backstop.
  *
  * CALLABLE for one HANDED page's facts, and carrying {@link merge} for the orphaning of a superseded
  * alias page and {@link PageTopologyReconcile} for the reconciliation of the whole index against the
@@ -316,8 +367,8 @@ export type PageTopologyReconcile = (request: {
  * exists.
  *
  * WHICH PAGES IT IS CALLED FOR (F10): every page the resolver HANDS the link gate, not only the pages
- * it writes. The request carries the gate-approved link set either way, and the implementation
- * states the difference against the log, so an unchanged page states nothing.
+ * it writes. The request carries the gate-approved body either way, and the implementation states the
+ * difference against the log, so an unchanged page states nothing.
  *
  * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
  * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
@@ -326,7 +377,7 @@ export interface PageTopologyEmitter {
   /**
    * State what one HANDED page's final, gate-approved body makes true.
    *
-   * @param request - The page, and the link set its approved body resolves.
+   * @param request - The page, and the body its gate approved.
    */
   (request: PageTopologyPageFacts): Promise<void>;
   /**
@@ -340,10 +391,19 @@ export interface PageTopologyEmitter {
    * Reconcile the whole index against the log, before this resolution's handed pages are stated.
    *
    * A BACKSTOP: it keeps the log from staying wrong about what the log itself never observed. The
-   * mechanism that keeps it true is the source, which compares each HANDED page's approved link set
-   * against the same log state — never this call.
+   * mechanism that keeps it true is the source, which compares each HANDED page's approved body
+   * against the same log state — never this call. It is also the call that establishes the membership
+   * the handed pages' bodies are then judged with (`topology-emission.ts`), so it runs FIRST.
    */
   readonly reconcile: PageTopologyReconcile;
+  /**
+   * Materialize the projection this port's facts are derived from.
+   *
+   * Called AFTER the facts — reconciliation and every handed page — and INSIDE the same transaction,
+   * so the derived tables and the log facts are one unit of work. See
+   * {@link PageTopologyMaterialize} for why it is required and why no guard decides whether it runs.
+   */
+  readonly materialize: PageTopologyMaterialize;
 }
 
 /**

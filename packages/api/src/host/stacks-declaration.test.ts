@@ -119,14 +119,57 @@ async function writeDeclaration(checkout: string, declaration: unknown): Promise
  *
  * An announcement proves the process decided to serve; a 200 proves the socket behind it is bound.
  * The two are inseparable in every case that needs one. `waitForReady` is the harness's own wait, so
- * a boot that never binds is reported with the child's stderr rather than as a timeout.
+ * a boot that never binds is reported with the measured wait, the budget it exceeded and the child's
+ * stderr — instead of as the runner's generic timeout.
  *
  * @param running - The spawned child.
  * @param label - Which boot this is, so a failure names the right one.
  */
 async function expectListener(running: Running, label: string): Promise<void> {
-  const announced = await waitForReady(running);
+  const announced = await waitForReady(running, remainingListenerBudget(label));
   expect(await healthStatus(announced), `${label} must answer /health; child stderr: ${running.stderr()}`).toBe(200);
+}
+
+/**
+ * Resolve `true` when `running` is STILL running after `budgetMs`, and `false` when it exited first.
+ *
+ * Raced rather than awaited so a child that never leaves cannot hold the case open: an unbounded
+ * `await running.exited` reports nothing at all, which is the same disease as a budget that outlasts
+ * the test timeout.
+ *
+ * @param running - The spawned child, already signalled.
+ * @param budgetMs - How long to give it.
+ * @returns Whether the budget expired with the child still alive.
+ */
+async function stillRunningAfter(running: Running, budgetMs: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const expiry = new Promise<true>((resolve) => {
+    timer = setTimeout(() => resolve(true), budgetMs);
+  });
+  try {
+    return await Promise.race([running.exited.then(() => false), expiry]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Require that the terminated child is gone, naming the measured wait when it is not.
+ *
+ * @param running - The spawned child, already signalled.
+ * @param label - Which boot this is, so a failure names the right one.
+ */
+async function requireStopped(running: Running, label: string): Promise<void> {
+  const startedAt = Date.now();
+  if (!(await stillRunningAfter(running, STOP_BUDGET_MS))) return;
+  const measuredMs = Date.now() - startedAt;
+  throw new Error(
+    [
+      `${label} was still running ${measuredMs}ms after SIGTERM, against a ${STOP_BUDGET_MS}ms stop budget`,
+      `child stdout: ${running.stdout()}`,
+      `child stderr: ${running.stderr()}`,
+    ].join("\n"),
+  );
 }
 
 /**
@@ -146,10 +189,15 @@ async function boot(
   const running = launch(["host", "--port", "0", ...args], checkout, env);
   try {
     await expectListener(running, label);
-  } finally {
+  } catch (err) {
+    // The listener's diagnosis must survive the cleanup: a stop that also hangs is given its own
+    // budget and then left alone, rather than thrown over the error that says what went wrong.
     running.terminate();
-    await running.exited;
+    await stillRunningAfter(running, STOP_BUDGET_MS);
+    throw err;
   }
+  running.terminate();
+  await requireStopped(running, label);
 }
 
 /**
@@ -174,7 +222,60 @@ async function withSuiteDatabase(
 
 let checkout: string;
 
+/**
+ * What ONE case may spend WAITING for the launcher to announce its listener, in milliseconds.
+ *
+ * STRICTLY BELOW THE TIMEOUT THAT GOVERNS THE CASE, WITH A STATED MARGIN — and the reason is that
+ * the two deadlines were EQUAL, not that one outlasted the other. This file sets no per-case
+ * `it(...)` timeout of its own, so `testTimeout` governs every case in it: `vitest.config.ts:4`
+ * defines `TEST_TIMEOUT_MS = 30_000` and `:45` assigns it to `testTimeout`. The readiness wait used
+ * to carry a budget of exactly that 30 000 — equal deadlines, expiring at the same instant — so
+ * which one fired was a race rather than a designed distinction, and the losing branch is what this
+ * file observed: the case named "SEEDS ONLY" (`:310`) reported `Test timed out in 30000ms` and
+ * nothing in the failure said what had been waited for.
+ *
+ * THE MULTIPLIER IS THE OTHER HALF OF THE DEFECT: that case makes TWO readiness waits, one per boot
+ * (`:315` and `:325`), after provisioning a throwaway database. Each wait allowed to run to the
+ * governing deadline cannot both fit inside one case, which is why the budget here is spent PER
+ * CASE — {@link remainingListenerBudget} hands each wait only what is left — instead of once per
+ * wait.
+ *
+ * The 10 000 ms margin is what the case needs around that waiting — the provisioning before it, the
+ * SQL assertions and the stop after it — plus the harness's own reporting (SIGTERM, format,
+ * surface). It is measured rather than guessed: on this host the first case took 2,117 ms and the
+ * "SEEDS ONLY" case 3,343 ms with both boots and the provisioning included, so the margin is
+ * nearly three times the heaviest measured case.
+ */
+const LISTENER_BUDGET_MS = 20_000;
+
+/**
+ * Bound on the wait for a SIGTERMed child to be gone. Same reasoning as {@link LISTENER_BUDGET_MS}:
+ * an unbounded wait here reports nothing at all, and the measured cost of the stop is a few
+ * milliseconds.
+ */
+const STOP_BUDGET_MS = 5_000;
+
+/** When the current case started, so {@link LISTENER_BUDGET_MS} is spent per CASE, not per wait. */
+let caseStartedAt = 0;
+
+/**
+ * What is left of this case's listener budget, so a case that makes several waits cannot outlast
+ * the timeout that governs it by multiplying one budget by the number of boots.
+ *
+ * @param label - Which boot is about to wait, so the refusal names it.
+ * @returns The milliseconds this wait may spend.
+ */
+function remainingListenerBudget(label: string): number {
+  const spentMs = Date.now() - caseStartedAt;
+  const remainingMs = LISTENER_BUDGET_MS - spentMs;
+  if (remainingMs > 0) return remainingMs;
+  throw new Error(
+    `no listener budget left for ${label}: the case has already spent ${spentMs}ms of its ${LISTENER_BUDGET_MS}ms listener budget, so another wait could only race the runner's own 30 000ms deadline with nothing left to measure with`,
+  );
+}
+
 beforeEach(async () => {
+  caseStartedAt = Date.now();
   checkout = await mkdtemp(path.join(tmpdir(), "api-stacks-declaration-"));
 });
 

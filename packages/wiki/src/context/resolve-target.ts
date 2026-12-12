@@ -58,16 +58,26 @@ const DEFAULT_TARGET_DIRECTORY = "concepts";
 export type TargetScope = "article" | "include-dangling";
 
 /**
+ * The graph as this resolver READS it: the nodes and the edges, and nothing else.
+ *
+ * Structural, and deliberately not `GraphData`: the resolver answers "which id does this name
+ * resolve to", so it never asks whether a projection was read. Declaring the full type would make
+ * every caller of a purely local id index (`link-anchoring.ts`'s `idGraph`) claim an availability it
+ * does not have, which is a lie dressed as a type. A full `GraphData` is assignable here.
+ */
+export type ResolutionGraph = Pick<GraphData, "nodes" | "edges">;
+
+/**
  * Resolve a caller's page reference to a graph node id.
  *
- * @param graph - The wiki graph (as served by the viewer snapshot).
+ * @param graph - The wiki graph's nodes and edges (as served by the viewer snapshot).
  * @param requested - Namespaced id (`concepts/foo`) or a bare slug (`foo`).
  * @param scope - Eligible nodes; `"article"` when omitted. See the file header
  *   for the chain, the tie-break, and why the two current callers differ here.
  * @returns The resolved node id, or `null` when nothing eligible matches.
  */
 export function resolveTargetNodeId(
-  graph: GraphData,
+  graph: ResolutionGraph,
   requested: string,
   scope: TargetScope = "article",
 ): GraphNodeId | null {
@@ -88,7 +98,7 @@ export function resolveTargetNodeId(
  * property of this module instead of a property of how pages happened to be
  * collected. Sorting cannot disturb steps 1 and 2, which are equality tests.
  */
-function eligibleIds(graph: GraphData, scope: TargetScope): GraphNodeId[] {
+function eligibleIds(graph: ResolutionGraph, scope: TargetScope): GraphNodeId[] {
   const ghosts = scope === "article" ? collectGhostIds(graph.nodes) : null;
   return graph.nodes
     .map((node) => node.id)

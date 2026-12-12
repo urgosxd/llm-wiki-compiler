@@ -58,7 +58,10 @@ const GOLDEN_ENVELOPE = {
     // published beside this count, not encoded in it.
     unowned: 0,
   },
-  graph: { nodeCount: 2, edgeCount: 1, danglingCount: 0 },
+  // FILE MODE: no topology projection is readable, so the graph summary reports the graph as never
+  // computed and every count is zero unread — which is exactly the pre-change count here, but for
+  // the opposite reason, and `available` is what tells the two apart.
+  graph: { available: false, nodeCount: 0, edgeCount: 0, danglingCount: 0 },
   sourceFilenames: ["s.md"],
   index: { available: false, href: "/#/index" },
   recentPages: [
