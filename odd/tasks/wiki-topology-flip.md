@@ -230,6 +230,8 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T15 | S13 (the gate) | worker | PENDING — see L18: the measured per-file cost of the ten added suites is recorded, the one per-case waste is removed, and the residual the differential attributes to them is not a per-file cost, so the next lever is a manager decision | pending close-out — see L18 |
 | T16 | S9 (linked: S13's diagnosis-free red is the symptom, not the subject) | worker | done — see L19 | pending close-out — see L19 |
 | T17 | S13 (two stated rules; test-only — linked to S9, whose instrument it freezes) | worker | done — see L20 | pending close-out — see L20 |
+| T18 | S13 (the gate's shape, over the population the census prints; test-only — linked to S9) | worker | done — see L21 | pending close-out — see L21 |
+| T18b | S13 (the pre-commit gate must PASS and must not be suppressed; test-only — linked to S9) | worker | done — see L22 (the scanner moved out, `fallow:ci` is clean, the header names the real gate home, and the pin's package-selection bucket moved orphan -> meta as a DECREASE, granted union-path edit) | pending close-out — see L22 |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -3857,3 +3859,453 @@ LEFT IN PLACE for the reader, along with `/tmp/t17/digest-before.txt`,
 `M test/fixtures/run-cli-server.ts`, `?? test/readiness-expiry-diagnosis.test.ts`,
 `M odd/tasks/wiki-topology-flip.md`. **T10's row is untouched**, as directed. T17 is `done` on the
 evidence above, `Commit: pending close-out`, and nothing was committed. No SHA was invented.
+
+**L21** (T18, worker): THE SILENT NO-DATABASE SKIP IS NOW UNREACHABLE IN THE FLIP'S OWN SUITES AND
+REFUSED TREE-WIDE, so the defect this feature declared fixed twice cannot come back by the route it
+came back the first time. Serves **S13** (the gate of record is worth what its population is worth,
+and a population that silently skips its number-carrying cases is a gate that reports a green nobody
+measured); linked to **S9**, whose instrument it freezes. **Test-only:** two test files and this
+record. No production file changed, no assertion in the ten topology suites touched, **T10 stays
+pending** and nothing here reports the gate by proxy.
+
+**Part 1 — the five conversions, before and after, verbatim.** T13 converted
+`test/topology-flip-divergence.test.ts` and left its SIBLING alone: five `it.skipIf(!harness.reachable)`
+in `test/topology-flip-surfaces.test.ts` at `:58`, `:76`, `:88`, `:109`, `:140`. Each one is now the
+same shape the divergence suite uses (`requireDatabase()` at the top of the case, `:87` there and
+`:98` in `test/topology-flip-witnesses.test.ts`), and no case, assertion, printed line or ordering
+moved:
+
+| was | is | case |
+| --- | --- | --- |
+| `it.skipIf(!harness.reachable)(` `:58` | `it(` + `requireDatabase();` at `:88` | `produces the three surfaces of ONE staged run, one labelled count line each` |
+| `it.skipIf(!harness.reachable)(` `:76` | `it(` + `requireDatabase();` at `:107` | `AGREEMENT, never sufficiency: the log's fold and the materialized tables hold the same topology` |
+| `it.skipIf(!harness.reachable)(` `:88` | `it(` + `requireDatabase();` at `:120` | `reports BODIES' ghost population separately from its edges, and it is non-empty here` |
+| `it.skipIf(!harness.reachable)(` `:109` | `it(` + `requireDatabase();` at `:142` | `P_stack partitions every surface, and the excluded rows are the ones the predicate names` |
+| `it.skipIf(!harness.reachable)(` `:140` | `it(` + `requireDatabase();` at `:174` | `keeps no validity instant in any captured payload, because a timestamp is not content` |
+
+The added gate, verbatim (`test/topology-flip-surfaces.test.ts:72-76`):
+
+```
+function requireDatabase(): void {
+  expect(harness.reachable, "no database reached this worker: the captured surface is void").toBe(
+    true,
+  );
+}
+```
+
+The sixth case (`P_stack BITES`) legitimately needs no database — it takes a hand-built surface — so
+it stays ungated and the file's header now says so in a `## No case tolerates an absent database
+(F3, completed by T18)` section. `git diff --numstat test/topology-flip-surfaces.test.ts` answers
+`37 5`: five heads replaced, five `requireDatabase();` lines added, one doc section and one function.
+
+**Part 2 — the guard's HOME, and why it is the second-best one rather than the preferred one.**
+`test/package-selection-union.test.ts` was the preferred home and it was MEASURED and refused, not
+skipped. Two reasons, in the order the record owes them:
+
+1. **Its contract is the union guarantee, not the content of a test file.** Its own words
+   (`:2-3`): *"Pin the union guarantee: every collected test belongs to a task surface"*, asserted as
+   `packages`/`meta`/`orphan`/`uncovered` buckets plus disjointness between them. Everything it
+   asserts is about ATTRIBUTION; nothing in it is a statement about what a test file contains.
+2. **The mechanical obstacle is harder than the subject mismatch.** `max-lines` is 399 non-comment
+   lines (`eslint.config.mjs:277`), that file already measures **290**, and this gate costs 135 lines
+   of scanner plus a 77-entry frozen inventory: with the scanner and an EMPTY inventory the file
+   already reported `test/package-selection-union.test.ts:702:1 error File has too many lines (425).
+   Maximum allowed is 399 max-lines` — an ELEVENTH excess, where this feature may inherit ten and add
+   none. Compacting the inventory to a digest still lands at 427, so there is no version of this gate
+   that fits there without shrinking the union guard itself, which is a refactor of a surface this
+   task does not own. The census file was therefore restored and is **byte-identical to HEAD**
+   (`sha256 06d0509553f4bf4256289ba39e56017937fe00db564b025dbc82a24f04dc315c`, `git diff --quiet`
+   agrees, `git status --short` does not list it).
+
+So the guard lives in `test/dimensions/wiki-projection-sole-writer.test.ts` — the repository's other
+TEXT-CENSUS pin — as a new `describe` block appended after S3's. Its population is the same one the
+census prints, taken from the runner itself: `corepack pnpm exec vitest list --filesOnly --json`,
+**1379 files**, never a glob, for the reason the census file gives about its own universe
+(`vitest.config.ts` decides what a run executes, and a scan that described a different tree would
+describe a tree nobody runs). The census is taken ONCE (`SKIP_CENSUS`) and every case reads it.
+
+**What the census SEES, verbatim from the block's own `## The forms this SEES`:**
+
+1. the literal form — `.skipIf(!harness.reachable)` on any receiver (`it`, `test`, `describe`, or an
+   alias of one) and any negation of a `.reachable` property: `!env.reachable`,
+   `!provisionEnvStack(...).reachable`;
+2. the same predicate spelled through an identifier the file binds itself — the
+   `const { db, reachable } = harness` shape `test/resolver-emission.test.ts` uses — because each
+   `const` binding is substituted into the condition before it is judged, transitively and to a depth
+   of three;
+3. a call to a reachability probe by that name, e.g. `skipIf(!(await wikiReachable("label")))`,
+   because the substituted condition carries `reachable` in any casing;
+4. `it.skipIf` as well as `test.skipIf` and `describe.skipIf`: the receiver is not part of the
+   pattern, only the `.skipIf(` call is.
+
+Comments are STRIPPED before the scan (comment bytes replaced one-for-one with spaces, so line numbers
+survive), so the doc blocks that QUOTE the deleted shape are prose and not uses. That is not cosmetic:
+without it the census would forbid writing the defect down, and it is why this run's number is 265
+rather than the 272 a naive `grep` finds — the difference is exactly seven prose mentions, one of them
+`test/topology-flip-divergence.test.ts:22`, whose `## No case tolerates an absent database (F3)`
+section has to be able to say what the four cases USED to be.
+
+**What it CANNOT see, declared rather than implied** (quoted from the block's `## The forms this
+CANNOT see`):
+
+- a condition computed AWAY from its binding: `describe.skipIf(skipped !== "")` in
+  `test/compile-pending-embeddings-resolved.test.ts` and
+  `test/compile-candidate-seam-resolved.test.ts`, where `skipped` comes from a probe helper the scan
+  cannot follow;
+- a computed alias of the GATE rather than of its condition: a `const dbIt = it.skipIf(...)`, a helper
+  that wraps that call and is invoked under another name, or `it.skip` chosen by a ternary on
+  reachability — none of those contains a `.skipIf(` call site at all;
+- reachability spelled without the word: `skipIf(!up)`, `skipIf(probe() === false)`;
+- a `//` inside a regex literal truncates the rest of that line, which could hide a site on it.
+
+**The frozen inventory, and its direction.** The tree already carries the shape at **265 sites across
+77 collected files**; repairing them is a repository-wide conversion of gate call sites, which this
+feature neither asked for nor may absorb, and leaving the census out is what let the shape come back
+twice. So the existing sites are frozen per file and count, with the direction the orphan ratchet in
+the other file states: a NEW site or a RAISED count is the defect ARRIVING and the repair is
+`requireDatabase()` in that file, never a new row; a LOWER count is a decrease and the row must be
+lowered. Both directions are asserted (`skipDrift`), so a stale entry fails too. The three flip suites
+are additionally named in `NO_DATABASE_SKIP_FORBIDDEN_IN` and asserted to hold ZERO, so no refresh of
+the inventory can re-admit them — that is the half that makes the shape unreachable rather than merely
+unused. One detail worth recording because it would otherwise look like a bug: the reach case builds
+its probe call from `SKIP_NAME` (`it.${SKIP_NAME}(...)`) so the HOST FILE does not spell the shape it
+censuses; a literal probe would make the census report its own file as an undeclared offender.
+
+**RED 1 — the guard FAILS on the shape, naming the file and the line.** On a scratch copy
+(`/tmp/t18/scratch-IJsdMd`, rsync of this tree with `node_modules` symlinked; the worktree was never
+mutated), `it.skipIf(!harness.reachable)(` was re-inserted into `test/topology-flip-surfaces.test.ts`
+at `:85`, and the guard's file was run. Two cases failed, both quoting the offender:
+
+```
+ FAIL  test/dimensions/wiki-projection-sole-writer.test.ts > the no-database skip census — a test may not hide behind an absent database > measures a real population and prints it, and the flip's own suites carry no site
+AssertionError: the flip's own suites may not gate a case on the database's reachability: expected [ Array(1) ] to deeply equal []
++ [
++   "test/topology-flip-surfaces.test.ts:85 :: !harness.reachable",
++ ]
+
+ FAIL  test/dimensions/wiki-projection-sole-writer.test.ts > ... > refuses a site that is not in the frozen inventory, and refuses to let the inventory go stale
+AssertionError: a no-database skip in a file that never had one: convert it to requireDatabase(), not a new row: expected [ Array(1) ] to deeply equal []
++ [
++   "test/topology-flip-surfaces.test.ts:85 :: !harness.reachable",
++ ]
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 5 passed (7)
+```
+
+The scratch copy needed one env pair to run at all, recorded because it is a property of the guard
+rather than of the copy: the census spawns `corepack pnpm exec vitest list`, and a copied tree makes
+pnpm 11 decide its dependencies are stale (`[ERROR] Command failed with exit code 1: … pnpm.mjs
+install`, from `runDepsStatusCheck`). With `COREPACK_ENABLE_PROJECT_SPEC=0
+npm_config_verify_deps_before_run=false` the spawn answers `1379` files and the guard runs. In the
+worktree, where `node_modules` is real, no env is needed.
+
+**RED 2 — the DEFECT itself, reproduced on the HEAD version of the file, under a forced-unreachable
+database.** `git show HEAD:test/topology-flip-surfaces.test.ts` written into the scratch copy and run
+with `LLMWIKI_TEST_ALLOW_NO_DATABASE=1 LLMWIKI_TEST_DATABASE_URL=postgresql://test:test@127.0.0.1:1/none`
+(the documented opt-out plus the address nothing listens on):
+
+```
+[test-database] LLMWIKI_TEST_DATABASE_URL is set; no container started
+test/fixtures/kg-postgres.ts: this process's per-run database: every case in this file will be skipped.
+ ✓ test/topology-flip-surfaces.test.ts (6 tests | 5 skipped) 6ms
+ Test Files  1 passed (1)
+      Tests  1 passed | 5 skipped (6)
+```
+
+Exit 0, five skips, and NOT ONE `[BODIES]`/`[FOLD]`/`[TABLES]`/`[P_stack …]` line printed: the green
+that asserts nothing, which is the defect T13 fixed in the sibling and T18 fixes here.
+
+**RED 3 — the same run over the CONVERTED file, same env, is loud.** `Tests 5 failed | 1 passed (6)`,
+each failure the same assertion reached from a different case:
+
+```
+ FAIL  test/topology-flip-surfaces.test.ts > produces the three surfaces of ONE staged run, one labelled count line each
+AssertionError: no database reached this worker: the captured surface is void: expected false to be true // Object.is equality
+ ❯ requireDatabase test/topology-flip-surfaces.test.ts:73:94
+ ❯ test/topology-flip-surfaces.test.ts:88:5
+```
+
+and the four others at `:107`, `:120`, `:142`, `:174` — the five converted cases, each able to fail for
+its real reason instead of skipping. The one that passes is `P_stack BITES`, which needs no database by
+construction.
+
+**GREEN controls, and the byte-exact restoration.** With a database the converted file is `Test Files 1
+passed (1)`, `Tests 6 passed (6)`, and its recorded numbers are byte-identical to the HEAD version's:
+both runs were captured to `/tmp/t18/printed-head.txt` and `/tmp/t18/printed-converted.txt` and
+`diff` between them, with the `[test-database]` line excepted because it carries a per-run container
+name and port, is EMPTY —
+
+```
+[BODIES] edges 3 nodes 5 ghosts 1
+[FOLD] edges 2 nodes 3
+[TABLES] edges 2 nodes 3
+[AGREEMENT, not sufficiency] fold vs tables: {"edges":2,"nodes":3,"same":true}
+[P_stack BODIES] edges 3 nodes 4 excluded edges 0 excluded nodes 1 named concepts/Ratio 3:1
+[P_stack FOLD] edges 2 nodes 3 excluded edges 0 excluded nodes 0 named none
+[P_stack TABLES] edges 2 nodes 3 excluded edges 0 excluded nodes 0 named none
+```
+
+Restoration is by construction here and therefore needs no revert command: every mutation lived in
+the scratch copy, so nothing in the worktree was ever changed and then restored. The digests of the two
+touched files in the WORKTREE, taken at the end of the task and identical across every run above
+(`sha256sum`):
+
+```
+262e5a0ce9c758d83c3207aace21dbaf53a9588dd906de698f33073894810741  test/topology-flip-surfaces.test.ts
+fe28c552bc70ed71ce8afa63b11ea0b72db6b30621d93ddbbd811813e641635b  test/dimensions/wiki-projection-sole-writer.test.ts
+06d0509553f4bf4256289ba39e56017937fe00db564b025dbc82a24f04dc315c  test/package-selection-union.test.ts (== HEAD)
+```
+
+**The census line, verbatim, proving the population did not move** (this gate describes the population
+the other file just described, so a movement here would invalidate both):
+
+```
+selection buckets: @repo/foundation=900 @repo/wiki=822 @repo/kg=1031 @repo/api=76 meta=83 orphan=41 uncovered=0 collected=1379 distinct=1379 multiPackage=892
+```
+
+`collected=1379` — unchanged, because this task ADDS NO TEST FILE: the guard lives inside an existing
+one, so the population it censuses is the population it just measured. The guard's own line, printed
+on every run:
+
+```
+no-database skip census: files=77 sites=265
+```
+
+Checks actually run, exact commands and observed results:
+
+- `node node_modules/vitest/vitest.mjs run test/topology-flip-surfaces.test.ts
+  test/package-selection-union.test.ts test/topology-flip-divergence.test.ts
+  test/topology-flip-witnesses.test.ts test/wiki-topology-materialized-by-production.test.ts
+  test/wiki-topology-repair-materializes.test.ts test/viewer-graph-unavailable.test.ts
+  test/readiness-expiry-diagnosis.test.ts` -> exit 0, `Test Files 8 passed (8)`,
+  `Tests 39 passed (39)`, with the two census lines above printed.
+- `node node_modules/vitest/vitest.mjs run test/dimensions/wiki-projection-sole-writer.test.ts` -> exit
+  0, `Test Files 1 passed (1)`, `Tests 7 passed (7)` (the guard's home, run separately because it is
+  not in the list above).
+- `node node_modules/typescript/bin/tsc --noEmit` -> exit 0, no diagnostics.
+- `corepack pnpm run typecheck:tests` -> the TWO pre-existing reports and nothing else:
+  `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0` and
+  `test/viewer-graph.test.ts: diagnostics decreased from 11 to 0; update the baseline`. Neither
+  touched file is named.
+- `corepack pnpm run lint` -> exit 1, exactly the TEN inherited excesses, unchanged
+  (`document-consolidation.ts` ×2, `flip-certificate.ts` ×2, `live-projection.test.ts`,
+  `verdict-writers.test.ts`, `source-forget.test.ts` ×2, `reclassify.test.ts`,
+  `page-removal-retires-graph.test.ts`). `node node_modules/eslint/bin/eslint.js` over the two touched
+  files alone -> exit 0. The sole-writer file measures 368 of the 399 counted lines.
+
+Not run, declared rather than implied: T10's gate of record (it must run on the FINAL tree, in a
+window the Manager agrees, and nothing here reports it by proxy), any mutation pin over a COMPARISON
+(this task's rule is a census, and its ability to fail was observed by RED 1 rather than by a pin), and
+the full suite (`turbo run test --filter=//`).
+
+`git status --short` -> exactly the granted paths: `M test/topology-flip-surfaces.test.ts`,
+`M test/dimensions/wiki-projection-sole-writer.test.ts`, `M odd/tasks/wiki-topology-flip.md`;
+`git rev-parse HEAD` = `f1336deb07464b526dcc49f99f1b9935b1dc4d94`. Scratch left in place for the parent
+to remove: `/tmp/t18` (the scratch copy `/tmp/t18/scratch-IJsdMd`, the captured runs, the generated
+inventory and the scan prototype). T18 is `done` on the evidence above, `Commit: pending close-out`,
+and nothing was committed. No SHA was invented.
+
+**L22** (T18b, worker): THE T18 SCANNER FAILED THE PRE-COMMIT GATE, AND ONE COMMENT NAMED THE WRONG HOME.
+
+The gate that blocked the close-out, verbatim, before any change:
+
+```
+Fallow CI: 0 dead-code, 3 complexity, 0 duplication introduced since 9af40d0575cd2b9c5a142bd371d00c858ad01271 (verdict fail; 0 dead-code, 0 complexity, 0 duplication inherited, not counted)
+```
+
+All three findings were NEW and all three were T18's census helpers in
+`test/dimensions/wiki-projection-sole-writer.test.ts`. Measured per function with
+`./node_modules/.bin/fallow --root <a tree holding only the pre-move file> health`:
+
+```
+    :493 withoutComments CRITICAL
+          17 cyclomatic   23 cognitive   30 lines
+         306.0 CRAP
+    :465 firstArgument CRITICAL
+          12 cyclomatic   16 cognitive   19 lines
+         156.0 CRAP
+    :525 bindingsOf CRITICAL
+          11 cyclomatic   12 cognitive   13 lines
+         132.0 CRAP
+```
+
+The cyclomatic and cognitive figures are the gate's; the CRAP figures come from that isolated tree,
+where the file's exports have no references, and the changeset audit is what counts.
+
+NO SUPPRESSION. `// fallow-ignore-next-line complexity` was rejected on the rule that a bypass in
+reviewed material is worse than the finding, so every number above was lowered by writing a smaller
+function:
+
+- `withoutComments` (17 cyclomatic, 23 cognitive) was a hand-rolled character loop doing three jobs:
+  quote state, `//` to end of line, and `/* */` blanking. It is DELETED, not moved: the repository
+  already had `test/fixtures/strip-comments.ts` (used by `test/genericity-grep-gate.test.ts` and
+  `test/profile-posix-path-gate.test.ts`) doing exactly this with one regex and a length-preserving
+  blank, so the scanner imports that instead of carrying a second copy — which is also what keeps the
+  move clear of a duplication finding.
+- `firstArgument` (12 cyclomatic, 16 cognitive) walked one character at a time and asked "are you a
+  quote, an opener or a closer?" for every character, including inside strings. It is now
+  `firstArgumentOf`: a sticky `TOKEN` regex consumes a whole quoted literal or one bracket, the loop
+  falls back to a single character only where nothing token-shaped starts, and the depth is updated in
+  two early-returning branches. Measured after: 6 cyclomatic, 9 cognitive.
+- `bindingsOf` (11 cyclomatic, 12 cognitive) held two regex passes AND the destructuring-entry parser
+  AND the binding loop. The entry parser is now `destructuredName`, the pattern-to-bindings mapping is
+  `destructuredBindings` (map/filter/map over the split entries), and `bindingsOf` only collects.
+  Measured after: 8 cyclomatic, 8 cognitive — lowered a second time after the first version landed at
+  9, because "inside the threshold" is not the same as "well under it".
+- The census itself is a pipeline of small names instead of one loop with a nested `if`:
+  `skipCallSites` maps every `.skipIf(` match to a site, `lineOf` answers where it is, `expandOnce` is
+  one substitution round and `substituted` is the three-round fixed point with an early break.
+  `noDatabaseSkips` is three lines: strip the comments, take the sites, keep the ones whose
+  substituted condition says `reachable`.
+
+THE EXTRACTION. The scanner — with the `SkipSite` type, the gate pattern, the reachability word, the
+binding patterns and the runner-population query — lives in the NEW non-test module
+`test/fixtures/no-database-skip-census.ts`, 121 counted non-comment lines. A fixture module is not
+COLLECTED, so the population it measures is unchanged: `vitest list --filesOnly --json` prints 1379
+before and after. The pin file keeps the frozen per-file inventory assertion in both directions, the
+forbidden-in assertion for the three flip suites, the reach case, and the blind-spot declaration; it
+drops from 368 to 259 of the 399 counted lines and no longer needs `node:child_process`. The writer
+scan (`SCAN_ROOTS`, `WRITE`, `walkDir`, `writeStatements`, `scanProduction`, `isProductionSource`)
+was not touched. The blind-spot declaration now exists twice ON PURPOSE: authoritative beside the
+scanner's forms-seen list, and restated in the pin so a reader of the pin never has to trust a file it
+does not open.
+
+NOTHING T18 CLAIMED IS IN DOUBT, AND NO BEHAVIOUR CHANGED IN THE MOVE. The evidence is not a reading of
+the diff: the census prints the same two numbers it printed before (`files=77 sites=265`), the pin's
+seven cases pass, its reach case still recognises all four seen forms and still refuses an unrelated
+gate, a prose mention and a read of the flag, and the guard's ability to FAIL was re-proved from a
+scratch copy (below) against the MOVED scanner, naming the same shape. The one behavioural difference
+introduced is named rather than absorbed: a file with an UNTERMINATED block comment is left as-is by
+the shared helper instead of being blanked to end-of-file, which can only make the census see more
+text, never less.
+
+THE ACCURACY DEFECT (part 2). The header section added to `test/topology-flip-surfaces.test.ts` said
+`test/package-selection-union.test.ts` gates the census shape tree-wide. It does not. The gate is in
+`test/dimensions/wiki-projection-sole-writer.test.ts`, and the comment now names that file and says in
+one clause why the union file does not hold it: that file guards the union of task surfaces and
+asserts nothing about what a test file CONTAINS, and a scanner placed there made it 425 lines against
+the 399 counted-line limit — an eleventh `max-lines` excess this feature may not add.
+
+THE HOOK ITSELF, observed and not proxied: `bash scripts/fallow-ci.sh` run to completion in the
+foreground. Verdict line verbatim:
+
+```
+Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since 9af40d0575cd2b9c5a142bd371d00c858ad01271 (verdict pass; 0 dead-code, 0 complexity, 0 duplication inherited, not counted)
+```
+
+Zero dead-code, zero complexity, zero duplication introduced: the finding count is 0. A whole-tree
+`fallow --root . health` separately names none of the three touched files as a complexity hotspot.
+
+THE GUARD CAN STILL FAIL, re-proved on a scratch copy (`/tmp/t18b-YoBgMz/tree`, a copy of this
+worktree) with ONE line re-inserted into a collected flip suite,
+`it.skipIf(!harness.reachable)("RED PROBE - removed again after this run", () => {});`, at line 80 of
+`test/topology-flip-surfaces.test.ts`:
+
+```
++   "test/topology-flip-surfaces.test.ts:80 :: !harness.reachable",
+```
+
+named twice: once by the forbidden-in case (`the flip's own suites may not gate a case on the
+database's reachability`) and once by the undeclared-file case (`a no-database skip in a file that
+never had one: convert it to requireDatabase(), not a new row`). Restored by copying the untouched file
+back and verified byte-exactly: sha256
+`d33ffee36ccbc51b11f36c9fda9b65e92ffc76a11bccf4a5e41c5263afafb280` before and after, and the re-run
+prints `files=77 sites=265` with 7/7 cases green.
+
+OPEN, AND OUTSIDE THIS TASK'S EDIT SURFACES. The extraction has a consequence T18 did not have to
+face: the pin file now IMPORTS a module under `test/fixtures/`, one of `META_ROOTS` in
+`scripts/package-selection.ts`, so the selection classifies it as `meta` instead of `orphan`.
+`test/package-selection-union.test.ts` still lists it in `FROZEN_ORPHANS`, and its ratchet case
+therefore fails:
+
+```
+FAIL  test/package-selection-union.test.ts > freezes the orphan ratchet so a new unreachable test cannot slip in silently
+   -   "test/dimensions/wiki-projection-sole-writer.test.ts",
+selection buckets: @repo/foundation=900 @repo/wiki=822 @repo/kg=1031 @repo/api=76 meta=84 orphan=40 uncovered=0 collected=1379 distinct=1379 multiPackage=892
+```
+
+The repair is one removal from that frozen list — the pin's entry plus the twenty-line comment that
+explains it as "LEGITIMATELY ORPHAN ... its import closure is empty BY DESIGN" — and that file was NOT
+granted. It is reported, not worked around: no import indirection was introduced to keep a bucket
+label the tree no longer earns, because a dodge that preserves a stale claim is the same defect as a
+suppression. `test/fixtures/no-database-skip-census.ts` is not collected, so `collected` is 1379 in
+both runs, and this is the ONLY failure in the focused command.
+
+Checks actually run, exact commands and observed results:
+
+- `bash scripts/fallow-ci.sh` -> verdict pass, line quoted above, 0 findings.
+- `node node_modules/vitest/vitest.mjs run test/dimensions/wiki-projection-sole-writer.test.ts
+  test/topology-flip-surfaces.test.ts test/package-selection-union.test.ts
+  test/topology-flip-divergence.test.ts test/topology-flip-witnesses.test.ts
+  test/readiness-expiry-diagnosis.test.ts` -> `Test Files 1 failed | 5 passed (6)`,
+  `Tests 1 failed | 41 passed (42)`; the single failure is the union ratchet recorded above, and the
+  same run prints `collected=1379 distinct=1379`. The guard's own line, verbatim:
+  `no-database skip census: files=77 sites=265`.
+- THE CENSUS POPULATION: `node node_modules/vitest/vitest.mjs list --filesOnly --json` -> 1379 files
+  before the extraction and 1379 after (the helper is not a test).
+- `node node_modules/typescript/bin/tsc --noEmit` -> exit 0, no diagnostics.
+- `corepack pnpm run typecheck:tests` -> exit 1 with the TWO pre-existing reports and nothing else
+  (`packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`,
+  `test/viewer-graph.test.ts: diagnostics decreased from 11 to 0; update the baseline`).
+- `corepack pnpm run lint` -> exit 1, exactly the TEN inherited excesses and NONE of the three touched
+  files. Directly over the three, `node node_modules/eslint/bin/eslint.js` -> exit 0. Counted
+  non-comment lines, measured with `max-lines` set to 1 over each file:
+  `test/dimensions/wiki-projection-sole-writer.test.ts` 259 (was 368),
+  `test/fixtures/no-database-skip-census.ts` 121, `test/topology-flip-surfaces.test.ts` 125 — every one
+  under 399.
+
+Not run, declared rather than implied: T10's gate of record (it must run on the FINAL tree, in a window
+the Manager agrees), and the full suite (`turbo run test --filter=//`).
+
+`git status --short` -> only the granted paths plus the one new helper:
+`M odd/tasks/wiki-topology-flip.md`, `MM test/dimensions/wiki-projection-sole-writer.test.ts`,
+`MM test/topology-flip-surfaces.test.ts`, `?? test/fixtures/no-database-skip-census.ts`.
+`git rev-parse HEAD` = `f1336deb07464b526dcc49f99f1b9935b1dc4d94`. Scratch left in place for the parent
+to remove: `/tmp/t18b-YoBgMz` (the copied worktree under `tree/`, the digest record, and the pre/post
+health trees). T18b is `done` on the evidence below, `Commit: pending close-out`, and nothing was
+committed. No SHA was invented.
+
+**RULING APPLIED (owner, option a).** The `FROZEN_ORPHANS` entry for
+`test/dimensions/wiki-projection-sole-writer.test.ts` is retired as a DECREASE, not a relaxation: the
+pin gained a REAL import edge into a `META_ROOTS` directory (`test/fixtures/`), so `meta` — the bucket
+that exists for "a test of the tooling" — is now the honest attribution, and the ratchet's own contract
+says a name DISAPPEARING is the decrease direction, "delete its entry". Nothing else in
+`test/package-selection-union.test.ts` changed: no threshold, no other entry, no `META_ROOTS`, no
+`UNATTRIBUTABLE`. The rationale that entry also carried is NOT lost — that a FOUR-roots census must
+not be relocated under one of the packages it censuses, or `turbo run test --filter=@repo/wiki` would
+run an assertion about kg and foundation — it moved into the pin file's own header, beside the thing
+it constrains, in the entry's own words.
+
+The census shift, verbatim, observed on both sides of the extraction:
+
+```
+before: selection buckets: @repo/foundation=900 @repo/wiki=822 @repo/kg=1031 @repo/api=76 meta=83 orphan=41 uncovered=0 collected=1379 distinct=1379 multiPackage=892
+after:  selection buckets: @repo/foundation=900 @repo/wiki=822 @repo/kg=1031 @repo/api=76 meta=84 orphan=40 uncovered=0 collected=1379 distinct=1379 multiPackage=892
+```
+
+orphan 41 -> 40, meta 83 -> 84, and `collected` STILL 1379 with `distinct` 1379 and `uncovered` 0: the
+shift is one file's ATTRIBUTION, not a change in the population. `test/package-selection-union.test.ts`
+-> `Test Files 2 passed (2)`, `Tests 19 passed (19)` run together with the pin, and 12/12 in its own
+file; the pin still asserts ONE production writer holding exactly FOUR write statements over the four
+declared roots and still refuses a fifth in the same file, and its census line is still
+`files=77 sites=265`.
+
+Final state of every check after the ruling:
+
+- `bash scripts/fallow-ci.sh` -> verdict pass, `0 dead-code, 0 complexity, 0 duplication introduced`
+  (the union file is inside the changeset now and contributes nothing).
+- the six-file focused command -> `Test Files 6 passed (6)`, `Tests 42 passed (42)`, printing
+  `no-database skip census: files=77 sites=265` and the `meta=84 orphan=40 collected=1379` line above.
+- `node node_modules/eslint/bin/eslint.js` over all four touched files -> exit 0; `tsc --noEmit` -> exit
+  0; `corepack pnpm run typecheck:tests` -> the TWO pre-existing reports and nothing else;
+  `corepack pnpm run lint` -> the TEN inherited excesses, none of them in a touched file.
+- Counted non-comment lines, measured with `max-lines` set to 1: pin 259, helper 121,
+  `test/topology-flip-surfaces.test.ts` 125, `test/package-selection-union.test.ts` 289 — all under 399.
+- `git status --short` -> the granted paths, which now include the union file:
+  `MM odd/tasks/wiki-topology-flip.md`, `MM test/dimensions/wiki-projection-sole-writer.test.ts`,
+  ` M test/package-selection-union.test.ts`, `MM test/topology-flip-surfaces.test.ts`,
+  `?? test/fixtures/no-database-skip-census.ts`.
+- Not run, unchanged: T10's gate of record and the full suite (`turbo run test --filter=//`).
+
+T18b is `done`, `Commit: pending close-out`, nothing committed, no SHA invented.

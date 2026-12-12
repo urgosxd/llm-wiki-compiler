@@ -43,6 +43,17 @@
  * recorded in the feature document (L5). The alternative — asserting nothing because the first run is
  * green — is how an exclusivity claim rots in silence.
  *
+ * ## Why this file is NOT relocated under a package it censuses
+ *
+ * Its subject is FOUR production roots across three packages (`packages/wiki/src`,
+ * `packages/llmwiki-kg/ts/src`, `packages/foundation/src`, `src`), so the repository-wide test tree is
+ * its correct home: placed under `packages/wiki/src`, `turbo run test --filter=@repo/wiki` would run
+ * an assertion about kg and foundation — the false attribution `scripts/package-selection.ts`
+ * refuses for `test/artifact`. Since T18b this file imports its census scanner from
+ * `test/fixtures/`, a `META_ROOTS` directory, so the selection attributes it to `meta` instead of
+ * `orphan`. That is the honest bucket for a tooling census, it is why the retired `FROZEN_ORPHANS`
+ * entry was a DECREASE rather than a relaxation, and it changes nothing about the constraint above.
+ *
  * ## The shape copied from the KG dimension
  *
  * `packages/llmwiki-kg/ts/src/core/kg-events/writer-inventory.ts` declares its writer set as DATA
@@ -57,6 +68,13 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+
+import {
+  censusOfCollectedTests,
+  noDatabaseSkips,
+  skipGateCall,
+  type SkipSite,
+} from "../fixtures/no-database-skip-census.js";
 
 /** The repository root, derived from this file's location (`test/dimensions/`). */
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -265,5 +283,228 @@ describe("S3 — the two topology tables have exactly one production writer", ()
     // And the other direction: a READER of either table is not a writer, which is what T2's row store is.
     expect(writeStatements("select from_page_id from wiki.page_links where stack_id = $1")).toHaveLength(0);
     expect(writeStatements("select page_id from wiki.page_nodes order by page_id asc")).toHaveLength(0);
+  });
+});
+
+/*
+ * THE NO-DATABASE SKIP CENSUS (T18): no COLLECTED test file may hide a case behind an absent
+ * database, and the flip's own three suites may not carry the shape at all.
+ *
+ * A `skipIf` whose condition is the database's reachability is a test that can be GREEN and assert
+ * nothing: the case returns before its first assertion, the runner reports a SKIP, and the defect it
+ * exists to catch is reported by a run nobody made. This feature met the shape twice and converted it
+ * twice — `test/topology-flip-divergence.test.ts` (T13) and `test/topology-flip-surfaces.test.ts`
+ * (T18) — and a conversion by hand is worth exactly as much as the check that the converted shape
+ * cannot come back. So the check lives here, beside the other repository-wide text census, and it is
+ * taken over the population the RUNNER collects (`vitest list --filesOnly`), not over a glob: a file
+ * this scan read that the runner never runs, or one the runner runs that this scan never read, would
+ * make the census describe a tree nobody executes.
+ *
+ * ## Why it is not in `test/package-selection-union.test.ts`, which holds the same population
+ *
+ * That file is the natural first home — it already enumerates `collected` — and it was measured and
+ * refused, not skipped. Its own contract is the UNION guarantee: *"every collected test belongs to a
+ * task surface"*, asserted as buckets (`packages`, `meta`, `orphan`, `uncovered`) and as disjointness
+ * between them, and nothing in it is a statement about what a test file CONTAINS. The mechanical
+ * obstacle is worse than the subject mismatch: `max-lines` is 399 non-comment lines, that file
+ * already measures 290, and this gate costs 135 lines of scanner plus a 77-entry frozen inventory —
+ * a file at 425 lines is an eleventh `max-lines` excess and this feature may inherit ten and add
+ * none. Compacting the inventory to a digest would still land at 427. Shrinking the union guard to
+ * make room is a refactor of a surface this task does not own.
+ *
+ * ## Where the SCANNER lives, and why it is not in this file
+ *
+ * In `test/fixtures/no-database-skip-census.ts`, since T18b. This file measured 368 of the 399
+ * non-comment lines `max-lines` allows, and a scanner written into that headroom is a scanner written
+ * to a budget: `fallow audit --gate new-only` measured the first version at three functions over the
+ * complexity thresholds, and `// fallow-ignore-next-line complexity` would have traded a finding for
+ * a suppression in reviewed material — worse, because the suppression outlives the reason for it. So
+ * the scanner moved out and was rewritten SIMPLY: table-driven predicates, early returns, one
+ * bracket token at a time. The findings are gone because the functions are smaller, not because
+ * they are silenced. A fixture module is not COLLECTED, so the population measured below is the same
+ * population it was, and the extraction changed no census number.
+ *
+ * ## The forms this SEES, and the blind spots it inherits
+ *
+ * The four seen forms and the four blind spots are declared beside the scanner, where the code they
+ * describe lives. The blind spots are restated here so no reader of this pin has to trust a file it
+ * does not open:
+ *
+
+ *  - a condition computed AWAY from its binding: `describe.skipIf(skipped !== "")` in
+ *    `test/compile-pending-embeddings-resolved.test.ts` and
+ *    `test/compile-candidate-seam-resolved.test.ts`, where `skipped` comes from a probe helper this
+ *    scan cannot follow;
+ *  - a computed alias of the GATE rather than of its condition: a `const dbIt = it.skipIf(...)`, a
+ *    helper that wraps that call and is invoked under another name, or `it.skip` chosen by a ternary
+ *    on reachability — none of those contains a `.skipIf(` call site at all;
+ *  - reachability spelled without the word: `skipIf(!up)`, `skipIf(probe() === false)`;
+ *  - a `//` inside a regex literal truncates the rest of that line, which could hide a site on it.
+ *
+ * ## Why the pre-existing inventory is FROZEN and not repaired here
+ *
+ * The tree already carries this shape at 265 sites across 77 collected files at the commit that added
+ * this census. Repairing them is a repository-wide conversion of gate call sites, which this feature
+ * neither asked for nor may absorb; leaving the census out is what let the shape come back twice. So
+ * the existing sites are FROZEN by file and count, with the direction the orphan ratchet above states:
+ * a NEW site, or a raised count, is the defect ARRIVING and the repair is `requireDatabase()` in that
+ * file, never a new row; a LOWER count is a decrease and the row must be lowered to match. The three
+ * flip suites are named in {@link NO_DATABASE_SKIP_FORBIDDEN_IN} and may carry no site at all, which
+ * is asserted separately, so no refresh of the inventory can re-admit them.
+ */
+
+/**
+ * The pre-existing no-database skip sites, per collected file: the frozen inventory.
+ *
+ * Both halves are asserted: an undeclared file or a raised count fails, and so does a lower count,
+ * because a stale entry describes a defect that is no longer there.
+ */
+const NO_DATABASE_SKIP_INVENTORY: Readonly<Record<string, number>> = {
+  "packages/api/src/host/api-ingest-jobs-concurrent-settle.test.ts": 1,
+  "packages/api/src/host/api-job-delete-version-precision.test.ts": 2,
+  "packages/api/src/host/api-job-recovery.test.ts": 7,
+  "packages/api/src/host/boot-reaper.test.ts": 2,
+  "packages/api/src/host/ingest-job-delete-refusal-invariant.test.ts": 1,
+  "packages/api/src/host/ingest-job-status-derived-reason.test.ts": 1,
+  "packages/api/src/host/port-invocation.test.ts": 1,
+  "packages/api/src/host/server-shutdown-flush.test.ts": 1,
+  "packages/wiki/src/dimensions/cross-dimension-lint-order.test.ts": 3,
+  "packages/wiki/src/dimensions/wiki/lint-after-compile.test.ts": 3,
+  "packages/wiki/src/dimensions/wiki/source-documents-retraction.test.ts": 2,
+  "packages/wiki/src/dimensions/wiki/topology-events.test.ts": 7,
+  "packages/wiki/src/ingest/web-markdown-path-html-guard.test.ts": 12,
+  "packages/wiki/src/search/block-search.test.ts": 1,
+  "packages/wiki/src/utils/fenced-block-index.test.ts": 1,
+  "packages/wiki/src/utils/fenced-blocks-store.test.ts": 1,
+  "test/block-chunk-embeddings.test.ts": 1,
+  "test/commands/ingest-status.test.ts": 2,
+  "test/compiler/graph-retirement-dimensions.test.ts": 1,
+  "test/compiler/graph-retirement-port-invocation.test.ts": 1,
+  "test/compiler/rule-state-default-stack.test.ts": 1,
+  "test/concept-merged-emission.test.ts": 7,
+  "test/dimensions/block-capture-backfill.test.ts": 1,
+  "test/dimensions/compile-config-isolation.test.ts": 1,
+  "test/dimensions/coordinator.test.ts": 1,
+  "test/dimensions/default-stack-both-dimensions.test.ts": 1,
+  "test/dimensions/ingest-atomicity.test.ts": 1,
+  "test/dimensions/kg-forget.test.ts": 4,
+  "test/dimensions/kg-graph-hash-includes-class.test.ts": 1,
+  "test/dimensions/kg-ingest-item1.test.ts": 2,
+  "test/dimensions/kg-ingest-item2.test.ts": 4,
+  "test/dimensions/kg-postgres-integrity.test.ts": 4,
+  "test/dimensions/kg-read-service.test.ts": 6,
+  "test/dimensions/kg-reader.test.ts": 5,
+  "test/dimensions/kg-rls-tenant-catalog.test.ts": 6,
+  "test/dimensions/kg-rls-write-refusal.test.ts": 8,
+  "test/dimensions/kg-runtime-e2e.test.ts": 10,
+  "test/dimensions/kg-runtime-extraction-provenance.test.ts": 2,
+  "test/dimensions/kg-runtime-rls-trap.test.ts": 1,
+  "test/dimensions/page-write-sink.test.ts": 1,
+  "test/dimensions/source-identity-consequence.test.ts": 1,
+  "test/dimensions/wiki-activation-stack.test.ts": 1,
+  "test/dimensions/wiki-page-links-vigencia.test.ts": 6,
+  "test/dimensions/wiki-page-reader.test.ts": 7,
+  "test/dimensions/wiki-page-store.test.ts": 8,
+  "test/dimensions/wiki-stack-isolation.test.ts": 3,
+  "test/genesis-emission.test.ts": 15,
+  "test/index-membership-f12.test.ts": 8,
+  "test/ingest/markdown-block-search-pin.test.ts": 2,
+  "test/ingest/markdown-html-doctype-mismatch.test.ts": 6,
+  "test/ingest/markdown-unlabelled-md-path.test.ts": 9,
+  "test/ingest/markdown-url-faithful.test.ts": 4,
+  "test/markdown-byte-identity.test.ts": 3,
+  "test/mcp/ingest-root.test.ts": 1,
+  "test/okf-mcp-stdio.test.ts": 2,
+  "test/post-seam-emission.test.ts": 3,
+  "test/resolver-emission.test.ts": 11,
+  "test/retraction-three-stores.test.ts": 1,
+  "test/sdk/facade.test.ts": 1,
+  "test/services/ingest-job-delete.test.ts": 4,
+  "test/services/ingest-job-durable-settle.test.ts": 1,
+  "test/services/ingest-job-durable-shutdown.test.ts": 1,
+  "test/services/ingest-job-lint-runs.test.ts": 1,
+  "test/services/ingest-job-reaper.test.ts": 6,
+  "test/services/ingest-job-status-old-shape.test.ts": 2,
+  "test/services/ingest/default-stack-ingest.test.ts": 1,
+  "test/services/stacks/resolve-stack.test.ts": 1,
+  "test/services/stacks/stack-store.test.ts": 2,
+  "test/stack-selection-shared.test.ts": 2,
+  "test/topology-comparison-coverage.test.ts": 3,
+  "test/topology-cost-bound.test.ts": 1,
+  "test/topology-node-diff.test.ts": 6,
+  "test/topology-projection-diff.test.ts": 8,
+  "test/topology-projection.test.ts": 5,
+  "test/topology-reconcile.test.ts": 5,
+  "test/viewer-pages-stack-scope.test.ts": 5,
+  "test/wiki-topology-materialize-cost.test.ts": 1,
+};
+
+/** The flip's own instrument suites, which may carry no reachability gate at all. */
+const NO_DATABASE_SKIP_FORBIDDEN_IN: readonly string[] = [
+  "test/topology-flip-divergence.test.ts",
+  "test/topology-flip-surfaces.test.ts",
+  "test/topology-flip-witnesses.test.ts",
+];
+
+/** Each offending site as `file:line :: condition`, which is what a failure has to name. */
+function skipOffenders(census: ReadonlyMap<string, readonly SkipSite[]>, file: string): string[] {
+  return (census.get(file) ?? []).map((site) => `${file}:${site.line} :: ${site.condition}`);
+}
+
+/** Files whose site count is not the frozen one, both directions, as `file: was N, now M`. */
+function skipDrift(census: ReadonlyMap<string, readonly SkipSite[]>): string[] {
+  const files = new Set([...census.keys(), ...Object.keys(NO_DATABASE_SKIP_INVENTORY)]);
+  const frozen = (file: string): number => NO_DATABASE_SKIP_INVENTORY[file] ?? 0;
+  return [...files]
+    .filter((file) => (census.get(file) ?? []).length !== frozen(file))
+    .sort()
+    .map((file) => `${file}: was ${frozen(file)}, now ${(census.get(file) ?? []).length}`);
+}
+
+/** The census, taken ONCE: every skip site of every collected file, keyed by that file. */
+const SKIP_CENSUS: ReadonlyMap<string, readonly SkipSite[]> = censusOfCollectedTests();
+
+describe("the no-database skip census — a test may not hide behind an absent database", () => {
+  it("measures a real population and prints it, and the flip's own suites carry no site", () => {
+    const sites = [...SKIP_CENSUS.values()].reduce((total, found) => total + found.length, 0);
+    const report = `no-database skip census: files=${SKIP_CENSUS.size} sites=${sites}`;
+    console.log(report);
+    // Non-vacuity: a scan that saw nothing would make every assertion below a statement about an
+    // empty population that could not have been otherwise.
+    expect(SKIP_CENSUS.size, report).toBeGreaterThan(0);
+    expect(sites, report).toBeGreaterThan(0);
+    const forbidden = NO_DATABASE_SKIP_FORBIDDEN_IN.flatMap((file) => skipOffenders(SKIP_CENSUS, file));
+    expect(forbidden, "the flip's own suites may not gate a case on the database's reachability")
+      .toEqual([]);
+  });
+
+  it("refuses a site that is not in the frozen inventory, and refuses to let the inventory go stale", () => {
+    const undeclared = [...SKIP_CENSUS.keys()]
+      .filter((file) => NO_DATABASE_SKIP_INVENTORY[file] === undefined)
+      .flatMap((file) => skipOffenders(SKIP_CENSUS, file));
+    expect(
+      undeclared,
+      "a no-database skip in a file that never had one: convert it to requireDatabase(), not a new row",
+    ).toEqual([]);
+    expect(skipDrift(SKIP_CENSUS), "the frozen inventory moved: lower a count that fell, never raise one")
+      .toEqual([]);
+  });
+
+  it("recognises every seen form, and never a skip that does not gate on reachability", () => {
+    // The measurement's reach, exercised on the shapes that occur: a pattern that knew only the
+    // literal `!harness.reachable` would report zero for the other three and pass every case above.
+    // The gate is ASSEMBLED from {@link SKIP_NAME} so this file does not spell the shape it censuses:
+    // a probe written literally would make the census report its own host.
+    const alias = `const { db, reachable } = harness;\n${skipGateCall("!reachable")}`;
+    expect(noDatabaseSkips(skipGateCall("!harness.reachable")).map((s) => s.line)).toEqual([1]);
+    expect(noDatabaseSkips(skipGateCall("!env.reachable", "test")).map((s) => s.line)).toEqual([1]);
+    expect(noDatabaseSkips(alias).map((s) => s.line)).toEqual([2]);
+    expect(
+      noDatabaseSkips(skipGateCall('!(await wikiReachable("x"))', "describe")).map((s) => s.condition),
+    ).toEqual(['!(await wikiReachable("x"))']);
+    // And the other direction: an unrelated gate, a prose mention, and a read of the flag are not sites.
+    expect(noDatabaseSkips(skipGateCall('process.platform === "win32"'))).toEqual([]);
+    expect(noDatabaseSkips(`// ${skipGateCall("!harness.reachable")}\nconst x = 1;`)).toEqual([]);
+    expect(noDatabaseSkips("if (!harness.reachable) return;").map((s) => s.line)).toEqual([]);
   });
 });

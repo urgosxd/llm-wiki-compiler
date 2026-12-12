@@ -29,6 +29,25 @@
  * record.` `P_stack` is fixed in the surface declaration (the projector's own `isWikiPageId`
  * guard), and this file checks it PARTITIONS each surface — kept plus excluded equals every row —
  * so a row can never disappear between the capture and the comparison.
+ *
+ * ## No case tolerates an absent database (F3, completed by T18)
+ *
+ * The five capture cases used to be `it.skipIf(!harness.reachable)`, which is a silent skip: a
+ * Docker-less run was GREEN with five skips, printed no surface at all, and asserted that the
+ * counts it does not carry had never been taken. The default here is now the opposite, and it is
+ * the one `test/topology-flip-witnesses.test.ts` and `test/topology-flip-divergence.test.ts`
+ * apply: {@link requireDatabase} FAILS the case when the database is absent, before any assertion
+ * runs. Every one of the five exists to assert a SHAPE of a staged run, so a run is either the
+ * shape or RED — never a quiet green with nothing printed. The one case that legitimately needs no
+ * database (`P_stack BITES`) takes a hand-built surface and says so.
+ *
+ * The census that gates this SHAPE tree-wide — no collected test file may carry a no-database
+ * `skipIf` beyond its frozen pre-existing inventory, and the three flip suites may carry none at
+ * all — lives in `test/dimensions/wiki-projection-sole-writer.test.ts`, beside that file's other
+ * repository-wide text census. It is NOT in `test/package-selection-union.test.ts`, which was
+ * measured and refused: that file guards the union of task surfaces and asserts nothing about what a
+ * test file CONTAINS, and a scanner placed there made it 425 lines against the 399 counted-line
+ * limit — an eleventh `max-lines` excess this feature may not add.
  */
 import { expect, it } from "vitest";
 
@@ -48,6 +67,18 @@ import {
 const harness = await createKgPostgresHarness("wiki-flip-surfaces");
 const rootOf = useWikiCase(harness, "wiki-flip-surfaces-");
 
+/**
+ * Refuse to continue without a database: a surface taken over no Stack proves nothing.
+ *
+ * Called at the TOP of every capture case, before any assertion, so an absent database is a
+ * FAILURE that says why instead of a green suite that returned early and printed nothing (F3).
+ */
+function requireDatabase(): void {
+  expect(harness.reachable, "no database reached this worker: the captured surface is void").toBe(
+    true,
+  );
+}
+
 /** Stage the corpus through the production seam and take all three surfaces of that one run. */
 async function captured(): Promise<CapturedSurfaces> {
   const root = rootOf();
@@ -55,9 +86,10 @@ async function captured(): Promise<CapturedSurfaces> {
   return await captureSurfaces({ harness, root });
 }
 
-it.skipIf(!harness.reachable)(
+it(
   "produces the three surfaces of ONE staged run, one labelled count line each",
   async () => {
+    requireDatabase();
     const surfaces = await captured();
     // ONE labelled line each, in the order the record names the surfaces.
     console.log(countLineOf("BODIES", surfaces.bodies, surfaces.bodies.ghosts));
@@ -73,9 +105,10 @@ it.skipIf(!harness.reachable)(
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "AGREEMENT, never sufficiency: the log's fold and the materialized tables hold the same topology",
   async () => {
+    requireDatabase();
     const surfaces = await captured();
     // The ONE labelled number this case carries states what it proves: the projection is written
     // faithfully. It does NOT prove the log is complete, and no case here may claim that.
@@ -85,9 +118,10 @@ it.skipIf(!harness.reachable)(
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "reports BODIES' ghost population separately from its edges, and it is non-empty here",
   async () => {
+    requireDatabase();
     const surfaces = await captured();
     console.log(countLineOf("BODIES", surfaces.bodies) + ` ghosts ${surfaces.bodies.ghosts.length}`);
 
@@ -106,9 +140,10 @@ it.skipIf(!harness.reachable)(
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "P_stack partitions every surface, and the excluded rows are the ones the predicate names",
   async () => {
+    requireDatabase();
     const surfaces = await captured();
     for (const [label, surface] of surfaceLines(surfaces)) {
       const stacked = pStackOf(surface);
@@ -137,9 +172,10 @@ it.skipIf(!harness.reachable)(
   },
 );
 
-it.skipIf(!harness.reachable)(
+it(
   "keeps no validity instant in any captured payload, because a timestamp is not content",
   async () => {
+    requireDatabase();
     const surfaces = await captured();
     const payload = JSON.stringify(surfaces);
     // The declaration excludes the VALUES of the validity marks: comparing them would make the
