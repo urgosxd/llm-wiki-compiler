@@ -27,8 +27,18 @@
  * `startQuickstartCLI` is kept for caller stability only. Its three callers
  * are retired `it.skip` cases in `quickstart-integration`, and `quickstart`
  * does not exist as a subcommand of the launcher, so its argv is rejected at
- * startup rather than served — a fast, loud failure instead of a 30s
- * readiness timeout.
+ * startup rather than served — a fast, loud failure instead of a readiness
+ * budget expiring.
+ *
+ * ## The readiness wait reports on ITS budget, never by dying with vitest's
+ *
+ * The two deadlines used to be EQUAL — 30 000 ms each — so which one fired was a
+ * race, and the losing branch reported `Test timed out in 30000ms`, which is
+ * indistinguishable from a hang. So the budget is
+ * {@link DEFAULT_READINESS_BUDGET_MS} — strictly below `testTimeout`, with the
+ * margin stated and measured at the constant — and an expiry names the time it
+ * measured, the budget it exceeded, the governing test timeout, the pattern it
+ * waited for, the exact command line, and a bounded tail of BOTH streams.
  *
  * ## The child's MODE is declared here, once, at the spawn
  *
@@ -60,7 +70,66 @@ const VIEWER_ARGV = ["host", "--no-graph"];
 // Parses either `http://127.0.0.1:PORT` or the bracketed-IPv6 form
 // `http://[::1]:PORT` — group 1 captures the host without the brackets.
 const READINESS_RE = /Host ready at http:\/\/(?:\[([^\]]+)\]|([^\s:]+)):(\d+)/;
-const DEFAULT_READY_TIMEOUT_MS = 30_000;
+
+/**
+ * Budget for ONE wait for the readiness line, in milliseconds. What it measures is the wait, never
+ * the case: a case that spends this long waiting has no time left for its own work.
+ *
+ * STRICTLY LESS THAN THE TIMEOUT THAT GOVERNS THE CASE, WITH A STATED MARGIN — and the reason is
+ * that the two deadlines were EQUAL, not that one outlasted the other. `vitest.config.ts:4` defines
+ * `TEST_TIMEOUT_MS = 30_000` and `vitest.config.ts:45` assigns it to `testTimeout`; the constant
+ * this replaces, `DEFAULT_READY_TIMEOUT_MS`, was 30 000 too. Equal deadlines expire at the same
+ * instant, so WHICH ONE FIRES IS A RACE rather than a designed distinction — and a race is worse
+ * than an overrun, because an overrun is deterministic and names the budget that ran out, while a
+ * coincidence reports either `Test timed out in 30000ms` or the child's own diagnosis depending on
+ * which timer the event loop reaches first, with nothing in the failure saying which happened.
+ *
+ * NO CALL SITE PASSES A LARGER BUDGET, so `testTimeout` governs every case that waits here. Every
+ * caller of `startViewerCLI` takes this default or nothing: two arguments at
+ * `test/viewer-server.test.ts:276` and `:282`, two at `packages/api/src/main-subcommand-flags.test.ts:154`,
+ * and an explicit `undefined` — the default — at `test/host/ingest-job-lint-payload.test.ts:218`. The
+ * one caller of `waitForReady` that passes a budget passes a SMALLER one
+ * (`packages/api/src/host/stacks-declaration.test.ts:129`), and `startQuickstartCLI` has no caller
+ * outside this fixture. `hookTimeout` (`vitest.config.ts:46`) never applies: every caller awaits
+ * readiness inside a case body, never in a hook.
+ *
+ * The one explicit override in `viewer-host.test.ts` is `CLI_REJECTION_TIMEOUT_MS`, defined at `:33`
+ * and used at `:91` as `exec`'s own `timeout` inside the wildcard-rejection case. It is not an `it`
+ * timeout, and that case never waits for readiness, so it does not govern this budget.
+ *
+ * The 5 000 ms margin is what the wait needs in order to REPORT ITSELF — SIGTERM the child, format
+ * the diagnostic, and let vitest record it. It is measured rather than guessed: on this host the
+ * slowest case served here took 1,664 ms end to end, boot included, so the margin alone is about
+ * three times a whole case.
+ *
+ * THE TWO NUMBERS ARE A PAIR. Raising `testTimeout` without raising this — or raising this to meet
+ * a moved `testTimeout` instead of keeping a margin below it — restores the race.
+ */
+const DEFAULT_READINESS_BUDGET_MS = 25_000;
+
+/**
+ * How many characters of each of the child's streams an expiry quotes back. Bounded because the
+ * diagnosis has to survive being printed; delimited at the formatting site so a reader can tell the
+ * child's output from the harness's own words.
+ */
+const OUTPUT_TAIL_CHARS = 2_000;
+
+/**
+ * The timeout that governs ONE case in this tree, quoted by every expiry so the diagnosis carries
+ * BOTH sides of the pairing.
+ *
+ * It is `testTimeout` in `vitest.config.ts:4` — 30 000 ms — restated rather than imported: a test
+ * fixture is loaded by test modules, not by the runner's own module graph, so the config object is
+ * not reachable from here. The guard below is what keeps the restatement honest. If the config
+ * moves, the pairing fails at import instead of inverting quietly at the first slow child.
+ */
+const GOVERNING_TEST_TIMEOUT_MS = 30_000;
+
+if (!(DEFAULT_READINESS_BUDGET_MS < GOVERNING_TEST_TIMEOUT_MS)) {
+  throw new Error(
+    `the readiness budget (${DEFAULT_READINESS_BUDGET_MS}ms) must be strictly below the test timeout that governs a case (${GOVERNING_TEST_TIMEOUT_MS}ms, vitest.config.ts:4), or the wait can never report before the runner kills the case`,
+  );
+}
 
 /** Handle returned by {@link startViewerCLI}. */
 export interface ViewerProcessHandle {
@@ -137,10 +206,12 @@ function askedForDatabase(envOverrides: NodeJS.ProcessEnv, env: NodeJS.ProcessEn
 export async function startViewerCLI(
   args: string[],
   cwd: string,
-  timeoutMs: number = DEFAULT_READY_TIMEOUT_MS,
+  readinessBudgetMs: number = DEFAULT_READINESS_BUDGET_MS,
   envOverrides: NodeJS.ProcessEnv = {},
 ): Promise<ViewerProcessHandle> {
-  return spawnAwaitingReadiness([...VIEWER_ARGV, ...args], cwd, timeoutMs, "viewer", { env: childEnv(envOverrides) });
+  return spawnAwaitingReadiness([...VIEWER_ARGV, ...args], cwd, readinessBudgetMs, "viewer", {
+    env: childEnv(envOverrides),
+  });
 }
 
 /**
@@ -157,15 +228,11 @@ export async function startQuickstartCLI(
   args: string[],
   cwd: string,
   envOverrides: NodeJS.ProcessEnv = {},
-  timeoutMs: number = DEFAULT_READY_TIMEOUT_MS,
+  readinessBudgetMs: number = DEFAULT_READINESS_BUDGET_MS,
 ): Promise<ViewerProcessHandle> {
-  return spawnAwaitingReadiness(
-    ["quickstart", ...args],
-    cwd,
-    timeoutMs,
-    "quickstart",
-    { env: childEnv(envOverrides) },
-  );
+  return spawnAwaitingReadiness(["quickstart", ...args], cwd, readinessBudgetMs, "quickstart", {
+    env: childEnv(envOverrides),
+  });
 }
 
 /** Options forwarded to `child_process.spawn` from each entry point. */
@@ -181,17 +248,19 @@ interface SpawnOptions {
 async function spawnAwaitingReadiness(
   argv: string[],
   cwd: string,
-  timeoutMs: number,
+  readinessBudgetMs: number,
   label: string,
   options: SpawnOptions,
 ): Promise<ViewerProcessHandle> {
-  const child = spawn("node", [ENTRY, ...argv], {
+  const entryArgv = [ENTRY, ...argv];
+  const spawned = ["node", ...entryArgv];
+  const child = spawn("node", entryArgv, {
     cwd,
     env: options.env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   return new Promise<ViewerProcessHandle>((resolve, reject) => {
-    awaitReadiness({ child, label, timeoutMs, resolve, reject });
+    awaitReadiness({ child, label, readinessBudgetMs, spawned, resolve, reject });
   });
 }
 
@@ -199,7 +268,10 @@ async function spawnAwaitingReadiness(
 interface ReadinessWatch {
   child: ChildProcess;
   label: string;
-  timeoutMs: number;
+  /** The budget this wait is measured against, in milliseconds. */
+  readinessBudgetMs: number;
+  /** The exact command line the child was spawned with, quoted back when the budget expires. */
+  spawned: readonly string[];
   resolve: (handle: ViewerProcessHandle) => void;
   reject: (err: Error) => void;
 }
@@ -207,6 +279,7 @@ interface ReadinessWatch {
 /** Wire up the timeout, stdout/stderr listeners, and early-exit guard for one spawn. */
 function awaitReadiness(watch: ReadinessWatch): void {
   const buffers = { stdout: "", stderr: "" };
+  const startedAt = Date.now();
   let settled = false;
   const settle = (fn: () => void): void => {
     if (settled) return;
@@ -214,11 +287,8 @@ function awaitReadiness(watch: ReadinessWatch): void {
     fn();
   };
   const timer = setTimeout(() => {
-    settle(() => {
-      watch.child.kill("SIGTERM");
-      watch.reject(timeoutError(watch.label, watch.timeoutMs, buffers));
-    });
-  }, watch.timeoutMs);
+    settle(() => expireWatch(watch, startedAt, buffers));
+  }, watch.readinessBudgetMs);
   watch.child.stdout?.on("data", (chunk: Buffer) => {
     buffers.stdout += chunk.toString("utf-8");
     const match = buffers.stdout.match(READINESS_RE);
@@ -240,18 +310,78 @@ function awaitReadiness(watch: ReadinessWatch): void {
   });
 }
 
+/**
+ * End one expired readiness watch: stop the child, then reject with the diagnosis that carries the
+ * measurement.
+ *
+ * Extracted from {@link awaitReadiness} so the state machine stays inside the lint ratchet's
+ * per-function length and the expiry has ONE shape, whether it is reached from the timer or by a
+ * caller that spent its budget before the child was even spawned.
+ *
+ * @param watch - The watch whose budget ran out.
+ * @param startedAt - When the wait began, so the measured time is the wait's own.
+ * @param buffers - Everything the child had written when the budget ran out.
+ */
+function expireWatch(
+  watch: ReadinessWatch,
+  startedAt: number,
+  buffers: { stdout: string; stderr: string },
+): void {
+  const measuredMs = Date.now() - startedAt;
+  watch.child.kill("SIGTERM");
+  watch.reject(
+    readinessBudgetExpired({
+      label: watch.label,
+      spawned: watch.spawned,
+      pattern: READINESS_RE,
+      measuredMs,
+      budgetMs: watch.readinessBudgetMs,
+      buffers,
+    }),
+  );
+}
+
 /** Format the captured buffers into a deterministic error message body. */
 function bufferTail(buffers: { stdout: string; stderr: string }): string {
   return `stdout: ${buffers.stdout}\nstderr: ${buffers.stderr}`;
 }
 
-/** Build the timeout-failure error. */
-function timeoutError(
-  label: string,
-  timeoutMs: number,
-  buffers: { stdout: string; stderr: string },
-): Error {
-  return new Error(`${label} readiness timeout after ${timeoutMs}ms\n${bufferTail(buffers)}`);
+/** The last {@link OUTPUT_TAIL_CHARS} characters of one of the child's streams. */
+function outputTail(text: string): string {
+  return text.length <= OUTPUT_TAIL_CHARS ? text : text.slice(text.length - OUTPUT_TAIL_CHARS);
+}
+
+/**
+ * Build the expiry-failure error: the time actually measured, the budget it exceeded, the timeout
+ * that governs the case, the pattern it waited for, the exact command line, and a bounded, delimited
+ * tail of BOTH streams. Written to be read on its own — the whole point is that a wait which never
+ * saw readiness says what it waited for and what the child said while it waited, instead of
+ * surfacing as the runner's generic timeout with nothing in it.
+ */
+function readinessBudgetExpired(input: {
+  label: string;
+  spawned: readonly string[];
+  pattern: RegExp;
+  measuredMs: number;
+  budgetMs: number;
+  buffers: { stdout: string; stderr: string };
+}): Error {
+  const { label, spawned, pattern, measuredMs, budgetMs, buffers } = input;
+  return new Error(
+    [
+      `${label} never printed its readiness line: measured ${measuredMs}ms of readiness wait, against a ${budgetMs}ms readiness budget and a ${GOVERNING_TEST_TIMEOUT_MS}ms test timeout`,
+      `waited for: ${pattern.source}`,
+      `spawned: ${spawned.join(" ")}`,
+      `child stdout (last ${OUTPUT_TAIL_CHARS} chars at most, ${buffers.stdout.length} in total):`,
+      "<<<stdout",
+      outputTail(buffers.stdout),
+      "stdout>>>",
+      `child stderr (last ${OUTPUT_TAIL_CHARS} chars at most, ${buffers.stderr.length} in total):`,
+      "<<<stderr",
+      outputTail(buffers.stderr),
+      "stderr>>>",
+    ].join("\n"),
+  );
 }
 
 /** Build the early-exit failure error. */

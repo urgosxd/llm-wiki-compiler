@@ -228,6 +228,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T13 | S5, S6, S11 | worker | done | pending close-out — see L16 |
 | T14 | S2, S3, S13, S15 | worker | done | pending close-out — see L17 |
 | T15 | S13 (the gate) | worker | PENDING — see L18: the measured per-file cost of the ten added suites is recorded, the one per-case waste is removed, and the residual the differential attributes to them is not a per-file cost, so the next lever is a manager decision | pending close-out — see L18 |
+| T16 | S9 (linked: S13's diagnosis-free red is the symptom, not the subject) | worker | done — see L19 | pending close-out — see L19 |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -3472,3 +3473,193 @@ the gate of record is commissioned separately and **T10 stays pending**. Scratch
 worktree for the reader (`/tmp/ten-before.json`, `ctl-a.json`, `ctl-b.json`, `all_durations.txt`,
 `t15-after.log`, `t15-after2.json`, `record-lines.txt`, `after-lines.txt`, `t15-lint.log`); the parent
 removes it. Nothing was committed and no SHA is invented.
+
+**L19** (T16, worker): THE READINESS WAIT NOW REPORTS ITS OWN EXPIRY, SO A SLOW CHILD SAYS HOW SLOW IT
+WAS INSTEAD OF DYING AS A BARE `Test timed out in 30000ms`. Serves **S9** (a failed run has to be
+recorded and readable; no wall-clock ASSERTION is added anywhere — every number below is PRINTED,
+never asserted, and both fixtures' new budgets are ceilings, not expectations). Linked to **S13**
+only as the origin of the symptom: two gate runs of this leg produced a diagnosis-free red.
+**T10 STAYS PENDING** and nothing here reports the gate by proxy. **Test infrastructure only:** no
+production file, no test in the ten topology files, no assertion, no pin and no timeout ceiling
+changed in any direction — the only numbers that moved are budgets, and they moved DOWN.
+
+**1. WHY THE OLD PAIR COULD NOT REPORT: THE TWO DEADLINES WERE EQUAL, SO THEY RACED — not "one
+outlasted the other".** `vitest.config.ts:4` is `const TEST_TIMEOUT_MS = 30_000;` and
+`vitest.config.ts:45` is `testTimeout: TEST_TIMEOUT_MS,`. The readiness wait's budget was the same
+number, in both fixtures that carry one.
+
+| value | BEFORE (base c96b31f4) | AFTER (this tree) |
+| --- | --- | --- |
+| governing test timeout | `vitest.config.ts:4` = 30 000 ms, assigned at `vitest.config.ts:45` | unchanged, 30 000 ms |
+| readiness budget, CLI-server fixture | `test/fixtures/run-cli-server.ts:63` `const DEFAULT_READY_TIMEOUT_MS = 30_000;`, defaulted at `:140` and `:160` | `test/fixtures/run-cli-server.ts:108` `const DEFAULT_READINESS_BUDGET_MS = 25_000;`, defaulted at `:209` and `:231`; governing number restated at `:126` and the pairing guarded at `:128` |
+| readiness budget, launcher harness | `test/fixtures/launcher-harness.ts:55` `const HOST_DEADLINE_MS = 30_000;` | `test/fixtures/launcher-harness.ts:78` `const READINESS_BUDGET_MS = 20_000;`; governing number restated at `:102`, pairing guarded at `:104` |
+| per-case listener budget, the other victim | none: base `packages/api/src/host/stacks-declaration.test.ts:128` waited through the shared 30 000, once per wait, and the case waits TWICE | `packages/api/src/host/stacks-declaration.test.ts:249` `const LISTENER_BUDGET_MS = 20_000;`, spent PER CASE (`remainingListenerBudget`, `:268`), with `STOP_BUDGET_MS` 5 000 at `:256` |
+
+Two deadlines of 30 000 expire at the same instant, so WHICH ONE FIRES IS A RACE rather than a
+designed distinction — and a race is worse than an overrun: an overrun is deterministic and names the
+budget that ran out, while a coincidence reports either the runner's generic line or the child's own
+diagnosis depending on which timer the event loop reaches first, with nothing in the output saying
+which happened. **The margins are stated at the constants and measured, not guessed:** 5 000 ms in
+the CLI-server fixture (slowest case in the verifying run: 1,658 ms end to end, boot included) and
+10 000 ms in the harness (2,117 ms for the first case, 3,343 ms for "SEEDS ONLY" with both boots and
+the database provisioning). Each constant carries the sentence that its number and `testTimeout` are
+A PAIR, so raising one alone restores the race.
+
+**2. CALL-SITE CENSUS: NO LARGER CALL-SITE TIMEOUT — NOT FOUND.** Read call site by call site, in
+both fixtures. `startViewerCLI`: `test/viewer-server.test.ts:276`, `:282`,
+`packages/api/src/main-subcommand-flags.test.ts:154` (two arguments); `test/host/ingest-job-lint-payload.test.ts:218`
+passes an explicit `undefined`, i.e. the default; every `useViewerProcessLifecycle()` caller passes no
+budget at all. `startQuickstartCLI` has NO caller outside the fixture. `waitForReady` has twelve call
+sites and exactly one passes a budget — `packages/api/src/host/stacks-declaration.test.ts:129` — and
+what it passes is SMALLER (what is left of the 20 000 ms case budget). So `testTimeout` is the
+governing number for every case that waits through either helper, `hookTimeout`
+(`vitest.config.ts:46`) never applies because every caller awaits readiness inside a case body and
+never in a hook, and the one explicit override in `viewer-host.test.ts` — `CLI_REJECTION_TIMEOUT_MS`,
+defined at `:33`, used at `:91` — is `exec`'s own `timeout` inside the wildcard-rejection case, not an
+`it` timeout, and that case never waits for readiness. No margin had to be widened for a call site.
+
+**3. PART 2 VERDICT: THE OTHER VICTIM IS THE SAME SHAPE, AND IT IS FIXED THE SAME WAY.** The case at
+`packages/api/src/host/stacks-declaration.test.ts:310` ("SEEDS ONLY …", base `:209`) sets no per-case
+`it(...)` timeout, so `testTimeout` governs it; it makes TWO readiness waits, one per boot (`:315`
+and `:325`), after provisioning a throwaway database — so its waiting alone could not fit inside one
+case even when each wait was individually "allowed". That is one defect with two instances: equal
+budget, same expiry path, same silence. It is fixed by making the budget PER CASE and strictly below
+the governing timeout, and by giving the expiry the same rich diagnosis. **Two adjacent unbounded
+waits are REPORTED, NOT FIXED, and they are a different fact:** `createSuiteDatabase`
+(`packages/llmwiki-kg/ts/src/testing/per-run-database.ts:570`) runs `reapStalePerRunDatabases` and
+then an open-ended `withClient` (`:168`), whose only timeout is the socket close
+(`client.end({ timeout: 10 })`, `:173`) — a blocking wait with NO budget at all, and that file is
+outside this task's edit surfaces; and `runToExit` (`test/fixtures/launcher-harness.ts:232-238`,
+awaited at `packages/api/src/host/stacks-declaration.test.ts:341` and `:369`) returns
+`launch(...).exited`, also unbudgeted, which is left alone because no observed failure took it, the
+only authorising check for changing it would be a suite outside this grant, and `STOP_DEADLINE_MS`
+(`test/fixtures/launcher-harness.ts:91`, still 30 000, i.e. still coincident with `testTimeout`) is
+reached only through `spawnHostToExit`, whose single caller is `packages/api/src/main.test.ts:305` —
+recorded in the constant's own comment as a census finding rather than tightened under a task that
+does not own it.
+
+**4. THE FORCED EXPIRY, AND IT FIRES WITH EVERY FIELD THE DIAGNOSIS OWES.** On a SCRATCH COPY outside
+the worktree (`/tmp/t16-scratch-dPDyFl`, rsync of this tree with `node_modules` symlinked,
+`dist/api.js` replaced by a stub that writes one line to stderr and then sleeps forever, and the three
+budgets lowered to 1 500 ms THERE ONLY — `diff` against this tree shows the three constants as the
+sole code difference, plus one message-word change on a path the proof does not take). Stub digest
+`8d8a5d7d6cd811d841efc6246757bfd3`, unchanged before and after both runs. `node
+node_modules/vitest/vitest.mjs run test/viewer-host.test.ts -t "accepts Host header"`:
+
+```
+Error: viewer never printed its readiness line: measured 1501ms of readiness wait, against a 1500ms readiness budget and a 30000ms test timeout
+waited for: Host ready at http:\/\/(?:\[([^\]]+)\]|([^\s:]+)):(\d+)
+spawned: node /tmp/t16-scratch-dPDyFl/dist/api.js host --no-graph --allow-lan --host ::1 --port 0
+child stdout (last 2000 chars at most, 0 in total):
+<<<stdout
+
+stdout>>>
+child stderr (last 2000 chars at most, 47 in total):
+<<<stderr
+stub: launched, will never announce a listener
+
+stderr>>>
+```
+
+and `node node_modules/vitest/vitest.mjs run packages/api/src/host/stacks-declaration.test.ts -t "SEEDS ONLY"`,
+which also shows the per-case subtraction working (1 500 ms budget minus the 297 ms the case had
+already spent):
+
+```
+Error: the host never printed its readiness line: measured 1205ms waiting, against a 1203ms readiness budget and a 30000ms test timeout
+waited for: ^Host ready at (http:\/\/\S+)$
+spawned: /home/urgosxd/.local/share/pi-node/node-v22.23.2-linux-x64/bin/node /tmp/t16-scratch-dPDyFl/dist/api.js host --port 0 --stacks-declaration /tmp/gpUzNNrZ/api-stacks-declaration-aNAdUO/stacks.json
+child stdout (last 2000 chars at most, 0 in total):
+<<<stdout
+
+stdout>>>
+child stderr (last 2000 chars at most, 47 in total):
+<<<stderr
+stub: launched, will never announce a listener
+
+stderr>>>
+```
+
+The two runs exit 1 with `Tests 1 failed` each — the diagnosis is the FAILURE, not the runner's line.
+The first scratch attempt is worth recording because it proves the number is a MEASUREMENT: it fired
+at `measured 1502ms … against a 1500ms readiness budget` against the REAL bundle (a cold boot that
+had printed nothing yet, tail `0 in total` on both streams), because the scratch budgets were made
+tight enough to catch a real slow child too. **Restored byte-exactly:** the worktree was never touched by the proof, and `sha256sum` of the
+three changed files is IDENTICAL immediately before and immediately after the scratch work —
+`test/fixtures/run-cli-server.ts` `35c947342f06ae780f823062ab8efa5be950711346a0bd6644aebf0a0617f05e`,
+`test/fixtures/launcher-harness.ts` `982af0420fc8770b619d99b28e4ff6280a29e86df4c51c214f6a503593d956dc`,
+`packages/api/src/host/stacks-declaration.test.ts` `70e17f843fd1c79cad6ce6cbd223f9fb0e575f94c9224507c83f1898f3a28b03`.
+The audit corrections that followed changed COMMENT text only, no code path the proof exercised, and
+this tree — the one this entry describes — is
+`67003ffed76f6a06e460030f19e75e54d05697a86e4aea689309aebfd5acb928`,
+`019c3f32d5be778638964006a1ddab8f98438245bd216ac9c1bf5fc3d21f8f88` and
+`e5e108e7e724e7b5c589abc54583f6f041563b54029e74387c4cd20f57f67f9b` respectively. A filtered `diff`
+of the scratch copy against this tree shows the three budget constants — and one message-wording line
+on a path the proof does not take — as the ONLY non-comment differences, so the quoted errors above are
+the final error-building code with a smaller budget, not an earlier draft of it.
+**Green control after it:** `Test Files 2 passed (2)`, `Tests 13 passed (13)`, exit 0.
+
+**5. WHAT A SLOW CHILD WILL NOW SAY, in my own words.** Before this change a child that never
+announced its listener died in a silence that had two possible parents — its own 30 000 ms budget and
+the runner's 30 000 ms deadline expired at the same instant, and whichever timer the event loop
+reached first decided what the operator saw, so the common case was the runner's single sentence with
+no number in it, no command line, and none of the child's output. Now the wait owns its own deadline
+and it is strictly inside the runner's, so its expiry always wins the race and always speaks: it says
+how long it actually waited and against which budget, quotes the runner's own timeout so the reader
+sees the margin that was spent, quotes the exact argv that was spawned and the pattern it was waiting
+for, and prints the last two thousand characters of stdout and stderr with the byte counts and clear
+delimiters, so a child that was stuck on a lock, a crash loop, or a database that never answered
+leaves its own words behind instead of an absence.
+
+**6. VERIFIED, on the tree this entry describes.** `node node_modules/vitest/vitest.mjs run
+test/viewer-host.test.ts packages/api/src/host/stacks-declaration.test.ts` → `Test Files 2 passed
+(2)`, `Tests 13 passed (13)`, exit 0, `[test-database] started pgvector/pgvector:pg16 container …;
+schema replayed`. `node node_modules/typescript/bin/tsc --noEmit` → exit 0. `corepack pnpm run lint` →
+exit 1 with EXACTLY the TEN INHERITED EXCESSES L18 lists (`document-consolidation.ts:214` and `:427`,
+`flip-certificate.ts:641` and `:494`, `live-projection.test.ts:182`, `verdict-writers.test.ts:126`,
+`source-forget.test.ts:610` and `:431`, `reclassify.test.ts:541`,
+`page-removal-retires-graph.test.ts:475`) and ZERO lines naming any file this task changed.
+**ONE EXTRA CHECK, declared rather than implied:** `corepack pnpm run typecheck:tests` (read-only
+default mode, writes nothing) because `tsc --noEmit`'s root program EXCLUDES `**/*.test.ts`
+(`tsconfig.json`), which would have left the two fixtures with no type evidence at all. It exits 1
+with TWO PRE-EXISTING reports in files this task does not touch —
+`packages/wiki/src/ingest/web-error-redaction.test.ts` 1 diagnostic over its baseline of 0, and
+`test/viewer-graph.test.ts` decreased 11 → 0 and needing a baseline refresh — and ZERO diagnostics in
+any changed file. That check is also what caught the interrupted earlier attempt's real defect:
+`launch()` returned no `argv` while `Running` required it (TS2741), now `argv: captured.argv`.
+`git status --short` → exactly the granted paths: `M packages/api/src/host/stacks-declaration.test.ts`,
+`M test/fixtures/launcher-harness.ts`, `M test/fixtures/run-cli-server.ts`,
+`M odd/tasks/wiki-topology-flip.md`.
+
+**7. STATE OF THE TREE WHEN I STARTED, and what I did with it.** HEAD was `c96b31f4` as briefed, and
+three paths were ALREADY modified — exactly the ones this task may touch, i.e. an interrupted earlier
+attempt at T16. I named it, read all of it, built on it instead of reverting it, and corrected three
+defects in it: the missing `argv` on `launch()` (a type error nothing in the reported checks would
+have seen, since `tsc --noEmit` skips test files); a NEW eleventh lint excess, `max-lines-per-function`
+on `awaitReadiness` at 44 counted lines, fixed by extracting `expireWatch`
+(`test/fixtures/run-cli-server.ts:325`) so the state machine is back under the ratchet with the
+expiry in one shape; and a claim in the `STOP_DEADLINE_MS` comment that no covered case waits on it,
+replaced with the verified truth that `spawnHostToExit` has exactly one caller, outside these files.
+Two required fields were also missing from both expiry messages — the governing test timeout and, in
+the CLI-server fixture, the awaited pattern — and both are now quoted (`run-cli-server.ts:372`,
+`launcher-harness.ts:288`). **Every `path:line` in the new comments and in this entry was re-read from
+the file in this session and the line pasted next to it**; the assignment's own anchors
+(`stacks-declaration.test.ts:209`, `run-cli-server.ts:140/:160`) were re-derived rather than copied,
+and where a citation drifted after an edit it was corrected (`:310`/`:315`/`:325`/`:268`).
+
+**NOT RUN, declared rather than implied.** The full suite: barred by this task's brief for the
+instrument-noise reason, and the gate of record is commissioned separately — **T10 stays pending**.
+No mutation pin: no rule here is a comparison, so S10 does not apply; the visible RED is the
+forced-expiry proof above, which is an OBSERVED failure on a NAMED population (a stub child that never
+prints readiness, in two suites), followed by the observed GREEN. No production file changed, so no
+behaviour changed and no witness needed re-pinning. Budget moves affect other consumers of the two
+fixtures by LOWERING a ceiling only (25 000/20 000 against 30 000), and no base-versus-change
+differential over those suites was run for that reason: every observed boot in the focused runs took
+1.3-1.8 s, and the check that would prove it exhaustively is the gate T10 owns. The scratch directory
+`/tmp/t16-scratch-dPDyFl` (238 MB, outside the worktree, with the lowered budgets and the stub
+`dist/api.js`) is LEFT IN PLACE for the reader; the parent removes it, along with
+`/tmp/t16-digest-before.txt`, `/tmp/t16-digest-after.txt`, `/tmp/t16-scratch-path.txt` and
+`/tmp/t16-stub-path.txt`.
+
+T16 is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed. No SHA was
+invented and T10 was not touched.
