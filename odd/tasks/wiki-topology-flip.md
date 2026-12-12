@@ -209,29 +209,30 @@ measured count. A third ending -- excluding it because the number was embarrassi
 
 | ID | Serves | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T0 | S9 (enabling) | worker | done | n/a — gitignored install |
-| T1 | S2, S5, S6 | verify + worker (doc edit) | done | this commit (docs-only: the declaration above) |
-| T2 | S3, S5 | worker | done | pending close-out |
-| T3 | S2, S15 | worker | done | pending close-out |
-| T4 (T4a) | S3 | worker | done | pending close-out |
-| T4b | S4 | worker | done | pending close-out |
-| T5 | S7 | worker | done | pending close-out |
-| T6a | S5, S6 | worker | done | pending close-out |
-| T6b | S1, S6, S8 | worker | done | pending close-out |
-| T6c | S2, S15 | worker | done | pending close-out |
-| T7 | S10 | worker | done | pending close-out |
-| T8 | S11 | worker (route changed from `verify (read-only)` — see L12) | done | pending close-out |
-| T9 | S12 | worker | done | pending close-out |
-| T10 | S13 | verify (read-only) | pending — the gate is commissioned separately and MUST run on the FINAL tree, after every other row of this table is closed | pending close-out |
-| T11 | S3, S15 | worker | done | pending close-out |
-| T12 | S3, S15 | worker | done | pending close-out |
-| T13 | S5, S6, S11 | worker | done | pending close-out — see L16 |
-| T14 | S2, S3, S13, S15 | worker | done | pending close-out — see L17 |
-| T15 | S13 (the gate) | worker | PENDING — see L18: the measured per-file cost of the ten added suites is recorded, the one per-case waste is removed, and the residual the differential attributes to them is not a per-file cost, so the next lever is a manager decision | pending close-out — see L18 |
-| T16 | S9 (linked: S13's diagnosis-free red is the symptom, not the subject) | worker | done — see L19 | pending close-out — see L19 |
-| T17 | S13 (two stated rules; test-only — linked to S9, whose instrument it freezes) | worker | done — see L20 | pending close-out — see L20 |
-| T18 | S13 (the gate's shape, over the population the census prints; test-only — linked to S9) | worker | done — see L21 | pending close-out — see L21 |
-| T18b | S13 (the pre-commit gate must PASS and must not be suppressed; test-only — linked to S9) | worker | done — see L22 (the scanner moved out, `fallow:ci` is clean, the header names the real gate home, and the pin's package-selection bucket moved orphan -> meta as a DECREASE, granted union-path edit) | pending close-out — see L22 |
+| T0 | S9 (enabling) | worker | done | `65667714f12180deaa29aa3eaac2751ea1ff70f0` — the feature's opening contract commit; T0's install itself committed nothing (gitignored `node_modules`) |
+| T1 | S2, S5, S6 | verify + worker (doc edit) | done | `a6ec8a1214afd5173727ccb63db0d93a6f60e207` (the surface declaration above), then `a3d32d6e29bff8876685975135179f1640592554` (S15 declared, T2/T3 re-sliced — record-only follow-ups, no code) |
+| T2 | S3, S5 | worker | done | `6abcc4772bdb2cb7db1a51ed131404eb305510ce` |
+| T3 | S2, S15 | worker | done | `592153079b5ea62aa8fd01e82caa0359e7560b09` |
+| T4 (T4a) | S3 | worker | done | `17d00558727a5e0ecc8bae8b12626d2de1fae00e` |
+| T4b | S4 | worker | done | `b76b79e75e29100a78f0211d2f121a72e258754a` |
+| T5 | S7 | worker | done | `0596bbbbf22e16f89c2835c450a9e2048d1d5dfe` |
+| T6a | S5, S6 | worker | done | `75d69079c3e2d946b84ecbcfc30a7cd5ed2718cb` |
+| T6b | S1, S6, S8 | worker | done | `16543e6f75082dc5910b4dadf19b8be5a8046324` |
+| T6c | S2, S15 | worker | done | `1fe82fcdaa0b4fe2b6f0b0191726f978605c37f3` |
+| T7 | S10 | worker | done | `7737967d72231c17c0b9e53f8e32cbc3b485924a` |
+| T8 | S11 | worker (route changed from `verify (read-only)` — see L12) | done | `86f64583c9757682c3bc89a591a023b5e3513968` |
+| T9 | S12 | worker | done | `897e387b7e8b6aa344c0389a68ff83b01b8bb0e0` |
+| T10 | S13 | verify (read-only) | **done** — the gate of record took FIVE runs of `turbo run test --filter=//` over five trees and the FIFTH is GREEN on the FINAL tree `73c0f67a0895b14fb26f60aa4968cf7bc94b315f`: exit 0, population 1379 files / 9657 tests with 9652 passing, number ZERO, contamination HOLDS; the gate directories are retained (`/tmp/gate2-1797035104-941224`, `/tmp/gate3-2991079-1797045416`, `/tmp/gate4-6D1fh91Z`, `/tmp/gate5-1PLBKOZS`) and run 1's raw logs are NOT. See L23 §2 | no commit — a verification task's evidence is its verdict and the verified head, not a diff |
+| T11 | S3, S15 | worker | done | `9acff80830d24ee238e7d75f85053cf5d14a5293` |
+| T12 | S3, S15 | worker | done | `fd13f1046bf340f8ae07da4fb9f5f3101ee35722` |
+| T13 | S5, S6, S11 | worker | done | `eb8670eb199a5b7e562de67638f405bab279cc00` — see L16 |
+| T14 | S2, S3, S13, S15 | worker | done | `391798f85ccb0ff0443a22a0cbf9afa8ffc10a57` — see L17 |
+| T15 | S13 (the gate) | worker | **done** — its premise was FALSIFIED BY ITS OWN MEASUREMENT (L18): the ten added suites report 3,344 ms of a 923.96 s gate = 0.36%, create seven per-run databases in total rather than one per case (~0.1 s per schema replay), and the residual the differential attributed to them is not a per-file cost. The one surviving slice shipped: per-case Stack waste removed, 373 ms -> 67-185 ms over three runs | `c96b31f41839c6cdedf5822ae572dcfa0cd5a7aa` — see L18 |
+| T16 | S9 (linked: S13's diagnosis-free red is the symptom, not the subject) | worker | done — see L19 | `cc9e03d4ff40788816e66a936ef0c0095c884163` |
+| T17 | S13 (two stated rules; test-only — linked to S9, whose instrument it freezes) | worker | done — see L20 | `f1336deb07464b526dcc49f99f1b9935b1dc4d94` |
+| T18 | S13 (the gate's shape, over the population the census prints; test-only — linked to S9) | worker | done — see L21 | `73c0f67a0895b14fb26f60aa4968cf7bc94b315f` |
+| T18b | S13 (the pre-commit gate must PASS and must not be suppressed; test-only — linked to S9) | worker | done — see L22 (the scanner moved out, `fallow:ci` is clean, the header names the real gate home, and the pin's package-selection bucket moved orphan -> meta as a DECREASE, granted union-path edit) | `73c0f67a0895b14fb26f60aa4968cf7bc94b315f` |
+| T19 | S1–S15 (the close-out record: the commit map, the gate of record, the readiness finding, the corrections and the hand-back pile) | worker (doc edit) | done — see L23 | pending close-out — this document edit, committed by the parent |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -4309,3 +4310,350 @@ Final state of every check after the ruling:
 - Not run, unchanged: T10's gate of record and the full suite (`turbo run test --filter=//`).
 
 T18b is `done`, `Commit: pending close-out`, nothing committed, no SHA invented.
+
+**L23** (T19, worker): THE CLOSE-OUT RECORD. ONE file — this document — and nothing else: no production
+file, no test, no fixture, no gate run. It serves the whole feature by closing its record: every Commit
+cell names the commit that holds it, the gate of record is written down with all five of its runs, and
+the findings this feature produced but does NOT own are named and handed over instead of absorbed.
+Nothing below is claimed from memory. Every `path:line` was re-opened at `73c0f67a` in this session and
+confirmed; the SHAs were copied from `git log`; each gate figure was re-read from the retained log that
+contains it. `git status --short` after this edit shows exactly one path, this file.
+
+**1. THE COMMIT MAP — 22 COMMITS SINCE `9af40d05`, HEAD `73c0f67a`, TREE `25c69d94`.**
+
+`git rev-list --count 9af40d05..HEAD` -> **22**. `git rev-parse HEAD` ->
+`73c0f67a0895b14fb26f60aa4968cf7bc94b315f`. `git rev-parse --short=8 HEAD^{tree}` -> `25c69d94`.
+The map below is those 22 commits in the order they landed, so the feature reads as a sequence rather
+than as twenty-two unrelated hashes. Every row of the task table carries the full SHA it landed in.
+
+| # | Commit | Subject | Holds |
+| --- | --- | --- | --- |
+| 1 | `65667714f12180deaa29aa3eaac2751ea1ff70f0` | `docs(odd): open the wiki topology flip contract` | T0 — the contract, 14 specs, 11 tasks |
+| 2 | `a6ec8a1214afd5173727ccb63db0d93a6f60e207` | `docs(odd): declare the wiki topology compared surface (T1)` | T1 — the S5 declaration |
+| 3 | `a3d32d6e29bff8876685975135179f1640592554` | `docs(odd): declare the Stack-less graph consequence and re-slice T2-T3` | S15 declared, T2/T3 re-sliced (record only) |
+| 4 | `6abcc4772bdb2cb7db1a51ed131404eb305510ce` | `feat(wiki): read wiki topology rows from the projection` | T2 |
+| 5 | `592153079b5ea62aa8fd01e82caa0359e7560b09` | `feat(wiki): flip the graph's edge authority onto the topology projection` | T3 — Risk item 3 |
+| 6 | `17d00558727a5e0ecc8bae8b12626d2de1fae00e` | `test(wiki): pin the projection as the sole writer of the graph surface` | T4a |
+| 7 | `b76b79e75e29100a78f0211d2f121a72e258754a` | `refactor(wiki): remove the stage-supplied membership from the topology emitter` | T4b — Risk item 3 |
+| 8 | `0596bbbbf22e16f89c2835c450a9e2048d1d5dfe` | `test(wiki): pin that membership narrows targets and never sources` | T5 |
+| 9 | `75d69079c3e2d946b84ecbcfc30a7cd5ed2718cb` | `test(wiki): capture the three surfaces the flip's number is taken over` | T6a |
+| 10 | `16543e6f75082dc5910b4dadf19b8be5a8046324` | `test(wiki): take the flip's number over a derived population` | T6b — THE NUMBER |
+| 11 | `1fe82fcdaa0b4fe2b6f0b0191726f978605c37f3` | `test(wiki): witness the presence of the flipped graph, Stack-backed` | T6c |
+| 12 | `7737967d72231c17c0b9e53f8e32cbc3b485924a` | `docs(odd): pin that the flip's comparison can fail in both directions (T7)` | T7 |
+| 13 | `86f64583c9757682c3bc89a591a023b5e3513968` | `docs(odd): record the flip's reversibility, including what it cannot restore (T8)` | T8 |
+| 14 | `9acff80830d24ee238e7d75f85053cf5d14a5293` | `feat(wiki): materialize the topology projection in the compile seam` | T11 — Risk item 3 |
+| 15 | `fd13f1046bf340f8ae07da4fb9f5f3101ee35722` | `feat(wiki): materialize the projection from the repair and review stages too` | T12 — Risk item 3 |
+| 16 | `897e387b7e8b6aa344c0389a68ff83b01b8bb0e0` | `docs: record the wiki topology flip, and the display gap it leaves` | T9 — the record and the published pages |
+| 17 | `eb8670eb199a5b7e562de67638f405bab279cc00` | `test(wiki): close the close-read's blockers — the curated bite and a HEAD-valid restore` | T13 — gate run 1 |
+| 18 | `391798f85ccb0ff0443a22a0cbf9afa8ffc10a57` | `test(wiki): repair the two failures the gate of record found` | T14 — gate run 2 |
+| 19 | `c96b31f41839c6cdedf5822ae572dcfa0cd5a7aa` | `perf(test): one harness per file in the topology-rows suite` | T15 |
+| 20 | `cc9e03d4ff40788816e66a936ef0c0095c884163` | `test(harness): a readiness wait that reports its own expiry` | T16 — gate run 3 |
+| 21 | `f1336deb07464b526dcc49f99f1b9935b1dc4d94` | `test(harness): pin the readiness diagnosis and its guard` | T17 — gate run 4 |
+| 22 | `73c0f67a0895b14fb26f60aa4968cf7bc94b315f` | `refactor(test): make the skip census simple by construction, not by suppression` | T18 and T18b — gate run 5 |
+
+THREE OF THE TWENTY-TWO CARRY NO `Risk:` LINE, and the reason is the KIND of commit each one is
+rather than an omission: `65667714`, `a6ec8a12` and `a3d32d6e` are DOCS-ONLY CONTRACT commits — the
+document opens, the compared surface is declared, the Stack-less consequence is declared and T2/T3 are
+re-sliced — and not one of them changes a byte that any program reads. Observed, not assumed:
+`git log -1 --format=%B <sha> | grep -c '^Risk:'` -> `0`, `0`, `0`, while each of the other nineteen
+answers `1`.
+
+`897e387b`'s SUBJECT CARRIES NO SCOPE — `docs: record the wiki topology flip, and the display gap it
+leaves` — and that is recorded rather than quietly normalised, because it is the one subject in the
+twenty-two that omits `(scope)`. Nothing depends on it: that commit is T9's record and it changed the
+record and the published pages only.
+
+**2. THE GATE OF RECORD — FIVE RUNS, ONE COMMAND, EACH WITH ITS VERDICT.**
+
+The command never changed: `turbo run test --filter=//` (never bare `pnpm test`), detached into a
+scratch log, a window taken first, and a post-hoc contamination check by /proc start ticks over the
+run's [START, END] interval. What changed is the TREE, because each red was repaired and the gate
+re-taken.
+
+| Run | Tree | Verdict | Population | What it said |
+| --- | --- | --- | --- | --- |
+| 1 | `eb8670eb` | RED | 3 tests in 2 files | figures are a TRANSCRIPTION — see below |
+| 2 | `391798f8` | RED | 1378 files / 9646 tests, 2 failed | two 30 s timeouts, window HELD, contamination HOLDS, number ZERO |
+| 3 | `cc9e03d4` | GREEN | 1378 files / 9646 tests (9641 passed, 5 skipped) | both victims passed, readiness NOTHING FIRED, number ZERO |
+| 4 | `f1336deb` | GREEN | 1379 files / 9654 tests (9649 passed, 5 skipped), exit 0 | number ZERO, margins 15589 / 14446 ms |
+| 5 | `73c0f67a` | GREEN | 1379 files / 9657 tests (9652 passed, 5 skipped) | number ZERO, margins 15547 / 15320 ms, guard line at `gate.log:8592` |
+
+**RUN 1'S FIGURES ARE A TRANSCRIPTION, AND THE RECORD SAYS SO.** Its raw logs were DELETED by hygiene
+after the run, so "3 tests in 2 files" is a claim AT DISTANCE ONE — a figure carried from a report
+nobody can re-open — and not an artifact. It is written down because a five-run record that skips its
+first run is worse than one that labels it, and it is labelled because a figure nobody can re-open is
+not evidence. No log of run 1 survives among the retained directories; the four that do hold runs 2-5.
+
+**RUN 2** (`391798f8`) — the red that named both victims, with its artifacts retained. Verbatim from
+`/tmp/gate2-1797035104-941224/gate.log:8842` and `:8855`:
+
+```
+ FAIL  test/viewer-host.test.ts > server — IPv6 ::1 bind > rejects a mismatched Host header even when bound to ::1
+Error: Test timed out in 30000ms.
+ FAIL  packages/api/src/host/stacks-declaration.test.ts > SEEDS ONLY: an existing domain keeps the row it already has, and gains no second one
+Error: Test timed out in 30000ms.
+ Test Files  2 failed | 1372 passed | 4 skipped (1378)
+      Tests  2 failed | 9639 passed | 5 skipped (9646)
+```
+
+The window HELD (`window_out.txt`: `WINDOW_OK sample=2`, after sample 1 was refused at `idle_pct=82.34`
+with `pswpout_delta_MB=2.8555`). Contamination HOLDS, and the reason it does is the (a1)/(a2)
+amendment in §5: 38 processes started inside the window and every one is a kernel worker. The number
+was ZERO on both corpora (`number.log`, four `NUMBER CORPUS-` lines, two per corpus, all
+`edges 0 nodes 0`).
+
+**RUN 3** (`cc9e03d4`) — the first green, and the one that withdrew a conclusion. Reported duration
+`794.77s` (`/tmp/gate3-2991079-1797045416/gate.log:8763`), 1378 files
+(`Test Files 1374 passed | 4 skipped (1378)`), 9646 tests (`9641 passed | 5 skipped`), both victims
+passing — `packages/api/src/host/stacks-declaration.test.ts` 13660 ms (`:500`) and
+`test/viewer-host.test.ts` 14673 ms (`:476`) — number ZERO, and the readiness diagnosis
+**NOTHING FIRED**.
+
+**RUN 4** (`f1336deb`) — second green. Exit 0 (`/tmp/gate4-6D1fh91Z/exit.txt`), 1379 files
+(`gate.log:8778`), 9654 tests (`9649 passed | 5 skipped`, `:8779`), number ZERO, margins
+`test/viewer-host.test.ts` **15589 ms** (`:206`) and `packages/api/src/host/stacks-declaration.test.ts`
+**14446 ms** (`:200`).
+
+**RUN 5** (`73c0f67a`) — the gate of record on the FINAL tree. `Tasks:    1 successful, 1 total`
+(`gate.log:8814`), `Test Files  1375 passed | 4 skipped (1379)` (`:8808`),
+`Tests  9652 passed | 5 skipped (9657)` (`:8809`), the re-taken number exited 0 (`marks.txt`:
+`NUMBER_EXIT=0`) and is ZERO on both corpora, margins `test/viewer-host.test.ts` **15547 ms** (`:130`)
+and `packages/api/src/host/stacks-declaration.test.ts` **15320 ms** (`:148`), and the guard's number is
+IN THE GATE LOG at `:8592`:
+
+```
+//:test: no-database skip census: files=77 sites=265
+```
+
+Run 5's contamination verdict is HOLDS, taken by the gate owner over
+[START_GATE=`1797050605`, END_GATE=`1797051427`] (`marks.txt`) from the retained `/proc` snapshots
+(`pre.log`, `post_gate.log`). The QUANTITY analysis itself is not among the retained files, so this
+record carries the verdict and the artifacts it rests on rather than a re-derivation it did not do.
+
+**3. THE READINESS TREND — THE FINDING, NOT THE NUMBER.**
+
+The three greens are three points, and the points have a slope. Both victims wait on a readiness budget
+of **20 000 ms** — the `20_000` inside `test/fixtures/launcher-harness.ts:119`, which is the guard's
+RETURN rather than a bare literal — and the headroom is what is left of it after the measured wait:
+
+| Run | stacks-declaration | headroom | viewer-host | headroom |
+| --- | --- | --- | --- | --- |
+| 3 (`cc9e03d4`) | 13660 ms | 6340 ms = **32%** | 14673 ms | **27%** |
+| 4 (`f1336deb`) | 14446 ms | 5554 ms = **28%** | 15589 ms | **22%** |
+| 5 (`73c0f67a`) | 15320 ms | 4680 ms = **23.4%** | 15547 ms | **22.3%** |
+
+The stacks-declaration headroom falls MONOTONICALLY, 32% -> 28% -> 23.4%: 786 ms and then 874 ms of
+headroom gone, roughly 0.8 s per gate and ~1.7 s across the two intervals — and it ends 320 ms inside a
+quarter of the budget (4680 ms left where a quarter is 5000 ms). The first victim went 27% -> 22% ->
+22.3%: flat-ish, which is the point — one of these is drifting and one is not. The arithmetic is printed
+here so the slope can be checked rather than taken on trust; it is not the two seconds per gate an
+earlier reading of the same three numbers suggested.
+
+**THE FINDING, verbatim:**
+
+> Five greens with no diagnosis firing is evidence that the mechanism is silent, not evidence that the
+> boot is cheap.
+
+**THE BASELINE THE NEXT RUN MUST BE COMPARED AGAINST: 15547 ms and 15320 ms.** A threshold says "still
+fine"; a baseline says "worse than last time". Only one of those two notices a drift, and the threshold
+is the one that does not — at 23.4% the stacks-declaration wait is comfortably inside its budget right
+up until the gate where it is not.
+
+**THE NAMED WATCH ITEM.** If boot cost tracks suite size, the next feature that adds files consumes the
+remaining headroom and the diagnosis fires on someone who did not cause it. That risk belongs to the
+unit that owns the fixtures — the boot path, the readiness budgets and the database provisioning — and
+NOT to this feature, which reports it here and hands it over in §6.
+
+**4. THREE MORE FINDINGS.**
+
+**(a) THE SKIP SOURCES ARE NOW KNOWN, AND STILL UNPRINTED — the defect is unchanged and the record is
+richer, by READING rather than guessing.** Run 5 is the first run that can say WHY the five tests skip,
+because the reasons were read from source at `73c0f67a`: `it.skipIf(expectation === "")` at
+`test/fixtures/hatch-worker-env-probe.test.ts:59`, and
+`describe.skipIf(state.skipReason !== false || process.env["AKS_TEST_GATEWAY"] !== "1")` at
+`packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts:32`,
+`packages/llmwiki-kg/ts/src/routes/ingest-gateway.test.ts:27` and
+`packages/llmwiki-kg/ts/src/routes/pages-gateway.test.ts:65`. That is four configuration skips — the
+probe waits for a parent that asks it something, the three gateway suites wait for a live gateway — and
+now the record knows each one by shape and by line. BOTH HALVES MATTER: the RUNNER STILL PRINTS NONE OF
+IT (`5 skipped` with no reason anywhere in `gate.log`), so the defect S13 was written about is exactly
+where it was; what changed is that this record no longer guesses at a cause it can read.
+
+**(b) THE BUILD SPLIT, verbatim: "root distribution build UNOBSERVABLE, package builds inside the suite
+OBSERVED".** `//#build` is UNREACHABLE from `turbo run test --filter=//` because
+`turbo.json:101`-`:104` declares the `test` task as `"dependsOn": []` with `"cache": false`, so the
+gate orders no build ahead of itself and a root distribution build is not something this command can
+show. WHILE in-suite builds DID run: `packages/llmwiki-kg/ts/dist/*` mtimes are `1797050729`-`1797050730`,
+INSIDE [START_GATE=`1797050605`, END_GATE=`1797051427`], so the tree was rebuilt during the gate; the
+two probes report `packageBuildMs` **8403** (`kg-lint-probe`, `gate.log:115`) and **10112**
+(`kg-mcp-e2e`, `:185`); and the three ratchet suites that drive typecheck builds passed
+(`scripts/lint-ratchet.test.ts` 10 tests, `test/test-typecheck-ratchet.test.ts` 5,
+`test/kg-typecheck-ratchet.test.ts` 5 — `:223`, `:8630`, `:8686`). Declared UNOBSERVABLE where it is
+unobservable, and observed where it was observed.
+
+**(c) THE GUARD'S NUMBER IS NOW IN THE GATE LOG, WHICH IS THE RIGHT PLACE FOR IT.**
+`//:test: no-database skip census: files=77 sites=265` at `gate.log:8592`. A frozen count that exists
+only in a test's own stdout is a count nobody reads; in the gate log it sits beside the suite that
+prints it and can be diffed against the next gate.
+
+**5. THE CORRECTIONS THIS RECORD OWED, EACH WITH ITS REASON.**
+
+**A1 — THE RESTORE PROCEDURE'S ENUMERATION IS ONE PATH SHORT, AND THE MISSING PATH IS A TEST FILE.** L12
+enumerates 14 paths: 13 in the `git checkout` statement plus the `git rm` of the one added file. At HEAD,
+`git diff --name-status 9af40d05 HEAD -- packages src` answers **15** lines (14 `M` + 1 `A`) —
+`git diff --name-only 9af40d05 HEAD -- packages src | wc -l` -> `15`. The fifteenth is
+`packages/api/src/host/stacks-declaration.test.ts`, and it moved for a reason that is not a defect in
+L12's method but in its TIMING: T16 (`cc9e03d4`) touched that file AFTER L12 re-measured its set at
+`897e387b`. So the enumeration was correct when taken and is one path stale at HEAD. **The repair is the
+path plus this reason** — and the clause that keeps the correction honest: the procedure still COMPILES
+and still WORKS, because the fifteenth path is a `.test.ts` that nothing imports (`grep` over the tree
+finds it only in doc comments, at `test/fixtures/launcher-harness.ts:100`, `:104`,
+`test/fixtures/run-cli-server.ts:133` and `test/readiness-expiry-diagnosis.test.ts:30`), so leaving it
+unrestored changes no production byte and no diagnostic. **What the enumeration no longer does is
+reproduce verbatim** — which is precisely the failure L12 exists to prevent — so a re-measurement alone
+would go stale again the next time a test file moves, and the enumeration needs the REASON beside it,
+not just the extra line.
+
+**THE WITHDRAWN ATTRIBUTION — "the load is this branch's tests" IS WITHDRAWN, not softened.** The split
+differential moved the ten files aside and measured 923.96 s (run 2's `Duration`, `gate.log:8872`) ->
+778.31 s, -15.76%, and concluded that the load was the branch's own tests. **Run 3 kept ALL TEN FILES**
+and reported 794.77 s: about sixteen seconds from the light cluster that had them REMOVED, against a
+differential that claimed 145 s. The 145 s was therefore CONFOUNDED, and the confound is measurable
+inside a single arm: the "files present" arm alone reads 923.96 s (run 2) and 794.77 s (run 3) — a 16%
+spread inside one arm, against a 19% difference between arms, with NO between-arm error bar. What
+survives is the measurement and not the story: two clusters about 19% apart, cause UNATTRIBUTED, and
+performance UNANSWERABLE with this instrument — anyone who needs the answer needs a controlled A/B with
+repeats, not another single gate.
+
+**CORRECTED ANCHORS — and the two lessons that earn them.**
+
+- **S7** of the testcontainers record is at `odd/tasks/testcontainers-test-infra.md:48`-`:61`
+  (`S7. CI NEVER STARTS A CONTAINER; THE CONTAINER IS THE LOCAL PATH.`). `:44`-`:46` is **S6**
+  (reuse, cleanup label, teardown) — the same topic in the same voice, which is why a phrase search
+  lands on it.
+- **the `73 distinct per-run databases across 57 distinct pids, peak 9 concurrent` census** is at
+  `odd/tasks/test-database-isolation.md:52`-`:54`. `:168` is **BLANK** — the file steps from the T11
+  checklist row at `:167` to a blank line and then a note at `:169`. (`:156` restates the same figures
+  inside a table cell; the MEASUREMENT is `:52`-`:54`.)
+- **`docs/README.md`'s `Twenty-one`** is at `:27`, not `:25`; `:25` is the `## The engineering records`
+  heading.
+
+**TWO UNITS AGREEING ON A `path:line` IS NOT CORROBORATION.** Both can be wrong the same way — by
+searching for a phrase and reporting the offset the search preferred, or by copying a citation forward —
+and only READING THE LINE settles it. This feature's record has already been burned once by an anchor
+that a content check passed and the file did not; every anchor in this entry was re-opened at
+`73c0f67a`, and the ones that could not be confirmed were dropped rather than carried.
+
+**THE (a1)/(a2) CONTAMINATION AMENDMENT, tightened — and EARNED by a counter-example, not
+pre-existing.**
+
+- **(a1) EXECUTING** means node processes EXECUTING a test runner, a build, or a compiler toolchain,
+  PLUS container starts, installs, or saturating processes. **The interpreter is how you RECOGNISE such
+  a process, never WHY it disqualifies.**
+- **(a2) READING** means greps and file reads, and processes competing for nothing — DISCLOSED, COUNTED
+  and NAMED rather than assumed absent.
+
+The counter-example that earned it is in this feature's own artifacts: run 2's post-hoc read found **38
+processes that started inside [START_GATE, END_NUMBER]**, and every one of them is a kernel worker
+(`kworker/*` — `contamination_read.txt`, QUANTITY 1). A rule written as "any process created inside the
+window disqualifies the run" would have thrown a clean gate away over kernel housekeeping; a rule
+written as "the interpreter is the disqualifier" keeps it, because none of those 38 can execute our
+suite. The wording above is what is left after that measurement — which is why it is an amendment with
+an author rather than a convention that was always there.
+
+**THE BASE RUN'S RETAINED `snapshot.sh` IS DEFECTIVE, AND ITS START-TIME COLUMN IS WORTHLESS.** The
+script is `/tmp/base-diff-9af40d05-DKqmlg/run/snapshot.sh` and `:12` reads `ppid=$2; st=$20`. In shell,
+`$20` is `${2}0` — the ppid followed by the character `0` — not the twentieth positional parameter, so
+the column it wrote is `ppid+"0"`. The retained `pre-snapshot.tsv` shows exactly that: `00` for pid 1
+(ppid 0), `20` for pid 10 (ppid 2), and so on. Consequences, both stated: the base contamination verdict
+**HOLDS**, because it rested on PID PRESENCE (membership of a pid in the pre-snapshot and the
+end-snapshot), never on tick ordering, so the defective column was never load-bearing — and the column
+is now LABELLED defective so no later reader derives an ordering from it. Its build claim — "the base
+built inside 773.75 s" — is **UNVERIFIABLE**: the tree it would be read from was deleted by hygiene (the
+scratch now holds `home/`, `nc/`, `run/`, `tmp/` and no repository), so no `dist` mtime survives; 773.75 s
+survives only as that run's vitest `Duration` (`base-gate.log:8642`).
+
+**THE PIN'S LIMIT IS A REVIEW OBLIGATION, NOT A TEST GAP.** L20 stated that deleting the module-level
+CALL while keeping a literal `20 000` is not observable from a test without the forbidden knob. That is
+now weaker than the tree: each budget constant is the guard's **RETURN** —
+`test/fixtures/launcher-harness.ts:119` `export const READINESS_BUDGET_MS =
+readinessBudgetBelowTestTimeout(20_000, GOVERNING_TEST_TIMEOUT_MS);` — so there is **no bare literal left
+to keep**. A bypass therefore requires TWO edits in ONE hunk: delete the call AND inline a number in its
+place. That is still not test-observable, and it does not need to be: it is a hunk a reviewer cannot
+miss, so the obligation moves to review, where it belongs — the record should say that rather than imply
+a test covers it.
+
+**THE `eleven` THAT SHOULD BE `ten`.** `test/dimensions/wiki-topology-rows.test.ts:43` says "eleven
+provisions across nine cases". The measurement is TEN: at `c96b31f4^` the file held nine cases and ten
+`withStack(...)` call sites (the tenancy case nests two Stacks), and nothing else provisioned. The
+correction belongs to that file, which is outside this task's edit surface, so it is recorded here: the
+comment over-counts by one and the number that belongs there is `ten`.
+
+**`/tmp/t14-red` NO LONGER EXISTS.** T14's red was staged there and hygiene destroyed it after the T14
+commit — `ls /tmp/t14-red` -> `No such file or directory`. Anything that wants T14's red has to re-take
+it, which is why the record keeps the SHAPE of the failure rather than a path that is gone.
+
+**THE CENSUS FILE'S BUDGET, MEASURED NOW rather than quoted.** `test/package-selection-union.test.ts` is
+limited to 399 counted lines (`eslint.config.mjs:277` `"max-lines": ["error", { max: 399,
+skipComments: true, skipBlankLines: true }]`). Measured with `max-lines` forced to 1:
+`File has too many lines (289)` — so **289 of its 399**, with 110 to spare. A 425-line scanner could not
+have lived there: that would have been an ELEVENTH `max-lines` excess, which is the reason the census
+guard lives in `test/dimensions/wiki-projection-sole-writer.test.ts` instead.
+
+**6. THE HAND-BACK PILE — NAMED, NOT ABSORBED.**
+
+Each item below is a finding this feature produced, measured, and does NOT own. None is repaired here;
+each is handed to the unit that owns it, with the evidence that makes it actionable.
+
+1. **FIVE REASON-LESS SKIPS, whose reasons now exist in this record and nowhere in the output.** The
+   runner prints `5 skipped` and no reason (§4a). The fix belongs to the runner's reporting, not to
+   this feature's seams.
+2. **`//#build` IS UNREACHABLE FROM THE GATE** — `turbo.json:101`-`:104` `"dependsOn": []` — so a root
+   distribution build is UNOBSERVABLE from `turbo run test --filter=//` (§4b). Whether the gate SHOULD
+   observe it is a task-graph decision, and it belongs to the unit that owns `turbo.json`.
+3. **EVERY TAGGED BLOCK IS EMITTED TWICE** — observed: `[NUMBER CORPUS-1 EDGES]` at `gate.log:5138` and
+   again at `:5153`, `[NUMBER CORPUS-2 EDGES]` at `:5181` and `:5205`, byte-identical, four lines for two
+   numbers; `[LIFTING GHOSTS ...]` likewise at `:5157` and `:5209`. With two corpora in the gate, the log
+   is an INVITATION TO SUM TWO CORPORA — and to sum each of them twice. The print lives in the
+   divergence suite; the decision belongs to whoever owns that print.
+4. **`docs/turborepo.md:47`-`:51` CONTRADICTS THE TREE ON HOW THE DATABASE IS PROVISIONED.** The record
+   says every `test` task runs against **one** database provisioned once by `test/global-setup.ts` and
+   seeded per worker; the tree provisions a throwaway database per test file/process
+   (`odd/tasks/test-database-isolation.md:52`-`:54`: 73 distinct per-run databases, 57 pids, peak 9
+   against `maxWorkers: 4` at `vitest.config.ts:73`). One of the two documents is wrong and neither is
+   this feature's.
+5. **THE RECORD COUNT DISAGREES WITH ITSELF:** `docs/AGENTS.md:24` says **nineteen** internal records,
+   `docs/README.md:27` says **twenty-one**, and the index at `docs/README.md:36`-`:56` has **21 rows**
+   (23 top-level `docs/*.md` files minus `README.md` and `AGENTS.md` = 21). The stale number is the
+   nineteen.
+6. **NO RECORD STATES WHY THERE IS ONE CONTAINER RATHER THAN ONE PER WORKER.** Searched for, not
+   assumed: `git log --all --format='%H %s%n%b' | grep -ci 'one container per worker'` -> `0` over
+   **2871** commits reachable from `--all` (`git rev-list --all --count`; `HEAD` alone is 2661). The
+   tree's documents state one container and state `maxWorkers: 4`; not one of them explains the
+   relationship between the two numbers, and that is a record gap whatever the answer turns out to be.
+7. **PEAK-9 CONCURRENT DATABASES VERSUS `maxWorkers: 4` IS UNEXPLAINED**
+   (`odd/tasks/test-database-isolation.md:52`-`:54` against `vitest.config.ts:73`). Nine is more than
+   twice the worker cap, so either a second axis of concurrency exists or the census counts something
+   other than live suites. Nobody has established which.
+8. **`createSuiteDatabase` / `withClient` HAVE NO CONNECT OR STATEMENT BUDGET** —
+   `test/fixtures/per-run-database.ts:57` (`createSuiteDatabase`) and the `withClient` helpers at
+   `test/fixtures/per-run-database.test.ts:67` and `test/fixtures/adopted-container-schema.test.ts:63`
+   open a pool and a client with no ceiling and no deadline, so a hung server is a hung suite.
+9. **`runToExit` AWAITS `launch().exited` UNBUDGETED** — `test/fixtures/launcher-harness.ts:256`. The
+   readiness wait was given a budget by T16; the exit wait was not, so the next deadline a case meets can
+   again be the runner's own.
+10. **THE 265-SITE NO-DATABASE SKIP RATCHET IS ITS OWN WORK LIST** — `265 sites in 77 files, four
+    declared shapes the scanner cannot see` (`gate.log:8592`, and the blind-spot declaration's own
+    words in `test/dimensions/wiki-projection-sole-writer.test.ts`). A frozen count is not a fix; the
+    sites are.
+11. **TWO PROBES THE VERIFIER OFFERED AND NOBODY TOOK:** a GRAPH-AUTHORITY TEXT SCAN (a grep-level rule
+    that no viewer or eval module reads body-derived membership, complementary to the behavioural
+    witnesses) and a NUMBER-IS-REQUIRED PIN (the divergence suite must FAIL rather than print nothing
+    when no number was taken). Both are cheap, both are outside this feature's surfaces.
+
+**7. WHAT THIS TASK DID NOT DO.** No suite was run: T19 is a record edit, and the gate of record it
+writes down is run 5 on `73c0f67a`. No production file, test, fixture or lint baseline was touched, so
+there is no RED to observe and none is claimed: the verification this task owes is structural — one path
+modified, the table complete with a full SHA in every Commit cell (T10's documented exception is a
+verdict instead of a diff, T19's is this uncommitted edit), and every anchor re-read rather than
+inherited. Nothing was committed and no SHA was invented.
