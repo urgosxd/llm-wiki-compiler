@@ -9,62 +9,9 @@
     "unowned": 3
   },
   "graph": {
-    "edges": [
-      {
-        "source": "concepts/alpha",
-        "target": "concepts/beta"
-      }
-    ],
-    "nodes": [
-      {
-        "degree": 0,
-        "directory": "concepts",
-        "id": "concepts/Foo Bar",
-        "kind": "concept",
-        "slug": "Foo Bar",
-        "title": "Foo Bar"
-      },
-      {
-        "degree": 1,
-        "directory": "concepts",
-        "id": "concepts/alpha",
-        "kind": "concept",
-        "slug": "alpha",
-        "title": "Alpha"
-      },
-      {
-        "degree": 1,
-        "directory": "concepts",
-        "id": "concepts/beta",
-        "kind": "concept",
-        "slug": "beta",
-        "title": "Beta"
-      },
-      {
-        "degree": 0,
-        "directory": "concepts",
-        "id": "concepts/empty-edge",
-        "kind": "concept",
-        "slug": "empty-edge",
-        "title": "Empty Edge"
-      },
-      {
-        "degree": 0,
-        "directory": "concepts",
-        "id": "concepts/orphan",
-        "kind": "concept",
-        "slug": "orphan",
-        "title": "Orphan"
-      },
-      {
-        "degree": 0,
-        "directory": "concepts",
-        "id": "concepts/研究",
-        "kind": "concept",
-        "slug": "研究",
-        "title": "研究"
-      }
-    ]
+    "available": false,
+    "edges": [],
+    "nodes": []
   },
   "index": {
     "available": true,

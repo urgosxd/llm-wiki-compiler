@@ -107,6 +107,22 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/ci/fallow-report-gate.test.ts",
   "test/config-prose-rot-guard.test.ts",
   "test/dimensions/kg-config-laziness.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: T4a of `odd/tasks/wiki-topology-flip.md` wrote
+  // this file as S3's sole-writer pin, and it reads the tree AS TEXT — `readdirSync`/`readFileSync`
+  // over the declared production roots plus a write-statement regex — so its import closure is empty
+  // BY DESIGN and not by accident: `node:fs`, `node:path`, `node:url` and `vitest` are the whole of
+  // it, and there is no repo module for a package filter to follow. Its subject is not one package
+  // but FOUR production roots across three of them (`packages/wiki/src`,
+  // `packages/llmwiki-kg/ts/src`, `packages/foundation/src`, `src`), so the repository-wide test tree
+  // is its correct home and it must NOT be relocated under one of the packages it censuses: doing so
+  // would let `turbo run test --filter=@repo/wiki` run an assertion about kg and foundation, the
+  // false attribution `scripts/package-selection.ts` refuses for `test/artifact`. It is LIVE
+  // coverage, not dead weight: measured, no second witness asserts that `wiki.page_links` /
+  // `wiki.page_nodes` have exactly one production writer holding exactly four statements — the other
+  // suites that touch those tables are fixtures and diff/vigencia cases for their own rules — so
+  // retiring this file would retire S3's exclusivity claim in silence. There is nothing to fix; a
+  // repository-wide text census lands here by construction.
+  "test/dimensions/wiki-projection-sole-writer.test.ts",
   // LEGITIMATELY ORPHAN, investigated not pasted: test/engines-node-range.test.ts,
   // test/hook-node-selection.test.ts and test/hooks-wiring.test.ts are the hook-chain and
   // `engines` guards added by odd/tasks/fix-husky-gate-fails-open.md. Each imports no repo

@@ -226,6 +226,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T11 | S3, S15 | worker | done | pending close-out |
 | T12 | S3, S15 | worker | done | pending close-out |
 | T13 | S5, S6, S11 | worker | done | pending close-out — see L16 |
+| T14 | S2, S3, S13, S15 | worker | done | pending close-out — see L17 |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -339,6 +340,17 @@ number, and asserted nothing. F4: the comparison's right-hand membership was the
 not the resolver's index's, so drift between them could narrow the bodies side into agreement. F5: the
 table above still showed T0 and T10 pending. This task changes NO production file: two test files, one
 fixture, and this record. See L16.
+
+T14 — THE TWO FAILURES THE GATE OF RECORD FOUND AT `eb8670eb`, repaired by measurement and by RULING.
+F1 (S13): the frozen orphan ratchet fired on this feature's own T4a pin — the pin existed and nothing
+reached it. F2 (S15): the `viewer.snapshot` parity golden held a populated graph the flipped viewer no
+longer serves in file mode, and F3 (the parity coverage gate) was F2's cascade, not a second defect.
+F1's fix is ONE `FROZEN_ORPHANS` row carrying the contract's own justification, ruled as option 1
+because a row is that contract's mechanism for an INVESTIGATED orphan while pasting a name is what it
+forbids; reachability by relocation or by a minted production inventory module was RULED OUT, not
+skipped. F2's fix is a golden recording the honest `available: false` graph, with the coverage that
+surface loses named, since the capture runs in the named no-database mode and has no log to read. No
+production file changed: two test files and one golden. See L17.
 
 ## Log
 
@@ -3178,3 +3190,172 @@ refactored twice to clear the lint ratchet after the first pair of runs — in a
 `ls -d /tmp/t13-*` now answers nothing.
 
 T13 is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed.
+
+**L17** (T14, worker): THE TWO FAILURES THE GATE OF RECORD FOUND AT `eb8670eb`, EACH REPAIRED BY
+WHAT DECIDED IT — a MEASUREMENT for one, a RULING for the other. Serves **S13** (the gate's findings
+are the deliverable here; T10 stays pending because the gate must be re-run on the final tree in a new
+window), **S15** (the surface's honest unavailable signal, recorded rather than absorbed), **S2** (no
+body-derived graph is reintroduced to keep a golden populated) and **S3** (the sole-writer pin that
+raised F1 stays, attributed and justified). **No production file changed**: two test files, one golden
+and this record. The gate reported three failures and there are TWO defects: F3 is F2's cascade.
+
+**F1 (blocker, S13) — THE ORPHAN RATCHET FIRED ON THIS FEATURE'S OWN T4a PIN, AND THE DISPOSITION IS
+THE CONTRACT'S OWN MECHANISM FOR AN INVESTIGATED ORPHAN.**
+`test/package-selection-union.test.ts` reported `expected [ …(41) ] to deeply equal [ …(40) ]` with the
+received-only row `+ "test/dimensions/wiki-projection-sole-writer.test.ts"`, and the partition census
+printed `orphan=41 uncovered=0 collected=1378 distinct=1378`. MEASURED: the pin imports `node:fs`,
+`node:path`, `node:url` and `vitest` and nothing else (`:55-59` of the file), reading the production
+tree as TEXT, so its import closure is empty and it lands in `orphan` by construction — no `@repo/*`
+filter can follow a module it never imports.
+
+The ratchet's own contract, verbatim (`test/package-selection-union.test.ts:78-82`): *"THE DIRECTION
+MATTERS. A NAME APPEARING HERE IS A REGRESSION TO INVESTIGATE, not a line to paste: it means a test
+reached no package source root and no meta root, which is exactly the hole this guard exists to catch,
+so find out why it stopped being attributed before touching this list. A name DISAPPEARING is a
+decrease — delete its entry. Never regenerate the list to make a red test pass."* And `:69-71`: *"the
+leftover bucket must be empty. A name appearing there now fails the run instead of needing to be added
+to a list, so a new unreachable test cannot be absorbed by editing this constant."*
+
+Three repairs were considered against evidence and TWO WERE RULED OUT by the Manager rather than
+skipped by this task: (2) RELOCATING the pin under `packages/wiki/src` so the directory clause
+attributes it to `@repo/wiki` — refused because the pin censuses FOUR production roots across three
+packages, so one package's filter would run an assertion about the other three, which is the false
+attribution `scripts/package-selection.ts:147` names (*"contorting a test to satisfy a census, which
+widens a ratchet instead of answering it"*) pointed the other way; (3) MINTING
+`packages/wiki/src/dimensions/wiki/writer-inventory.ts` as production data imported by the pin —
+refused because it creates production code to satisfy a census and overturns the pin's own recorded
+decision (its `:51`, *"no production module is minted to hold it"*); (4) leaving it red — refused
+because it reports a defect where there is a legitimately orphan repository-wide pin. The RULING is
+option (1): one row is not a widening, since the ratchet's subject is UNREVIEWED orphans and its
+prohibition is against pasting a name, while the row is exactly how it records an investigated one —
+the precedent being `test/artifact/kg-container-entry.test.ts`, a repository-level text probe with an
+empty closure.
+
+What was written: ONE entry in `FROZEN_ORPHANS`, in the existing shape and position (alphabetical,
+between `test/dimensions/kg-config-laziness.test.ts` and the `test/engines-node-range.test.ts` block),
+carrying its investigation and naming all three things the ruling requires — (a) that the pin reads
+the tree as text so its closure is empty BY DESIGN and not by accident; (b) that its subject spans
+four production roots across three packages, so the repository-wide test tree is its correct home and
+it must not be relocated under one of the packages it censuses; (c) that it is LIVE coverage and not
+dead weight — MEASURED, no second witness asserts that `wiki.page_links` / `wiki.page_nodes` have
+exactly one production writer holding exactly four statements — MEASURED: `grep -rn
+"sole-writer|SOLE_WRITER|sole writer"` over `test/ packages/ src/ scripts/` answers this test file's
+own declaration (`:111`, `:240`, `:255`) plus THREE POINTERS TO IT and no second assertion
+(`topology-projection.ts:105` and `topology-emission.ts:524` name it in their doc blocks, and
+`test/fixtures/wiki-flip-surfaces.ts:300` says the sole-writer rule is untouched by the row it
+removes) — while the other suites that touch the two tables are fixtures and diff/vigencia cases for
+their own rules — so retiring this file would retire S3's exclusivity claim in silence. There is
+nothing to fix; a repository-wide text census lands here by construction.
+`git diff --numstat test/package-selection-union.test.ts` answers `16 0` — SIXTEEN INSERTIONS, ZERO
+DELETIONS: no threshold, no clause, no `META_ROOTS` entry, no second list member, nothing else in that
+file moved.
+
+**F2 (blocker, S15) — THE PARITY CAPTURE HAS NO LOG, SO THE GOLDEN RECORDS THE HONEST
+`available: false`, WITH THE COVERAGE IT LOSES NAMED.**
+The gate reported `Golden drift for surface "viewer.snapshot"` with `+ "available": false, + "edges":
+[], + "nodes": []` where the golden held a populated graph. MEASURED BEFORE DECIDING, and the answer
+is that no log is reachable at that surface: `test/parity-default.test.ts:52` calls `useFileMode()`,
+whose hook (`test/fixtures/file-mode.ts:124`) deletes every database variable the resolver reads as
+well as the test channel's, so the capture runs in the NAMED NO-DATABASE MODE its own header declares
+(`:42-47`, *"Every surface captured below reads the parity corpus from DISK … the file's mode is the
+named no-database mode"*). With no database there is no Stack, therefore no topology log:
+`buildViewerSnapshot` reads its edges at `packages/wiki/src/viewer/snapshot.ts:179` through
+`readWikiGraphEdges`, whose file arm is `:253` `file: async () => undefined`, and `:204` hands that to
+`buildSnapshotGraph` (`:221`), whose whole rule is `:225` `edges === undefined ? unavailableGraphData()
+: buildGraphData(pages, edges)`. `available: false` is therefore the HONEST answer there, and blessing
+a populated golden would have required exactly the body-derived graph S2 deletes.
+
+MEASURED, and stated rather than assumed: NO PRODUCTION CALLER SUPPLIES THE EDGES, so there was no
+unwired call site to repair. The edge read is INSIDE `buildViewerSnapshot` (`:179`), so every
+production caller (`viewer/server.ts:149`, `viewer/api-pages.ts:297`, `context/build.ts:129`,
+`api/src/main.ts:337`, `api/src/host/running-host.ts:57`, `api/src/host/recovery-host.ts:92`,
+`api/src/host/tenants.ts:95`) receives the same log read and NONE of them passes a membership; the
+`undefined` arm is the file mode itself and not a caller's omission.
+
+What the surface now says that it did not before, and what that costs — THE RECORD WORD FOR WORD:
+**the `viewer.snapshot` parity surface no longer covers graph CONTENT, by construction: it is a
+no-database capture, so its graph is `{ available: false, nodes: [], edges: [] }` and it pins the
+honest unavailable signal (plus the `available` field the pre-flip golden predates) instead of a
+populated graph. Graph content is still pinned, and this is where: `test/wiki-topology-materialized-by-production.test.ts:76-80` (a real Stack, the production seam only: `available === true` and
+`edges.length > 0`), `test/viewer-graph.test.ts:232-272` (`buildGraphData` over a supplied projection:
+a body edge absent from the projection vanishes, a projected edge absent from the body appears,
+out-degree comes from the projection) and `test/topology-flip-witnesses.test.ts:158,191` (the
+projection-backed witnesses: the ghost node over `/api/graph`, and the positive `graph-neighbor`
+annotation).** `test/viewer-graph-unavailable.test.ts:15-16` already pinned this exact unavailable
+shape in file mode, so the new golden AGREES with a standing pin rather than minting a new claim.
+
+The golden change is the graph block and nothing else: `git diff --numstat
+test/parity/__golden__/viewer.snapshot.json` answers `3 56` — three lines in, fifty-six out, every
+other captured field (`counts`, `index`, `pages`, `project`, `recentPages`, `root`, `sourceFilenames`,
+`stateStatus`) byte-identical, and every other surface (`sdk.status`, `sdk.lint`, `sdk.exportJson`,
+`sdk.listPages`, `sdk.getPage`, `sdk.exportOkf`, `mcp.resources`) reproducing its stored golden with no
+diff at all. A 13-line comment at the capture (`test/parity-default.test.ts:234-246`) states why the
+golden holds no graph, names the three suites that still pin the content, and says that
+hand-deriving nodes and edges here is the flag S2 deletes — written so the next reader does not
+"repair" a golden that is telling the truth.
+
+**F3 (cascade) — GONE WITH F2, NOT PAPERED OVER.** The coverage gate failed because the capture
+THREW, so `viewer.snapshot` never joined `captured`; with the golden honest the case passes, the
+surface is recorded, and `parity coverage gate > captured every deterministic surface (minus justified
+deferrals)` passes with `captured` equal to `DETERMINISTIC_SURFACES` minus an empty deferral list.
+
+**CHECKS ACTUALLY RUN, exact commands and observed results.**
+
+- BOTH FAILURES OBSERVED FIRST, at `eb8670eb` with no edit in the tree (`/tmp/t14-red/before.log`):
+  `node node_modules/vitest/vitest.mjs run test/package-selection-union.test.ts test/parity-default.test.ts`
+  → exit 1, `Test Files 2 failed (2)`, `Tests 3 failed | 14 passed (17)`; the three failures byte-for-byte
+  as the gate reported them, including the received-only orphan row and the three-line `+ "available":
+  false, + "edges": [], + "nodes": []` drift.
+- AFTER the golden edit and before the ruling (`/tmp/t14-red/after.log`): same command → exit 1,
+  `Test Files 1 failed | 1 passed (2)`, `Tests 1 failed | 16 passed (17)` — `test/parity-default.test.ts`
+  fully green (F2 and F3 closed), the ratchet still red pending the ruling.
+- AFTER the ruling's row: `node node_modules/vitest/vitest.mjs run test/package-selection-union.test.ts`
+  → exit 0, `Test Files 1 passed (1)`, `Tests 12 passed (12)`, census
+  `selection buckets: @repo/foundation=899 @repo/wiki=821 @repo/kg=1030 @repo/api=76 meta=83 orphan=41 uncovered=0 collected=1378 distinct=1378 multiPackage=891`.
+- THE ASSIGNMENT'S OWN TWO-FILE COMMAND, final tree: `node node_modules/vitest/vitest.mjs run
+  test/package-selection-union.test.ts test/parity-default.test.ts` → exit 0, `Test Files 2 passed (2)`,
+  `Tests 17 passed (17)`.
+- THE FLIP'S OWN SIX SUITES, final tree: `test/topology-flip-divergence.test.ts
+  test/topology-flip-surfaces.test.ts test/topology-flip-witnesses.test.ts
+  test/wiki-topology-materialized-by-production.test.ts test/wiki-topology-repair-materializes.test.ts
+  test/dimensions/wiki-projection-sole-writer.test.ts` → exit 0, `Test Files 6 passed (6)`,
+  `Tests 22 passed (22)`, `[test-database] started pgvector/pgvector:pg16 container determined_davinci
+  on postgres://test:test@localhost:34522/test … schema replayed`. The printed lines were compared
+  against the ones this record carries, line by line with `grep -Fx`: `[POPULATION CORPUS-1 PRE-FLIP
+  BODIES] edges 4 nodes 4 excluded edges 0 excluded nodes 1`, `[POPULATION CORPUS-1 LOG FOLD] edges 2
+  nodes 3 excluded edges 0 excluded nodes 0`, `[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22
+  excluded edges 0 excluded nodes 0`, `[POPULATION CORPUS-2 LOG FOLD] edges 19 nodes 20 excluded edges
+  0 excluded nodes 0`, `[NUMBER CORPUS-1 EDGES] bodies_not_in_log edges 0 nodes 0 [] |
+  log_not_in_bodies edges 0 nodes 0 []`, `[NODE RESIDUAL CORPUS-1] … nodes 1
+  ["concepts/retired-note"]` — every one IDENTICAL to its recorded copy. The single line that is not
+  byte-identical is `[NODE RESIDUAL CORPUS-2]`, whose numeric and identity content is identical
+  (`edges 0 nodes 2 ["concepts/retired-appendix","concepts/retired-handbook"] | log_not_in_bodies
+  edges 0 nodes 0 []`) and whose trailing parenthetical this record abbreviates as `(…)`; nothing in
+  the measurement moved. THE SOLE-WRITER COUNT stood: four statements in one writer file
+  (`packages/wiki/src/dimensions/wiki/topology-projection.ts`), tally `delete wiki.page_links`,
+  `delete wiki.page_nodes`, `insert wiki.page_links`, `insert wiki.page_nodes`
+  (`test/dimensions/wiki-projection-sole-writer.test.ts:265`).
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics (the root program excludes
+  `**/*.test.ts`, so this covers the tree the golden and the record describe, not the two test files;
+  neither test file gained a type error — the comment and the row are not type-bearing).
+- `corepack pnpm run lint` → exit 1 with the TEN INHERITED EXCESSES and ZERO lines naming this task's
+  files (`test/parity-default.test.ts`, `test/parity/__golden__/viewer.snapshot.json`,
+  `test/package-selection-union.test.ts`): `document-consolidation.ts:214` and `:427`,
+  `flip-certificate.ts:641` and `:494`, `live-projection.test.ts:182`, `verdict-writers.test.ts:126`,
+  `source-forget.test.ts:610` and `:431`, `reclassify.test.ts:541`,
+  `page-removal-retires-graph.test.ts:475`.
+- `git status --short` → exactly FOUR paths, all inside this task's allowed surfaces:
+  `M odd/tasks/wiki-topology-flip.md`, `M test/package-selection-union.test.ts`,
+  `M test/parity-default.test.ts`, `M test/parity/__golden__/viewer.snapshot.json`.
+
+**NOT RUN, declared rather than implied.** The gate of record: **T10 STAYS PENDING** — the gate must
+be re-run on the FINAL tree, in a new window, after this row closes, and nothing in this task may
+report it as done by proxy. No mutation pin: F1 is an attribution pin and F2 a frozen-byte capture, so
+neither rule is the comparison S10 is about; F1's own reach was measured by the census above
+(`orphan=41`, the row observed as received-only) rather than asserted from a list. No production file
+changed, so no behaviour changed and no witness needed re-pinning.
+
+T14 is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed. The
+scratch that took these logs (`/tmp/t14-red/before.log`, `after.log`, `flip.log`, `lint.log`,
+`union-after.log`, `both-after.log`) lives OUTSIDE the worktree and was left in place for the reader;
+the parent removes it.
