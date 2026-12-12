@@ -232,7 +232,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T17 | S13 (two stated rules; test-only — linked to S9, whose instrument it freezes) | worker | done — see L20 | `f1336deb07464b526dcc49f99f1b9935b1dc4d94` |
 | T18 | S13 (the gate's shape, over the population the census prints; test-only — linked to S9) | worker | done — see L21 | `73c0f67a0895b14fb26f60aa4968cf7bc94b315f` |
 | T18b | S13 (the pre-commit gate must PASS and must not be suppressed; test-only — linked to S9) | worker | done — see L22 (the scanner moved out, `fallow:ci` is clean, the header names the real gate home, and the pin's package-selection bucket moved orphan -> meta as a DECREASE, granted union-path edit) | `73c0f67a0895b14fb26f60aa4968cf7bc94b315f` |
-| T19 | S1–S15 (the close-out record: the commit map, the gate of record, the readiness finding, the corrections and the hand-back pile) | worker (doc edit) | done — see L23 | pending close-out — this document edit, committed by the parent |
+| T19 | S1–S15 (the close-out record: the commit map, the gate of record, the readiness finding, the corrections and the hand-back pile) | worker (doc edit) | done — see L23 | `1b200f4c95ce0547f89e41d3724a05d5947dc877` — the close-out edit, docs-only, made after the gate, its parent being the gate tree `73c0f67a0895b14fb26f60aa4968cf7bc94b315f`; this row's OWN SHA is intentionally unnamed for the same reason, since a commit cannot name itself |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -4319,12 +4319,21 @@ Nothing below is claimed from memory. Every `path:line` was re-opened at `73c0f6
 confirmed; the SHAs were copied from `git log`; each gate figure was re-read from the retained log that
 contains it. `git status --short` after this edit shows exactly one path, this file.
 
-**1. THE COMMIT MAP — 22 COMMITS SINCE `9af40d05`, HEAD `73c0f67a`, TREE `25c69d94`.**
+**1. THE COMMIT MAP — 22 COMMITS CARRY THE FEATURE'S WORK UP TO `73c0f67a`, THE TREE THE FINAL GATE VERIFIED, TREE `25c69d94`. THE GATE DID NOT RUN ON THE CLOSE-OUT EDIT THAT FOLLOWS IT: THAT IS A 23RD COMMIT, `1b200f4c`, DOCS-ONLY, MADE AFTER THE GATE AND CHANGING NO BEHAVIOUR, SO THE GATE CONTINUES TO DESCRIBE THE CODE.**
 
-`git rev-list --count 9af40d05..HEAD` -> **22**. `git rev-parse HEAD` ->
-`73c0f67a0895b14fb26f60aa4968cf7bc94b315f`. `git rev-parse --short=8 HEAD^{tree}` -> `25c69d94`.
+AS-OF-THE-GATE MEASUREMENTS, pinned to the gate tree by name rather than to a moving HEAD:
+`git rev-list --count 9af40d05..73c0f67a` -> **22**. `git rev-parse 73c0f67a` ->
+`73c0f67a0895b14fb26f60aa4968cf7bc94b315f`, whose tree is
+`git rev-parse --short=8 73c0f67a^{tree}` -> `25c69d94`. The close-out edit that followed the gate is
+`1b200f4c95ce0547f89e41d3724a05d5947dc877`, docs-only; this correction is a further docs-only commit,
+also made after the gate. THE RECORD DOES NOT NAME ITS OWN COMMIT, and the reason is structural rather
+than modest: a commit cannot name itself, so any document that wrote its own SHA or its own count would
+be wrong the instant it was written. The gate ran on neither docs commit — they change no behaviour — so
+it continues to describe the code of `73c0f67a`, and no figure above moves when a docs commit lands on
+top of it.
 The map below is those 22 commits in the order they landed, so the feature reads as a sequence rather
-than as twenty-two unrelated hashes. Every row of the task table carries the full SHA it landed in.
+than as twenty-two unrelated hashes. Every row of the task table carries the full SHA it landed in,
+except T19's own row, which cannot name the commit that carries it.
 
 | # | Commit | Subject | Holds |
 | --- | --- | --- | --- |
