@@ -227,6 +227,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T12 | S3, S15 | worker | done | pending close-out |
 | T13 | S5, S6, S11 | worker | done | pending close-out — see L16 |
 | T14 | S2, S3, S13, S15 | worker | done | pending close-out — see L17 |
+| T15 | S13 (the gate) | worker | PENDING — see L18: the measured per-file cost of the ten added suites is recorded, the one per-case waste is removed, and the residual the differential attributes to them is not a per-file cost, so the next lever is a manager decision | pending close-out — see L18 |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -351,6 +352,15 @@ forbids; reachability by relocation or by a minted production inventory module w
 skipped. F2's fix is a golden recording the honest `available: false` graph, with the coverage that
 surface loses named, since the capture runs in the named no-database mode and has no log to read. No
 production file changed: two test files and one golden. See L17.
+
+T15 — THE SUITE COST OF THIS BRANCH'S OWN TEN ADDED TEST FILES, measured before anything was changed.
+The assignment's differential (full suite at `391798f8` with the ten files moved aside: 923.96 s ->
+778.31 s, -15.76%) defines the task; the measurement below does not change it and does not re-run it.
+What the measurement does is state WHERE those ten files' cost is, and it is not where a per-file
+change could reach: their own reported test time is 3,344 ms of the run's 923.96 s (0.36%), each one
+creates a per-run database AT MOST ONCE per process and seven of them create one at all, and a schema
+replay measures ~0.1 s. One file did carry per-case waste and it is gone (373 ms -> 67-185 ms across
+three runs). No production file changed: one test file and this record. See L18.
 
 ## Log
 
@@ -3359,3 +3369,106 @@ T14 is `done` on the evidence above, `Commit: pending close-out`, and nothing wa
 scratch that took these logs (`/tmp/t14-red/before.log`, `after.log`, `flip.log`, `lint.log`,
 `union-after.log`, `both-after.log`) lives OUTSIDE the worktree and was left in place for the reader;
 the parent removes it.
+
+**L18** (T15, worker): THE TEN ADDED SUITES' OWN COST, MEASURED BEFORE IT WAS TOUCHED. Serves **S13**
+(the gate's wall time is the subject) and **S9** (a duration may be PRINTED, and nothing here asserts
+one). **No production file changed**: one test file and this record. The differential that defines the
+task is taken as given and was NOT re-run — the full suite is not this row's to run (T10 stays
+pending).
+
+**1. Per-file cost at HEAD, from the retained gate of record** (`/tmp/gate2-1797035104-941224/gate.log`,
+read only, not modified). Every duration below is that log's own `✓ test/… (N tests) XXXXms`:
+`test/dimensions/wiki-topology-rows.test.ts` 373 ms, `test/topology-flip-divergence.test.ts` 694 ms,
+`test/topology-flip-witnesses.test.ts` 649 ms, `test/topology-flip-surfaces.test.ts` 411 ms,
+`test/wiki-topology-materialize-cost.test.ts` 596 ms, `test/wiki-topology-repair-materializes.test.ts`
+338 ms, `test/wiki-topology-materialized-by-production.test.ts` 248 ms,
+`test/viewer-graph-unavailable.test.ts` 24 ms, `test/wiki-topology-materialize-requires-batch.test.ts`
+5 ms, `test/dimensions/wiki-projection-sole-writer.test.ts` 6 ms. **Sum 3,344 ms = 0.36% of the run's
+923.96 s.** For context, the run's four slowest files are `test/package-selection-union.test.ts`
+91,091 ms, `test/viewer-host.test.ts` 84,344 ms, `packages/api/src/host/stacks-declaration.test.ts`
+79,941 ms and `test/package-task-gate-parity.test.ts` 73,918 ms — each one of them alone is 22x to 27x
+the whole of the ten files together.
+
+**2. Schema replays: SEVEN, none of them per case.** No file in the ten calls `createSuiteDatabase`
+directly. Each of the seven database-backed files reaches it through ONE hoisted call: `kg-postgres.ts`
+runs `await perRunDatabase()` at module scope (`test/fixtures/kg-postgres.ts:77`), the test-side
+`perRunDatabase` forwards to the package `test/fixtures/per-run-database.ts:89`, `perRunDatabase` is
+MEMOISED per server per process (`packages/llmwiki-kg/ts/src/testing/per-run-database.ts:590-608`,
+`ownSuites.get` -> `ownSuites.set`), and `createSuiteDatabase` — the unmemoised one
+(`:570`) — replays the schema through `withClient(url, (client) => applySchema(client))` (`:576`,
+`applySchema` `:399`). So the count of `createSuiteDatabase` calls is: `wiki-topology-rows` 1,
+`topology-flip-divergence` 1, `topology-flip-surfaces` 1, `topology-flip-witnesses` 1,
+`wiki-topology-materialize-cost` 1, `wiki-topology-materialized-by-production` 1,
+`wiki-topology-repair-materializes` 1; TOTAL 7. The other three create NONE:
+`wiki-projection-sole-writer` reads the production tree as text, `viewer-graph-unavailable` runs in the
+named file mode, `wiki-topology-materialize-requires-batch` asserts a refusal with a handle that never
+issues a statement. One replay measures ~0.1 s (`wiki-topology-materialized-by-production` imports the
+harness, creates its database, replays fifteen schema files and runs its case in 162-183 ms), so the
+seven together are well under a second of the 923.96 s.
+
+**3. What `createKgPostgresHarness` costs, and what it does NOT do.** It never creates a database: it
+reads the process's memoised `DATABASE_URL` and inserts one `stacks` row
+(`test/fixtures/kg-postgres.ts:235-258`). So `withStack` per case (`test/fixtures/stack-harness.ts:38`)
+was ten pool creations and ten stack rows, never ten schema replays — the premise that a per-case
+harness replays the schema does not hold in this tree.
+
+**4. The one per-case waste, removed.** `test/dimensions/wiki-topology-rows.test.ts` provisioned a Stack
+per case — ten `withStack` calls across nine cases, each a new connection pool against a database
+that already existed. Isolation there is `stack_id`, and what a case needs from the previous one is
+only that its rows are gone, so the file now provisions TWO harnesses in `beforeAll` (the second Stack
+is not spare: the tenancy case needs two live identities) and empties the two surfaces it writes
+(`wiki.page_links`, `wiki.page_nodes`) in `beforeEach`. The narrowing is deliberate: `clearStackTables`
+(`test/fixtures/stack-tables.ts:30`) empties thirteen tables, and this file never writes a page row.
+**Not one assertion, message, timeout or recorded line changed** — the ten cases still insert the same
+rows and assert the same full equalities, including the one that must not narrow to `isWikiPageId`.
+
+**5. Before -> after, from vitest's own output** (before = the gate log above; after = THREE full runs of
+the ten paths on this host, the third one being the verification run quoted below):
+`wiki-topology-rows` 373 -> 127 / 67 / 185 ms; `topology-flip-divergence` 694 -> 779 / 835 / 671;
+`topology-flip-surfaces` 411 -> 417 / 458 / 369; `topology-flip-witnesses` 649 -> 732 / 756 / 592;
+`wiki-topology-materialize-cost` 596 -> 537 / 576 / 475; `wiki-topology-repair-materializes` 338 -> 215 /
+226 / 253; `wiki-topology-materialized-by-production` 248 -> 183 / 178 / 216;
+`viewer-graph-unavailable` 24 -> 18 / 30 / 21; `wiki-topology-materialize-requires-batch` 5 -> 4 / 2 / 3;
+`wiki-projection-sole-writer` 6 -> 5 / 4 / 5.
+**Sum 3,344 -> 3,017 / 3,132 / 2,790 ms (-327 / -212 / -554 ms, -9.8% / -6.3% / -16.6%).** Only ONE of
+those deltas is causal: `wiki-topology-rows` fell by 2x to 5.5x, reproduced in isolation (372 and 383 ms
+before the change; 96, 127, 67 and 185 ms after). The rest is file-to-file noise of the same order as
+the change: an isolated run of the untouched `topology-flip-divergence` took 762 ms against the gate
+log's 694 ms, a 1.10x spread on a file nobody edited, and its three after-runs span 671-835 ms.
+
+**6. THE FINDING, and it is why this row is not marked done.** The ten files' own work cannot be the
+145 s. Three other gates of record on THIS host over essentially the same population (9,254-9,595
+tests, logs `/tmp/gate-of-record.log`, `/tmp/gate-253061bc.log`, `/tmp/gate-b5c13a30.log`, 834.28 s,
+941.92 s and 1,072.30 s) show that, over the SAME 1,317 test files present in all of them, the summed
+per-file test time is 1,204,268 ms in one run and 1,761,668 ms in another — a **1.46x spread between
+two runs of unchanged files**, which is larger than the 15.8% the differential attributes to the ten.
+And an isolated A/B on this tree — a fixed control of `test/viewer-host.test.ts` plus
+`packages/api/src/host/stacks-declaration.test.ts`, run alone and then co-scheduled with all ten files
+— moved those two files by +2.2 s and +2.4 s and the whole run by +3.1 s of wall (15.66 s -> 18.75 s).
+So the ten files' marginal cost is seconds on a quiet host, and the mechanism that could turn seconds
+into 145 s is not inside the files: it is TEN MORE WORKER PROCESSES each importing the production
+compiler graph, under the swap pressure this host showed during that gate (`viewer-host`'s 30 s
+timeout fired at an attributed 44,365 ms, and tests that normally take 200 ms reported 25,599 ms).
+Removing that means fewer FILES, and merging them is barred by this row's own verification, which names
+all ten paths. The residual is therefore returned as a decision rather than absorbed: this row records
+what the ten files cost and what was removed, and the manager owns the lever that would reach the rest.
+A restructure of `topology-flip-divergence` was CONSIDERED and RULED OUT, not skipped: it re-stages
+corpus 1 in each number-carrying case, so one shared staging would save ~0.3-0.4 s, and it would spend
+the independence of the feature's central instrument to buy 0.1% of a gate.
+
+**Verified, on the changed tree.** `node node_modules/vitest/vitest.mjs run` over the ten paths ->
+`Test Files 10 passed (10)`, `Tests 34 passed (34)`, exit 0. **All 32 recorded lines are byte-identical
+and in the same order**: their tagged output (`[POPULATION`, `[RAW`, `[NARROWING`, `[EXEMPTION`,
+`[LIFTING`, `[NUMBER`, `[NODE RESIDUAL`) was extracted from the run and from the record's own copy
+(`/tmp/gate2-1797035104-941224/number.log`) and `diff` reported no difference — the node-residual lines
+are compared in FULL, not abbreviated. The bite, the `requireDatabase` refusals and the
+membership-equality assertion are untouched, and each still runs. `node node_modules/typescript/bin/tsc
+--noEmit` -> exit 0. `corepack pnpm run lint` -> exit 1 with the same ten inherited excesses L17 lists
+and ZERO lines naming this task's file (`document-consolidation.ts:214` and `:427`,
+`flip-certificate.ts:641` and `:494`, `live-projection.test.ts:182`, `verdict-writers.test.ts:126`,
+`source-forget.test.ts:610` and `:431`, `reclassify.test.ts:541`,
+`page-removal-retires-graph.test.ts:475`). **NOT RUN, declared rather than implied:** the full suite —
+the gate of record is commissioned separately and **T10 stays pending**. Scratch left OUTSIDE the
+worktree for the reader (`/tmp/ten-before.json`, `ctl-a.json`, `ctl-b.json`, `all_durations.txt`,
+`t15-after.log`, `t15-after2.json`, `record-lines.txt`, `after-lines.txt`, `t15-lint.log`); the parent
+removes it. Nothing was committed and no SHA is invented.
