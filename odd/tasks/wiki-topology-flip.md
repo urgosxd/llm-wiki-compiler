@@ -229,6 +229,7 @@ measured count. A third ending -- excluding it because the number was embarrassi
 | T14 | S2, S3, S13, S15 | worker | done | pending close-out — see L17 |
 | T15 | S13 (the gate) | worker | PENDING — see L18: the measured per-file cost of the ten added suites is recorded, the one per-case waste is removed, and the residual the differential attributes to them is not a per-file cost, so the next lever is a manager decision | pending close-out — see L18 |
 | T16 | S9 (linked: S13's diagnosis-free red is the symptom, not the subject) | worker | done — see L19 | pending close-out — see L19 |
+| T17 | S13 (two stated rules; test-only — linked to S9, whose instrument it freezes) | worker | done — see L20 | pending close-out — see L20 |
 
 T0 — Install the workspace so any test can run at all: `corepack pnpm install --frozen-lockfile`
 (no `node_modules` exists in this worktree in any of the three locations checked). Nothing is
@@ -3663,3 +3664,196 @@ differential over those suites was run for that reason: every observed boot in t
 
 T16 is `done` on the evidence above, `Commit: pending close-out`, and nothing was committed. No SHA was
 invented and T10 was not touched.
+
+**L20** (T17, worker): THE READINESS-EXPIRY DIAGNOSIS AND ITS BUDGET GUARD ARE NOW PINNED, so the
+mechanism cannot regress into the silence three gate runs were spent learning to hear. Serves **S13**
+(the green that a diagnosis-free run produces is worth exactly as much as the diagnosis's
+persistence, and nothing asserted it); linked to **S9** because the instrument it freezes is the one
+S9's failed-run record is read with. **T10 STAYS PENDING** and nothing here reports the gate by
+proxy. **Test-only:** one new test file, two fixture seams, no production file, no assertion in the
+ten topology suites touched.
+
+**1. WHY A PIN WAS OWED AND NOT A COMMENT.** `cc9e03d4` made a slow child report its own expiry, and
+the flip's gate then went green with nothing fired. A payload nobody asserts is a payload the next
+edit may delete while every suite stays green — the mechanism would still be *described* by the
+fixtures' doc blocks and no longer *exist*. So both rules are asserted in a file that can FAIL:
+
+1. **THE EXPIRY PAYLOAD.** `readinessBudgetExpired` in `test/fixtures/launcher-harness.ts` and its
+   CLI-server counterpart in `test/fixtures/run-cli-server.ts` must build text carrying ALL of: the
+   MEASURED milliseconds, the BUDGET in ms, `waited for:`, `spawned:`, `<<<stdout`, `<<<stderr`. The
+   assertion is on the BUILT STRING (`harnessExpiry({…}).message`), with a SYNTHETIC measurement
+   passed in, so there is no spawned process, no timer and no wall clock anywhere in the file; and
+   because the measurement is a parameter, two different measurements must yield two different
+   messages, each printing its own number and neither printing the other's.
+2. **THE GUARD.** A readiness budget greater than or equal to the governing test timeout is
+   UNREPRESENTABLE. Both fixtures now expose the pairing as
+   `readinessBudgetBelowTestTimeout(budgetMs, governingTestTimeoutMs)`, which THROWS when
+   `budgetMs >= governingTestTimeoutMs` and returns the budget unchanged otherwise; each fixture
+   calls it at import with the numbers it actually ships. The file asserts the refusal for the EQUAL
+   case (`30 000` against `30 000`) and the ABOVE case (`REAL_TEST_TIMEOUT_MS + 1`), the admission
+   and unchanged return for a strictly smaller budget, and that each fixture's SHIPPED budget
+   (`20 000` launcher, `25 000` CLI-server) is admitted against the timeout vitest really applies.
+
+**2. THE SEAM, AND WHY IT IS A FUNCTION AND NOT A KNOB.** The check used to be an anonymous
+`if (!(BUDGET < GOVERNING)) throw` at module scope, which nothing could exercise: a test cannot
+re-import the module with a bad pairing without an injection point, and an injection point that
+overrode the budget would be exactly the shape that restores the race the budget prevents. Extracting
+it keeps the refusal (the message bytes are the base's, with the parameter names in place of the
+constants) and makes it callable. Two exports per fixture are new — `GOVERNING_TEST_TIMEOUT_MS` and
+the shipped budget constant — and the budget constants are now the guard's **RETURN** rather than
+literals, so a pairing that inverted could not be written without also not loading. The builders
+gained `export` only; their code is unchanged. Nothing in either fixture gained an option, argument,
+environment variable or default: **the wrong pairing still cannot be expressed, and no new way to
+state a budget exists.**
+
+THE PIN'S OWN LIMIT, stated rather than implied: deleting the module-level CALL while keeping the
+literal `20 000` is not observable from a test without that forbidden knob. What IS observable, and
+what mutation (b2) below demonstrates, is that the refusal is live on the import path — a fixture
+shipping `30 000` fails to load with the guard's own message — and mutation (b) demonstrates that
+deleting the refusal itself fails this file.
+
+**3. RED, OBSERVED BEFORE THE SEAM EXISTED.** `node node_modules/vitest/vitest.mjs run
+test/readiness-expiry-diagnosis.test.ts` → exit 1, `Test Files 1 failed (1)`, `Tests 8 failed (8)`:
+
+```
+TypeError: (0 , readinessBudgetExpired) is not a function
+TypeError: (0 , readinessBudgetBelowTestTimeout) is not a function
+AssertionError: expected 'admit is not a function' to contain 'the readiness budget (30000ms)'
+→ expected [Function] to not throw an error but 'TypeError: admit is not a function' was thrown
+AssertionError: expected undefined to be 30000 // Object.is equality
+```
+
+The last line is the pin working on the runner itself: the test reads the REAL `testTimeout` from
+`vitest.config.ts` (`import vitestConfig from "../vitest.config.js"`, value `30 000`) precisely
+because both fixtures restate that number, and a restatement that drifts would let a budget equal to
+the real deadline pass a guard comparing against a stale one. **GREEN** after the seam: same command
+→ exit 0, `Test Files 1 passed (1)`, `Tests 8 passed (8)`.
+
+**4. THE MUTATIONS — each on a SCRATCH COPY outside the worktree, each restored byte-exactly.** The
+copy is `/tmp/t17/scratch-5t6ZAn` (rsync of this tree with `node_modules` symlinked; the worktree was
+never mutated). Digests of the two fixtures in the WORKTREE, taken before any mutation and identical
+afterwards and in the restored copy (`sha256sum`):
+
+```
+687182ea62ca8d10c1785572215a7a28aa9278a877e059b2d12826a40eabba53  test/fixtures/launcher-harness.ts
+c9bcb0daf9d8395cf7cb7d69db8a42ef045c6fe94f8e6fbc047e07855ac7d793  test/fixtures/run-cli-server.ts
+```
+
+**(a) DROP THE BUDGET FROM THE MESSAGE** — `, against a ${budgetMs}ms readiness budget and a` →
+` and a`, in BOTH builders. `Tests 2 failed | 6 passed (8)`:
+
+```
+FAIL … > the readiness-expiry payload > names the measured wait, the budget, the pattern, the command line and both delimited streams
+AssertionError: expected 'the host never printed its readiness …' to contain 'a 1500ms readiness budget'
+FAIL … > the readiness-expiry payload > carries the same six fields in the CLI-server fixture's voice, labelled with what waited
+AssertionError: expected 'viewer never printed its readiness li…' to contain 'a 1500ms readiness budget'
+```
+
+**(b) DELETE THE GUARD** — the `if (…) throw` body removed from `readinessBudgetBelowTestTimeout` in
+BOTH fixtures, leaving `return budgetMs`. `Tests 2 failed | 6 passed (8)`:
+
+```
+FAIL … > the readiness budget guard > refuses a budget EQUAL to the governing test timeout
+Error: expected the readiness-budget guard to refuse this pairing, but it admitted it
+FAIL … > the readiness budget guard > refuses a budget ABOVE the governing test timeout
+Error: expected the readiness-budget guard to refuse this pairing, but it admitted it
+```
+
+**(b2) THE IMPORT-TIME REFUSAL IS LIVE** — both fixtures made to ship a `30 000` budget through the
+guard. `Test Files 1 failed (1)`, `Tests no tests`:
+
+```
+Error: the readiness budget (30000ms) must be strictly below the test timeout that governs a case (30000ms, vitest.config.ts:4), or the wait can never report before the runner kills the case
+```
+
+**Restore and green control:** the two files were copied back from the worktree into the scratch copy,
+their `sha256sum` re-checked against the digests above (identical), and the same command re-run there
+→ `Test Files 1 passed (1)`, `Tests 8 passed (8)`.
+
+**5. THE CENSUS RECONCILIATION — NO COUNT AND NO ORPHAN ROW WAS EDITED, and that is a finding, not an
+omission.** `node node_modules/vitest/vitest.mjs run test/package-selection-union.test.ts`, before and
+after the new file, verbatim:
+
+```
+before: selection buckets: @repo/foundation=899 @repo/wiki=821 @repo/kg=1030 @repo/api=76 meta=83 orphan=41 uncovered=0 collected=1378 distinct=1378 multiPackage=891
+after:  selection buckets: @repo/foundation=900 @repo/wiki=822 @repo/kg=1031 @repo/api=76 meta=83 orphan=41 uncovered=0 collected=1379 distinct=1379 multiPackage=892
+```
+
+Both runs PASS (`Test Files 1 passed (1)`, `Tests 12 passed (12)`), so neither of the two failures the
+assignment anticipated occurred: the contract asserts its population against the freshly collected
+list rather than a literal, and the new file is **not an orphan** — its import closure reaches
+`@repo/wiki` through `test/fixtures/launcher-harness.ts`'s
+`packages/wiki/src/dimensions/activation.js`, and the four package surfaces each claim it
+(foundation 899→900, wiki 821→822, kg 1030→1031, multiPackage 891→892). `orphan` stayed at 41 and
+`uncovered` at 0, so **`test/package-selection-union.test.ts` was not touched at all** — no threshold
+widened, no `FROZEN_ORPHANS` row minted, no bare filename pasted. The population delta the assignment
+asked for: **files 1378 → 1379**.
+
+**6. WHY THE FILE LIVES AT THE ROOT OF `test/`.** Its subject is TEST INFRASTRUCTURE shared across
+trees that no package owns: the launcher harness serves `packages/api/src/main.test.ts` and
+`packages/api/src/boot-review-surfaces.test.ts`, the CLI-server fixture serves
+`test/viewer-server.test.ts` and `packages/api/src/host/stacks-declaration.test.ts`. Under any one
+package the assertion about the harness would be handed to that package's filter; at the root it is
+attributed by its import closure like every other cross-cutting pin (`test/hooks-wiring.test.ts`,
+`test/vendor-preflight-failfast.test.ts`). `test/readiness-expiry-diagnosis.test.ts`: **196 lines**,
+every function and every case under the ratchet's 39.
+
+**7. CHECKS ACTUALLY RUN, with their scope.** All on this tree, none in the background:
+
+- `node node_modules/vitest/vitest.mjs run test/viewer-host.test.ts packages/api/src/host/stacks-declaration.test.ts test/topology-flip-divergence.test.ts test/topology-flip-surfaces.test.ts test/topology-flip-witnesses.test.ts test/wiki-topology-materialized-by-production.test.ts test/wiki-topology-repair-materializes.test.ts test/dimensions/wiki-projection-sole-writer.test.ts test/dimensions/wiki-topology-rows.test.ts`
+  → exit 0, `Test Files 9 passed (9)`, `Tests 44 passed (44)`. Every recorded number line is
+  BYTE-IDENTICAL to the record: `[POPULATION CORPUS-1 PRE-FLIP BODIES] edges 4 nodes 4 excluded edges
+  0 excluded nodes 1`, `[POPULATION CORPUS-1 LOG FOLD] edges 2 nodes 3 excluded edges 0 excluded nodes
+  0`, `[POPULATION CORPUS-2 PRE-FLIP BODIES] edges 25 nodes 22 excluded edges 0 excluded nodes 0`,
+  `[POPULATION CORPUS-2 LOG FOLD] edges 19 nodes 20 excluded edges 0 excluded nodes 0`, both
+  `[NUMBER … EDGES]` lines at `bodies_not_in_log edges 0 nodes 0 [] | log_not_in_bodies edges 0 nodes
+  0 []`, `[NARROWING CORPUS-1 RHS TARGETS] … edges removed 1 … narrowed edges 3` and
+  `[NARROWING CORPUS-2 RHS TARGETS] … edges removed 2 … narrowed edges 23`.
+- `node node_modules/typescript/bin/tsc --noEmit` → exit 0, no diagnostics.
+- `corepack pnpm run typecheck:tests` → exit 1 with the SAME TWO pre-existing reports L19 recorded and
+  NOTHING else: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline
+  0` and `test/viewer-graph.test.ts: diagnostics decreased from 11 to 0; update the baseline`. This
+  file does not appear in that log at all: **0 diagnostics**, which is the only status it can have.
+- `corepack pnpm run lint` → exit 1 with EXACTLY the ten inherited excesses L18 lists
+  (`document-consolidation.ts:214` and `:427`, `flip-certificate.ts:641` and `:494`,
+  `live-projection.test.ts:182`, `verdict-writers.test.ts:126`, `source-forget.test.ts:610` and
+  `:431`, `reclassify.test.ts:541`, `page-removal-retires-graph.test.ts:475`) and ZERO lines naming
+  `test/readiness-expiry-diagnosis.test.ts`, `test/fixtures/launcher-harness.ts` or
+  `test/fixtures/run-cli-server.ts`. Declared beyond the contract because the diff moves code in two
+  SHARED fixtures: the guard's per-function length and the two files' non-comment line counts are
+  inside the ratchet, which is why the ratchet reports nothing about them.
+- THE DIFFERENTIAL OVER EVERY CONSUMER OF THE TWO FIXTURES, because the moved guard is shared code
+  the request did not name. Every file that imports `fixtures/launcher-harness` or
+  `fixtures/run-cli-server` was run: the required nine (above, 44), the viewer/host batch
+  (`viewer-envelope`, `viewer-fonts`, `viewer-health`, `viewer-pages-stack-scope`,
+  `viewer-query-frontmatter`, `viewer-reviews-api`, `viewer-server-security`, `viewer-server`,
+  `commands/host-command`, `packages/api/src/main-subcommand-flags` → `Test Files 10 passed (10)`,
+  `Tests 90 passed (90)`), the api batch (`packages/api/src/main`, `boot-review-surfaces`,
+  `first-stack-acceptance`, `serve-bind`, `test/host/ingest-job-lint-payload` → `Test Files 5 passed
+  (5)`, `Tests 24 passed (24)`) and the mcp batch (`mcp-auth-policy`, `no-graph-inventory`,
+  `one-image-both-mcp-surfaces`, `stdio-closed-stdin-lg-call`, `stdio-database-handle-lifecycle`,
+  `stdio-self-served-kg`, `test-partition` → `Test Files 7 passed (7)`, `Tests 36 passed (36)`). Four
+  batches, 31 existing suites, 194 cases, all green — no consumer's stdout, stderr or exit code moved,
+  so the seam is behaviour-neutral for every suite that was already waiting on these budgets.
+
+**NOT RUN, declared rather than implied.** The full suite: barred by this task's brief (a window is
+commissioned separately) and the gate of record is T10's, which stays pending. No production file
+changed, so no reversibility run and no production witness re-pinning was owed: the only state these
+two fixtures carry is a constant, and `git checkout -- test/fixtures/launcher-harness.ts
+test/fixtures/run-cli-server.ts` plus deleting the new test file restores the base exactly.
+
+**RISKS, stated rather than hidden.** (1) The guard is now a duplicated function in two sibling
+fixtures instead of two duplicated `if` blocks — the same duplication in a new shape, deliberately
+kept because a fixture that imported its sibling would couple two independent spawn stories; the
+duplication MEASUREMENT (fallow) was not run, because no authorized command covers it. (2) The pin
+constrains the payload's FIELDS, not their wording beyond the six the rule names: a future edit may
+reword a sentence and stay green, and that is the rule as given. (3) The scratch copy
+`/tmp/t17/scratch-5t6ZAn` (237 MB, with `node_modules` symlinked and the mutated files restored) is
+LEFT IN PLACE for the reader, along with `/tmp/t17/digest-before.txt`,
+`/tmp/t17/scratch-path.txt`, `/tmp/t17/nine-suites.log`, `/tmp/t17/typecheck-tests.log` and
+`/tmp/t17/lint.log`; the parent removes them.
+
+`git status --short` → exactly the granted paths: `M test/fixtures/launcher-harness.ts`,
+`M test/fixtures/run-cli-server.ts`, `?? test/readiness-expiry-diagnosis.test.ts`,
+`M odd/tasks/wiki-topology-flip.md`. **T10's row is untouched**, as directed. T17 is `done` on the
+evidence above, `Commit: pending close-out`, and nothing was committed. No SHA was invented.

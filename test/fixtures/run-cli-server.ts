@@ -72,6 +72,47 @@ const VIEWER_ARGV = ["host", "--no-graph"];
 const READINESS_RE = /Host ready at http:\/\/(?:\[([^\]]+)\]|([^\s:]+)):(\d+)/;
 
 /**
+ * The timeout that governs ONE case in this tree, quoted by every expiry so the diagnosis carries
+ * BOTH sides of the pairing.
+ *
+ * It is `testTimeout` in `vitest.config.ts:4` — 30 000 ms — restated rather than imported: a test
+ * fixture is loaded by test modules, not by the runner's own module graph, so the config object is
+ * not reachable from here. The guard below is what keeps the restatement honest. If the config
+ * moves, the pairing fails at import instead of inverting quietly at the first slow child, and
+ * `test/readiness-expiry-diagnosis.test.ts` checks the restatement against the runner's real
+ * `testTimeout` from the other side.
+ */
+export const GOVERNING_TEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Admit a readiness budget only when it is STRICTLY below the test timeout that governs a case, and
+ * hand the budget back unchanged when it is.
+ *
+ * THIS IS A REFUSAL, NOT A RECOMMENDATION, AND IT IS A FUNCTION SO THAT IT CAN BE PINNED. The check
+ * used to be an anonymous `if (…) throw` at module scope, which nothing could exercise: a test
+ * cannot re-import this module with a bad pairing without a knob, and a knob that overrode the
+ * budget would restore exactly the race the budget exists to prevent. As a function it is still
+ * called at import, with the numbers this fixture actually ships, so a bad pairing still cannot
+ * load — and `test/readiness-expiry-diagnosis.test.ts` asserts the refusal directly.
+ *
+ * Duplicated in `test/fixtures/launcher-harness.ts` on purpose, like every other constant and helper
+ * the two sibling fixtures share: a fixture that imported the other would couple two independent
+ * spawn stories through one file.
+ *
+ * @param budgetMs - The readiness budget the wait would spend.
+ * @param governingTestTimeoutMs - The timeout the runner applies to ONE case.
+ * @returns The budget, unchanged, when the pairing is representable.
+ */
+export function readinessBudgetBelowTestTimeout(budgetMs: number, governingTestTimeoutMs: number): number {
+  if (!(budgetMs < governingTestTimeoutMs)) {
+    throw new Error(
+      `the readiness budget (${budgetMs}ms) must be strictly below the test timeout that governs a case (${governingTestTimeoutMs}ms, vitest.config.ts:4), or the wait can never report before the runner kills the case`,
+    );
+  }
+  return budgetMs;
+}
+
+/**
  * Budget for ONE wait for the readiness line, in milliseconds. What it measures is the wait, never
  * the case: a case that spends this long waiting has no time left for its own work.
  *
@@ -104,8 +145,12 @@ const READINESS_RE = /Host ready at http:\/\/(?:\[([^\]]+)\]|([^\s:]+)):(\d+)/;
  *
  * THE TWO NUMBERS ARE A PAIR. Raising `testTimeout` without raising this — or raising this to meet
  * a moved `testTimeout` instead of keeping a margin below it — restores the race.
+ *
+ * THE VALUE IS THE GUARD'S RETURN, NOT A LITERAL, and it is exported so the pin can prove the
+ * pairing: a budget that reached this constant without passing {@link readinessBudgetBelowTestTimeout}
+ * would be a pairing nobody refused.
  */
-const DEFAULT_READINESS_BUDGET_MS = 25_000;
+export const DEFAULT_READINESS_BUDGET_MS = readinessBudgetBelowTestTimeout(25_000, GOVERNING_TEST_TIMEOUT_MS);
 
 /**
  * How many characters of each of the child's streams an expiry quotes back. Bounded because the
@@ -113,23 +158,6 @@ const DEFAULT_READINESS_BUDGET_MS = 25_000;
  * child's output from the harness's own words.
  */
 const OUTPUT_TAIL_CHARS = 2_000;
-
-/**
- * The timeout that governs ONE case in this tree, quoted by every expiry so the diagnosis carries
- * BOTH sides of the pairing.
- *
- * It is `testTimeout` in `vitest.config.ts:4` — 30 000 ms — restated rather than imported: a test
- * fixture is loaded by test modules, not by the runner's own module graph, so the config object is
- * not reachable from here. The guard below is what keeps the restatement honest. If the config
- * moves, the pairing fails at import instead of inverting quietly at the first slow child.
- */
-const GOVERNING_TEST_TIMEOUT_MS = 30_000;
-
-if (!(DEFAULT_READINESS_BUDGET_MS < GOVERNING_TEST_TIMEOUT_MS)) {
-  throw new Error(
-    `the readiness budget (${DEFAULT_READINESS_BUDGET_MS}ms) must be strictly below the test timeout that governs a case (${GOVERNING_TEST_TIMEOUT_MS}ms, vitest.config.ts:4), or the wait can never report before the runner kills the case`,
-  );
-}
 
 /** Handle returned by {@link startViewerCLI}. */
 export interface ViewerProcessHandle {
@@ -357,8 +385,13 @@ function outputTail(text: string): string {
  * tail of BOTH streams. Written to be read on its own — the whole point is that a wait which never
  * saw readiness says what it waited for and what the child said while it waited, instead of
  * surfacing as the runner's generic timeout with nothing in it.
+ *
+ * EXPORTED SO THE PAYLOAD CAN BE PINNED WITHOUT A SPAWNED CHILD. The measurement is a PARAMETER, so
+ * `test/readiness-expiry-diagnosis.test.ts` asserts the built text for a synthetic wait — instant
+ * and deterministic — and deleting a field from this builder fails that file instead of leaving
+ * every suite green.
  */
-function readinessBudgetExpired(input: {
+export function readinessBudgetExpired(input: {
   label: string;
   spawned: readonly string[];
   pattern: RegExp;
