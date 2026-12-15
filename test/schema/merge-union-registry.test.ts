@@ -41,8 +41,11 @@
  *
  * ## Why the lists are PARSED and not restated
  *
- * A test that writes the 35 file paths and the 44 table names back out proves only that two copies
- * of the same list agree; it goes green the moment both copies lose the same line. So both arrays
+ * A test that writes the 41 file paths and the 49 table names back out proves only that two copies
+ * of the same list agree; it goes green the moment both copies lose the same line. (Both figures are
+ * prose, not assertions: counted at the close-out of the contradiction-surfaces feature with the
+ * parsing rule the next paragraph states, over `scripts/apply-schemas.sh` — 41 `SCHEMA_FILES` entries
+ * and 49 `REQUIRED_TENANT_TABLES` entries there.) So both arrays
  * are read out of the runner's own source, following the parsing approach its existing consumer
  * uses (`scripts/schema-parity-check.ts`, the `schemaFiles`/`quotedPaths` pair): find
  * `<NAME>=(`, stop at the `)` in column zero the runner closes every array with, drop blank and
@@ -50,7 +53,7 @@
  * are these three groups and nothing else: the entries case one pins BY NAME, the ordering anchors
  * case three names, and the two control literals the declarer sweep is calibrated with (a table that
  * is certainly declared and one that is certainly not). Neither array is copied into this file, and
- * the numbers 35 and 44 appear in this header as prose, never as assertions.
+ * the numbers 41 and 49 appear in this header as prose, never as assertions.
  *
  * ## Why every failure names its entry
  *

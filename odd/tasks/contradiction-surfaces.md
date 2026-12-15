@@ -29,11 +29,14 @@ mark sources from `kg_contradiction_verdicts` — the table production actually 
 
 The user states a missing thing, not a shape for a replacement, and the measurement agrees with the
 statement — and finds the chain broken EARLIER than the first reading of it suggested. MEASURED:
-`list_contradiction_verdicts` (`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts:145`) emits
-exactly `stackId, candidateKey, kind, rule, classification, severityBand, confidence, sufficiency,
-explanation, becameFinding, findingId, runs, firstSeenAt, lastSeenAt`. The rows behind it come from
-`kg_contradiction_verdicts` (`packages/llmwiki-kg/db/schema.sql:1164-1179`): fourteen columns,
-`candidate_key`, and NO claim id. No file under `mcp/` reads `ontology_relationships` or
+`list_contradiction_verdicts` (`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts:145`) emitted
+exactly fourteen fields at measurement time — `stackId, candidateKey, kind, rule, classification,
+severityBand, confidence, sufficiency, explanation, becameFinding, findingId, runs, firstSeenAt,
+lastSeenAt` — and emits NINETEEN at this commit: those fourteen plus `claimAnchor`, `claimAId`,
+`claimBId`, `claimA` and `claimB`, the anchor T4c records and T2/T3 serve (L19). The rows behind it
+come from `kg_contradiction_verdicts` (`packages/llmwiki-kg/db/schema.sql:1164-1179`): fourteen
+columns at measurement time, `candidate_key`, and NO claim id — the two anchor columns are T4c's
+addition and did not exist when this was measured. No file under `mcp/` reads `ontology_relationships` or
 `relationship_source_documents` at all (grep, 0 non-test hits, M7). And `candidate_key` is a DIFFERENT
 derivation from `contradiction_cases.contradiction_key`: plaintext entity ids from `pairKey`
 (`core/contradiction/candidates.ts:231-241`) versus a `cck:` sha256 over edge ids from
@@ -54,8 +57,8 @@ projection of one `ontology_relationships` row: `normalizeEdge`
 Its force is `polarity` + `modality` and NOT one scalar (`core/semantic/types.ts:61-68`; vocabularies
 at `core/claim-force.ts:39`, `:42`). "What KG affirms" is therefore that row's statement carried with
 both force axes, never a single confidence number. The document behind it is reachable today:
-`relationship_source_documents` (`packages/llmwiki-kg/db/schema.sql:1297`, PK
-`(relationship_id, document_id)` at `:1302`) is POPULATED, written by
+`relationship_source_documents` (`packages/llmwiki-kg/db/schema.sql:1324`, PK
+`(relationship_id, document_id)` at `:1329`) is POPULATED, written by
 `core/kg-events/live-projection.ts:120`.
 
 **S3 — A view of the KG's truthfulness state.** Verbatim:
@@ -101,15 +104,15 @@ persistence of the claim (L2, L3).
 
 | ID | Serves | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1-S6 | verify + worker (doc edit) | done | `pending close-out` — the measurement (M1-M5, M6-M8) and this contract; the SHA is filled by the feature's close-out commit, because the document cannot name the commit that contains it |
-| T2 | S1, S4 | worker | pending | `pending close-out` |
-| T3 | S1, S2 | worker | pending | `pending close-out` |
-| T4a | S1, S3 | worker | done | `6d677562730403e7dd33281d43f86362eff26752` — the index migration: three files, two indexes, re-applied twice to a byte-identical catalog (L10) |
-| T4b | S1, S3 | worker | pending | `pending close-out` |
-| T4c | S1 | worker | pending | `pending close-out` |
+| T1 | S1-S6 | verify + worker (doc edit) | done | `277697a174953c3425758292f2d5c4d1ff030433` — the measurement (M1-M5, M6-M8) and this contract; then `1759e75f7e01367c27b8e68db67e08daaea58646` (T1's own cell corrected after its commit landed) and `f7965c749893e0b68b3da574fb9ab06a8553d289` + `31d2c53d0be53014cbb135af0779dd3b44b3a598` (the scope ruling, then the re-specification after the fourth premise fell) |
+| T2 | S1, S4 | worker | done | `069a55c1c2da9ff4e542203862b6ad7ad0a98309` — the claim pair served; then `1984d1e321f203489d5b8b4f2ec51f25d4670ad1` (the lint fix that split two `describe` callbacks, L14) |
+| T3 | S1, S2 | worker | done | `e0d957a40d5917fc83f47e80fcdfeca3806b206e` — the evidence chain on each claim (L15) |
+| T4a | S1, S3 | worker | done | `6d677562730403e7dd33281d43f86362eff26752` — the index migration: three files, two indexes, re-applied twice to a byte-identical catalog (L10); then `e5056a9aade7ed7b2665e5f2d5be77be7c1c0507` (the mirror follow-up into `migration_contradiction_registry.sql`, L18) |
+| T4b | S1, S3 | worker | done | `2f48afbb9e10edbafc3c26979eedcde9d3146df3` — the contested mark and the withheld summary (L16) |
+| T4c | S1 | worker | done | `8ef014860e3e3719ff3f34baa79481e764fead73` — the claim anchor columns; then `e5056a9aade7ed7b2665e5f2d5be77be7c1c0507` (the mirror follow-up into `migration_contradiction_verdicts.sql`, L18) |
 | T4e | S1 | none | UNBUILDABLE | — (undeliverable; reason recorded) |
-| T5 | S3 | worker | pending | `pending close-out` |
-| T6 | all | worker | pending | `pending close-out` |
+| T5 | S3 | worker | done | `0b8e9ec8b17eec91de7f5509fef394fce55d4a3d` — the veracity view on both transports (L17) |
+| T6 | all | worker | done | `this commit` — the close-out cannot name its own SHA (L19) |
 
 T1 — MEASURE, do not implement. Produce the state of the four surfaces the feature touches — the KG
 graph read, the wiki graph read, the evidence chain behind an edge, and the claim-identity space —
@@ -155,8 +158,8 @@ The convention gate fixed the shape of this edit, and none of it may be reopened
 - ADDITIVE ONLY: a new optional field on the payload. Never rename, remove or restructure an existing
   key.
 - The shape is produced by `asStoredVerdict`
-  (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts:329`) over
-  `STORED_COLUMNS` (`:111`). There is NO separate mapper for `list_contradiction_verdicts`: it
+  (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts:441`) over
+  `STORED_COLUMNS` (`:138`). There is NO separate mapper for `list_contradiction_verdicts`: it
   serialises those rows directly (`mcp/contradiction-verdicts.ts:88`,
   `textResult(JSON.stringify(answer.verdicts))`), because "a projection would be a second definition of
   the row" (`:18`). The producer is that mapper and the SQL is the join site.
@@ -164,8 +167,8 @@ The convention gate fixed the shape of this edit, and none of it may be reopened
   `listContradictionVerdicts` from `../mcp/contradiction-verdicts.js` and serves its answer — so ONE
   edit covers both transports.
 - EVERY exact pin on that shape is updated with the new key's REAL expected value, never relaxed: the
-  key-set pin (`mcp/contradiction-verdicts.test.ts:79` defines `VERDICT_KEYS`, `:168` asserts it) and
-  `routes/stacks-contradiction-verdicts.test.ts:125` (`expect(response.body).toEqual(twin)`). The
+  key-set pin (`mcp/contradiction-verdicts.test.ts:79` defines `VERDICT_KEYS`, `:204` asserts it) and
+  `routes/stacks-contradiction-verdicts.test.ts:154` (`expect(response.body).toEqual(twin)`). The
   rule, quoted from `docs/mcp-payload-pins.md` (An optional field means "unknown", never zero): "Add
   the new key with its REAL expected value in every one of them and keep each assertion exact."
   `toMatchObject`, `objectContaining`, `expect.anything()` and `expect.any(Array)` are forbidden as
@@ -230,18 +233,26 @@ absorbed, because the two halves carry different risks: a live-data shape change
 payload.
 
 T4a — THE ADDITIVE INDEX MIGRATION, ALONE (S1, S3). Add index support for joining
-`contradiction_cases` by claim id, the scan M5 measured (only `(stack_id, state)` exists today at
-`schema.sql:907`). Measured convention, which this task MUST follow:
+`contradiction_cases` by claim id, the scan M5 measured (the only index that existed before this task
+is `(stack_id, state)` at `schema.sql:907`). Measured convention, which this task MUST follow:
 
 - THREE files change, not one: a new `packages/llmwiki-kg/db/migration_<snake_topic>.sql`; a MIRROR of
   the same idempotent statement in `packages/llmwiki-kg/db/schema.sql`; and a registration line inside
-  `SCHEMA_FILES=(...)` in `scripts/apply-schemas.sh` (`:77`), because nothing discovers migration
-  files — `testing/per-run-database.ts:257-261` PARSES that list and `scripts/schema-parity-check.ts`
-  reads the same marker. Precedent for the mirror rule: `migration_kg_retirement.sql:9-14` ("Keep both
-  in step") and `schema.sql:794` ("Mirrors `migration_kg_retirement.sql`").
-- NO GATE DETECTS A FORGOTTEN REGISTRATION: `test/schema/merge-union-registry.test.ts:29` records that
-  whole-registry membership "has no witness to assert against in this repository". The registration is
-  therefore proven by observation, never assumed.
+  `SCHEMA_FILES=(...)` in `scripts/apply-schemas.sh` (the list declared at `:77`), because nothing
+  DISCOVERS migration files — `testing/per-run-database.ts:257-261` PARSES that list and
+  `scripts/schema-parity-check.ts` reads the same marker. Precedent for the mirror rule:
+  `migration_kg_retirement.sql:9-14` ("Keep both in step") and `schema.sql:794` ("Mirrors
+  `migration_kg_retirement.sql`").
+- NOTHING DISCOVERS A FORGOTTEN REGISTRATION, AND THE ONLY WITNESS THAT EXISTS IS A PIN.
+  `testing/per-run-database.ts` reads `SCHEMA_FILES=(...)` itself, `scripts/schema-parity-check.ts:57-58`
+  compares columns and not indexes, and `test/schema/merge-union-registry.test.ts:29` records that
+  unpinned whole-registry membership "has no witness to assert against in this repository". What this
+  repository CAN witness is a NAME: the file is added to `PINNED_SCHEMA_FILES` in that same suite
+  (`CASE_CLAIM_INDEXES`), and deleting its line from `SCHEMA_FILES=(...)` makes the pinned-membership
+  case FAIL. A catalog hit in a runner-built database is NOT evidence of the registration —
+  `packages/llmwiki-kg/db/schema.sql` is itself an entry of `SCHEMA_FILES=(...)` and carries the same
+  statements as their mirror, so `pg_indexes` there is satisfiable by EITHER path — which is what L10
+  measured, and the reason this bullet no longer claims that observation proves anything (L19).
 - Every statement is idempotent: `create index if not exists`.
 - Test precedent to follow: `packages/llmwiki-kg/ts/src/schema-kg-retirement.test.ts` holds an
   `EXPECTED_INDEXES` list (`:70`), reads the shape back out of the CATALOG (`:102-106`,
@@ -253,9 +264,9 @@ Risk: item 1 — a migration on live data shape.
 
 T4c — THE VERDICT'S CLAIM ANCHOR (S1). Add NULLABLE `claim_a_id` / `claim_b_id` text columns to
 `kg_contradiction_verdicts`, filled at the WRITE SITE from `row.candidate`, which already holds
-`touchedEdge` / `peerEdge` (`core/contradiction/types.ts:80-87`) and whose ids are `edge.id`. The writer
-DISCARDS them today: `core/lint/semantic-contradiction.ts:311-326` `verdictOf` reads only
-`candidateKey: row.candidate.key` at `:316`. The governing distinction, and it settles the argument
+`touchedEdge` / `peerEdge` (`core/contradiction/types.ts:80-87`) and whose ids are `edge.id`. Before
+this task the writer DISCARDED them: `core/lint/semantic-contradiction.ts:339-356` `verdictOf` read
+only `candidateKey: row.candidate.key` (`:345`). The governing distinction, and it settles the argument
 S6 raised against a claim store: "A foreign key naming the row that already holds the assertion is
 PROVENANCE… Storing 'which two rows did the judge compare' is not storing the judgement twice; it is
 recording what the judgement was about. Without it the verdict is an assertion with no referent." And
@@ -391,8 +402,9 @@ serving surface and the contradiction reader. Cite living documents as `path (se
 was left behind by any of those tasks; (b) update `docs/contradiction-false-positives.md` for the
 doctrine the mark introduces — the LIMIT above, and that detection stays offline (L5); (c) fill every
 `Commit:` cell in the table with the real observed SHA once the work is committed. The
-`pending close-out` marker is what stands in for a SHA until then, because a document cannot name the
-commit that contains it. `test-typecheck-baseline.json` is NEVER touched: `typecheck:tests` is red on
+`pending close-out` marker was what stood in for a SHA until that landed, because a document cannot
+name the commit that contains it; no cell carries it any more (L19). `test-typecheck-baseline.json` is
+NEVER touched: `typecheck:tests` is red on
 `main` as pre-existing debt and this feature does not absorb it.
 
 Every task above carries its own tests in its own commit, and every test must assert every observable
@@ -433,9 +445,11 @@ ranking, because there is no order to rank on — no verdict carries a score, an
 is the wrong instrument. Two cases are two distinct pairs, not two answers to one question.
 
 **M1** (T1, measured): NO join to `contradiction_cases` on either KG graph read path. `loadNodes`
-(`packages/llmwiki-kg/ts/src/core/stack_graph.ts:224`) and `loadEdges` (`:264`) read
+(`packages/llmwiki-kg/ts/src/core/stack_graph.ts:322`) and `loadEdges` (`:362`) read
 `ontology_entities` / `ontology_relationships` and interpolate `quarantineClause(stackId, kind)` at
-`:237` and `:278`. Command: `sed -n '231,276p' packages/llmwiki-kg/ts/src/core/stack_graph.ts`.
+`:335` and `:376`. Command: `sed -n '322,380p' packages/llmwiki-kg/ts/src/core/stack_graph.ts`.
+These four numbers are the CLOSE-OUT positions: T4b added 25 lines to that file and carried the
+originals (`:224` / `:264` / `:237` / `:278`) away with them (L19).
 
 **M2** (T1, measured): the wiki side is confirmed and unchanged by this feature.
 `packages/wiki/src/dimensions/wiki/topology-rows.ts:115-124` `readEdges` selects
@@ -447,12 +461,12 @@ join. Command:
 `extracted_at` `:194`, `extracted_by_model` `:195`, `source_kind` `:196`, `pipeline` `:197`, and no
 column names a document — so `normalizeEdge`'s `provenance: { sourceId: edge.id }` is IN-MEMORY ONLY
 and cannot be an evidence path. Edge-level document provenance DOES exist:
-`relationship_source_documents` (`schema.sql:1297-1303`, the table block), PK
-`(relationship_id, document_id)` at `:1302`, indexed at `:1305-1306`, and POPULATED — written by
+`relationship_source_documents` (`schema.sql:1324-1330`, the table block), PK
+`(relationship_id, document_id)` at `:1329`, indexed at `:1332-1333`, and POPULATED — written by
 `core/kg-events/live-projection.ts:120`, rows from `core/kg-events/live-rows.ts:342`. Zero DB
 triggers on the table: `grep -rn "trigger" packages/llmwiki-kg/db/*.sql` matched none selecting it.
 Commands: `sed -n '181,215p' packages/llmwiki-kg/db/schema.sql`,
-`sed -n '1288,1310p' packages/llmwiki-kg/db/schema.sql`, `sed -n '110,128p'
+`sed -n '1315,1338p' packages/llmwiki-kg/db/schema.sql`, `sed -n '110,128p'
 packages/llmwiki-kg/ts/src/core/kg-events/live-projection.ts`.
 
 **M4** (T1, measured): SHARED identity space. `claim_a_id` / `claim_b_id` are TEXT
@@ -465,30 +479,41 @@ packages/llmwiki-kg/ts/src/core/semantic/pair.ts`.
 
 **M5** (T1, measured): the SHAPE of `contradiction_cases` (`schema.sql:885-905`) is PK `id` `:886`,
 `unique_case_per_stack unique (stack_id, contradiction_key)` `:900`, the six-state CHECK at
-`:898-899`, and `claim_a_id` / `claim_b_id` at `:892-893` are NOT unique and NOT indexed — the only
-index is `idx_cases_stack_state (stack_id, state)` at `:907`. So one claim may appear in many cases, a
-pair may recur under a different `contradiction_key`, and "all cases touching claim X" is a full table
-scan. Command: `sed -n '880,910p' packages/llmwiki-kg/db/schema.sql`.
+`:898-899`, and `claim_a_id` / `claim_b_id` at `:892-893` are NOT unique and, AT MEASUREMENT TIME,
+NOT indexed — the only index then was `idx_cases_stack_state (stack_id, state)` at `:907`; T4a has
+since added `idx_cases_claim_a` / `idx_cases_claim_b` at `:917-918`, which is the one clause of this
+measurement the feature changed (L19). So one claim may appear in many cases, a
+pair may recur under a different `contradiction_key`, and "all cases touching claim X" WAS a full
+table scan. Command: `sed -n '880,910p' packages/llmwiki-kg/db/schema.sql` (`sed -n '885,920p'` to
+see T4a's two indexes beside it).
 
 **M6** (T1, measured): the serving census, with its population named. Over
 `packages/llmwiki-kg/ts/src`, excluding `*.test.ts` files only: `from ontology_relationships` = 33
 lines over 29 files; `from ontology_entities` = 39 lines over 31 files. The graph render payload path
-is `routes/stack_graph.ts` (`:184` calls `readStackGraph`) -> `core/stack_graph.ts`; AKS reads at
+is `routes/stack_graph.ts` (`:209` calls `readStackGraph`; `:184` before T4b added 25 lines above it)
+-> `core/stack_graph.ts`; AKS reads at
 `routes/aks/context.ts:361`, `:390`, `:417` and `routes/aks/export.ts:186`, `:215`. Commands:
 `grep -rn "from ontology_relationships" --include=*.ts . | grep -v "\.test\.ts" | wc -l` (and the
-`-l` variant for the file count), run inside `packages/llmwiki-kg/ts/src`.
+`-l` variant for the file count), run inside `packages/llmwiki-kg/ts/src`. RE-MEASURED at close-out
+with the same two commands: the relationship census is now 34 lines over 30 files (this feature added
+exactly one read, the claim projection in `core/lint/contradiction-verdict-store.ts`), and the entity
+census is unchanged at 39 lines over 31 files (L19).
 
-**M7** (T1, measured): the verdict-payload gap. The fields of `list_contradiction_verdicts` are exactly
-`stackId, candidateKey, kind, rule, classification, severityBand, confidence, sufficiency, explanation,
-becameFinding, findingId, runs, firstSeenAt, lastSeenAt`
-(`core/lint/contradiction-verdict-store.ts:182-199`, the `asStoredVerdict` mapper). And
+**M7** (T1, measured; corrected at close-out): the verdict-payload gap. The fields of
+`list_contradiction_verdicts` were exactly fourteen at measurement — `stackId, candidateKey, kind,
+rule, classification, severityBand, confidence, sufficiency, explanation, becameFinding, findingId,
+runs, firstSeenAt, lastSeenAt` (`core/lint/contradiction-verdict-store.ts:182-199` at the base commit
+`3763f934`, the `asStoredVerdict` mapper) — and are NINETEEN at this commit: the fourteen above plus `claimAnchor`,
+`claimAId`, `claimBId`, `claimA` and `claimB`, which the same mapper builds at `:441-469` (L19). And
 `grep -rn "ontology_relationships\|relationship_source_documents" --include=*.ts
 packages/llmwiki-kg/ts/src/mcp/ | grep -v test` = 0 hits.
 
 **M8** (T1, measured): the five MCP tools are `list_contradictions` (`:136`),
 `list_contradiction_verdicts` (`:145`), `resolve_contradiction` (`:154`), `list_contradiction_blocks`
 (`:179`), `resolve_contradiction_block` (`:197`), all in `mcp/contradiction-tools.ts`. Command:
-`grep -n 'name: "' packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`.
+`grep -n 'name: "' packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`. This file still holds five;
+the sixth contradiction tool, `contradiction_veracity`, is T5's and lives in
+`mcp/contradiction-veracity.ts` (L17).
 
 **C1** (T1, corrections to this assignment's own premises). Each is a statement that did not survive
 being resolved against the file, recorded because a spec built on it would have been wrong:
@@ -502,7 +527,8 @@ being resolved against the file, recorded because a spec built on it would have 
 - `provenance.sourceId` is not stored evidence, so the evidence path cannot route through it (M3).
   `relationship_source_documents` is the only stored provenance, and it is edge-level.
 - `status` and `row_kind` on the `kg_contradiction_*` tables carry NO CHECK constraints, deliberately
-  (`schema.sql:1210-1213`): the closed vocabularies live in TypeScript "and a constraint over live
+  (`schema.sql:1237-1240`, the quarantine mirror's "no CHECK constraints" paragraph): the closed
+  vocabularies live in TypeScript "and a constraint over live
   rows is a migration failure waiting for the first unexpected value an older derivation left". A task
   that "fixes" that is a RED, not a cleanup.
 - TWO distinct contradiction persistence surfaces exist and never meet on a serving surface: the
@@ -514,8 +540,11 @@ being resolved against the file, recorded because a spec built on it would have 
   claim-id columns are `schema.sql:892-893` (given as `890-891`); the only case index is at
   `:907` (given as `:904`); and `ontology_relationships`' definition is `schema.sql:181-204` (given
   as `:89-98`, which is `document_chunks`). The `:231-236` / `:271-276` ranges for the two graph
-  statements are what `sed` prints, not where the statements begin: `loadNodes` starts at `:224` and
-  `loadEdges` at `:264`, and the `quarantineClause` splices are `:237` and `:278`. The
+  statements were what `sed` printed at measurement time, not where the statements begin: `loadNodes`
+  starts at `:322` and `loadEdges` at `:362`, and the `quarantineClause` splices are `:335` and
+  `:376` — RE-MEASURED AT CLOSE-OUT, because T4b's own edit added 25 lines above them and carried the
+  first correction away with it. A correction rots exactly like the line it corrected, which is why
+  this entry now carries the second measurement and not the first (L19). The
   `kg-events/live-rows.ts:238` anchor in the brief names a doc comment, not the write site; the write
   site is `:342`.
 
@@ -552,9 +581,9 @@ implementation must not reopen):
   so one edit covers both transports.
 - Tests are UNIT tier, on `perRunDatabase`; MCP tests use `connectMcpClient` and `payloadOf` from
   `mcp-harness.js`, HTTP tests use supertest and assert `expect(response.body).toEqual(twin)`
-  (`routes/stacks-contradiction-verdicts.test.ts:125`).
+  (`routes/stacks-contradiction-verdicts.test.ts:154`).
 - "Not justified still hides" is ALREADY pinned on all five surfaces at
-  `routes/quarantine-filter.test.ts:171-188`. The fail-closed unknown-status arm has NO witness
+  `routes/quarantine-filter.test.ts:174-191`. The fail-closed unknown-status arm has NO witness
   (`core/lint/contradiction-quarantine-filter.ts:36-37`), and `kg_contradiction_blocks.status` has no
   CHECK by design. That uncovered arm is the new guard.
 - Anchors from the ruling re-resolved against the tree before citing, three of them off by a few lines
@@ -562,7 +591,7 @@ implementation must not reopen):
   `contradiction-quarantine-filter.ts:36-37` (given as `:44-46`, which is the tenancy prose); the
   SCHEMA_FILES parse is `per-run-database.ts:257-261` (given as `:36-39`, which is the doc block that
   states the list is parsed); and the pin count in `mcp/contradiction-verdicts.test.ts` is ONE key-set
-  pin (`VERDICT_KEYS`, defined `:74`, asserted `:158`), not two — no other assertion in that file pins
+  pin (`VERDICT_KEYS`, defined `:79`, asserted `:204`), not two — no other assertion in that file pins
   the key set.
 
 **L9 addendum (T4a, after the index landed).** L9's "Three files for one index" was written before the
@@ -619,16 +648,15 @@ Idempotency is proven the way an operator meets it — the migration is re-appli
 (RED then GREEN); `npx vitest run test/schema/merge-union-registry.test.ts` (18 passed, the pin) and
 `test/schema/tenant-registration-coverage.test.ts` (2 passed) for the registry edit. The migration file
 was also applied ALONE, twice, to a throwaway database (`create index` skipped on the second pass) and
-both indexes appeared, which isolates the file from the `schema.sql` mirror. Risk: item 1 — a migration
-on live data shape.
+both indexes appeared, which isolates the file from the `schema.sql` mirror.
 
 CORRECTION (L18): this entry counted THREE files, and the mirror pair is not (the new file,
 `schema.sql`). `schema.sql` is ALSO paired with the PRE-EXISTING topic migration
 `migration_contradiction_registry.sql`, which must carry the same two `create index if not exists`
 statements, because a fresh database applying only the registered file set reaches the catalogue
 through that file. `idx_cases_claim_a` / `idx_cases_claim_b` are now declared there too, beside
-`idx_cases_stack_state`, with a comment naming both other copies. Risk: item 1 — a migration on live
-data shape.
+`idx_cases_stack_state`, with a comment naming both other copies.
+Risk: item 1 — a migration on live data shape.
 
 **L11** (manager, verbatim — the ruling on four decisions, and it CHANGES S1, T2, T4b and T5 and adds
 T4c and T4e):
@@ -684,7 +712,7 @@ than built):
 - `contradiction_cases` has no production writer: `openCase` (`core/registry/case-store.ts:110`) is
   exported at `core-index.ts:304`, called only by `core/registry/case-harness.ts:190`, and
   `routes/ingest/compile-stages.ts:172` writes verdicts and never a case.
-- The claim pair WAS in memory at `semantic-contradiction.ts:316` and was discarded there: `verdictOf`
+- The claim pair WAS in memory at `semantic-contradiction.ts:345` and was discarded there: `verdictOf`
   reads `candidateKey: row.candidate.key` and nothing else from a candidate that holds `touchedEdge`
   and `peerEdge` (`core/contradiction/types.ts:80-87`), while `core/semantic/assess.ts:358-359` had
   already put `claimAId` / `claimBId` on the assessment.
@@ -708,8 +736,9 @@ by decision, and both stated in the migration header rather than left to be infe
   the same shape as T4a's `idx_cases_claim_a` / `_b`, with `stack_id` leading for the same reason.
 - Five files, three of them the T4a convention: the new
   `packages/llmwiki-kg/db/migration_contradiction_verdict_claim_anchor.sql`; the MIRROR beside the
-  `kg_contradiction_verdicts` RLS block in `packages/llmwiki-kg/db/schema.sql` (`:1204-1208`,
-  "Mirrors `migration_contradiction_verdict_claim_anchor.sql`"); the registration in `SCHEMA_FILES=(...)`
+  `kg_contradiction_verdicts` RLS block in `packages/llmwiki-kg/db/schema.sql` (`:1194-1203`, the
+  comment that opens it, "Mirrors `migration_contradiction_verdict_claim_anchor.sql`"); the
+  registration in `SCHEMA_FILES=(...)`
   in `scripts/apply-schemas.sh` (`:165`, immediately after `migration_contradiction_verdicts.sql`,
   the comment naming that dependency); the pin `VERDICT_CLAIM_ANCHOR` in `PINNED_SCHEMA_FILES` in
   `test/schema/merge-union-registry.test.ts` (`:175`); and the catalog test
@@ -732,8 +761,7 @@ by decision, and both stated in the migration header rather than left to be infe
   `LLMWIKI_SCHEMA_RUNNER` pointed at that copy, `test/schema/merge-union-registry.test.ts` reports
   `1 failed | 18 passed`, `… is missing from SCHEMA_FILES in /tmp/t4c-runner-*.sh`; unmodified it is
   `19 passed` (the 18 recorded at L10 plus this entry), and
-  `test/schema/tenant-registration-coverage.test.ts` is `2 passed`. Risk: item 1 — a migration on
-  live data shape, and this one adds COLUMNS plus indexes.
+  `test/schema/tenant-registration-coverage.test.ts` is `2 passed`.
 
   CORRECTION (L18): the five files are five surfaces, and the MIRROR PAIR is not (this file,
   `schema.sql`). `schema.sql` is also paired with the PRE-EXISTING topic migration
@@ -741,7 +769,8 @@ by decision, and both stated in the migration header rather than left to be infe
   `add column if not exists` and both `create index if not exists` — because a database that applies
   only the registered file set never runs this file's own statements twice and never runs
   `schema.sql` at all. This file stays the UPGRADE path; the topic migration carries the shape for a
-  fresh database. Risk: item 1 — a migration on live data shape.
+  fresh database.
+  Risk: item 1 — a migration on live data shape, and this one adds COLUMNS plus indexes.
 
 **L14** (T2, worker): the verdict now names the two rows it judged, and a NULL anchor has two
 readings that the payload keeps apart. Both halves are in one change, because an anchor nothing
@@ -833,7 +862,7 @@ measurement rather than from taste.
   stacks(id) on delete cascade`, `contributed_at` timestamptz not null default now() — with primary
   key `(relationship_id, document_id)` at `:1329`; `detached_at timestamptz` arrives through the
   GROUP 19 mirror (`schema.sql:1579-1580`, `add column if not exists`) and is declared inline at
-  `db/migration_relationship_source_documents.sql:70`; the two constraints naming `stack_documents`
+  `packages/llmwiki-kg/db/migration_relationship_source_documents.sql:70`; the two constraints naming `stack_documents`
   are `relationship_source_documents_document_id_fkey`, `on delete restrict`, in the create-table
   form (`schema.sql:1326`) and in the GROUP 19 drop-then-add mirror (`:1592-1595`). The COMMAND that
   closes an attribution is `kgEvents.detachDocumentAttributions`
@@ -841,7 +870,7 @@ measurement rather than from taste.
   `forgetDocumentRows` (`core/document-consolidation.ts:629`) and from the per-document route through
   `forgetDocumentRow` (`:661`), and the WRITE is the projection's: `applyClosures`
   (`core/kg-events/live-projection.ts:200`, `:209` `set detached_at = ${claim.closedAt}`). Quoted
-  meaning (`db/migration_relationship_source_documents.sql:48-51`): "when this document STOPPED being
+  meaning (`packages/llmwiki-kg/db/migration_relationship_source_documents.sql:48-51`): "when this document STOPPED being
   a source of the edge, or NULL while it still is (S21, S21a). The row is closed by a mark and never
   erased, and the reads that serve attribution filter it". So a detached row is a RETRACTED
   attribution, never evidence of support, and the existing retirement rule agrees: it splices
@@ -1037,11 +1066,11 @@ both are ADDITIVE.
   `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`) — ZERO attributable to any
   file this unit touched, and the one `max-lines-per-function` allowance inside
   `routes/stack-graph.test.ts` is the pre-existing baselined entry, count unchanged at 1.
-  Risk: item 3 — the graph payload is pinned.
   The contradictory-classification vocabulary is IMPORTED from `core/contradiction/severity.ts`
   (`CONTRADICTORY_CLASSIFICATIONS`, now exported) rather than restated, for the same reason the
   support predicate is imported from `core/source-forget.ts` instead of re-spelled: two definitions
   of one shared set agree today and drift later, and the drift here would be silent.
+  Risk: item 3 — the graph payload is pinned.
 
 **L17** (T5, worker): the derived veracity view is served on both transports, and a Stack with no
 verdict row is REFUSED rather than answered a table of zeros.
@@ -1235,3 +1264,94 @@ because two units mirrored into a new file and into `schema.sql` and left the to
   OURS and is closed.
   Risk: item 1 — three copies of one DDL is a migration on live data shape, and the copy nobody tests
   per unit is the one that drifted.
+
+**L19** (T6, close-out and record audit — documentation only; this entry commits nothing): every
+`Commit:` cell now names the commit that holds its task, every citation was re-resolved against the
+tree at `e5056a9a`, and two statements that were true when written are no longer true at this commit.
+
+- **The ledger, verified against `git log --oneline 3763f934..HEAD`.** All twelve commits the ledger
+  enumerated exist and every subject matches character for character, including the two `docs(odd)`
+  clause/contract commits and the `e5056a9a` mirror follow-up. The brief called the ledger THIRTEEN
+  commits and then enumerated twelve; the log holds twelve, so the COUNT in the brief was wrong and
+  its enumeration was right. T6 is the thirteenth commit of the feature and is the only one this
+  document cannot name: its cell reads `this commit`.
+- **Every status is `done` except the one that is not delivered.** T1, T2, T3, T4a, T4b, T4c, T5 and
+  T6 read `done`; T4e keeps `UNBUILDABLE` and no SHA, so undeliverable stays distinguishable from
+  delivered to the next reader. The cells carry the ledger's own forty-character ids and nothing else
+  — no invented hash, no truncated one — and where a task took two commits (T2, T4a, T4c) the cell
+  names both, the mirror follow-up included.
+- **Every `path:line` was extracted and re-measured, and what moved is the finding.** The commands
+  were `grep -oE '[A-Za-z0-9_./-]+\.(ts|sql|sh):[0-9]+(-[0-9]+)?' odd/tasks/contradiction-surfaces.md
+  | sort -u`, then `sed -n` on each one. Re-pointed: `relationship_source_documents`' block, key and
+  indexes (`1297`/`1302`/`1305-1306` -> `1324`/`1329`/`1332-1333`; M3, S2); the two graph reads and
+  their `quarantineClause` splices (`224`/`264`/`237`/`278` -> `322`/`362`/`335`/`376`; M1, C1); the
+  `readStackGraph` call in the route (`184` -> `209`; M6); `asStoredVerdict` and `STORED_COLUMNS`
+  (`329`/`111` -> `441`/`138`; T2); M7's mapper range (`182-199` -> `441-469`, the same function,
+  further down the file); `verdictOf` and its `candidateKey` read (`311-326`/`316` ->
+  `339-356`/`345`; T4c, L12); the verdict key-set pin (`74`/`158`/`168` -> `79`/`204`; L9, T2); the
+  twin equality (`125` -> `154`; L9, T2); the quarantine case's span (`171-188` -> `174-191`; L9);
+  the claim-anchor mirror comment (`1204-1208` -> `1194-1203`; L13); the "no CHECK constraints"
+  paragraph (`1210-1213` -> `1237-1240`; C1); `SCHEMA_FILES=(...)` (`:77`, now described as the
+  declaration it is rather than as a registration line; T4a); and the
+  `migration_relationship_source_documents.sql` PATH, which was `db/...` at the repository root and is
+  `packages/llmwiki-kg/db/...` (L15, two hits). The rest of the citations were checked one by one and
+  left unchanged because each already lands on the construct it names; `mcp/contradiction-tools.ts`'
+  five tool registrations, `schema.sql:885-905`'s registry block and the L13 registration line
+  `:165` among them.
+- **A CORRECTION ROTS TOO, and this is the second measurement of the same four numbers.** C1 exists
+  because the brief's anchors did not resolve; its own replacement for the graph reads was
+  `:224`/`:264`/`:237`/`:278`, and T4b's 25 added lines carried them away, so the paragraph that
+  promised the corrected position was wrong by the end of the feature. Both C1 and M1 now carry the
+  close-out position AND the reason it moved. That is L15's lesson one level up: a `path:line` this
+  document writes about its own subject is the citation most likely to expire, because the feature
+  is what rewrites the file.
+- **The payload sentence had to state NINETEEN, not fourteen.** S1 and M7 both said "exactly" over
+  the fourteen keys the verdict mapper emitted before T2 and T3. The shipped verdict carries nineteen:
+  those fourteen plus `claimAnchor`, `claimAId`, `claimBId`, `claimA` and `claimB`. The original
+  observation was NOT deleted — both sentences now say what was measured, what it is at this commit,
+  and which keys were added — because a record that silently rewrites its own measurement cannot be
+  trusted about anything else. The same correction was applied to S1's "fourteen columns ... NO claim
+  id" for `kg_contradiction_verdicts`, whose two anchor columns are T4c's addition.
+- **The doctrine record now describes the behaviour it did not describe.**
+  `docs/contradiction-false-positives.md` had ZERO mentions of the derived mark, `contested`,
+  `unknown`, the withheld accounting or `contradiction_veracity`, so `AGENTS.md`'s "a behaviour change
+  updates the record that describes it, in the same change" was unmet by T3, T4b and T5. It now
+  carries the section "What a serving surface asserts, and what it withholds": the mark asserts
+  `contested` and nothing else while everything unjudged reads `unknown`; detection stays offline in
+  the linter and no read path detects or chooses; a claim's evidence is a NAMED state, absence being
+  `unknown` and never `unsupported`; and a held row keeps hiding while the payload reports only the
+  count and the judgement. It cites `docs/mcp-payload-pins.md` and `docs/kg-mcp.md` as
+  `path (section)` and code by path, and `docs/README.md`'s index row for that record was widened to
+  cover the new material. No content pin, no test: a record gates nothing on purpose.
+- **The test prose count was measured, not copied, and the brief's number did not survive the
+  measurement.** `test/schema/merge-union-registry.test.ts` said "the 35 file paths"; the brief said
+  the real count is 48. MEASURED with that file's own parsing rule — find `<NAME>=(`, stop at the `)`
+  in column zero, drop whole-line and trailing comments, count the double-quoted literals —
+  `SCHEMA_FILES` holds **41** entries at `e5056a9a` and held **39** at `3763f934`, which is exactly
+  the +2 this feature registered; the same measurement over `REQUIRED_TENANT_TABLES` gives **49**
+  (49 at the base too), so the adjacent "44 table names" in the same sentence was stale by five. Both
+  figures were corrected in the header PROSE and nowhere else, with the method stated beside them: no
+  assertion, no const and no list was touched, and the file's own cases still pass.
+- **Repo-state defects this close-out RECORDS and does NOT fix**, none of them caused by this feature:
+  (1) `corepack pnpm run lint` exits 1 with TEN pre-existing violations in files no unit of this
+  feature touches — `core/document-consolidation.ts` ×2, `core/kg-events/flip-certificate.ts` ×2,
+  `core/kg-events/live-projection.test.ts`, `core/kg-events/verdict-writers.test.ts`,
+  `core/source-forget.test.ts` ×2, `routes/reclassify/reclassify.test.ts`,
+  `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts` — which is also the
+  evidence that the BASE COMMIT `3763f934` is lint-red, since every one of them sits in a file this
+  feature never edits; (2) one flaky case, `test/commands/host-command.test.ts > rejects a host flag
+  supplied without --allow-lan`, which overran its 25000 ms readiness budget by 12 ms in one full
+  run and passed both in isolation and on the next full run — a spawned-process timing budget rather
+  than a logic failure; (3) `contradiction_cases` still has NO production writer, the OPEN DEFECT
+  named at the top of this document, unchanged and deliberately not absorbed (L11, DECISION 2).
+- **A CORRECTION IN THE LOG DOES NOT AUTOMATICALLY REACH THE CONTRACT THAT MADE THE CLAIM.** T4a's
+  bullet still said the registration "is therefore proven by observation, never assumed" while L10 had
+  already established the opposite — that it is witnessed by a PIN, and that a catalog hit in a
+  runner-built database is not evidence of it because `schema.sql` carries the same statements as
+  their mirror — so the task text kept carrying a claim its own Log had refuted, unmarked. It is
+  corrected in place here rather than in the round that fixed M5's index clause, M8's census and
+  T4a's own index count, and that is the finding rather than the tidiness: a correction recorded in the
+  Log does not automatically reach the task contract that made the claim, so a close-out must
+  re-read every task's ASSERTIONS against the Log, not only every citation against the tree.
+  Risk: item 6 — no gate watches a record, so every falsifiable claim in this document is witnessed
+  by a hand measurement that expires the next time a file above it grows.
