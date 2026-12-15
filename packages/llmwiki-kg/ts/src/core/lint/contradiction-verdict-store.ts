@@ -40,6 +40,48 @@
  * `became_finding` and `finding_id` included: a re-evaluation is a fresh answer, and this row states
  * the LATEST one, exactly as `message` and the judgement columns do on the findings table.
  *
+ * ## The anchor: WHICH two claims the judgement was about, and the TWO different NULLs
+ *
+ * A verdict records what a judgement was about, and for the relationship pass that is two
+ * `ontology_relationships` rows: `claim_a_id` / `claim_b_id`, filled at the write site from the
+ * candidate's own `touchedEdge` / `peerEdge` (`core/lint/semantic-contradiction.ts`).
+ *
+ * Only an `edge-pair` verdict carries an anchor, and that is a fact about the three passes rather
+ * than a convention. `node-node` compares two `ontology_entities` rows — an ENTITY id written into
+ * this column would join to no relationship — and `node-ontology` compares one entity against a
+ * `class:<Name>` literal that is not a row of any table. Neither has a claim to name.
+ *
+ * That mistake would be invisible: the two columns are bare `text` with NO foreign key and NO
+ * check, deliberately (`db/schema.sql`, "Mirrors
+ * `migration_contradiction_verdict_claim_anchor.sql`"), because a verdict must outlive the edge it
+ * judged. Nothing at the database would refuse an entity id or a `class:` string, and the read
+ * would render it as a false ABSENCE — an anchor that answers nothing, which is indistinguishable
+ * from one whose row was retired.
+ *
+ * So a NULL anchor has two incompatible meanings, and they never collapse into one reading:
+ *
+ * - `kind` is not `edge-pair`: the verdict's subject is NOT a claim. A stated fact.
+ * - `kind` is `edge-pair` and the anchor is NULL: it was never recorded — every row written before
+ *   the column existed. An unknown.
+ *
+ * {@link VerdictClaimAnchor} names which of the two a row is in, and {@link
+ * StoredContradictionVerdict.claimA} / `.claimB` say, per claim, whether the graph states it. A
+ * claim whose anchored row is GONE is `unknown`, never absent and never partly filled: the verdict
+ * is still served, because a judgement does not stop having happened when its referent retires.
+ *
+ * ## Why the claim content is read with TEXT equality, and why it reuses the normalizer
+ *
+ * The anchor is `text` and the row id is `uuid`, so the join is `relationship.id::text = any(...)`
+ * — the cast goes on the UUID side, never on the stored text, for the two reasons
+ * `db/migration_contradiction_case_claim_indexes.sql` states: a cast on the indexed text column is
+ * non-sargable, and it THROWS on a stored value that is not a valid uuid, which a read path must
+ * not acquire from a value it merely stored.
+ *
+ * The projection reuses `toRelationshipEdges` / `normalizeEdge` rather than re-deriving a statement
+ * and a force: those two functions are where the graph decides what a row asserts and what a row
+ * that states NO force means (`STATED_FORCE`, S10). A second reading here would be a second answer
+ * to the same question, and the served evidence would stop being the evidence the judge saw.
+ *
  * ## Why the SQL is written with `sql` tags, and why tenancy is bound here
  *
  * The same two reasons `contradiction-store.ts` gives. `../../schema.ts` is where typed mirrors live
@@ -53,8 +95,13 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
-import { bindTenant } from "../stack_resolver.js";
+import { toPostgresArrayLiteral } from "../aks_serializers.js";
+import type { Modality, Polarity } from "../claim-force.js";
 import type { BilledEvaluationKind } from "../contradiction/evaluate.js";
+import { toRelationshipEdges } from "../contradiction/neighbourhood.js";
+import { normalizeEdge } from "../contradiction/normalize.js";
+import { retirementClause } from "../retirement-filter.js";
+import { bindTenant } from "../stack_resolver.js";
 import { compareText } from "./findings.js";
 
 /** The closed vocabulary the `kind` column holds: one member per engine pass. */
@@ -62,8 +109,9 @@ const STORED_KINDS: readonly BilledEvaluationKind[] = ["edge-pair", "node-node",
 
 /** The columns one stored verdict carries, for the read below. */
 const STORED_COLUMNS = sql.raw(
-  "stack_id, candidate_key, kind, rule, classification, severity_band, confidence, sufficiency," +
-    " explanation, became_finding, finding_id, runs, first_seen_at, last_seen_at",
+  "stack_id, candidate_key, kind, claim_a_id, claim_b_id, rule, classification, severity_band," +
+    " confidence, sufficiency, explanation, became_finding, finding_id, runs, first_seen_at," +
+    " last_seen_at",
 );
 
 /**
@@ -78,6 +126,16 @@ export interface ContradictionVerdictInput {
   readonly candidateKey: string;
   /** Which pass produced it. */
   readonly kind: BilledEvaluationKind;
+  /**
+   * The relationship row the pair's first claim is, or `null` for a node pass.
+   *
+   * Filled ONLY for `edge-pair`, and that is the whole point of the column: the two node passes
+   * judge entity ids and a `class:<Name>` literal, neither of which names a relationship row, and
+   * the column carries no foreign key to refuse them.
+   */
+  readonly claimAId: string | null;
+  /** The relationship row the pair's second claim is, or `null` for a node pass. */
+  readonly claimBId: string | null;
   /** The finding rule that pass raises, so a client reads a verdict in the same vocabulary. */
   readonly rule: string;
   /** The arm the model chose, or `null` when it answered nothing to this. */
@@ -96,6 +154,48 @@ export interface ContradictionVerdictInput {
   readonly findingId: string | null;
 }
 
+/**
+ * Which of the three relationships a verdict has to the claims it judged.
+ *
+ * `claim-pair` records both anchors; `not-a-claim` is a node pass, whose subject is not a claim at
+ * all (a stated fact); `unrecorded` is an `edge-pair` verdict written before the anchor existed
+ * (an unknown). The last two are DIFFERENT states that share a NULL, so a reader that receives
+ * only `claimAId: null` cannot tell "this judgement was never about a claim" from "the anchor was
+ * never recorded" — which is why this discriminator travels beside them.
+ */
+export type VerdictClaimAnchor = "claim-pair" | "not-a-claim" | "unrecorded";
+
+/**
+ * One claim a verdict was formed on, as the graph states it now.
+ *
+ * `resolution` is the discriminator, and it is per CLAIM rather than per verdict because one
+ * anchor can name a live row while the other names a retired one: the pair is two independent
+ * referents, and reporting half of it as unknown is the honest answer.
+ *
+ * The force is the claim's RESOLVED force, from `normalizeEdge` — the one place that decides what a
+ * row stating none means (`STATED_FORCE`). Serving the raw column instead would put a second
+ * reading of absence on the wire, and the whole reason this surface exists is that the evidence a
+ * verdict was formed on must be the evidence the engine read.
+ */
+export interface ServedContradictionClaim {
+  /** Whether the graph still states this claim, or the anchored row answers nothing. */
+  readonly resolution: "stated" | "unknown";
+  /** The claim as stated, in the form the classifier read; `null` when unknown. */
+  readonly statement: string | null;
+  /** The polarity half of its force; `null` when unknown. */
+  readonly polarity: Polarity | null;
+  /** The modality half of its force; `null` when unknown. */
+  readonly modality: Modality | null;
+}
+
+/** The claim an anchor names when no row answers it: unknown, and never an empty claim. */
+const UNKNOWN_CLAIM: ServedContradictionClaim = Object.freeze({
+  resolution: "unknown",
+  statement: null,
+  polarity: null,
+  modality: null,
+});
+
 /** One verdict as it came back out of the table. */
 export interface StoredContradictionVerdict {
   /** The Stack the evaluation belongs to; half of its identity. */
@@ -104,6 +204,16 @@ export interface StoredContradictionVerdict {
   readonly candidateKey: string;
   /** Which pass produced it. */
   readonly kind: BilledEvaluationKind;
+  /** Which of the three anchor states this row is in, so the two NULLs never collapse. */
+  readonly claimAnchor: VerdictClaimAnchor;
+  /** The first claim the judgement was about, as stored; `null` when there is none. */
+  readonly claimAId: string | null;
+  /** The second claim the judgement was about, as stored; `null` when there is none. */
+  readonly claimBId: string | null;
+  /** What the first anchor resolves to, or `null` when this verdict names no claim. */
+  readonly claimA: ServedContradictionClaim | null;
+  /** What the second anchor resolves to, or `null` when this verdict names no claim. */
+  readonly claimB: ServedContradictionClaim | null;
   /** The finding rule that pass raises. */
   readonly rule: string;
   /** The arm the model chose, or `null`. */
@@ -139,6 +249,8 @@ type StoredVerdictRow = {
   readonly stack_id: string;
   readonly candidate_key: string;
   readonly kind: string;
+  readonly claim_a_id: string | null;
+  readonly claim_b_id: string | null;
   readonly rule: string;
   readonly classification: string | null;
   readonly severity_band: string | null;
@@ -174,16 +286,61 @@ function storedKind(value: string): BilledEvaluationKind {
 }
 
 /**
+ * Which of the three anchor states one stored row is in.
+ *
+ * The kind decides it, not the columns: a node pass has no claim even if a hand-edited row left an
+ * id in the column, and an `edge-pair` row is `unrecorded` unless BOTH anchors are present — half a
+ * pair is not a pair, and reporting one id as if it were the pair would name a claim the judgement
+ * never had.
+ *
+ * @param kind - The stored kind, already narrowed onto the engine's vocabulary.
+ * @param row - The driver's row.
+ * @returns The anchor state.
+ */
+function anchorOf(kind: BilledEvaluationKind, row: StoredVerdictRow): VerdictClaimAnchor {
+  if (kind !== "edge-pair") return "not-a-claim";
+  return row.claim_a_id === null || row.claim_b_id === null ? "unrecorded" : "claim-pair";
+}
+
+/**
+ * What one anchor resolves to, given the claims the graph answered.
+ *
+ * @param anchor - The row's anchor state; only a recorded pair resolves one.
+ * @param claimId - The stored id, or `null`.
+ * @param claims - The claims the second read answered, keyed by relationship row id.
+ * @returns The served claim, or `null` when this verdict names no claim at all.
+ */
+function claimOf(
+  anchor: VerdictClaimAnchor,
+  claimId: string | null,
+  claims: ReadonlyMap<string, ServedContradictionClaim>,
+): ServedContradictionClaim | null {
+  if (anchor !== "claim-pair" || claimId === null) return null;
+  return claims.get(claimId) ?? UNKNOWN_CLAIM;
+}
+
+/**
  * Map one stored row onto the value a caller reads.
  *
  * @param row - The driver's row.
+ * @param claims - The claims the anchor read answered, keyed by relationship row id.
  * @returns The verdict as a reader sees it.
  */
-function asStoredVerdict(row: StoredVerdictRow): StoredContradictionVerdict {
+function asStoredVerdict(
+  row: StoredVerdictRow,
+  claims: ReadonlyMap<string, ServedContradictionClaim>,
+): StoredContradictionVerdict {
+  const kind = storedKind(row.kind);
+  const anchor = anchorOf(kind, row);
   return {
     stackId: row.stack_id,
     candidateKey: row.candidate_key,
-    kind: storedKind(row.kind),
+    kind,
+    claimAnchor: anchor,
+    claimAId: row.claim_a_id,
+    claimBId: row.claim_b_id,
+    claimA: claimOf(anchor, row.claim_a_id, claims),
+    claimB: claimOf(anchor, row.claim_b_id, claims),
     rule: row.rule,
     classification: row.classification,
     severityBand: row.severity_band,
@@ -196,6 +353,92 @@ function asStoredVerdict(row: StoredVerdictRow): StoredContradictionVerdict {
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
   };
+}
+
+/**
+ * Every relationship row id the anchors of these verdicts name, without repeats.
+ *
+ * A loop rather than a `filter`/`flatMap` pair with assertions: the ids are nullable columns, and
+ * the point of this function is that the absence survives to the read instead of being asserted
+ * away on the way here.
+ *
+ * @param rows - The verdict rows.
+ * @returns The distinct claim ids, or an empty list when every verdict is a node pass.
+ */
+function anchoredIdsOf(rows: readonly StoredVerdictRow[]): readonly string[] {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== "edge-pair") continue;
+    if (row.claim_a_id !== null) ids.add(row.claim_a_id);
+    if (row.claim_b_id !== null) ids.add(row.claim_b_id);
+  }
+  return [...ids];
+}
+
+/**
+ * One anchored relationship row, as the claim projection consumes it.
+ *
+ * A `type` alias for the reason {@link StoredVerdictRow} is one: `execute` constrains its row type
+ * to `Record<string, unknown>`.
+ */
+type ClaimRow = {
+  readonly id: string;
+  readonly from_entity_id: string;
+  readonly to_entity_id: string;
+  readonly type: string;
+  readonly from_name: string | null;
+  readonly to_name: string | null;
+  readonly polarity: string | null;
+  readonly modality: string | null;
+};
+
+/**
+ * Read the claims these anchors name, in ONE statement.
+ *
+ * The retirement predicate is spliced for the same reason every other read of the table splices it:
+ * a retired row is absent from every read, exactly as if it had been deleted. What that means HERE
+ * is stated rather than implied — such a claim renders `unknown` while its verdict is still served,
+ * because a judgement does not stop having happened when the row it judged retires.
+ *
+ * @param tx - The caller's transaction, with this Stack's tenant already bound.
+ * @param stackId - The Stack the read is scoped to; another Stack's rows never contribute.
+ * @param claimIds - The distinct anchor ids; an empty list issues no statement at all.
+ * @returns The claims the graph states, keyed by relationship row id.
+ */
+async function readAnchoredClaims(
+  tx: Database,
+  stackId: string,
+  claimIds: readonly string[],
+): Promise<ReadonlyMap<string, ServedContradictionClaim>> {
+  if (claimIds.length === 0) return new Map();
+  const wanted = toPostgresArrayLiteral(claimIds);
+  const rows = await tx.execute<ClaimRow>(sql`
+    select relationship.id::text as id,
+           relationship.from_entity_id::text as from_entity_id,
+           relationship.to_entity_id::text as to_entity_id,
+           relationship.type as type,
+           relationship.polarity as polarity,
+           relationship.modality as modality,
+           source_entity.name as from_name,
+           target_entity.name as to_name
+    from ontology_relationships relationship
+    left join ontology_entities source_entity on source_entity.id = relationship.from_entity_id
+    left join ontology_entities target_entity on target_entity.id = relationship.to_entity_id
+    where relationship.stack_id = ${stackId}
+      and relationship.id::text = any(${wanted}::text[])
+      ${retirementClause("relationship")}
+  `);
+  const claims = new Map<string, ServedContradictionClaim>();
+  for (const edge of toRelationshipEdges(rows, stackId)) {
+    const claim = normalizeEdge(edge, stackId);
+    claims.set(edge.id, {
+      resolution: "stated",
+      statement: claim.statement,
+      polarity: claim.polarity,
+      modality: claim.modality,
+    });
+  }
+  return claims;
 }
 
 /**
@@ -217,14 +460,17 @@ async function upsertVerdict(
 ): Promise<number> {
   const rows = await tx.execute<{ candidate_key: string }>(sql`
     insert into kg_contradiction_verdicts
-      (stack_id, candidate_key, kind, rule, classification, severity_band, confidence, sufficiency,
-       explanation, became_finding, finding_id)
-    values (${stackId}, ${verdict.candidateKey}, ${verdict.kind}, ${verdict.rule},
+      (stack_id, candidate_key, kind, claim_a_id, claim_b_id, rule, classification, severity_band,
+       confidence, sufficiency, explanation, became_finding, finding_id)
+    values (${stackId}, ${verdict.candidateKey}, ${verdict.kind}, ${verdict.claimAId},
+            ${verdict.claimBId}, ${verdict.rule},
             ${verdict.classification}, ${verdict.severityBand}, ${verdict.confidence},
             ${verdict.sufficiency}, ${verdict.explanation}, ${verdict.becameFinding},
             ${verdict.findingId})
     on conflict (stack_id, candidate_key) do update set
       kind = excluded.kind,
+      claim_a_id = excluded.claim_a_id,
+      claim_b_id = excluded.claim_b_id,
       rule = excluded.rule,
       classification = excluded.classification,
       severity_band = excluded.severity_band,
@@ -270,6 +516,12 @@ export async function persistContradictionVerdicts(
 /**
  * Read one Stack's stored verdicts back.
  *
+ * The claim content comes from a SECOND statement rather than a join: the anchors are a handful of
+ * ids once the rows are read, and asking for them in one statement is what keeps the read at two
+ * round trips instead of one per claim. It is scoped by the same `stack_id`, and it uses TEXT
+ * equality against the rendered uuid (`relationship.id::text = any(...)`), never a cast on the
+ * stored text — see this file's header for both reasons.
+ *
  * Ordered by candidate key in CODE UNITS after the read, never by the database's collation: the same
  * rows must come back in the same order on every host, or the endpoint's output would change with
  * the server's locale — the rule the findings reader already keeps.
@@ -287,7 +539,8 @@ export async function readContradictionVerdicts(
     select ${STORED_COLUMNS} from kg_contradiction_verdicts
     where stack_id = ${stackId}
   `);
+  const claims = await readAnchoredClaims(tx, stackId, anchoredIdsOf(rows));
   return rows
-    .map(asStoredVerdict)
+    .map((row) => asStoredVerdict(row, claims))
     .sort((left, right) => compareText(left.candidateKey, right.candidateKey));
 }

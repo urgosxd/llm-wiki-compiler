@@ -70,11 +70,21 @@ const WITHHELD_CONFIDENCE = 0.4;
 /**
  * Every key one served verdict carries. A LIST, not a set: a column dropped on the way out is a
  * fact nobody can reach, which is the defect this reader exists to close.
+ *
+ * The four anchor keys follow `kind` because the kind is what decides whether a claim exists at all:
+ * `claimAnchor` names which of the three states the row is in (`claim-pair`, `not-a-claim`,
+ * `unrecorded`), so the two different NULL anchors on `claimAId` / `claimBId` never collapse into
+ * one reading.
  */
 const VERDICT_KEYS = [
   "stackId",
   "candidateKey",
   "kind",
+  "claimAnchor",
+  "claimAId",
+  "claimBId",
+  "claimA",
+  "claimB",
   "rule",
   "classification",
   "severityBand",
@@ -157,6 +167,30 @@ describe.skipIf(skipReason !== false)("the verdict reader serves every column a 
     expect(rows).toHaveLength(1);
     expect(Object.keys(rows[0] ?? {})).toEqual(VERDICT_KEYS);
     expect(rows[0]?.["stackId"]).toBe(stackId);
+    // The anchor is the two relationship rows this verdict judged, and it is RECORDED, not derived:
+    // the two node passes carry NULLs and the same discriminator reads `not-a-claim`.
+    expect(rows[0]?.["claimAnchor"]).toBe("claim-pair");
+    expect(typeof rows[0]?.["claimAId"]).toBe("string");
+    expect(typeof rows[0]?.["claimBId"]).toBe("string");
+    expect(rows[0]?.["claimAId"]).not.toBe(rows[0]?.["claimBId"]);
+  });
+
+  it("serves both claims as the graph states them, with both force axes and no scalar of their own", async () => {
+    const stackId = await compiledStack();
+    const [verdict] = await rowsOverMcp(stackId);
+    const claimA = verdict?.["claimA"] as Record<string, unknown>;
+    const claimB = verdict?.["claimB"] as Record<string, unknown>;
+
+    expect(Object.keys(claimA).sort()).toEqual(["modality", "polarity", "resolution", "statement"]);
+    expect(Object.keys(claimB).sort()).toEqual(["modality", "polarity", "resolution", "statement"]);
+    // Which edge retrieval STARTED from depends on the change set's own id order, so the pair is
+    // pinned as the two statements it holds rather than as "a first".
+    expect([String(claimA["statement"]), String(claimB["statement"])].sort()).toEqual([
+      "runbook CITA política de borrado",
+      "runbook CITA política de retención",
+    ]);
+    expect([claimA["polarity"], claimB["polarity"]]).toEqual(["positive", "positive"]);
+    expect([claimA["modality"], claimB["modality"]]).toEqual(["asserted", "asserted"]);
   });
 
   it("serves an evaluation that became a finding with the id the store kept", async () => {

@@ -121,24 +121,42 @@ read-only and the worker wrote the record.
 T2 — FILL THE CLAIM PAIR, THEN SERVE IT (S1, S4). Two halves, one change, because a served anchor that
 nothing writes is the same false green as a mark over an unwritten table.
 
-The FILL happens at `core/lint/semantic-contradiction.ts:316`, in `verdictOf`, from `row.candidate` — the
-ids are already carried by `core/semantic/assess.ts:358-359` as `claimAId: input.claimA.id` /
-`claimBId: input.claimB.id`, and the candidate's own edges are `touchedEdge` / `peerEdge`
-(`core/contradiction/types.ts:80-88`) whose ids are `edge.id`. The columns are T4c's.
+The FILL is KIND-CONDITIONAL, and that condition is the whole of it. The three `kind` values are
+`edge-pair`, `node-node` and `node-ontology` (`STORED_KINDS`,
+`core/lint/contradiction-verdict-store.ts`), and only the first names ids of `ontology_relationships`
+rows: `row.kind === "edge-pair"` NARROWS `BilledEvaluation.candidate` to `ContradictionCandidate`
+(`core/contradiction/types.ts:80-87`) — the narrowing `evaluate.ts` already relies on — whose
+`touchedEdge` / `peerEdge` are the two relationship rows, so `verdictOf`
+(`core/lint/semantic-contradiction.ts`) fills the two columns with those ids in that order
+(touched = a, peer = b) and with NULLs for both node passes. The order is not canonicalised here:
+the registry's `contradiction_cases` is what sorts a pair, and this column records which rows were
+judged.
 
-The SERVE happens through `asStoredVerdict` (`core/lint/contradiction-verdict-store.ts:182-199`) over
-`STORED_COLUMNS` (`:64-67`), with the claim content resolved from `ontology_relationships` by
+The assessment's own `claimAId` / `claimBId` (`core/semantic/assess.ts:358-359`) LOOK like the same
+fact and are NOT: for the node passes they hold an `ontology_entities` id
+(`nodeClaimOf`, `contradiction/node-candidates.ts`) and the literal `class:<Name>`
+(`node-candidates.ts:213`), so copying them across kinds would write values that name no relationship
+row. That mistake is undetectable at the database — `claim_a_id` has NO foreign key and NO CHECK,
+deliberately (`schema.sql`, the `migration_contradiction_verdict_claim_anchor.sql` mirror: a verdict
+must outlive the edge it judged) — so an entity id or a `class:` string written there joins to
+NOTHING and renders as a false ABSENCE, which is exactly the class of defect this feature exists to
+close.
+
+The SERVE happens through `asStoredVerdict` (`core/lint/contradiction-verdict-store.ts`) over
+`STORED_COLUMNS`, with the claim content resolved from `ontology_relationships` by
 `claim_a_id = ontology_relationships.id::text` — T4a's measured predicate (L10): cast the UUID side,
 NEVER the column, because a cast on the indexed text column is non-sargable and throws on a stored
-value that is not a uuid.
+value that is not a uuid. One statement answers every anchor of the Stack, scoped by `stack_id`, and
+the content is projected with `toRelationshipEdges` + `normalizeEdge` so the served statement and
+force are the ones the classifier read rather than a second reading of the same row.
 
 The convention gate fixed the shape of this edit, and none of it may be reopened:
 
 - ADDITIVE ONLY: a new optional field on the payload. Never rename, remove or restructure an existing
   key.
 - The shape is produced by `asStoredVerdict`
-  (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts:182-199`) over
-  `STORED_COLUMNS` (`:64-67`). There is NO separate mapper for `list_contradiction_verdicts`: it
+  (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts:329`) over
+  `STORED_COLUMNS` (`:111`). There is NO separate mapper for `list_contradiction_verdicts`: it
   serialises those rows directly (`mcp/contradiction-verdicts.ts:88`,
   `textResult(JSON.stringify(answer.verdicts))`), because "a projection would be a second definition of
   the row" (`:18`). The producer is that mapper and the SQL is the join site.
@@ -146,15 +164,22 @@ The convention gate fixed the shape of this edit, and none of it may be reopened
   `listContradictionVerdicts` from `../mcp/contradiction-verdicts.js` and serves its answer — so ONE
   edit covers both transports.
 - EVERY exact pin on that shape is updated with the new key's REAL expected value, never relaxed: the
-  key-set pin (`mcp/contradiction-verdicts.test.ts:74` defines `VERDICT_KEYS`, `:158` asserts it) and
+  key-set pin (`mcp/contradiction-verdicts.test.ts:79` defines `VERDICT_KEYS`, `:168` asserts it) and
   `routes/stacks-contradiction-verdicts.test.ts:125` (`expect(response.body).toEqual(twin)`). The
   rule, quoted from `docs/mcp-payload-pins.md` (An optional field means "unknown", never zero): "Add
   the new key with its REAL expected value in every one of them and keep each assertion exact."
   `toMatchObject`, `objectContaining`, `expect.anything()` and `expect.any(Array)` are forbidden as
   relaxations.
-- A NULL anchor — an old row written before T4c, with no referent — must render as UNKNOWN, never as an
-  absent claim, an empty claim, or a partly-filled one. Same rule as T3's documents: absence is a
-  fact, and a zero that answers a question nobody asked is the false-green class.
+- A NULL anchor has TWO incompatible meanings, and the payload must tell them apart. A node pass is
+  NOT a claim: that is a STATED fact, and the payload says so (`claimAnchor: "not-a-claim"`). An
+  `edge-pair` row written before T4c has an anchor that was never recorded: that is an UNKNOWN, and it
+  says so differently (`claimAnchor: "unrecorded"`). Both carry `claimAId` / `claimBId` as `null`, so
+  the discriminator is what stops one being read as the other. A recorded pair is `claim-pair`, and
+  each claim then carries its own `resolution`: `stated` with the statement and both force axes, or
+  `unknown` when the anchored row answers nothing — never an absent claim, an empty claim, or a
+  partly-filled one, and never a zero that answers a question nobody asked. A claim object carries NO
+  scalar confidence of its own: polarity and modality travel separately, and the verdict's own
+  `confidence` stays the model's.
 - `docs/mcp-payload-pins.md` is edited in the SAME change; `AGENTS.md` names it explicitly for a new
   MCP payload key.
 
@@ -208,7 +233,7 @@ Risk: item 1 — a migration on live data shape.
 
 T4c — THE VERDICT'S CLAIM ANCHOR (S1). Add NULLABLE `claim_a_id` / `claim_b_id` text columns to
 `kg_contradiction_verdicts`, filled at the WRITE SITE from `row.candidate`, which already holds
-`touchedEdge` / `peerEdge` (`core/contradiction/types.ts:80-88`) and whose ids are `edge.id`. The writer
+`touchedEdge` / `peerEdge` (`core/contradiction/types.ts:80-87`) and whose ids are `edge.id`. The writer
 DISCARDS them today: `core/lint/semantic-contradiction.ts:311-326` `verdictOf` reads only
 `candidateKey: row.candidate.key` at `:316`. The governing distinction, and it settles the argument
 S6 raised against a claim store: "A foreign key naming the row that already holds the assertion is
@@ -590,7 +615,7 @@ than built):
   `routes/ingest/compile-stages.ts:172` writes verdicts and never a case.
 - The claim pair WAS in memory at `semantic-contradiction.ts:316` and was discarded there: `verdictOf`
   reads `candidateKey: row.candidate.key` and nothing else from a candidate that holds `touchedEdge`
-  and `peerEdge` (`core/contradiction/types.ts:80-88`), while `core/semantic/assess.ts:358-359` had
+  and `peerEdge` (`core/contradiction/types.ts:80-87`), while `core/semantic/assess.ts:358-359` had
   already put `claimAId` / `claimBId` on the assessment.
 
 **L13** (T4c, worker): the verdict now has an anchor, and it is NULLABLE with NO foreign key — both
@@ -638,3 +663,80 @@ by decision, and both stated in the migration header rather than left to be infe
   `19 passed` (the 18 recorded at L10 plus this entry), and
   `test/schema/tenant-registration-coverage.test.ts` is `2 passed`. Risk: item 1 — a migration on
   live data shape, and this one adds COLUMNS plus indexes.
+
+**L14** (T2, worker): the verdict now names the two rows it judged, and a NULL anchor has two
+readings that the payload keeps apart. Both halves are in one change, because an anchor nothing
+writes and a served value no writer fills are the same false green.
+
+- **The fill is KIND-CONDITIONAL, and only `edge-pair` may carry an anchor.** The three kinds are
+  `edge-pair`, `node-node`, `node-ontology` (`STORED_KINDS`,
+  `core/lint/contradiction-verdict-store.ts`). `row.kind === "edge-pair"` narrows
+  `BilledEvaluation.candidate` to `ContradictionCandidate` (`core/contradiction/types.ts:80-87`), so
+  `verdictOf` (`core/lint/semantic-contradiction.ts`, through the new `claimPairOf`) fills
+  `claim_a_id` = `touchedEdge.id` and `claim_b_id` = `peerEdge.id` — the compiler's narrowing, no
+  cast, no property probe — and writes `NULL` for both node passes. The order is the candidate's,
+  touched first, and deliberately NOT canonicalised: `contradiction_cases` is where a pair is
+  ordered, and this column records which rows were held.
+- **The assessment's `claimAId` / `claimBId` are not that fact, and copying them would have been the
+  defect.** `core/semantic/assess.ts:358-359` carries those two ids, but for the node passes they
+  hold an `ontology_entities` id (`nodeClaimOf`) and the literal `class:<Name>`
+  (`node-candidates.ts:213`), because `evaluate.ts:604` assesses `candidate.left` / `candidate.right`.
+  Measured, not assumed: the ids are kind-dependent, so the fill reads the candidate's edges instead.
+- **Why that mistake would have been invisible.** `claim_a_id` is bare `text` with NO foreign key and
+  NO CHECK, deliberately (`schema.sql`, the `migration_contradiction_verdict_claim_anchor.sql`
+  mirror: `on delete cascade` erases a judgement when its row retires, `on delete restrict` blocks
+  retiring a contradicted edge). Nothing in the database would have refused an entity id or a
+  `class:` string, it joins to NOTHING, and the read would have rendered it as a false ABSENCE —
+  undetectable from the payload, and the exact class of defect this feature exists to close.
+- **Two distinct NULLs, one discriminator.** `claimAnchor` is `claim-pair` (both anchors recorded),
+  `not-a-claim` (`kind` is a node pass: the verdict's subject is not a claim, a STATED fact) or
+  `unrecorded` (`edge-pair` with a NULL anchor: every row written before T4c, an UNKNOWN). Both
+  non-pair states keep `claimAId` / `claimBId` as `null`, so the discriminator is the only thing that
+  stops one reading as the other, and `claimA` / `claimB` are `null` for both node states — never an
+  empty claim or a zero that answers a question nobody asked. An `edge-pair` row with HALF a pair is
+  `unrecorded` too: half a pair is not a pair.
+- **Per-claim resolution.** For a recorded pair, `claimA` / `claimB` carry `resolution: "stated"` with
+  `statement`, `polarity` and `modality`, or `resolution: "unknown"` with all three `null` when the
+  anchored row answers nothing. A verdict whose anchor names a retired claim is still SERVED; only
+  that claim reads unknown. The force served is the NORMALIZED force (`normalizeEdge`), i.e. the one
+  the classifier read, so a row stating no force reads as `positive` / `asserted` rather than giving
+  the wire a second reading of absence; there is no scalar confidence on a claim object.
+- **The predicate and the read.** `relationship.id::text = any($1::text[])` scoped by
+  `relationship.stack_id`, one statement for every anchor of the Stack — never one per claim — with
+  `toPostgresArrayLiteral` binding and the cast on the UUID side, exactly as L10 requires, so it
+  cannot throw on a stored value that is not a uuid. `retirementClause("relationship")` is spliced
+  like every other read of the table: a retired row is absent as if deleted, which HERE means the
+  claim reads `unknown` while its verdict is still served. Measured note: the indexes
+  `idx_verdicts_claim_a` / `_b` serve the REVERSE lookup (claim -> verdicts, T4b's mark) and cannot
+  serve verdict -> claim, whose witness is `ontology_relationships`' own primary key; the text
+  equality is kept anyway because it is the form that cannot throw.
+- **RED then GREEN, observed.** RED before any source edit: `9 failed (9)`, exit 1 — every case
+  failing on the missing key (`expected undefined to be 'claim-pair'`, `… 'not-a-claim'`,
+  `… 'unrecorded'`, and one `Cannot convert undefined or null to object` on the claim key list).
+  GREEN after the change: `Test Files 3 passed (3)`, `Tests 19 passed (19)` over
+  `mcp/contradiction-verdict-claims.test.ts` (9), `mcp/contradiction-verdicts.test.ts` (7) and
+  `routes/stacks-contradiction-verdicts.test.ts` (3); `corepack pnpm exec tsc --noEmit` exits 0. The
+  guards the change does not touch stay green: `mcp/contradictions.test.ts` (5),
+  `routes/stacks-contradictions.test.ts` (1), `routes/quarantine-filter.test.ts` (10) — the last is
+  the mandated "a block whose status is not `justified` still hides" guard, unchanged. The write
+  path's own suite, `routes/ingest/compile-contradiction-verdicts.test.ts` (5), is green unchanged.
+- **Order is not pinned as identity.** Which edge retrieval STARTS from depends on the change set's
+  own id order, so the tests pin the pair (both statements, both ids) and the id-to-statement mapping
+  through the graph render payload, never "a before b". That is not a relaxation: every assertion is
+  still an exact `toEqual` against real values.
+- **Every exact pin carries the new keys.** `VERDICT_KEYS` in
+  `mcp/contradiction-verdicts.test.ts` (list and assertion) grew by the five keys in the mapper's own
+  order, the twin equality in `routes/stacks-contradiction-verdicts.test.ts` gained the anchor's real
+  values, and `docs/mcp-payload-pins.md` records the shape in its own section ("A NULL anchor has two
+  meanings, and one field cannot carry both"). No `toMatchObject`, no `objectContaining`, no
+  `expect.anything()`, no `expect.any(Array)`. `docs/kg-mcp.md` also describes this tool, and it is
+  updated in the same unit.
+  `docs/kg-mcp.md` was updated in this same unit (its `list_contradiction_verdicts` section), after a
+  grep found exactly ONE payload field list there — the "Every column the row holds is served"
+  paragraph — so the record and the shipped keys cannot disagree; its one adjacent sentence about the
+  read composing nothing was refined in place, and no second list existed for the HTTP twin. Three
+  guard cases were added after independent verification — a half-filled pair, a non-uuid anchor and a
+  node kind carrying two real ids — because a future rule that checked only whether `claim_a_id` held
+  a value would satisfy the earlier suite while breaking the invariant that a node id can never be
+  read as a claim.
+  Risk: item 3 — the payload is pinned.

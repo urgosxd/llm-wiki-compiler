@@ -847,8 +847,10 @@ entry, the handler at `packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.ts`
 `GET /stacks/:stackId/contradiction-verdicts`
 (`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.ts`), which serves the same payload
 unwrapped. Both read through ONE function, `readContradictionVerdicts`
-(`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`), and neither composes
-anything: the rows are that read's own `StoredContradictionVerdict` values, serialised.
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`), and neither transport composes
+anything: the rows are that read's own `StoredContradictionVerdict` values, serialised. The read
+itself resolves each recorded claim anchor against `ontology_relationships`, so the evidence a
+verdict serves is the graph's own statement rather than a second opinion about it.
 
 **A different table, because an evaluation is not a finding.** `kg_contradiction_findings` holds
 conclusions. A candidate the severity gate rejected produced none: the model answered, the answer was
@@ -874,13 +876,43 @@ ceilings — bill nothing, so no model judged those candidates and none of them 
 paid and this is what came back" and "we never asked" are different facts, and a reader that
 conflated them would read a never-billed skip as a judgement.
 
-**Every column the row holds is served**, in the store's own order: `stackId`, `candidateKey`,
-`kind`, `rule`, `classification`, `severityBand`, `confidence`, `sufficiency`, `explanation`,
-`becameFinding`, `findingId`, `runs`, `firstSeenAt`, `lastSeenAt`. `kind` is which pass produced the
-evaluation — `edge-pair`, `node-node` or `node-ontology` — and `rule` is the finding rule that pass
-raises (`kg.semantic-contradiction`, `kg.semantic-node-conflict`, `kg.semantic-type-mismatch`), so a
-client reads a verdict in the same vocabulary it reads a finding. The five judgement columns are
-nullable with no default, because absence is honest and a zero would read as an answer nobody gave.
+**Every column the row holds is served**, in the store's own order, and the two claims it names are
+resolved beside it: `stackId`, `candidateKey`, `kind`, `claimAnchor`, `claimAId`, `claimBId`,
+`claimA`, `claimB`, `rule`, `classification`, `severityBand`, `confidence`, `sufficiency`,
+`explanation`, `becameFinding`, `findingId`, `runs`, `firstSeenAt`, `lastSeenAt`. `kind` is which
+pass produced the evaluation — `edge-pair`, `node-node` or `node-ontology` — and `rule` is the
+finding rule that pass raises (`kg.semantic-contradiction`, `kg.semantic-node-conflict`,
+`kg.semantic-type-mismatch`), so a client reads a verdict in the same vocabulary it reads a finding.
+The five judgement columns are nullable with no default, because absence is honest and a zero would
+read as an answer nobody gave.
+
+**The two claims the judgement was about.** `claimAId` and `claimBId` name the two
+`ontology_relationships` rows the evaluation compared — the touched edge first, its peer second — and
+they are RECORDED at the write site rather than re-derived when the payload is built. Only
+`edge-pair` carries an anchor, because only that pass compares claims: a claim is a projection of
+one relationship row, while `node-node` compares two `ontology_entities` rows and `node-ontology`
+compares one entity against the literal `class:<Name>` of its declared class. Neither of those ids
+names a claim, so both node kinds carry `null` here BY DESIGN. An entity id or a `class:` string
+stored in this position would answer no relationship row at all, and would then read as a claim that
+does not exist — absence wearing the shape of a measurement.
+
+**`claimAnchor` is what tells the two nulls apart.** It is `claim-pair` when both anchors are
+recorded, `not-a-claim` for a node pass (this evaluation was never about a claim: a stated fact, not
+a gap) and `unrecorded` for an `edge-pair` row written before the anchor was recorded (an unknown).
+`claimAId: null` on its own does not say which of the two it is, so reading a null claim as "unknown"
+without checking the discriminator is the mistake this key exists to prevent.
+
+**What a claim resolves to, and what is never invented.** For a recorded anchor, `claimA` and
+`claimB` carry the claim's `statement`, its force as `polarity` plus `modality`, and a `resolution`;
+for a node kind both are `null`, never an empty claim. The content comes from the relationship row
+and the statement is COMPOSED by `normalizeEdge`
+(`packages/llmwiki-kg/ts/src/core/contradiction/normalize.ts`) as `<subject> <predicate> <object>`, not
+read from a column. The force travels as two axes and never as one scalar confidence: "a model that
+was unsure" and "a deterministic rule that was wrong" both produce a single number, so one number
+cannot tell them apart. It is the force the classifier read, which means a row that states none
+reads as a plain positive assertion rather than as a blank. An anchored claim that was retired, or
+that no row answers, reads `resolution: "unknown"` while the VERDICT is still served: a judgement
+does not stop having happened when the row it judged goes.
 
 **The answers, told apart.** An empty array means this Stack's compiles billed nothing, which is a
 successful answer; a Stack id that names NO row is refused with the resolver's own sentence instead,

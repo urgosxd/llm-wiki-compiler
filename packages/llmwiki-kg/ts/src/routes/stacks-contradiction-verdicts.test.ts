@@ -119,11 +119,20 @@ describe.skipIf(skipReason !== false)("GET /stacks/:stackId/contradiction-verdic
     const response = await request(app).get(route(stackId));
     const twin = payloadOf(
       await callTool("list_contradiction_verdicts", { stackId }, { database: database() }),
-    );
+    ) as readonly Record<string, unknown>[];
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(twin);
     expect(twin).not.toEqual([]);
+    // The anchor travels on this transport too, with the values the row states rather than a
+    // second opinion about them: one edit covers both transports because one mapper produces both.
+    const [served] = response.body as readonly Record<string, unknown>[];
+    expect(served?.["kind"]).toBe("edge-pair");
+    expect(served?.["claimAnchor"]).toBe("claim-pair");
+    expect(served?.["claimAId"]).toBe(twin[0]?.["claimAId"]);
+    expect(served?.["claimBId"]).toBe(twin[0]?.["claimBId"]);
+    expect((served?.["claimA"] as Record<string, unknown>)["resolution"]).toBe("stated");
+    expect((served?.["claimB"] as Record<string, unknown>)["resolution"]).toBe("stated");
   });
 
   it("answers an empty list, and 200, for a Stack whose assessment billed nothing", async () => {

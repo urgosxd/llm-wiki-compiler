@@ -32,6 +32,61 @@ reason the key is omitted, so:
 A synthetic zero against index-fallback refs would have been worse than absent: it would have been a
 confident wrong number on every result.
 
+## A NULL anchor has two meanings, and one field cannot carry both
+
+`list_contradiction_verdicts` and its HTTP twin, `GET /stacks/:stackId/contradiction-verdicts`,
+serve five ADDED keys about the claims a verdict was formed on: `claimAnchor`, `claimAId`,
+`claimBId`, `claimA` and `claimB`. Nothing existing was renamed, removed or restructured.
+
+A verdict records what a judgement was about, and for the relationship pass that is two
+`ontology_relationships` rows — `kg_contradiction_verdicts.claim_a_id` / `claim_b_id`, filled at the
+write site from the candidate's own two edges. Those columns are bare `text` with NO foreign key and
+NO check, deliberately: a verdict must outlive the row it judged, so `on delete cascade` would erase
+the record of a judgement when the assertion retires and `on delete restrict` would block retiring a
+contradicted edge. Nothing at the database would refuse a value that names no relationship at all.
+
+Only one of the three passes may carry an anchor, and the other two must carry `NULL`:
+
+- `edge-pair` compares two relationship rows, so `claimAId` / `claimBId` are their ids, in the order
+the candidate held them (the touched edge first). They are not sorted here — the registry's
+`contradiction_cases` is what canonicalises a pair, and this column records which rows were judged.
+- `node-node` compares two `ontology_entities` rows. An ENTITY id in this column would join to no
+relationship: it would render as a claim that does not exist, which is the "absence as a fact"
+defect wearing the opposite costume.
+- `node-ontology` compares one entity against the literal `class:<Name>` of its declared class, which
+is not a row of any table.
+
+Because both of those are `NULL`, `claimAId: null` alone is ambiguous, and these are two DIFFERENT
+facts rather than one blank:
+
+| state | `kind` | `claimAnchor` | meaning |
+| --- | --- | --- | --- |
+| a recorded pair | `edge-pair` | `claim-pair` | the two rows that were compared |
+| not a claim at all | `node-node`, `node-ontology` | `not-a-claim` | a STATED fact: this judgement was never about a claim |
+| never recorded | `edge-pair` | `unrecorded` | an UNKNOWN: every row written before the anchor existed |
+
+A NULL anchor is never rendered as an absent or empty claim. `claimA` / `claimB` are `null` unless
+the verdict names a claim, and where one does they carry their own `resolution`:
+
+- `stated` — the anchored row is still there, and `statement`, `polarity` and `modality` are what the
+claim projection reads off it. Both force axes travel and there is NO scalar confidence beside them:
+"a model that was unsure" and "a deterministic rule that was wrong" both produce `0.6`, so one number
+cannot tell them apart.
+- `unknown` — the anchored row answers nothing. That verdict is still SERVED, with that claim
+`unknown` and the other one whatever it is: a judgement does not stop having happened when the row it
+judged is retired, and a claim reported as absent would be a measurement nobody took.
+
+The force served is the claim's RESOLVED force, the one the classifier read — a row that states no
+force reads as a plain positive assertion, which is the normalizer's own answer for it. Serving the
+raw column instead would put a second reading of absence on the wire.
+
+One edit produces both transports: there is no second mapper for this payload. The producer is
+`asStoredVerdict` in `packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`, and the
+HTTP route serialises the same rows the tool does. Every exact pin on the shape carries all five keys
+with their real values: the `VERDICT_KEYS` list and its assertion in
+`packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.test.ts`, and the twin equality in
+`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.test.ts`. Neither was relaxed.
+
 ## A block hit is its own field, and the discard record gained a third store
 
 `search_pages` returns `{ pages, refs, blocks, warnings, discards, population }`. `blocks` is an ADDED key:

@@ -298,6 +298,34 @@ function ruleOf(kind: BilledEvaluationKind): string {
 }
 
 /**
+ * The two relationship rows one billed evaluation was about, or two NULLs.
+ *
+ * ONLY `edge-pair` may name a claim, and the narrowing is the compiler's rather than a cast's: that
+ * arm of {@link BilledEvaluation} carries a `ContradictionCandidate`, whose `touchedEdge` / `peerEdge`
+ * are the pair the retrieval produced, so the ids are the ones that were judged and not a
+ * re-derivation of them.
+ *
+ * The other two arms are filled with NULL, deliberately. A `node-node` candidate's ids are
+ * `ontology_entities` rows, and a `node-ontology` candidate's right side is the literal
+ * `class:<Name>` (`contradiction/node-candidates.ts`), which is not a row of any table. Either one
+ * written into `claim_a_id` would join to NOTHING, silently, because the column carries no foreign
+ * key and no check (it must, so a verdict can outlive the edge it judged) — and the read would
+ * render the anchor as a false absence rather than as the kind it was.
+ *
+ * The order is the candidate's own: the touched edge is `a`, its peer is `b`. It is NOT
+ * canonicalised here — the registry's `contradiction_cases` is what sorts a pair, and this column
+ * records which rows were held, not which order they should be read in.
+ *
+ * @param row - The candidate the classifier was asked about.
+ * @returns The pair's ids, or two NULLs for a node pass.
+ */
+function claimPairOf(row: BilledEvaluation): Pick<ContradictionVerdictInput, "claimAId" | "claimBId"> {
+  return row.kind === "edge-pair"
+    ? { claimAId: row.candidate.touchedEdge.id, claimBId: row.candidate.peerEdge.id }
+    : { claimAId: null, claimBId: null };
+}
+
+/**
  * Projects one billed evaluation into the row the verdict store records (S3).
  *
  * Everything but the four identity and decision fields is the model's verbatim answer, and every
@@ -313,6 +341,7 @@ function verdictOf(
   finding: KgIdentifiedFinding | undefined,
 ): ContradictionVerdictInput {
   return {
+    ...claimPairOf(row),
     candidateKey: row.candidate.key,
     kind: row.kind,
     rule: ruleOf(row.kind),
