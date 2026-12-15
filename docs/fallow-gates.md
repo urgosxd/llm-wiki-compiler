@@ -666,7 +666,7 @@ whole diagnosis misses the finding that actually refused.
 **`fallow` reports the base string of a `new URL("<path>", import.meta.url)` call as a module
 specifier, so the idiom is a latent unresolved-import finding in ANY file a comparison base
 includes.** Three sites carried it: the shared fixture root this branch introduced
-(`test/fixtures/hooks-git-fixture.ts:56`) and two local bindings,
+(`test/fixtures/hooks-git-fixture.ts:66`) and two local bindings,
 `test/fixtures/no-database-skip-census.ts:61` and
 `test/dimensions/wiki-projection-sole-writer.test.ts:80`. **All three are now computed with `path`** —
 `path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")`, or `resolve(dirname(…))` in
@@ -676,7 +676,9 @@ was excluded to achieve it:** no `ignorePatterns` entry, no ignore comment, no r
 **What the refusal actually measured.** A merge's `origin/main` can BE the merge's first parent, and
 then `scripts/fallow-ci.sh:62`/`:87` resolve the base to a commit that already contains `HEAD`:
 `merge-base(origin/main, HEAD) == HEAD`, so the changeset becomes the whole **318-file incoming
-side** and pre-existing findings inside main's own files are attributed as *introduced*. Measured on
+side** and pre-existing findings inside THOSE files are attributed as *introduced* — every file the
+merge brings from the other side, whoever wrote it, because the BASE already contains `HEAD`; the
+promotion is a property of the base, not of whose files they are. Measured on
 that merge state with `dist/` ABSENT, 318 compared files, **before** the two-file repair:
 `Fallow CI: 2 dead-code, 0 complexity, 0 duplication introduced since d5173379… (verdict fail)` →
 **exit 1**, `dead_code_introduced: 2`, naming `test/dimensions/wiki-projection-sole-writer.test.ts:80`
@@ -694,9 +696,12 @@ and reading either as one is how the earlier counts went wrong.
 cold, through `bash scripts/fallow-ci.sh` → **exit 0**,
 `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since d5173379… (verdict pass; 3
 dead-code, … inherited, not counted)`, `changed_files_count: 318`, `dead_code_introduced: 0`, and no
-`"../.."` anywhere in the report; the 3 inherited are two unused exports
-(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:349`/`:708`) and `@repo/kg` specifiers in
-`test/dimensions/kg-forget.test.ts:34-37`. **What this closed:** the idiom is gone from all three
+`"../.."` anywhere in the report. **The inherited count is shape-dependent, so both numbers are
+recorded:** a real `node_modules` install reports **2** inherited — the two unused exports
+(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:349`/`:708`) — while the minimal install used
+for this run reported **3**, the third being `@repo/kg` specifiers in
+`test/dimensions/kg-forget.test.ts:34-37` that a real install resolves. `dead_code_introduced: 0` and
+the verdict are identical under both. **What this closed:** the idiom is gone from all three
 files, so a merge no longer refuses over it. **What it did not close:** the CLASS — any future
 `new URL("<path>", import.meta.url)` inside a file a comparison base includes will reproduce it, and
 the base-collapse shape above will keep promoting inherited findings to *introduced* whenever

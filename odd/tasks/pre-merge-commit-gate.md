@@ -98,7 +98,13 @@ S8 — the wiring gap stays open.
   state, `dist/` ABSENT, cache cold, through `bash scripts/fallow-ci.sh` → exit 0** — `Fallow CI: 0
   dead-code, 0 complexity, 0 duplication introduced since d5173379… (verdict pass; 3 dead-code, 0
   complexity, 0 duplication inherited, not counted)`, `changed_files_count: 318`,
-  `dead_code_introduced: 0`, and no `"../.."` anywhere in the report. Branch, `dist/` ABSENT, cold →
+  `dead_code_introduced: 0`, and no `"../.."` anywhere in the report. **That inherited count is
+  SHAPE-DEPENDENT, so both numbers are recorded:** a real `node_modules` install reports **2**
+  inherited — the two unused exports at
+  `packages/wiki/src/dimensions/wiki/page-source-seam.ts:349` and `:708` — while the minimal install
+  this run used reported **3**, the third being `@repo/kg` specifiers in
+  `test/dimensions/kg-forget.test.ts:34-37` that a real install resolves. The verdict and
+  `dead_code_introduced: 0` are identical under both. Branch, `dist/` ABSENT, cold →
   exit 0, `changed_files_count: 10`, `dead_code_introduced: 0`; branch, `dist/` present → exit 0.
   Owner suite `test/dimensions/wiki-projection-sole-writer.test.ts` (the importer of the census
   module) 7/7; hook suites 6/6 and 11/11, and 6/6 under each hostile `FALLOW_*` variant.
@@ -118,9 +124,9 @@ S8 — the wiring gap stays open.
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T1 | S1-S6 | worker: hook, both suites, shared fixture, the two record edits; then independent verify | `71476f2ddfe8200d1fd48e4c311dc4deea061486` |
-| T2 | S7, S8 | worker: diagnose the refusal, fix the cause, author this record | `Commit: pending close-out` |
-| T3 | S7 | worker: record the whole-tree and build-artifact findings in `docs/fallow-gates.md` | `Commit: pending close-out` — same commit as T2 |
-| T4 | S7 | worker: apply the no-specifier form to the two inherited sites; correct both records to the reproduced numbers | `Commit: pending close-out` |
+| T2 | S7, S8 | worker: diagnose the refusal, fix the cause, author this record | `8401a0585f4fe27c88bbe8b66cc798d231f62b10` |
+| T3 | S7 | worker: record the whole-tree and build-artifact findings in `docs/fallow-gates.md` | `8401a0585f4fe27c88bbe8b66cc798d231f62b10` — same commit as T2 |
+| T4 | S7 | worker: apply the no-specifier form to the two inherited sites; correct both records to the reproduced numbers | `8401a0585f4fe27c88bbe8b66cc798d231f62b10` |
 
 ## Log
 
@@ -265,6 +271,12 @@ L2 — the follow-up instruction after the commit was refused, verbatim in its o
 > editing `check-fallow-report.mjs` or `fallow-ci.sh` to pass, or touching either baseline. Do not
 > "fix" the two inherited instances unless (A) covers them generically.
 
+Editor's note, added at close-out and marked as an addition rather than a change to the quoted
+instruction: the `test/fixtures/hooks-git-fixture.ts:56` in that quote was the BINDING at the time it
+was written (the file has since grown a doc comment); the binding is now
+`test/fixtures/hooks-git-fixture.ts:66`, and line 56 is inside that comment. Read every `:56` above as
+":66".
+
 L3 — author evidence, six rounds and the commit; this entry closes **T1**, and its last item closes
 **T2** and **T3**.
 
@@ -344,8 +356,10 @@ corrects the numbers T2 proper had claimed.
 - **The mechanism, recorded because the BASE is the whole story.** `scripts/fallow-ci.sh:62` binds
   `BASE_REF` from `origin/main`; `:87` computes `merge-base("$BASE_REF", HEAD)`. In a clone whose
   `origin/main` is the merge's first parent, that merge-base IS `HEAD`, so the changeset becomes the
-  whole 318-file INCOMING side — main's own files included — and pre-existing findings inside them are
-  attributed as introduced. The Manager's original refusal reported `dead_code_introduced: 1` against
+  whole 318-file INCOMING side — every file the merge brings from the other side, whoever wrote it —
+  and pre-existing findings inside those files are attributed as introduced *because the base already
+  contained `HEAD`*. The promotion is a property of the BASE, not of whose files they are. The
+  Manager's original refusal reported `dead_code_introduced: 1` against
   base `c2fc1838` because that clone's `origin/main` pointed at the fork point; this reproduction
   reported 2 against a first-parent base. Different `origin/main`, not different code, and the earlier
   records attributed the difference to the fix.
@@ -369,3 +383,22 @@ corrects the numbers T2 proper had claimed.
   for ANY file in the incoming side, `REQUIRED_HOOKS` still omits `pre-merge-commit`, the partitioner
   still classifies the shared fixture's consumers by raw-source patterns, and fast-forward merges still
   land through a path no hook sees. None of those is fixed here.
+
+L5 — close-out: the cells above are filled from observed output; this entry closes **T2**, **T3** and
+**T4**, which are one commit.
+
+- **The SHAs, read from `git rev-parse` and never guessed:** `T1` is
+  `71476f2ddfe8200d1fd48e4c311dc4deea061486` (parent `c2fc1838`, six paths), and `T2`/`T3`/`T4` are
+  `8401a0585f4fe27c88bbe8b66cc798d231f62b10` (parent `71476f2d`, six paths:
+  `test/fixtures/hooks-git-fixture.ts`, `test/fixtures/no-database-skip-census.ts`,
+  `test/dimensions/wiki-projection-sole-writer.test.ts`, `docs/fallow-gates.md`,
+  `docs/wiki-event-sourced-topology.md`, `odd/tasks/pre-merge-commit-gate.md`). Both were confirmed to
+  exist and to resolve to the subject each row claims before the cells were written.
+- **What ran at each commit, observed and not inferred.** The `T1` commit was accepted by the
+  `pre-commit` hook, so its three gates ran and passed — `fallow:ci`, `tsc --noEmit` and
+  `typecheck:foundation` — and `commit-msg`'s `hooks-wiring.ts --verify` exited 0; the merge that this
+  whole feature exists for was then refused by `fallow:ci` on the finding recorded above, which is why
+  `T2` exists at all. The `T2`/`T3`/`T4` commit ran the same three gates and passed them, and its
+  `--verify` exited 0 likewise.
+- **What this close-out does not do:** it fills cells and records the SHAs. It changes no measurement,
+  reopens no task, and leaves every open defect named in `L4` open.
