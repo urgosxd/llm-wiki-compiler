@@ -270,6 +270,26 @@ async function orphanSecondAnchor(
   });
 }
 
+/**
+ * The evidence one claim of a compiled fixture is expected to serve.
+ *
+ * The compile ingests ONE document (`compiled()` registers it under the harness's default
+ * `fixture.txt`), and `relationship_source_documents` records it as the source of BOTH edges of the
+ * fixture, so both claims cite it. Every field is derived from the harness's own registration rule
+ * rather than written as a literal, so the expectation cannot drift from what the route writes.
+ *
+ * @param stackId - The Stack the document belongs to.
+ * @param documentId - The document the compile ingested.
+ * @returns The exact value the served `evidence` key must equal.
+ */
+function evidenceOfCompiledDocument(stackId: string, documentId: string): Record<string, unknown> {
+  const document = {
+    documentId, filename: "fixture.txt", storagePath: `uploads/${stackId}/${documentId}.txt`,
+    sizeBytes: Buffer.byteLength(BODY, "utf8"), contentType: null,
+  };
+  return { resolution: "stated", documents: [document] };
+}
+
 beforeEach(async () => {
   await deleteFixtureRows();
   installFetchStub();
@@ -299,7 +319,7 @@ describe.skipIf(skipReason !== false)("an edge-pair verdict names the two rows i
 
 describe.skipIf(skipReason !== false)("an edge-pair verdict resolves each claim to what the row states", () => {
   it("resolves each anchored claim to the statement and the force the row states", async () => {
-    const { app, stackId } = await compiled();
+    const { app, stackId, documentId } = await compiled();
     const graph = await graphOf(app, stackId);
     const [verdict] = await rowsOf(stackId);
     const byId = new Map(graph.edges.map((edge) => [edge.id, statementOfEdge(graph, edge)]));
@@ -312,6 +332,7 @@ describe.skipIf(skipReason !== false)("an edge-pair verdict resolves each claim 
         statement: byId.get(String(id)),
         polarity: "positive",
         modality: "asserted",
+        evidence: evidenceOfCompiledDocument(stackId, documentId),
       });
     }
   });
@@ -324,7 +345,9 @@ describe.skipIf(skipReason !== false)("a resolved claim carries force as two axe
     const claimA = verdict?.["claimA"] as ServedClaim;
     const claimB = verdict?.["claimB"] as ServedClaim;
 
-    expect(Object.keys(claimA).sort()).toEqual(["modality", "polarity", "resolution", "statement"]);
+    expect(Object.keys(claimA).sort()).toEqual([
+      "evidence", "modality", "polarity", "resolution", "statement",
+    ]);
     // Which edge retrieval STARTED from depends on the change set's own id order, so the pair is
     // pinned as the two statements it holds rather than as "a first". The id-to-statement mapping
     // is asserted exactly in the case above, off the graph payload.
@@ -391,7 +414,7 @@ describe.skipIf(skipReason !== false)("an edge-pair verdict with no anchor is UN
 
 describe.skipIf(skipReason !== false)("an anchor nothing answers is UNKNOWN, never absent", () => {
   it("still serves the verdict and reports the missing claim as unknown", async () => {
-    const { app, stackId } = await compiled();
+    const { app, stackId, documentId } = await compiled();
     const graph = await graphOf(app, stackId);
     const [stored] = await rowsOf(stackId);
     const ghost = randomUUID();
@@ -408,12 +431,16 @@ describe.skipIf(skipReason !== false)("an anchor nothing answers is UNKNOWN, nev
       statement: statementOfEdge(graph, surviving as RenderedEdge),
       polarity: "positive",
       modality: "asserted",
+      evidence: evidenceOfCompiledDocument(stackId, documentId),
     });
+    // The retired claim's documents are NOT a partial answer inherited from its sibling: an anchor
+    // that answers no row has no attribution to serve either, so it is unknown outright.
     expect(verdict?.["claimB"]).toEqual({
       resolution: "unknown",
       statement: null,
       polarity: null,
       modality: null,
+      evidence: { resolution: "unknown", documents: null },
     });
   });
 });
@@ -509,12 +536,14 @@ describe.skipIf(skipReason !== false)("a non-uuid anchor is an unknown claim, no
       statement: null,
       polarity: null,
       modality: null,
+      evidence: { resolution: "unknown", documents: null },
     });
     expect(verdict?.["claimB"]).toEqual({
       resolution: "unknown",
       statement: null,
       polarity: null,
       modality: null,
+      evidence: { resolution: "unknown", documents: null },
     });
   });
 });

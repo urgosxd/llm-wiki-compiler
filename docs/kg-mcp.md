@@ -914,6 +914,36 @@ reads as a plain positive assertion rather than as a blank. An anchored claim th
 that no row answers, reads `resolution: "unknown"` while the VERDICT is still served: a judgement
 does not stop having happened when the row it judged goes.
 
+**The documents behind a claim, as a LIST.** Each claim carries one more key, `evidence`, holding
+`{ resolution, documents }`. `documents` is every stored document that stated the claim —
+`documentId`, `filename`, `storagePath`, `sizeBytes` and `contentType` — read through
+`relationship_source_documents` -> `stack_documents` (`packages/llmwiki-kg/db/schema.sql`, GROUP 17
+and GROUP 3). The hop is EDGE level and it is a SET: the attribution table is keyed
+`(relationship_id, document_id)`, so one claim may cite MANY documents, and a single document field
+would answer one source for a claim two sources stated. The rows arrive in the order they became
+sources, and the whole Stack's claims are resolved by one statement per table rather than one per
+claim.
+
+**`A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED".`** That is the
+schema's own sentence beside the attribution table, and it governs `evidence`. Every edge written
+before that table existed has zero rows there, and so does every row a path that holds no document
+wrote — a backfeed, a consolidation, a repair — so an empty list would report a count nobody took.
+The claim therefore answers `resolution: "unknown"` with `documents: null` when nothing measured it,
+and `resolution: "stated"` with the list when something did. The two resolutions are INDEPENDENT: a
+claim the graph still states (`claimA.resolution: "stated"`) can have UNKNOWN evidence, and that
+combination is the exact false green this surface removes. `[]`, `0` or the word "unsupported" in
+place of the unknown state is a defect, not a formatting choice.
+
+**A closed attribution is not support.** A document that stopped being a source gains `detached_at`
+and KEEPS its row, so forgetting a document closes its attribution instead of erasing it
+(`packages/llmwiki-kg/ts/src/core/source-forget.ts`). This read splices that same
+`detached_at is null` predicate, which is why a forgotten document never appears in `documents`: the
+filter the retirement rule reads is what decides what support is, and it is one definition rather
+than two. A claim whose every attribution row is closed therefore reads UNKNOWN, not empty. The
+supersession columns on `stack_documents` are a different axis that no write path sets
+(`packages/llmwiki-kg/ts/src/core/kg-events/column-policy.ts`), so they are neither filtered nor
+served.
+
 **The answers, told apart.** An empty array means this Stack's compiles billed nothing, which is a
 successful answer; a Stack id that names NO row is refused with the resolver's own sentence instead,
 because `[]` for a Stack that does not exist would report a Stack that never paid for a judgement.

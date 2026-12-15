@@ -185,24 +185,44 @@ The convention gate fixed the shape of this edit, and none of it may be reopened
 
 T3 — THE EVIDENCE CHAIN, END TO END (S1, S2). The chain starts at the verdict's RECORDED anchor:
 verdict -> `claim_a_id` -> `ontology_relationships` -> `relationship_source_documents` ->
-`stack_documents` (filename, storage path, superseded mark), so a served verdict reaches the documents
-that stated it, and the documents come back as a COLLECTION because the PK is
-`(relationship_id, document_id)` (`schema.sql:1302`). A verdict whose anchor is NULL starts nowhere:
-that is UNKNOWN, and it is reported as such rather than resolved by a guess. HARD RULE, quoted from
-the schema's own comment at `schema.sql:1291-1296`: `A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS
-UNKNOWN, NEVER "UNSUPPORTED".` An edge with no row in `relationship_source_documents` must therefore
-render as UNKNOWN and never as unsupported; a surface that reports "no documents" for it is a RED. No
-new persistence is introduced by this task: every hop already exists and is already populated (M3).
+`stack_documents` (filename, storage path, size, content type), so a served verdict reaches the
+documents that stated it. DELIVERED as one ADDITIVE key on each claim object: `evidence` holding
+`{ resolution, documents }`, where a document is `{ documentId, filename, storagePath, sizeBytes,
+contentType }` (L15). The documents come back as a COLLECTION because the PK is
+`(relationship_id, document_id)` (`schema.sql:1329`), so one claim may cite MANY; a single document
+field is a defect, not a simplification. The read is ONE statement per table for the whole page —
+the claims, then the attribution joined to the documents, both scoped by `stack_id` and both using
+`(uuid)::text = any($1::text[])` text equality so nothing casts a stored text value (L10) — and no
+new persistence: every hop already exists and is already populated (M3). `stack_documents`'
+supersession columns are measured as UNWRITTEN by any path (`core/kg-events/column-policy.ts`), so
+they are neither filtered nor served; the mark that IS written and DOES decide support is
+`detached_at`, which the read splices through `openSupportClause` (`core/source-forget.ts`) rather
+than re-spelling, because a closed attribution is not support (L15).
 
-The convention gate added three constraints:
+HARD RULE, quoted from the schema's own comment at `schema.sql:1318-1323`: `A ROW HERE IS EVIDENCE OF
+SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED".` An edge with no OPEN row in
+`relationship_source_documents` therefore renders as a NAMED unknown — `resolution: "unknown"` with
+`documents: null` — and never as `[]`, `0`, "none" or "unsupported". A surface that reports "no
+documents" for it is a RED, and so is a caller's `documents ?? []`: the empty array is a count
+nobody took, wearing the shape of a measurement. The claim's own `resolution` and its
+evidence's are INDEPENDENT, and that combination — a stated assertion whose support was never
+recorded — is the exact false green this feature removes.
+
+The convention gate added three constraints, each met:
 
 - Cardinality is real: the PK of `relationship_source_documents` is `(relationship_id, document_id)`
-  (`schema.sql:1302`), so ONE edge may cite MANY documents. The shape must be a collection, never a
+  (`schema.sql:1329`), so ONE edge may cite MANY documents. The shape is a collection, never a
   single document field.
-- A key added here is also ADDITIVE, and carries the same exact-pin obligations T2 states.
+- A key added here is also ADDITIVE, and carries the same exact-pin obligations T2 states: the two
+  claim key lists and both claim objects in `mcp/contradiction-verdicts.test.ts`, the claim objects
+  in `mcp/contradiction-verdict-claims.test.ts` and the twin equality in
+  `routes/stacks-contradiction-verdicts.test.ts` all carry the new key with its REAL value, and none
+  was relaxed.
 - The regression risk specific to this task: an edge with no rows must render as UNKNOWN. A surface
   that renders an empty array, a zero, or "unsupported" as if it were a measurement is a RED — the
-  schema's own rule at `schema.sql:1291-1296`, quoted above, governs.
+  schema's own rule at `schema.sql:1318-1323`, quoted above, governs, and
+  `mcp/contradiction-verdict-evidence.test.ts` pins `{ resolution: "unknown", documents: null }`
+  exactly so a `?? []` default fails on the next change.
 
 T4 — RE-SLICED by Manager ruling (L8) into **T4a** (the migration, committed ALONE so native review can
 take it by itself) and **T4b** (the mark and the reportability). The split is recorded rather than
@@ -741,4 +761,124 @@ writes and a served value no writer fills are the same false green.
   read as a claim. `pnpm run lint` then caught two `describe` callbacks over the 40-line cap that
   every earlier measurement missed because only `it` bodies were measured, and they were split into
   one-rule blocks in a follow-up commit because amend is forbidden.
+  Risk: item 3 — the payload is pinned.
+
+**L15** (T3, worker): a served verdict now reaches the DOCUMENTS that stated each claim, and an
+attribution nobody recorded reads UNKNOWN. Measured first, because the shape follows from the
+measurement rather than from taste.
+
+- **`detached_at` HAS a writer and is operational — it is not an informational column.** Measured:
+  the table block (`schema.sql:1324-1330`) declares four columns — `relationship_id` uuid not null
+  `references ontology_relationships(id) on delete cascade`, `document_id` uuid not null
+  `references stack_documents(id) on delete restrict`, `stack_id` uuid not null `references
+  stacks(id) on delete cascade`, `contributed_at` timestamptz not null default now() — with primary
+  key `(relationship_id, document_id)` at `:1329`; `detached_at timestamptz` arrives through the
+  GROUP 19 mirror (`schema.sql:1579-1580`, `add column if not exists`) and is declared inline at
+  `db/migration_relationship_source_documents.sql:70`; the two constraints naming `stack_documents`
+  are `relationship_source_documents_document_id_fkey`, `on delete restrict`, in the create-table
+  form (`schema.sql:1326`) and in the GROUP 19 drop-then-add mirror (`:1592-1595`). The COMMAND that
+  closes an attribution is `kgEvents.detachDocumentAttributions`
+  (`core/kg-events/attribution-detach.ts:111`, emitting one `DocumentDetached` per row), reached from
+  `forgetDocumentRows` (`core/document-consolidation.ts:629`) and from the per-document route through
+  `forgetDocumentRow` (`:661`), and the WRITE is the projection's: `applyClosures`
+  (`core/kg-events/live-projection.ts:200`, `:209` `set detached_at = ${claim.closedAt}`). Quoted
+  meaning (`db/migration_relationship_source_documents.sql:48-51`): "when this document STOPPED being
+  a source of the edge, or NULL while it still is (S21, S21a). The row is closed by a mark and never
+  erased, and the reads that serve attribution filter it". So a detached row is a RETRACTED
+  attribution, never evidence of support, and the existing retirement rule agrees: it splices
+  `openSupportClause` (`core/source-forget.ts:112-114`, `support.detached_at is null`) into both arms
+  of `relationshipSupportedOnlyBy` (`:162-184`), whose own header says "An edge with NO
+  `relationship_source_documents` rows satisfies neither clause, which is what makes a pre-existing or
+  unattributed edge UNKNOWN rather than unsupported". DECISION FORCED: the evidence read filters
+  `detached_at`, and it splices `openSupportClause` rather than re-spelling the predicate, so the
+  served evidence and the retirement rule cannot disagree about what support is. A claim whose every
+  row is closed therefore reads UNKNOWN — zero OPEN rows is the same absence the hard rule speaks
+  about — and the same filter is what keeps a FORGOTTEN document off the payload, because forgetting
+  closes the attribution in the same command that marks the document.
+  MEASURED and also deciding the shape: `stack_documents` (`schema.sql:41-76`) carries `id`,
+  `stack_id`, `filename`, `storage_path`, `size_bytes`, `content_type`, `source_hash`, `truncated`,
+  `original_length`, `audit`, `ingested_at` plus the appended `superseded_at` / `superseded_by` /
+  `superseded_reason` (`:764-766`) and `forgotten_at` (`:1628-1629`). Served: `documentId`,
+  `filename`, `storagePath`, `sizeBytes`, `contentType`. The SUPERSESSION triple is NOT served and
+  NOT filtered, because no path writes it — `core/kg-events/column-policy.ts:203` classifies
+  `superseded_at` as `ceases-to-be-stored`, "nothing states it today and nothing will" — and a
+  permanently null field on the wire is noise wearing the shape of a measurement. `source_hash`,
+  `audit`, `truncated`, `original_length` and `ingested_at` are extraction internals or clocks the
+  evidence question does not ask.
+- **The shape is a COLLECTION on the CLAIM, and it is ADDITIVE.** Each claim object gained one key,
+  `evidence: { resolution, documents }`, where `resolution` is `"stated"` or `"unknown"` and
+  `documents` is the list above, or `null`. It lives on the claim and not on the verdict because the
+  hop is edge level: `relationship_source_documents` is keyed `(relationship_id, document_id)`, so
+  ONE claim may cite MANY documents and a single-document field would answer one source for a claim
+  two sources stated. No verdict-level key was added, added up to and including the pin in
+  `mcp/contradiction-verdicts.test.ts` (`VERDICT_KEYS` is unchanged; the claim shape is pinned by the
+  new `CLAIM_KEYS`).
+- **UNKNOWN is a NAMED state, and an empty array is a RED.** The rule is the schema's own
+  (`schema.sql:1318-1323`, quoted in T3 above): absence is UNKNOWN, never "unsupported". An edge
+  written before the table existed, or by a path holding no document, has ZERO rows, so `[]` there
+  would be a count nobody took — the false-green class this feature exists to close. `documents` is
+  therefore WITHHELD (`null`) rather than emptied, beside `resolution: "unknown"`, and the two
+  signals agree. The two resolutions are INDEPENDENT, and that is the whole point: a claim the graph
+  still states reads `claimA.resolution: "stated"` with `evidence.resolution: "unknown"` whenever its
+  support was never recorded, which is the exact combination no earlier surface could express.
+  A caller's `documents ?? []` converts "not measured" into "measured zero" and typechecks, so the
+  test pins `{ resolution: "unknown", documents: null }` exactly (`mcp/contradiction-verdict-evidence.test.ts`),
+  never `not.toBeDefined()` or a truthiness check.
+- **ONE statement per table for the whole page.** `readClaimDocuments`
+  (`core/lint/contradiction-verdict-store.ts`) joins `relationship_source_documents` to
+  `stack_documents` ONCE for every anchored claim of the Stack, with
+  `support.relationship_id::text = any($1::text[])` — text equality against the rendered uuid, the
+  cast on the UUID side, so it is index-usable and cannot throw on a stored value that is not a uuid
+  (L10) — scoped by `support.stack_id` AND by `document.stack_id`, the second scope being what keeps
+  a sibling tenant's filename off this payload. No cast touches a text column and nothing is written:
+  every hop was already populated (M3).
+- **RED then GREEN, observed.** RED before any source edit: `Test Files 1 failed (1)`,
+  `Tests 7 failed | 1 passed (8)`, exit 1 — the six rule cases (two documents, zero rows, a
+  detached document, a claim whose only document was detached, one claim in two verdicts, a foreign
+  Stack's document) plus the HTTP twin, every one of them on the missing key (`expected undefined to
+  deeply equal { resolution: 'stated', …(1) }`), while the PRESERVE case ("a node verdict gains no
+  evidence") already passed, which is what makes it a guard rather than a restatement. GREEN after
+  the change: `Tests 8 passed (8)`. The additive change then broke exactly the five exact pins that restate the
+  claim object — every one updated with the new key's REAL value, none relaxed: the claim objects and
+  the claim key list in `mcp/contradiction-verdict-claims.test.ts` (12 passed) and the claim key
+  lists in `mcp/contradiction-verdicts.test.ts` (8 passed), whose `compiledStack` now also returns
+  the document id the compile attributed the edges to, plus the twin equality in
+  `routes/stacks-contradiction-verdicts.test.ts` (3 passed). `routes/quarantine-filter.test.ts`
+  stays green unchanged (10 passed) — it is the mandated "a block whose status is not `justified`
+  still hides" guard. `corepack pnpm run typecheck:kg` exits 0, "778 files checked; 0 diagnostics
+  baselined across 0 entries … no regression".
+- **The house limit caught this unit in the act, again.** `corepack pnpm run lint` (exit 1) first
+  reported THREE violations attributable to this change and none of them was an `it` body: the file
+  `mcp/contradiction-verdict-claims.test.ts` over `max-lines` (409 > 399), the `describe` titled "the
+  verdict reader serves every column a row holds" in `mcp/contradiction-verdicts.test.ts` (51 lines)
+  and the `describe` titled "GET /stacks/:stackId/contradiction-verdicts" in
+  `routes/stacks-contradiction-verdicts.test.ts` (41 lines) — every one of them the ENCLOSING arrow,
+  exactly the shape L14 recorded. Fixed by pinning the claim key set in one named
+  `CLAIM_KEYS` list, moving the evidence case into its own `describe`, and compacting the expected
+  evidence helper; the re-run reports ZERO violations in any file this unit touched, and the ten it
+  does report are the pre-existing population in files this unit does not touch
+  (`core/document-consolidation.ts` ×2, `core/kg-events/flip-certificate.ts` ×2,
+  `core/kg-events/live-projection.test.ts`, `core/kg-events/verdict-writers.test.ts`,
+  `core/source-forget.test.ts` ×2, `routes/reclassify/reclassify.test.ts`,
+  `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`).
+  THE LIMIT IS ONLY HALF OF THAT SENTENCE'S EVIDENCE, and the other half is a lesson: the two
+  `describe` callbacks were first recorded here by LINE NUMBER inside
+  `mcp/contradiction-verdicts.test.ts` and `routes/stacks-contradiction-verdicts.test.ts`, and BOTH
+  numbers were already false by the end of the same unit — the lint fix itself added helpers above
+  them, so the first of the two now lands on the closing `});` of a `beforeEach` rather than on a
+  `describe` at all. A record that cites a line into a file its own fix rewrites decays before it is
+  even committed, so both are named by their TITLE and the file, which is what `docs/AGENTS.md`
+  ("Citations") asks for: quote the heading or name the structure, and reserve `path:line` for a
+  construct that is stable while prose is not.
+- **The record moved with the behaviour.** `docs/mcp-payload-pins.md` gained the section
+  "ABSENCE IS UNKNOWN, NEVER \"UNSUPPORTED\": a claim's evidence is a named state and a list", and
+  `docs/kg-mcp.md` extended its `list_contradiction_verdicts` section in that section's own idiom,
+  both citing living documents by `path (section)` and code by path. ONE corrective round followed,
+  and it is recorded here because it is the same hazard twice: a `path:line` this entry itself made —
+  the `describe` callback it originally named by number in `mcp/contradiction-verdicts.test.ts` — was
+  invalidated by our OWN lint-fix commit, which added helpers above it, so that citation was
+  re-pointed to a named structure (path plus the `describe` title) rather than to a number, and the
+  HTTP transport's unknown-state pin was added because mutating `UNKNOWN_EVIDENCE.documents` to `[]`
+  escaped every route assertion on the twin equality, which compares the two transports and therefore
+  let both be wrong together.
   Risk: item 3 — the payload is pinned.

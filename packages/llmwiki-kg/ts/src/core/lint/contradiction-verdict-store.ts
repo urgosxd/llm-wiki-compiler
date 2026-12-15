@@ -82,6 +82,33 @@
  * that states NO force means (`STATED_FORCE`, S10). A second reading here would be a second answer
  * to the same question, and the served evidence would stop being the evidence the judge saw.
  *
+ * ## The evidence: which DOCUMENTS stated a claim, as a COLLECTION
+ *
+ * A claim is a projection of one `ontology_relationships` row, and the documents behind an edge are
+ * `relationship_source_documents` -> `stack_documents` (`db/schema.sql`, GROUP 17 and GROUP 3). That
+ * hop is EDGE level and it is a SET: the attribution table is keyed `(relationship_id, document_id)`,
+ * so one claim row may cite MANY documents, and a single document field would answer one source for
+ * a claim two sources stated.
+ *
+ * `A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED".` — the schema's own
+ * sentence beside that table. Every edge written before the table existed has ZERO rows there, and
+ * so does every row a path that holds no document wrote, so an empty list is NOT a measurement. The
+ * served evidence therefore carries a NAMED `resolution` beside the items and answers
+ * `documents: null` when nothing measured it; `[]`, `0` or "none" for an unmeasured claim is a
+ * reported count nobody took, which is the exact false green this surface exists to remove. A claim
+ * object is where it lives because the documents belong to the claim, not to the verdict that
+ * compared it — and the two states stay distinguishable from a claim that was never served at all.
+ *
+ * A CLOSED ATTRIBUTION IS NOT SUPPORT (`core/source-forget.ts`, S21a). A row whose `detached_at` is
+ * set records that a document STOPPED being a source; every read that answers "who supports this"
+ * filters it, and this one splices `openSupportClause` rather than re-spelling it, so the served
+ * evidence and the retirement rule cannot disagree about what support is. What forgetting a
+ * document does is CLOSE its attribution, so the same filter is what keeps a forgotten document off
+ * this payload; the supersession columns (`superseded_at` and its two companions on
+ * `stack_documents`) are a different axis that NO path writes (`core/kg-events/column-policy.ts`),
+ * so they are neither filtered nor served — a permanently null field on the wire is noise, not a
+ * measurement.
+ *
  * ## Why the SQL is written with `sql` tags, and why tenancy is bound here
  *
  * The same two reasons `contradiction-store.ts` gives. `../../schema.ts` is where typed mirrors live
@@ -101,6 +128,7 @@ import type { BilledEvaluationKind } from "../contradiction/evaluate.js";
 import { toRelationshipEdges } from "../contradiction/neighbourhood.js";
 import { normalizeEdge } from "../contradiction/normalize.js";
 import { retirementClause } from "../retirement-filter.js";
+import { openSupportClause } from "../source-forget.js";
 import { bindTenant } from "../stack_resolver.js";
 import { compareText } from "./findings.js";
 
@@ -166,6 +194,44 @@ export interface ContradictionVerdictInput {
 export type VerdictClaimAnchor = "claim-pair" | "not-a-claim" | "unrecorded";
 
 /**
+ * One DOCUMENT that stated a claim.
+ *
+ * The four descriptive columns are the ones a reader can act on — what the file is called, where it
+ * lives, how big it is and what type it was uploaded as — and the id is what every other document
+ * surface of this API is addressed by. The validity marks are NOT here: an attribution whose
+ * `detached_at` is set is not evidence and is not served at all, so a `detachedAt` field would be a
+ * null on every row that can reach this payload.
+ */
+export interface ServedClaimDocument {
+  /** The `stack_documents` row that stated the claim. */
+  readonly documentId: string;
+  /** The original filename as uploaded. */
+  readonly filename: string;
+  /** Where the file lives, relative to the container's upload root. */
+  readonly storagePath: string;
+  /** Size of the file in bytes. */
+  readonly sizeBytes: number;
+  /** The MIME type from the upload, or `null` when none was stated. */
+  readonly contentType: string | null;
+}
+
+/**
+ * Which documents stated one claim, and whether anything measured them at all.
+ *
+ * The discriminator is NOT redundant with the items: `unknown` says the attribution was never
+ * recorded (or every row it had is closed), and it is the only state in which `documents` is `null`.
+ * A reader that treats an absent list as an empty one reports a count nobody took — the rule beside
+ * the table is `ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED"`, so the state is NAMED and the list is
+ * withheld rather than emptied.
+ */
+export interface ServedClaimEvidence {
+  /** Whether the attribution was read and answered rows, or answers nothing at all. */
+  readonly resolution: "stated" | "unknown";
+  /** The documents that stated the claim, in the order they became sources; `null` when unknown. */
+  readonly documents: readonly ServedClaimDocument[] | null;
+}
+
+/**
  * One claim a verdict was formed on, as the graph states it now.
  *
  * `resolution` is the discriminator, and it is per CLAIM rather than per verdict because one
@@ -186,14 +252,33 @@ export interface ServedContradictionClaim {
   readonly polarity: Polarity | null;
   /** The modality half of its force; `null` when unknown. */
   readonly modality: Modality | null;
+  /** The documents that stated it, or the named state that says nothing measured them. */
+  readonly evidence: ServedClaimEvidence;
 }
 
+/** One claim's assertion, before the documents that stated it are attached. */
+type AssertedClaim = Pick<
+  ServedContradictionClaim,
+  "resolution" | "statement" | "polarity" | "modality"
+>;
+
 /** The claim an anchor names when no row answers it: unknown, and never an empty claim. */
-const UNKNOWN_CLAIM: ServedContradictionClaim = Object.freeze({
+const UNKNOWN_CLAIM: AssertedClaim = Object.freeze({
   resolution: "unknown",
   statement: null,
   polarity: null,
   modality: null,
+});
+
+/**
+ * The evidence of a claim nothing measured: a named unknown, and no list to mistake for a count.
+ *
+ * Frozen and shared because every unmeasured claim is the same answer, and because a fresh `[]` per
+ * claim is exactly the shape this rule forbids.
+ */
+const UNKNOWN_EVIDENCE: ServedClaimEvidence = Object.freeze({
+  resolution: "unknown",
+  documents: null,
 });
 
 /** One verdict as it came back out of the table. */
@@ -303,20 +388,43 @@ function anchorOf(kind: BilledEvaluationKind, row: StoredVerdictRow): VerdictCla
 }
 
 /**
- * What one anchor resolves to, given the claims the graph answered.
+ * What one anchor resolves to, given the claims and the documents the graph answered.
+ *
+ * A claim the anchor read did not answer is UNKNOWN — assertion and evidence alike — even if the
+ * attribution read happened to hold rows for its id: the anchor names no row, so nothing it reached
+ * belongs to a claim this verdict can serve. Half an answer is not an answer.
  *
  * @param anchor - The row's anchor state; only a recorded pair resolves one.
  * @param claimId - The stored id, or `null`.
  * @param claims - The claims the second read answered, keyed by relationship row id.
+ * @param documents - The documents the third read answered, keyed by relationship row id.
  * @returns The served claim, or `null` when this verdict names no claim at all.
  */
 function claimOf(
   anchor: VerdictClaimAnchor,
   claimId: string | null,
-  claims: ReadonlyMap<string, ServedContradictionClaim>,
+  claims: ReadonlyMap<string, AssertedClaim>,
+  documents: ReadonlyMap<string, readonly ServedClaimDocument[]>,
 ): ServedContradictionClaim | null {
   if (anchor !== "claim-pair" || claimId === null) return null;
-  return claims.get(claimId) ?? UNKNOWN_CLAIM;
+  const claim = claims.get(claimId);
+  if (claim === undefined) return { ...UNKNOWN_CLAIM, evidence: UNKNOWN_EVIDENCE };
+  return { ...claim, evidence: evidenceOf(claimId, documents) };
+}
+
+/**
+ * The evidence one measured claim serves, or the named state that nothing measured it.
+ *
+ * @param claimId - The anchor id.
+ * @param documents - The documents the attribution read answered, keyed by relationship row id.
+ * @returns The evidence, with `documents: null` when the key is absent.
+ */
+function evidenceOf(
+  claimId: string,
+  documents: ReadonlyMap<string, readonly ServedClaimDocument[]>,
+): ServedClaimEvidence {
+  const found = documents.get(claimId);
+  return found === undefined ? UNKNOWN_EVIDENCE : { resolution: "stated", documents: found };
 }
 
 /**
@@ -324,11 +432,13 @@ function claimOf(
  *
  * @param row - The driver's row.
  * @param claims - The claims the anchor read answered, keyed by relationship row id.
+ * @param documents - The documents the attribution read answered, keyed by relationship row id.
  * @returns The verdict as a reader sees it.
  */
 function asStoredVerdict(
   row: StoredVerdictRow,
-  claims: ReadonlyMap<string, ServedContradictionClaim>,
+  claims: ReadonlyMap<string, AssertedClaim>,
+  documents: ReadonlyMap<string, readonly ServedClaimDocument[]>,
 ): StoredContradictionVerdict {
   const kind = storedKind(row.kind);
   const anchor = anchorOf(kind, row);
@@ -339,8 +449,8 @@ function asStoredVerdict(
     claimAnchor: anchor,
     claimAId: row.claim_a_id,
     claimBId: row.claim_b_id,
-    claimA: claimOf(anchor, row.claim_a_id, claims),
-    claimB: claimOf(anchor, row.claim_b_id, claims),
+    claimA: claimOf(anchor, row.claim_a_id, claims, documents),
+    claimB: claimOf(anchor, row.claim_b_id, claims, documents),
     rule: row.rule,
     classification: row.classification,
     severityBand: row.severity_band,
@@ -392,6 +502,97 @@ type ClaimRow = {
   readonly modality: string | null;
 };
 
+/** One attribution row joined to the document it names, as the driver returns it. */
+type ClaimDocumentRow = {
+  readonly relationship_id: string;
+  readonly document_id: string;
+  readonly filename: string;
+  readonly storage_path: string;
+  readonly size_bytes: number;
+  readonly content_type: string | null;
+};
+
+/**
+ * Group the attribution rows by the claim they state, preserving the order the statement gave them.
+ *
+ * @param rows - The joined rows, already in servable order.
+ * @returns One document list per claim id that has at least one OPEN row.
+ */
+function documentsByClaim(
+  rows: readonly ClaimDocumentRow[],
+): Map<string, readonly ServedClaimDocument[]> {
+  const grouped = new Map<string, ServedClaimDocument[]>();
+  for (const row of rows) {
+    const document: ServedClaimDocument = {
+      documentId: row.document_id,
+      filename: row.filename,
+      storagePath: row.storage_path,
+      sizeBytes: row.size_bytes,
+      contentType: row.content_type,
+    };
+    const existing = grouped.get(row.relationship_id);
+    if (existing === undefined) {
+      grouped.set(row.relationship_id, [document]);
+    } else {
+      existing.push(document);
+    }
+  }
+  return grouped;
+}
+
+/**
+ * Read the documents that stated these claims, in ONE statement.
+ *
+ * The attribution table and the document table are joined in a single read rather than read in turn:
+ * both are answered for every anchored claim of the Stack at once, so the page costs one round trip
+ * per table and never one per claim.
+ *
+ * THREE clauses are load-bearing here and none is decoration. `support.stack_id` is the tenant
+ * scope; `document.stack_id` is a SECOND scope, because the two parents of an attribution row carry
+ * their own `stack_id` and a row whose document belongs to a sibling tenant must not put that
+ * tenant's filename on this payload; and `openSupportClause` is the closure rule — a document that
+ * STOPPED being a source is not evidence of support. The last one is spliced from
+ * `core/source-forget.ts` rather than re-spelled, so this read and the retirement rule are the same
+ * sentence about the same column.
+ *
+ * The comparison is TEXT equality against the rendered uuid — `support.relationship_id::text =
+ * any(...)` — for the reason this file's header gives: the cast goes on the UUID side, never on a
+ * stored text value, so it is index-usable and it cannot throw on a value that is not a uuid.
+ *
+ * The order is the order the documents became sources, with filename and id as tiebreaks: two
+ * documents attached in one transaction share an instant, and the payload must not reorder itself
+ * between two reads of the same rows.
+ *
+ * @param tx - The caller's transaction, with this Stack's tenant already bound.
+ * @param stackId - The Stack the read is scoped to; another Stack's rows never contribute.
+ * @param claimIds - The distinct anchor ids; an empty list issues no statement at all.
+ * @returns The documents each claim cited, keyed by relationship row id.
+ */
+async function readClaimDocuments(
+  tx: Database,
+  stackId: string,
+  claimIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly ServedClaimDocument[]>> {
+  if (claimIds.length === 0) return new Map();
+  const wanted = toPostgresArrayLiteral(claimIds);
+  const rows = await tx.execute<ClaimDocumentRow>(sql`
+    select support.relationship_id::text as relationship_id,
+           document.id::text as document_id,
+           document.filename as filename,
+           document.storage_path as storage_path,
+           document.size_bytes as size_bytes,
+           document.content_type as content_type
+    from relationship_source_documents support
+    join stack_documents document on document.id = support.document_id
+    where support.stack_id = ${stackId}
+      and support.relationship_id::text = any(${wanted}::text[])
+      and document.stack_id = ${stackId}
+      and ${openSupportClause("support")}
+    order by support.contributed_at, document.filename, document.id
+  `);
+  return documentsByClaim(rows);
+}
+
 /**
  * Read the claims these anchors name, in ONE statement.
  *
@@ -409,7 +610,7 @@ async function readAnchoredClaims(
   tx: Database,
   stackId: string,
   claimIds: readonly string[],
-): Promise<ReadonlyMap<string, ServedContradictionClaim>> {
+): Promise<ReadonlyMap<string, AssertedClaim>> {
   if (claimIds.length === 0) return new Map();
   const wanted = toPostgresArrayLiteral(claimIds);
   const rows = await tx.execute<ClaimRow>(sql`
@@ -428,7 +629,7 @@ async function readAnchoredClaims(
       and relationship.id::text = any(${wanted}::text[])
       ${retirementClause("relationship")}
   `);
-  const claims = new Map<string, ServedContradictionClaim>();
+  const claims = new Map<string, AssertedClaim>();
   for (const edge of toRelationshipEdges(rows, stackId)) {
     const claim = normalizeEdge(edge, stackId);
     claims.set(edge.id, {
@@ -516,11 +717,11 @@ export async function persistContradictionVerdicts(
 /**
  * Read one Stack's stored verdicts back.
  *
- * The claim content comes from a SECOND statement rather than a join: the anchors are a handful of
- * ids once the rows are read, and asking for them in one statement is what keeps the read at two
- * round trips instead of one per claim. It is scoped by the same `stack_id`, and it uses TEXT
- * equality against the rendered uuid (`relationship.id::text = any(...)`), never a cast on the
- * stored text — see this file's header for both reasons.
+ * The claim content comes from a SECOND statement and the documents that stated it from a THIRD,
+ * rather than from one join: each is answered for every anchor of the Stack at once, so the read is
+ * one round trip per table and never one per claim. Both are scoped by the same `stack_id`, and both
+ * use TEXT equality against the rendered uuid (`relationship.id::text = any(...)`), never a cast on a
+ * stored text value — see this file's header for both reasons.
  *
  * Ordered by candidate key in CODE UNITS after the read, never by the database's collation: the same
  * rows must come back in the same order on every host, or the endpoint's output would change with
@@ -539,8 +740,10 @@ export async function readContradictionVerdicts(
     select ${STORED_COLUMNS} from kg_contradiction_verdicts
     where stack_id = ${stackId}
   `);
-  const claims = await readAnchoredClaims(tx, stackId, anchoredIdsOf(rows));
+  const claimIds = anchoredIdsOf(rows);
+  const claims = await readAnchoredClaims(tx, stackId, claimIds);
+  const documents = await readClaimDocuments(tx, stackId, claimIds);
   return rows
-    .map((row) => asStoredVerdict(row, claims))
+    .map((row) => asStoredVerdict(row, claims, documents))
     .sort((left, right) => compareText(left.candidateKey, right.candidateKey));
 }

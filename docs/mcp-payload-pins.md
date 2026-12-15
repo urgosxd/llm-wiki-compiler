@@ -87,6 +87,50 @@ with their real values: the `VERDICT_KEYS` list and its assertion in
 `packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.test.ts`, and the twin equality in
 `packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.test.ts`. Neither was relaxed.
 
+## ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED": a claim's evidence is a named state and a list
+
+The same two payloads — `list_contradiction_verdicts` and
+`GET /stacks/:stackId/contradiction-verdicts` — gained ONE more ADDED key, on each claim object:
+`evidence`, holding `resolution` (`"stated"` or `"unknown"`) and `documents` (a list of
+`{ documentId, filename, storagePath, sizeBytes, contentType }`, or `null`). Nothing existing was
+renamed, removed or restructured, and no verdict-level key was added: the evidence belongs to the
+CLAIM, because the attribution it reads is edge level.
+
+`relationship_source_documents` is keyed `(relationship_id, document_id)`, so ONE claim may cite MANY
+documents. The value is therefore a COLLECTION and never a single document field — a `document`
+field would answer one source for a claim two sources stated, which is the same class of defect as
+this section's next paragraph.
+
+The rule is the schema's own, and it is quoted rather than paraphrased: `A ROW HERE IS EVIDENCE OF
+SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED".` Every edge written before that table existed has
+ZERO rows there, and so does every row a path that holds no document wrote (a backfeed, a
+consolidation, a repair). An unmeasured claim must therefore render as a NAMED unknown —
+`resolution: "unknown"` with `documents: null` — and never as `[]`, as `0`, as `"none"` or as
+"unsupported". An empty array for an unmeasured edge is a RED in review, not a style question: it
+is a count nobody took, wearing the shape of a measurement, and it is precisely the false green this
+feature exists to remove. That is why the discriminator sits BESIDE the items and why `documents`
+is withheld (`null`) rather than emptied: `evidence.documents ?? []` in a future caller converts
+"not measured" into "measured zero", and it typechecks, which is exactly why it will be proposed.
+
+The two states are INDEPENDENT of the claim's own `resolution`, and that is the point of the key. A
+claim the graph still states reads `claimA.resolution: "stated"` while its `evidence.resolution` is
+`"unknown"` whenever the attribution was never recorded — a measured assertion with unmeasured
+support. A claim the graph no longer answers reads `unknown` for both, and never inherits its
+sibling's documents as a partial answer.
+
+A document whose attribution was CLOSED is not evidence either. Forgetting a document sets
+`detached_at` on its attribution rows and keeps them, so the read splices the same
+`detached_at is null` predicate the retirement rule uses (`core/source-forget.ts`) instead of
+re-spelling it. A claim whose only attribution row is closed therefore reads UNKNOWN, not `[]`.
+
+Every exact pin carries the new key with its REAL value, and none was relaxed: the two claim key
+lists and both claim objects in `packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.test.ts`, the
+claim objects in `packages/llmwiki-kg/ts/src/mcp/contradiction-verdict-claims.test.ts`, the twin
+equality in `packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.test.ts`, and the new
+`packages/llmwiki-kg/ts/src/mcp/contradiction-verdict-evidence.test.ts`, which asserts the unknown
+state as `{ resolution: "unknown", documents: null }` so a `?? []` default fails it. No
+`toMatchObject`, no `objectContaining`, no `expect.anything()`, no `expect.any(Array)`.
+
 ## A block hit is its own field, and the discard record gained a third store
 
 `search_pages` returns `{ pages, refs, blocks, warnings, discards, population }`. `blocks` is an ADDED key:

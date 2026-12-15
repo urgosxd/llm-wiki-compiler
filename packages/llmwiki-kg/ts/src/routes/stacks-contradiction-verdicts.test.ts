@@ -83,9 +83,9 @@ function appFor(): Express {
  * Ingest and compile one document with the engine on, so the table holds the compile's own row.
  *
  * @param app - The composed app.
- * @returns The Stack the row landed on.
+ * @returns The Stack the row landed on, and the document the compile attributed it to.
  */
-async function compiledStack(app: Express): Promise<string> {
+async function compiledStack(app: Express): Promise<{ stackId: string; documentId: string }> {
   const extraction = citaPairNoNodeCandidates();
   const stackId = await createStack();
   const documentId = await createDocument(stackId, BODY);
@@ -97,7 +97,35 @@ async function compiledStack(app: Express): Promise<string> {
   // every row of it, so the rows below exist either way; what this helper needs is the rows.
   const compiled = await request(app).post(compileUrl(stackId, documentId));
   expect([200, 409]).toContain(compiled.status);
-  return stackId;
+  return { stackId, documentId };
+}
+
+/**
+ * The evidence one claim of a compiled fixture is expected to serve.
+ *
+ * A THIRD opinion would be the defect, so it is derived from the harness's own registration rule:
+ * the compile attributes both fixture edges to the one document it ingested, under the harness's
+ * default filename.
+ *
+ * @param compiled - The Stack and the document `compiledStack` created.
+ * @returns The exact value the served `evidence` key must equal.
+ */
+function evidenceOfCompiledDocument(compiled: {
+  readonly stackId: string;
+  readonly documentId: string;
+}): Record<string, unknown> {
+  return {
+    resolution: "stated",
+    documents: [
+      {
+        documentId: compiled.documentId,
+        filename: "fixture.txt",
+        storagePath: `uploads/${compiled.stackId}/${compiled.documentId}.txt`,
+        sizeBytes: Buffer.byteLength(BODY, "utf8"),
+        contentType: null,
+      },
+    ],
+  };
 }
 
 beforeEach(async () => {
@@ -114,7 +142,8 @@ afterEach(async () => {
 describe.skipIf(skipReason !== false)("GET /stacks/:stackId/contradiction-verdicts", () => {
   it("answers the same rows the tool answers for the same Stack", async () => {
     const app = appFor();
-    const stackId = await compiledStack(app);
+    const compiled = await compiledStack(app);
+    const stackId = compiled.stackId;
 
     const response = await request(app).get(route(stackId));
     const twin = payloadOf(
@@ -133,6 +162,10 @@ describe.skipIf(skipReason !== false)("GET /stacks/:stackId/contradiction-verdic
     expect(served?.["claimBId"]).toBe(twin[0]?.["claimBId"]);
     expect((served?.["claimA"] as Record<string, unknown>)["resolution"]).toBe("stated");
     expect((served?.["claimB"] as Record<string, unknown>)["resolution"]).toBe("stated");
+    // The documents each claim cites travel on this transport too, with their real values.
+    const expectedEvidence = evidenceOfCompiledDocument(compiled);
+    expect((served?.["claimA"] as Record<string, unknown>)["evidence"]).toEqual(expectedEvidence);
+    expect((served?.["claimB"] as Record<string, unknown>)["evidence"]).toEqual(expectedEvidence);
   });
 
   it("answers an empty list, and 200, for a Stack whose assessment billed nothing", async () => {
