@@ -70,6 +70,31 @@
  * because the complaint this report answers is that composition is invisible everywhere else;
  * a `no-verificado` axis and a class split that a query parameter could hide from a caller
  * would be two ways of saying the same number differently. The statement says so in words.
+ *
+ * ## What a response now says about contradiction, and what it refuses to say
+ *
+ * Two ADDITIONAL members of the graph payload, neither of which renames or restructures anything
+ * a caller already reads (`packages/llmwiki-kg/ts/src/core/stack_graph.ts`):
+ *
+ * - `edges[].contested` — a NAMED state, derived at read time from `kg_contradiction_verdicts`.
+ *   `{ resolution: "contested", rules }` is an ASSERTION that a stored judgement found a pair
+ *   this edge belongs to contradictory. `{ resolution: "unknown" }` is everything else, and the
+ *   payload never emits "uncontested": a verdict row exists only for the candidate pairs the
+ *   linter PAID to evaluate, so an edge without one was either never considered or considered and
+ *   found compatible, and this read cannot tell those apart. NODES CARRY NO MARK — a verdict
+ *   anchors relationship rows only, and inferring a node's state from its edges would manufacture
+ *   a claim the data does not contain.
+ * - `withheld` — how many rows of each kind the STACK is holding under a non-justified block, and
+ *   which findings hold them. Stack-wide on purpose: it is not a diff against the page, so a row
+ *   `limit`, `min_confidence`, `accepted_only` or retirement already excluded is still counted.
+ *   The predicate is the SAME one `core/lint/contradiction-quarantine-filter.ts` hides rows with
+ *   (`<> 'justified'`, so an uninterpretable status fails closed), and the summary names the
+ *   FINDING and never the row: a client can take a finding id to `list_contradiction_blocks` and
+ *   ask what is being held, while the payload itself discloses nothing about it. Absence stops
+ *   being silent without becoming a disclosure.
+ *
+ * The graph is unchanged in what it SERVES: a held row still hides. This response now says how
+ * many rows the Stack is holding, which is reportability, not visibility.
  */
 
 import { Router } from "express";

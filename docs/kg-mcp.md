@@ -1044,6 +1044,48 @@ silently omitted rows would not be a copy of the Stack. The rendered pages are a
 the documents said, which a quarantined edge does not un-say. A client that needs to know what is
 held reads `list_contradiction_blocks`, which is the answer surface for exactly that question.
 
+**Two payload members make contradiction state and its absence answerable, and neither of them is a
+disclosure.** They are ADDED to `GET /domain/kg/stacks/{stackId}/graph` and nothing existing was
+renamed, removed or restructured.
+
+`edges[].contested` is a NAMED state derived at read time from `kg_contradiction_verdicts`, the
+table the compile actually writes:
+
+- `{ "resolution": "contested", "rules": [...] }` is an ASSERTION — a stored verdict says a pair
+  this edge belongs to is contradictory, and `rules` names the judgements that said so.
+- `{ "resolution": "unknown" }` is everything else, and the payload never emits `"uncontested"`.
+  The linter buys one evaluation per CANDIDATE PAIR, so an edge carries a verdict row only if some
+  pair involving it was judged. Zero rows does not mean the edge is clean; it means the system
+  cannot tell "never considered" from "considered and found compatible", and neither can a reader.
+  A verdict whose classification is not contradictory — including a `compatible` answer — is not
+  an assertion either: one compatible PAIR is not a clean EDGE, because every other pair that edge
+  belongs to is still unevaluated.
+
+NODES CARRY NO MARK AT ALL. A verdict anchors `ontology_relationships` rows and nothing else, so a
+node's state would have to be inferred from its incident edges, which would manufacture a claim the
+data does not contain. The entity half is recorded as undeliverable rather than faked.
+
+`withheld` reports what this Stack is holding, not what one page would have carried: `{ nodes: {
+count, reasons }, edges: { count, reasons } }`, where a reason is `{ finding_id, rule, count }`. The
+number is Stack-wide — every row of each kind that a judgement holds under a block that is not
+`justified` — so a row your `limit`, `min_confidence`, `accepted_only` or a retired edge would have
+excluded anyway is still counted, and it can exceed what one filtered page would have shown. The two
+kinds are separate because the graph serves both. `count` is DISTINCT ROWS and a reason is per
+judgement, so the reasons out-sum the count when one row is held twice — the row was withheld once
+and is attributable twice. The read
+behind it is the COMPLEMENT of the predicate that hides rows (`<> 'justified'`, so a status this
+build does not know fails closed and is counted too); the two must stay in step, because a summary
+computed by a second query is free to disagree with the filter and then it is a lie rather than a
+measurement. It names the FINDING and never the row: a client takes a finding id to
+`list_contradiction_blocks` and asks what is being held, while the payload itself carries no id, no
+label and no type of anything it withheld. That is this feature's LIMIT: it makes "why is this
+absent" answerable, not absent rows visible.
+
+A zero `count` is a MEASUREMENT, not a fabricated one. Every member of the payload is built inside
+the request transaction after the Stack resolver succeeded, so a Stack that does not exist answers
+that resolver's `404` and never reaches the object at all; a served Stack always comes from a
+statement that ran. `0` means "read and found none" and cannot mean "not read".
+
 #### `resolve_contradiction_block`: the one-way transition that closes a block
 
 `resolve_contradiction_block` records a human's answer to ONE open block: a `resolution`, an optional

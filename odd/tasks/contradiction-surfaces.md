@@ -276,32 +276,44 @@ NULL anchor is a fact about the row, not a gap to be filled by guessing.
 Risk: item 1 — a migration on live data shape, and this one adds COLUMNS rather than indexes.
 
 T4b — THE DERIVED MARK AND THE WITHHELD-ROW REPORTABILITY (S1, S3). `loadNodes` and `loadEdges`
-(`packages/llmwiki-kg/ts/src/core/stack_graph.ts:224`, `:264`) already interpolate `quarantineClause`
-from `core/lint/contradiction-quarantine-filter.ts` (`:89`, `:100`), which `not exists`-filters every
-row under a block whose `status <> 'justified'`. Today such a row is HIDDEN, and hidden is
-indistinguishable from never-existed — that is the defect, stated plainly. The mark must separate
-three states: present-but-contested, withheld-and-why, and never-existed. `contradiction_cases`
-carries NO index on `claim_a_id` / `claim_b_id` (M5), so any per-row mark join is a table scan; that
-index is T4a's work, which is why T4a exists and is committed first.
+(`packages/llmwiki-kg/ts/src/core/stack_graph.ts`) already interpolate `quarantineClause` from
+`core/lint/contradiction-quarantine-filter.ts`, which `not exists`-filters every row under a block
+whose `status <> 'justified'`. Today such a row is HIDDEN, and hidden is indistinguishable from
+never-existed — that is the defect, stated plainly. The task separates two questions instead of
+three states: what a SERVED edge was judged to be, and what the response WITHHELD.
 
 The mark is derivable for RELATIONSHIP rows ONLY, and its source is `kg_contradiction_verdicts` — the
 table production writes (`routes/ingest/compile-stages.ts:172`) — and NOT `contradiction_cases`, which
 has no production writer (the open defect named above). An entity row has no such source; that half is T4e, and
 it closes as UNBUILDABLE rather than being fabricated.
 
-What this task does under the LIMIT stated at the top of this document:
+DELIVERED as two ADDITIVE members, and the reasoning that pins each of them is in L16:
 
-- The mark is ADDITIVE on the served row: a new optional field, never a changed or removed one.
-- `quarantineClause` is UNCHANGED. Its behaviour is not to be altered, wrapped, relaxed or bypassed.
-  Any behaviour change to that predicate is out of scope and is a RED.
-- TEST PLAN, from the convention gate, and it is mostly about NOT duplicating: "a block whose status is
-  not `justified` still hides" is ALREADY pinned on all five surfaces at
-  `routes/quarantine-filter.test.ts:171-188`. Cite that test as the existing guard; do NOT write a
-  second copy of it. The property with NO witness today is the fail-closed unknown-status arm:
-  `core/lint/contradiction-quarantine-filter.ts:36-37` states that the predicate "fails CLOSED on a
-  status value this build does not know", `kg_contradiction_blocks.status` carries no CHECK
-  (`schema.sql:1236`; grep for a CHECK over the table finds none), and no test writes a non-vocabulary
-  status. THAT is the new test this task must add.
+- `edges[].contested`, a NAMED state derived per page from `kg_contradiction_verdicts` through
+  `idx_verdicts_claim_a` / `_b` (T4c's indexes) with `claim_a_id = <edge id>::text OR claim_b_id =
+  <edge id>::text`, text equality against the rendered uuid so nothing casts a stored text value
+  (L10). `{ resolution: "contested", rules }` is the ONLY assertion; `{ resolution: "unknown" }`
+  covers both "no verdict row names this edge" and "rows name it and none asserts a conflict",
+  because a clean evaluation of one PAIR is not a clean EDGE. `"uncontested"` is never emitted.
+  NODES CARRY NO MARK (T4e), asserted as an absent key rather than a null.
+- `withheld`, per row kind: `{ count, reasons: [{ finding_id, rule, count }] }`. It is computed by
+  the complement of the SAME join the filter uses — same three tables, same `finding_id` link, same
+  `status <> 'justified'` — and it names the FINDING and never the withheld row, which is what makes
+  absence answerable without becoming a disclosure. Its population is every row of the Stack that a
+  non-justified block names, with no join to `ontology_relationships` / `ontology_entities` and no
+  retirement filter, so the number is Stack-wide and can exceed what one filtered page would have
+  shown.
+- `quarantineClause` is UNCHANGED. Its behaviour is not to be altered, wrapped, relaxed or
+  bypassed; `git diff --stat` over that file must be empty, and it is.
+- TEST PLAN, from the convention gate, and it is mostly about NOT duplicating: "a block whose status
+  is not `justified` still hides" is ALREADY pinned on all five surfaces by the case titled "keeps
+  serving nothing on all five surfaces after the block is rejected" in
+  `routes/quarantine-filter.test.ts`. Cite that test as the existing guard; do NOT write a second
+  copy of it. The property with NO witness was the fail-closed unknown-status arm:
+  `core/lint/contradiction-quarantine-filter.ts` states that the predicate "fails CLOSED on a status
+  value this build does not know", `kg_contradiction_blocks.status` carries no CHECK, and no test
+  wrote a non-vocabulary status. That case is the new test this task adds, and the ONE case added to
+  an existing file.
 
 Risk: item 3 — the graph payload is pinned.
 
@@ -882,3 +894,104 @@ measurement rather than from taste.
   escaped every route assertion on the twin equality, which compares the two transports and therefore
   let both be wrong together.
   Risk: item 3 — the payload is pinned.
+
+**L16** (T4b, worker): the render payload now states what a served edge was judged to be, and how
+many rows of the STACK a non-justified block is holding. Both members are derived at read time and
+both are ADDITIVE.
+
+- **Only `contested` is an assertion, and absence of a verdict is UNKNOWN, not clean.** The linter
+  buys one evaluation per CANDIDATE PAIR, so `kg_contradiction_verdicts` holds a row only for a pair
+  that was actually judged. An edge with no row naming it was therefore either never considered or
+  considered and found compatible, and nothing in this tree can tell those apart. The mark is a NAMED
+  state — `{ resolution: "contested", rules }` or `{ resolution: "unknown" }` — and `"uncontested"` is
+  emitted nowhere; the tests assert both the exact object and the absence of that string from the
+  whole payload, so a `?? { resolution: "uncontested" }` default fails rather than ships.
+- **A compatible verdict is not an assertion either, and this is the one judgement the brief left
+  open.** MEASURED, and it is why the mark filters on `classification`: `semantic-contradiction.ts`
+  writes a verdict for every BILLED evaluation (`row.reported` decides the FINDING, not the row), so
+  a pair the classifier called `compatible` leaves a verdict row behind. Matching on the claim id
+  alone would then have stamped `contested` on an edge whose only judgement found it clean — a false
+  assertion, which is the same defect class as `uncontested` and forbidden by the same sentence
+  ("only `contested` is an assertion"). The predicate filters by the reporting gate's own set — one
+  member, `direct_contradiction` — which is IMPORTED from `core/contradiction/severity.ts`
+  (`CONTRADICTORY_CLASSIFICATIONS`, exported in this unit so the serving surface classifies by the
+  vocabulary the judgement uses). CORRECTION, with its reason: the first draft declared a local copy
+  of that set while the constant was private, and review rejected it, because a second definition of
+  a shared vocabulary agrees today and drifts the first time a classification is added with nothing
+  failing. A clean evaluation of one PAIR is still not a clean EDGE (every other pair is
+  unevaluated), so that case reads
+  `unknown` as well; the two lies this forbids are `contested` and `uncontested`, and the test names
+  the second one explicitly.
+- **NODES CARRY NO MARK AT ALL (T4e).** A verdict anchors `ontology_relationships` rows and nothing
+  else, so an entity mark would have to be inferred from incident edges — a claim the data does not
+  contain. The guard asserts the node key list EXACTLY and `Object.hasOwn(node, "contested")` false,
+  so the property is "absent", never "present and null". That guard PASSED on the pre-change tree,
+  which is what makes it a guard rather than a restatement of the mark.
+- **The withheld count is computed by the same predicate as the filter, and the two must stay in
+  step.** `quarantineClause` is not edited, wrapped, relaxed or bypassed — `git diff --stat` over
+  `core/lint/contradiction-quarantine-filter.ts` is empty. The summary read is its COMPLEMENT: the
+  same three tables, the same `stack_id` scope, the same `finding_id` link and the same
+  `status <> 'justified'`, selecting the rows the clause's `not exists` refuses. That choice of
+  status predicate is also what keeps the summary honest about rows this build cannot explain: a
+  status it cannot interpret stays hidden, so it must also be counted. The agreement is PROVEN by a
+  case that lifts one hold and watches the rows and the count change in the same response — a
+  summary computed by a second query would be free to disagree there, and that is exactly what it
+  must not be able to do. Population, stated so the number cannot be misread: every held row of the
+  Stack, NOT a diff against the page — a row the caller's `limit`, `min_confidence`, `accepted_only`
+  or retirement would have excluded anyway is still counted, so the number can exceed what one
+  filtered page would have shown.
+- **The summary is answerable, not visible.** It names the FINDING id and the rule, never the row:
+  no withheld id, label or type appears in the payload, and the test asserts the absent keys and the
+  absent ids/labels explicitly. A client takes a finding id to `list_contradiction_blocks` and asks
+  what is being held; the payload itself discloses nothing. `count` is DISTINCT ROWS while a reason
+  is per judgement, so the reasons out-sum the count when one row is held twice — the row was
+  withheld once and is attributable twice, and that is stated in the shape's own comment rather
+  than left to be discovered.
+- **A zero here is a measurement, not a fabricated one — the honest reading of T5's rule for this
+  payload.** Every member is built inside the request transaction AFTER `resolveStackAuthority`
+  succeeded, so a Stack that does not exist answers that resolver's `404` and never reaches the
+  object; a served Stack always comes from a statement that ran. `0` therefore means "read and found
+  none" and cannot mean "not read", which is why the counters are bare integers: an optional field
+  would collapse the two back into one value, and that is the defect T5 forbids.
+- **The fail-closed arm now has its witness, and the existing guard was cited rather than copied.**
+  `router`/MCP `quarantine-filter.test.ts` already pins "a block whose status is not `justified` still
+  hides" on all five surfaces ("keeps serving nothing on all five surfaces after the block is
+  rejected"), so no second copy was written. The uncovered property was the unknown STATUS: the new
+  case writes `status = 'escalated'` — outside `open | justified | rejected`, through the database
+  because the only writer refuses it — and proves the row STILL HIDES on two of the surfaces, with a
+  comment saying it fails closed BY DESIGN. It passed before the change as well, which is the point:
+  the property was true and unwitnessed, not broken. A tenth case in the graph mark's own suite pins
+  the COUNT under the same uninterpretable status — the edge stays hidden AND the summary still
+  reports `{ count: 1, reasons: [{ finding_id, rule, count: 1 }] }` — because hiding without counting
+  would be the false zero this feature removes; the suite is 10 cases and the four-file battery is
+  38 passed.
+- **Every exact pin on the graph payload was updated with its real value.** `GRAPH_KEYS` and
+  `EDGE_KEYS` in `routes/stack-graph.test.ts` grew by the new members in declaration order and the
+  exact edge object literal gained `contested: { resolution: "unknown" }` for a fixture that writes no
+  verdicts. No `toMatchObject`, no `objectContaining`, no `expect.anything()`, no `expect.any()`. New
+  cases live in `routes/stack-graph-contested.test.ts` rather than in the envelope suite, because
+  every one of them needs a row of a different table and mixing them would make the payload pin depend
+  on the contradiction subsystem in both directions.
+- **RED then GREEN, observed.** RED with the pre-change `core/stack_graph.ts` restored in place and
+  the new tests present: `Test Files 2 failed | 1 passed (3)`, `Tests 10 failed | 20 passed (30)`, exit
+  1 — the eight mark/reportability cases plus the two updated pins, each on the missing member
+  (`expected [ 'stack_id', …(4) ] to deeply equal [ …(5) ]`, `expected { …(7) } to deeply equal
+  { …(8) }`). GREEN after the change: `Test Files 3 passed (3)`, `Tests 30 passed (30)`. The mandated
+  battery `npx vitest run routes/quarantine-filter.test.ts routes/stack-graph.test.ts
+  routes/stack-graph-health.test.ts` is `28 passed (28)` — the health report is untouched and
+  unaffected, and it was MEASURED to be a different payload family: `mcp/graph-health.ts` and
+  `core/health/report.ts` serialise aggregate AXES built by their own SQL under `core/health/*`, never
+  `readStackGraph` and never `quarantineClause`, so `mcp/graph-health.ts` is deliberately NOT edited.
+  `corepack pnpm run typecheck:kg` exits 0, "779 files checked; 0 diagnostics baselined across 0
+  entries … no regression". `corepack pnpm run lint` exits 1 with TEN violations, all in files this
+  unit does not touch (`core/document-consolidation.ts` ×2, `core/kg-events/flip-certificate.ts` ×2,
+  `core/kg-events/live-projection.test.ts`, `core/kg-events/verdict-writers.test.ts`,
+  `core/source-forget.test.ts` ×2, `routes/reclassify/reclassify.test.ts`,
+  `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`) — ZERO attributable to any
+  file this unit touched, and the one `max-lines-per-function` allowance inside
+  `routes/stack-graph.test.ts` is the pre-existing baselined entry, count unchanged at 1.
+  Risk: item 3 — the graph payload is pinned.
+  The contradictory-classification vocabulary is IMPORTED from `core/contradiction/severity.ts`
+  (`CONTRADICTORY_CLASSIFICATIONS`, now exported) rather than restated, for the same reason the
+  support predicate is imported from `core/source-forget.ts` instead of re-spelled: two definitions
+  of one shared set agree today and drift later, and the drift here would be silent.

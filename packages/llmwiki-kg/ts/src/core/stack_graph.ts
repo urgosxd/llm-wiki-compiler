@@ -33,6 +33,15 @@
  * 3. **Counts describe the payload, not the Stack.** `node_count` and
  *    `edge_count` are what this response carries, so they always equal the array
  *    lengths above them. A caller wanting Stack-wide totals asks the export.
+ * 4. **A served edge says whether it was JUDGED contradictory, and nothing weaker.**
+ *    `contested` is an assertion and only `contested` is: an edge with no evaluation
+ *    behind it reads `unknown`, never "clean", because nothing in this tree can tell
+ *    "never considered" from "considered and found compatible". See
+ *    {@link StackGraphEdgeMark}.
+ * 5. **A withheld row is announced, not explained away.** `withheld` reports how many
+ *    rows of each kind the Stack holds under a non-justified block and which judgements
+ *    hold them — Stack-wide, never a per-page diff — and it never names a row. Absence
+ *    stops being silent; it does not become a disclosure.
  */
 
 import { sql } from "drizzle-orm";
@@ -44,6 +53,7 @@ import {
   toPostgresArrayLiteral,
 } from "./aks_serializers.js";
 import type { OntologyClassColumns } from "./aks_serializers.js";
+import { CONTRADICTORY_CLASSIFICATIONS } from "./contradiction/severity.js";
 import { quarantineClause } from "./lint/contradiction-quarantine-filter.js";
 import { retirementClause } from "./retirement-filter.js";
 import { resolveStackAuthority } from "./stack-authority.js";
@@ -77,6 +87,33 @@ export const StackGraphNode = z.object({
   ontology_classification: AKSClassification,
 });
 
+/**
+ * What one judgement asserts about a served edge, as a NAMED state rather than a flag.
+ *
+ * `contested` is the only assertion this payload makes, and it means exactly "a stored
+ * verdict says a pair this edge belongs to is contradictory". `unknown` is everything else,
+ * and it is `unknown` on purpose in BOTH of its cases:
+ *
+ * - **No verdict row names the edge.** The linter buys an evaluation per CANDIDATE PAIR, so
+ *   an edge carries a row only if some pair involving it was judged. Zero rows therefore does
+ *   not mean the edge is clean; it means the system cannot tell "never considered" from
+ *   "considered and found compatible". A `resolution: "uncontested"` here — or a `?? 0`
+ *   behind it — would be a clean bill of health nobody issued, which is the exact false green
+ *   this mark exists to stop emitting.
+ * - **Rows name the edge and none of them asserts a conflict.** A clean evaluation of ONE pair
+ *   is not a clean EDGE: an edge participates in many pairs and each is judged separately, so
+ *   the pair that was never evaluated is still unevaluated. Calling that edge `contested`
+ *   would be the opposite lie, and calling it `uncontested` the first one again.
+ *
+ * NODES CARRY NO MARK AT ALL. A verdict anchors `ontology_relationships` rows and nothing else,
+ * so inferring a node's state from its incident edges would manufacture a claim the data does
+ * not contain. The node half is recorded as undeliverable rather than faked.
+ */
+export const StackGraphEdgeMark = z.discriminatedUnion("resolution", [
+  z.object({ resolution: z.literal("contested"), rules: z.array(z.string()) }),
+  z.object({ resolution: z.literal("unknown") }),
+]);
+
 /** One drawable relationship: a directed edge between two node ids. */
 export const StackGraphEdge = z.object({
   id: z.uuid(),
@@ -86,6 +123,51 @@ export const StackGraphEdge = z.object({
   confidence: z.number(),
   verified: z.boolean(),
   ontology_classification: AKSClassification,
+  contested: StackGraphEdgeMark,
+});
+
+/**
+ * One judgement that removed rows from this Stack's graph, and how many it removed.
+ *
+ * It names the FINDING — never the row. The finding id is opaque (`kgf:` plus sixteen hex),
+ * so a client can take it to `list_contradiction_blocks` and ask what is being held, while the
+ * payload itself discloses nothing about the rows it withheld. That is the line the scope
+ * ruling draws: answerable, not visible.
+ */
+export const StackGraphWithheldReason = z.object({
+  finding_id: z.string(),
+  rule: z.string(),
+  count: z.number().int(),
+});
+
+/**
+ * What a non-justified block holds of ONE row kind.
+ *
+ * `count` is DISTINCT ROWS, while `reasons` is per judgement, so the two do not add up when one
+ * row is held by two findings: the row was withheld once and is attributable twice. Stating the
+ * number and stating why are different questions and this shape answers both.
+ */
+export const StackGraphWithheldKind = z.object({
+  count: z.number().int(),
+  reasons: z.array(StackGraphWithheldReason),
+});
+
+/**
+ * The rows of this Stack that a non-justified block holds, per row kind.
+ *
+ * The two kinds are separate because the graph serves both and `row_kind` already distinguishes
+ * them: folding entities and relationships into one number would make "the graph is missing
+ * something" a question the payload could not answer more precisely than the silence it replaces.
+ *
+ * A ZERO HERE IS A MEASUREMENT, NOT A FABRICATION. Every field of this payload is built inside
+ * the request transaction AFTER `resolveStackAuthority` succeeded, so an unread Stack answers the
+ * resolver's 404 and never reaches this object at all; a served Stack therefore always comes from
+ * a statement that ran. `0` means "read and found none" and cannot mean "not read", which is why
+ * the counters are bare integers rather than an optional field.
+ */
+export const StackGraphWithheld = z.object({
+  nodes: StackGraphWithheldKind,
+  edges: StackGraphWithheldKind,
 });
 
 /** The whole payload. Declaration order is the JSON key order. */
@@ -96,6 +178,7 @@ export const StackGraph = z.object({
   truncated: z.boolean(),
   nodes: z.array(StackGraphNode),
   edges: z.array(StackGraphEdge),
+  withheld: StackGraphWithheld,
 });
 
 export type StackGraphDto = z.infer<typeof StackGraph>;
@@ -122,6 +205,21 @@ type EdgeRow = OntologyClassColumns & {
   type: string;
   confidence: number;
   verified: boolean;
+};
+
+/** One verdict row that anchors served edges, as the mark read selects it. */
+type VerdictAnchorRow = {
+  claim_a_id: string | null;
+  claim_b_id: string | null;
+  rule: string;
+};
+
+/** One (held row, judgement) pair, as the withheld read selects it. */
+type HeldRow = {
+  kind: string;
+  row_id: string;
+  finding_id: string;
+  rule: string;
 };
 
 /** What a caller may narrow. `stackId` has already been validated as a UUID. */
@@ -307,8 +405,159 @@ function rowToNode(row: NodeRow): StackGraphDto["nodes"][number] {
   };
 }
 
-/** Maps a relationship row onto an edge. */
-function rowToEdge(row: EdgeRow): StackGraphDto["edges"][number] {
+/**
+ * Which verdict rules judged rows in `edgeIds` contradictory, per edge id.
+ *
+ * ONE statement for the whole page, never one per edge: the page is served from a single request
+ * transaction and an N+1 read here would put the statement count on the size of the graph rather
+ * than on the size of the response.
+ *
+ * The predicate is text equality against the rendered uuid — `claim_a_id = any(<ids>::text[])`,
+ * the cast on the PARAMETER and never on the stored column — for the two reasons
+ * `db/migration_contradiction_case_claim_indexes.sql` records: a cast on a text column is
+ * non-sargable, so it defeats `idx_verdicts_claim_a` / `idx_verdicts_claim_b`, and it THROWS on a
+ * stored value that is not a uuid, which a read path must not acquire from a value it merely
+ * stored. The columns are deliberately bare `text` with no foreign key, so such a value can exist.
+ *
+ * `classification` is filtered here rather than after the read, so a Stack's clean evaluations
+ * never enter the payload's reasoning at all. A NULL classification — the model answered nothing —
+ * is not a contradiction either, and it is excluded by the same predicate. The set it filters by
+ * is `CONTRADICTORY_CLASSIFICATIONS`, IMPORTED from `core/contradiction/severity.ts` so this
+ * surface classifies by the same vocabulary the judgement does instead of a second copy of it.
+ *
+ * @param tx - The request transaction, tenant already bound to `stackId`.
+ * @param stackId - The Stack whose verdicts are read.
+ * @param edgeIds - The served edge ids; empty short-circuits so no `any({})` literal is built.
+ * @returns Each contested edge id mapped to its distinct rules, in the read's own order.
+ */
+async function loadEdgeMarks(
+  tx: Database,
+  stackId: string,
+  edgeIds: readonly string[],
+): Promise<Map<string, readonly string[]>> {
+  if (edgeIds.length === 0) return new Map();
+  const anchors = toPostgresArrayLiteral(edgeIds);
+  const rows = await tx.execute<VerdictAnchorRow>(sql`
+    select verdict.claim_a_id, verdict.claim_b_id, verdict.rule
+    from kg_contradiction_verdicts verdict
+    where verdict.stack_id = ${stackId}
+      and verdict.classification = any(${toPostgresArrayLiteral(CONTRADICTORY_CLASSIFICATIONS)}::text[])
+      and (
+        verdict.claim_a_id = any(${anchors}::text[])
+        or verdict.claim_b_id = any(${anchors}::text[])
+      )
+  `);
+  return rulesByEdge(rows, new Set(edgeIds));
+}
+
+/**
+ * Folds the anchor rows onto the edges that are actually being served.
+ *
+ * A verdict names TWO claims and either one may be on this page, so both columns are attributed
+ * and an id outside `served` is dropped: the statement selects by id and the page selects by
+ * endpoint survival, and the second one decides what the payload can say.
+ */
+function rulesByEdge(
+  rows: readonly VerdictAnchorRow[],
+  served: ReadonlySet<string>,
+): Map<string, readonly string[]> {
+  const rules = new Map<string, string[]>();
+  for (const row of rows) {
+    for (const id of [row.claim_a_id, row.claim_b_id]) {
+      if (id === null || !served.has(id)) continue;
+      const found = rules.get(id) ?? [];
+      if (!found.includes(row.rule)) found.push(row.rule);
+      rules.set(id, found);
+    }
+  }
+  return rules;
+}
+
+/**
+ * The rows a non-justified block holds in this Stack, one entry per (row, judgement).
+ *
+ * THIS STATEMENT IS THE COMPLEMENT OF `quarantineClause`, AND THE TWO MUST STAY IN STEP. The
+ * clause splices `and not exists (<this join>)` into the node and edge reads; this read selects the
+ * rows that join satisfies. `core/lint/contradiction-quarantine-filter.ts` is NOT edited, wrapped or
+ * re-spelled — the same three tables, the same `stack_id` scope, the same `finding_id` join and the
+ * same `status <> 'justified'` predicate are written here — so the chapter is a choice of what to do
+ * with a match rather than a second opinion about what a match is. If either side grows a condition
+ * the other does not have, the count starts disagreeing with what was filtered out and this summary
+ * becomes a number nobody can reproduce.
+ *
+ * `<> 'justified'` rather than a list of known statuses, for the reason that file gives: a status
+ * this build does not know stays HIDDEN, and it must therefore also be COUNTED, or the summary would
+ * go quiet about exactly the rows it cannot explain.
+ *
+ * `kg_contradiction_findings` is joined for its `rule`, which is the vocabulary the `rule` field of
+ * a finding already speaks. The finding id alone would be answerable but unreadable, and the row it
+ * names is deliberately absent from the result.
+ */
+async function loadHeldRows(tx: Database, stackId: string): Promise<readonly HeldRow[]> {
+  return tx.execute<HeldRow>(sql`
+    select held_row.row_kind as kind, held_row.row_id, held_row.finding_id, held_finding.rule
+    from kg_contradiction_affected_rows held_row
+    join kg_contradiction_blocks held_block
+      on held_block.stack_id = held_row.stack_id
+     and held_block.finding_id = held_row.finding_id
+    join kg_contradiction_findings held_finding
+      on held_finding.stack_id = held_row.stack_id
+     and held_finding.finding_id = held_row.finding_id
+    where held_row.stack_id = ${stackId}
+      and held_block.status <> 'justified'
+    order by held_row.row_kind, held_row.finding_id, held_finding.rule, held_row.row_id
+  `);
+}
+
+/**
+ * Reduces one kind's held rows to distinct rows plus the judgements that held them.
+ *
+ * Insertion order is the statement's `order by`, so nothing here sorts: the wire order is decided
+ * once, by the read, instead of twice by two places that could drift.
+ */
+function withheldOf(rows: readonly HeldRow[]): StackGraphDto["withheld"]["nodes"] {
+  const held = new Set<string>();
+  const reasons = new Map<string, { finding_id: string; rule: string; rows: Set<string> }>();
+  for (const row of rows) {
+    held.add(row.row_id);
+    const key = `${row.finding_id}|${row.rule}`;
+    const entry = reasons.get(key) ?? { finding_id: row.finding_id, rule: row.rule, rows: new Set() };
+    entry.rows.add(row.row_id);
+    reasons.set(key, entry);
+  }
+  const reported = [...reasons.values()].map((entry) => ({
+    finding_id: entry.finding_id,
+    rule: entry.rule,
+    count: entry.rows.size,
+  }));
+  return { count: held.size, reasons: reported };
+}
+
+/**
+ * What this response withheld, per row kind.
+ *
+ * The population is every held row of the Stack, NOT a diff against the page: a row the caller's
+ * `limit` would have dropped anyway is still a row a block withheld, and subtracting the page's own
+ * bounds here would make the number depend on a query parameter that has nothing to do with the
+ * hold. Read it as "this Stack's graph refused to serve N rows of this kind", never as "caller, you
+ * are missing N rows from the page in front of you".
+ */
+function withheldSummary(rows: readonly HeldRow[]): StackGraphDto["withheld"] {
+  return {
+    nodes: withheldOf(rows.filter((row) => row.kind === "entity")),
+    edges: withheldOf(rows.filter((row) => row.kind === "relationship")),
+  };
+}
+
+/** The mark one edge carries, given the contradictory rules that named it. */
+function edgeMark(rules: readonly string[]): StackGraphDto["edges"][number]["contested"] {
+  return rules.length === 0
+    ? { resolution: "unknown" }
+    : { resolution: "contested", rules: [...rules] };
+}
+
+/** Maps a relationship row onto an edge, with the contradiction mark it earned. */
+function rowToEdge(row: EdgeRow, contestedRules: readonly string[]): StackGraphDto["edges"][number] {
   return {
     id: row.id,
     source: row.from_entity_id,
@@ -317,6 +566,7 @@ function rowToEdge(row: EdgeRow): StackGraphDto["edges"][number] {
     confidence: Number(row.confidence),
     verified: Boolean(row.verified),
     ontology_classification: ontologyClassification(row),
+    contested: edgeMark(contestedRules),
   };
 }
 
@@ -363,6 +613,8 @@ export async function readStackGraph(
     nodeRows.map((row) => row.id),
     request.acceptedOnly,
   );
+  const marks = await loadEdgeMarks(tx, stackId, edgeRows.map((row) => row.id));
+  const withheld = withheldSummary(await loadHeldRows(tx, stackId));
 
   // Parsed, not hand-built: the schema fixes key order, so the wire contract is
   // declared in exactly one place instead of being implied by this literal.
@@ -372,7 +624,8 @@ export async function readStackGraph(
     edge_count: edgeRows.length,
     truncated: total > nodeRows.length,
     nodes: nodeRows.map(rowToNode),
-    edges: edgeRows.map(rowToEdge),
+    edges: edgeRows.map((row) => rowToEdge(row, marks.get(row.id) ?? [])),
+    withheld,
   });
 
   return { ok: true, value };

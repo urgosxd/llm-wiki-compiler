@@ -131,6 +131,60 @@ equality in `packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.tes
 state as `{ resolution: "unknown", documents: null }` so a `?? []` default fails it. No
 `toMatchObject`, no `objectContaining`, no `expect.anything()`, no `expect.any(Array)`.
 
+## A mark that asserts one state, and a summary that names a judgement instead of a row
+
+`GET /domain/kg/stacks/{stackId}/graph` serves the render payload, and it gained two members: one on
+each edge (`contested`) and one on the envelope (`withheld`). Nothing existing was renamed, removed
+or restructured, and both are derived at read time — no column stores either of them.
+
+**`contested` is an assertion, and it is the only one this payload makes.** The state is named
+rather than flagged because two of its three readings are not a fact about the edge:
+
+| state | when | meaning |
+| --- | --- | --- |
+| `{ resolution: "contested", rules }` | a stored verdict classified a pair this edge belongs to as contradictory | an ASSERTION: a judgement contested this row |
+| `{ resolution: "unknown" }` | no verdict row names the edge | the system cannot tell "never considered" from "considered and found compatible" |
+| `{ resolution: "unknown" }` | verdict rows name it and none asserts a conflict | one compatible PAIR is not a clean EDGE: every other pair is still unevaluated |
+
+`"uncontested"` is never emitted, and an `edge.contested ?? { resolution: "uncontested" }`
+default is a RED in review rather than a convenience: a verdict row exists only for the candidate
+pairs the linter PAID to evaluate, so the absence of a row is not evidence that a judgement was
+made. `0` and `"unknown"` are not interchangeable in either direction here — an invented clean bill
+of health and an invented contradiction are the same defect wearing opposite costumes.
+
+The source is `kg_contradiction_verdicts`, the table the compile writes, matched by
+`claim_a_id = <edge id>::text OR claim_b_id = <edge id>::text` in ONE statement for the whole page,
+scoped by `stack_id`, with the cast on the UUID side so `idx_verdicts_claim_a` / `idx_verdicts_claim_b`
+stay usable and a stored value that is not a uuid cannot throw. NODES CARRY NO MARK: a verdict
+anchors relationship rows only, so an entity mark would be a claim the data does not contain.
+
+**`withheld` is answerable, not visible.** Its shape is
+`{ nodes: { count, reasons }, edges: { count, reasons } }`, where one reason is
+`{ finding_id, rule, count }`. The two kinds are separate because the graph serves both and
+`row_kind` already distinguishes them.
+
+- The count is computed by the SAME predicate that hides the rows — the same three tables, the same
+  `finding_id` join and the same `status <> 'justified'` — and the two must stay in step. A summary
+  counted by a different query is free to disagree with the filter, and then the number is a lie
+  rather than a measurement. `<> 'justified'` also means an uninterpretable status stays HIDDEN and
+  is still COUNTED, which is the only reading that keeps the summary honest about rows this build
+  cannot explain.
+- A reason names the FINDING and never the ROW. The finding id is opaque, so a client can take it to
+  `list_contradiction_blocks` and ask what is being held; the payload itself carries no id, no label
+  and no type of anything it withheld. That is the line: absence stops being silent without becoming
+  a disclosure.
+- `count` is DISTINCT ROWS while a reason is per judgement, so the reasons out-sum the count when one
+  row is held by two findings. The row was withheld once and is attributable twice; stating how many
+  and stating why are different questions and the shape answers both.
+- A zero is a MEASUREMENT. The summary is built inside the request transaction after the Stack
+  resolver succeeded, so an unread Stack answers that resolver's `404` and never reaches the object;
+  a served Stack always comes from a statement that ran. Nothing here is optional, because an
+  optional field would make `0` and "not measured" one value again.
+
+The graph is unchanged in what it SERVES: a held row still hides. What the payload adds is the count
+of rows the STACK is holding — Stack-wide and per kind, so it can exceed what one filtered page
+would have carried — and the judgement responsible for each, never the row.
+
 ## A block hit is its own field, and the discard record gained a third store
 
 `search_pages` returns `{ pages, refs, blocks, warnings, discards, population }`. `blocks` is an ADDED key:
