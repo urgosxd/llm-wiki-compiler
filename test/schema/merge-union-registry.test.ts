@@ -148,12 +148,26 @@ const FENCED_CLASSIFICATION =
 /** Source retirement: `wiki.removed_pages` and the pages a retraction deletes. */
 const REMOVED_PAGES = "packages/wiki/src/dimensions/wiki/migration_wiki_removed_pages.sql";
 
+/**
+ * The claim-id indexes on `contradiction_cases` (`odd/tasks/contradiction-surfaces.md`, T4a).
+ *
+ * Pinned for a DIFFERENT hazard than the four above, and the difference is why it is named here
+ * instead of left as an ordinary entry. Those are lines a merge resolution can lose; this one is a
+ * line that can be forgotten from the start while every other gate stays green. `schema.sql` carries
+ * the same `create index` statements as their mirror and is ITSELF an entry of this array, so an
+ * index found in a runner-built database is satisfiable by either path and cannot witness that this
+ * file was applied; `scripts/schema-parity-check.ts` does not compare indexes at all. The pin is the
+ * only witness that the registration exists, and deleting the line from `SCHEMA_FILES` must fail it.
+ */
+const CASE_CLAIM_INDEXES = "packages/llmwiki-kg/db/migration_contradiction_case_claim_indexes.sql";
+
 /** The schema-file entries a merge must keep BY NAME, with the chain that added each. */
 const PINNED_SCHEMA_FILES: readonly string[] = [
   FENCED_BLOCKS,
   REMOVED_FENCED_BLOCKS,
   FENCED_CLASSIFICATION,
   REMOVED_PAGES,
+  CASE_CLAIM_INDEXES,
 ];
 
 /** The tenant tables a merge must keep BY NAME: the fenced pair plus the retraction table. */

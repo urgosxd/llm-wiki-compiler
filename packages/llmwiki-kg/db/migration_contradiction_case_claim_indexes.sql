@@ -1,0 +1,58 @@
+-- ============================================================
+-- Migration: the claim-id indexes a case lookup needs (additive, idempotent, no data change)
+-- ============================================================
+-- Run once against an existing database, after `schema.sql`, or -- which is what an operator
+-- actually does -- let `scripts/apply-schemas.sh` apply it in the order that file registers.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with the same
+-- effect. `schema.sql` is the container's own init script, so a fresh volume gets both indexes from
+-- it and never runs this file; this file is the upgrade a database that already exists needs. Keep
+-- both in step, for the reason `migration_contradiction_findings.sql` states: a mirror that drifts
+-- from its migration is two shapes of one schema, and `scripts/schema-parity-check.ts` compares a
+-- live database against every registered file, so drift shows up as a parity failure instead of as
+-- a silent difference.
+--
+-- ## Non-destructive by construction
+--
+-- No `drop table`, no `drop column`, no `drop index`, no `truncate`, no rebuild, no volume reset and
+-- no UPDATE. Both indexes arrive through `create index if not exists`, so re-running this file on an
+-- up-to-date database is a no-op -- which matters because `scripts/apply-schemas.sh` replays its
+-- whole list on every apply. No row is read, written or rewritten: an index build is a catalog and
+-- storage change only, and neither index is unique, so no existing row can be rejected by it.
+--
+-- ## What these two indexes serve, and the predicate they must be usable for
+--
+-- `contradiction_cases` (`schema.sql`, the table's own block) holds `claim_a_id` / `claim_b_id` as
+-- `text`, and until this file existed the table carried ONE index, `idx_cases_stack_state
+-- (stack_id, state)`, which answers no part of "every case whose claim is edge X". That lookup is a
+-- sequential scan of the whole table today.
+--
+-- THE PREDICATE IS TEXT EQUALITY AGAINST THE RENDERED UUID:
+--
+--   claim_a_id = ontology_relationships.id::text
+--
+-- and NOT `cast(contradiction_cases.claim_a_id as uuid) = ontology_relationships.id`, which is the
+-- same comparison in the other direction and is REJECTED here for two independent reasons:
+--
+--   sargability  a cast on the indexed COLUMN makes the expression non-sargable, so no btree index
+--                on `claim_a_id` can be used for it and PostgreSQL falls back to the sequential
+--                scan these indexes exist to remove. Casting the UUID side instead keeps the indexed
+--                column bare, and the index is usable.
+--   safety       `cast(x as uuid)` THROWS on any stored value that is not a valid uuid. The column
+--                is deliberately `text`, so a read path must not acquire a data-dependent runtime
+--                error from a value it merely stored. Casting the UUID side cannot throw.
+--
+-- `stack_id` LEADS, exactly as it does on `idx_assessment_cache_claim_a` /
+-- `idx_assessment_cache_claim_b` over the sibling cache table, and for the same reason: every read
+-- of this registry is already scoped to one Stack, so one index serves the tenant predicate and the
+-- claim predicate together instead of two indexes racing each other. Neither index is unique: one
+-- claim legally appears in MANY cases, and a second index on the other column is what lets the
+-- "either side of the pair" lookup be an index scan on both arms.
+--
+-- `idx_cases_stack_state` is deliberately NOT replaced by these. Replacing it would make every
+-- `(stack_id, state)` read the registry already performs pay for this feature, so the change is
+-- additive: three indexes on the table, each serving a different predicate.
+create index if not exists idx_cases_claim_a on contradiction_cases (stack_id, claim_a_id);
+create index if not exists idx_cases_claim_b on contradiction_cases (stack_id, claim_b_id);

@@ -390,3 +390,60 @@ implementation must not reopen):
   states the list is parsed); and the pin count in `mcp/contradiction-verdicts.test.ts` is ONE key-set
   pin (`VERDICT_KEYS`, defined `:74`, asserted `:158`), not two — no other assertion in that file pins
   the key set.
+
+**L9 addendum (T4a, after the index landed).** L9's "Three files for one index" was written before the
+DDL existed and undercounts: the unit lands TWO indexes, `idx_cases_claim_a` / `idx_cases_claim_b`
+(`packages/llmwiki-kg/db/migration_contradiction_case_claim_indexes.sql:57-58`), so "three files, two
+indexes" is the measured form. The "three files" half is correct and unchanged.
+
+**L10** (T4a, worker): the index migration landed, and it corrects the predicate T2 inherits from
+M4. M4 recorded `cast(claim_a_id as uuid) = ontology_relationships.id` as the join. THAT FORM IS
+REJECTED for implementation. Two independent reasons, and both must be stated because either alone
+would not settle it: (1) a cast on the indexed COLUMN makes the expression non-sargable, so no btree
+index on `claim_a_id` can serve it and PostgreSQL falls back to the sequential scan M5 measured —
+which would defeat T4a entirely, since the index is the whole point; (2) `cast(x as uuid)` THROWS on
+any stored value that is not a valid uuid, and the column is deliberately `text` (`schema.sql:892-893`),
+so a read path must not acquire a data-dependent runtime error from a value it merely stored. The
+implemented form is text equality against the rendered uuid — `claim_a_id = ontology_relationships.id::text`,
+and the same for `claim_b_id` — which is the same comparison, index-usable, and cannot throw. The cast
+goes on the UUID side, never the text side. T2's join must use this form.
+
+Three files and TWO indexes — the first two discovered by no gate, the third witnessed by the pin below:
+the new `packages/llmwiki-kg/db/migration_contradiction_case_claim_indexes.sql` (`create index if not exists`
+only, header quoting `migration_kg_retirement.sql`'s "MIRRORED FROM ... Keep both in step" and
+`migration_claim_supersession.sql`'s no-op idempotency statement); the MIRROR beside
+`idx_cases_stack_state` in `packages/llmwiki-kg/db/schema.sql`; and the registration inside
+`SCHEMA_FILES=(...)` in `scripts/apply-schemas.sh`, immediately after
+`migration_contradiction_registry.sql`, with a comment naming that dependency. The two indexes are
+`idx_cases_claim_a` / `idx_cases_claim_b`, both `(stack_id, <claim column>)` — `stack_id` LEADS, the
+same shape and the same reason as `idx_assessment_cache_claim_a` / `_claim_b` on the sibling cache
+table, so each of the two indexes serves the Stack predicate and the claim predicate together.
+`idx_cases_stack_state` is NOT replaced: the change is additive.
+
+Registration is witnessed by a PIN, not by observation, and the correction matters because the first
+version of this entry claimed the opposite. What the ALONE-application probe isolates is the migration
+FILE — apply it alone, twice, to a throwaway database and both indexes appear — and NOT the
+registration. And an index found in a runner-built database is NOT evidence that the registration works
+at all: `packages/llmwiki-kg/db/schema.sql` is itself an entry of `SCHEMA_FILES=(...)` and carries the
+same statements as their mirror, so `pg_indexes` on a per-run database is satisfiable by EITHER path.
+Measured on a scratch copy by an independent verifier: delete both mirrored `create index` lines from
+`schema.sql` while keeping the registration and the catalog test still reports `3 passed, exit 0`;
+delete the registration too and it reports `2 failed | 1 passed`, `expected [] to deeply equal [ …(2) ]`.
+The registration is therefore witnessed the one way THIS repository can witness an entry — by name, in
+`test/schema/merge-union-registry.test.ts`, whose own header states that ordinary unpinned membership
+"has no witness to assert against in this repository" and whose `PINNED_SCHEMA_FILES` list now carries
+this file (`CASE_CLAIM_INDEXES`); deleting its line from `SCHEMA_FILES=(...)` in a scratch copy and
+pointing `LLMWIKI_SCHEMA_RUNNER` at that copy makes the pinned-membership case FAIL, which is the proof
+the observation could never give. RED was observed BEFORE the DDL: exit 1, 2 failed / 1 passed,
+the assertion being `expected [] to deeply equal [ …(2) ]` on `select indexdef from pg_indexes where
+schemaname = 'public' and indexname in ('idx_cases_claim_a', 'idx_cases_claim_b')`, plus the expected
+ENOENT for the not-yet-written migration file. GREEN after the DDL: exit 0, `Tests 3 passed (3)`.
+Idempotency is proven the way an operator meets it — the migration is re-applied TWICE and the
+`contradiction_cases` catalog snapshot must be byte-identical — and the additive guard pins
+`idx_cases_stack_state`'s exact `indexdef` so a later "cleanup" cannot replace it. Commands:
+`npx vitest run src/schema-contradiction-case-claim-indexes.test.ts` in `packages/llmwiki-kg/ts`
+(RED then GREEN); `npx vitest run test/schema/merge-union-registry.test.ts` (18 passed, the pin) and
+`test/schema/tenant-registration-coverage.test.ts` (2 passed) for the registry edit. The migration file
+was also applied ALONE, twice, to a throwaway database (`create index` skipped on the second pass) and
+both indexes appeared, which isolates the file from the `schema.sql` mirror. Risk: item 1 — a migration
+on live data shape.

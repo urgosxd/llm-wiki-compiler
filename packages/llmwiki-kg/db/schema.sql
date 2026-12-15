@@ -906,6 +906,17 @@ create table if not exists contradiction_cases (
 
 create index if not exists idx_cases_stack_state on contradiction_cases (stack_id, state);
 
+-- The pair lookup: "every case whose claim is edge X". `stack_id` leads, as on
+-- `idx_assessment_cache_claim_a` / `idx_assessment_cache_claim_b` below, because every read of this
+-- registry is already scoped to one Stack. The predicate these serve is TEXT equality against the
+-- rendered uuid -- `claim_a_id = ontology_relationships.id::text` -- never a cast on the indexed
+-- column: a cast there is non-sargable, so no btree index could serve it, and it throws on a stored
+-- value that is not a valid uuid. Additive on purpose: `idx_cases_stack_state` stays, because
+-- replacing it would charge this feature's indexes to every `(stack_id, state)` read.
+-- Mirrors `migration_contradiction_case_claim_indexes.sql`; keep both in step.
+create index if not exists idx_cases_claim_a on contradiction_cases (stack_id, claim_a_id);
+create index if not exists idx_cases_claim_b on contradiction_cases (stack_id, claim_b_id);
+
 create table if not exists contradiction_case_transitions (
     id uuid primary key default gen_random_uuid(),
     case_id uuid not null references contradiction_cases(id) on delete restrict,
