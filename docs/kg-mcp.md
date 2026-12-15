@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 30 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 32 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,19 +67,26 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 30 tools, and `list_stacks` answered by the wiki
+## The union: 32 tools, and `list_stacks` answered by the wiki
 
-The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's fifteen (`MCP_TOOLS`,
+The surface is the union of the wiki's 17 tools (`WIKI_MCP_TOOL_NAMES`,
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's sixteen (`MCP_TOOLS`,
 `packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose five contradiction tools are declared in
-`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`), minus the name both
-declare: **30 names**, with `list_stacks` advertised **once**. Four of the fifteen graph tools are
-HTTP clients of the graph API; the other eleven work on the Stack's stored rows instead — `lint_kg`,
+`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` and whose derived veracity view is declared
+in `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`), minus the name both
+declare: **32 names**, with `list_stacks` advertised **once**. Those two counts are measured, not
+carried: 17 is the length of the `WIKI_MCP_TOOL_NAMES` array (`packages/wiki/src/mcp/tool-names.ts`)
+and 32 is the length of `EXPECTED_UNION_TOOLS` (`test/mcp/union-inventory.ts`), which
+`test/mcp/union-inventory-matches-registries.test.ts` derives from BOTH live registries with
+`UNION_YIELDS_TO_WIKI` applied — 17 + 16 − 1.
+Four of the sixteen graph tools are
+HTTP clients of the graph API; the other twelve work on the Stack's stored rows instead — `lint_kg`,
 `list_findings`, `list_contradictions` and `list_contradiction_verdicts` read them, `graph_health`
 measures them, `list_link_candidates` proposes from them, `accept_finding` records one decision in
 them, `resolve_contradiction` records one verdict in them, `list_contradiction_blocks` reads the
 quarantine their grave judgements opened, `resolve_contradiction_block` closes one of those blocks,
-and `kg_maintenance` runs the three maintenance operations the HTTP routes own. The three
+`contradiction_veracity` counts the verdict rows the reader above serves, and `kg_maintenance` runs
+the three maintenance operations the HTTP routes own. The three
 flow-parity tools are
 [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
@@ -98,6 +105,7 @@ so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`,
 `graph_health`, `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
 `list_contradiction_verdicts`, `resolve_contradiction`, `list_contradiction_blocks` and
 `resolve_contradiction_block` join the surface while the graph's `list_stacks` does not.
+`contradiction_veracity` joins it last, as the aggregate over the verdict rows the reader serves.
 The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
@@ -137,6 +145,7 @@ the nine that do not say why.
 | `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
 | `list_contradiction_blocks` | absent (its whole schema is `stackId` and an optional `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the QUARANTINE rows, not graph rows: a block records that acting on a judgement was suspended, and `kg_contradiction_blocks` carries no graph verdict to narrow |
 | `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution` and an optional `note`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the quarantine rows, not graph rows: it records a verdict, a note and an instant on one `kg_contradiction_blocks` row and returns no rows to narrow |
+| `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -949,6 +958,54 @@ successful answer; a Stack id that names NO row is refused with the resolver's o
 because `[]` for a Stack that does not exist would report a Stack that never paid for a judgement.
 Over HTTP that refusal is the sibling routes' `404`, and an id that is not a UUID is the router's
 `422`. No LLM call is made on either transport and nothing is written.
+
+#### `contradiction_veracity`: the aggregate a Stack's verdicts form
+
+`contradiction_veracity` answers a **derived view** of one Stack's contradiction state as one JSON
+document (`packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts` is its registry entry and its
+handler, the aggregate at
+`packages/llmwiki-kg/ts/src/core/lint/contradiction-veracity.ts`). Its HTTP twin is
+`GET /stacks/:stackId/contradiction-veracity`
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-veracity.ts`), which serves the same payload
+unwrapped. The two readers above answer LISTS; this answers the shape of the same rows, so a client
+learns how a Stack is doing without paging every evaluation it paid for.
+
+**It counts `kg_contradiction_verdicts`, never `contradiction_cases`.** `contradiction_cases` holds
+the six-state registry vocabulary and has NO production writer — `openCase`
+(`packages/llmwiki-kg/ts/src/core/registry/case-store.ts`) is reached only by a test harness, while
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-stages.ts` writes verdicts and never a case — so a
+count over it would report zeros for a Stack nobody wrote. The verdict table is the one production
+fills, and it is the population this view states.
+
+**The population is part of the answer.** `population` names the table (`kg_contradiction_verdicts`),
+the number of verdict rows the document was formed over (`verdictRowsRead`), and what that number
+counted in words (`label`), so no breakdown can be read without knowing what it is a breakdown OF.
+One `group by` produces every figure: `byClassification`, `bySeverityBand` and `byRule`. All three
+judgement columns are nullable, and a NULL answer is counted under `unanswered` rather than dropped,
+because dropping it would make the buckets silently under-sum the population beside them.
+
+**No scalar confidence, not even averaged.** A single number cannot tell "a model that was unsure"
+from "a deterministic rule that was wrong" — both produce `0.6` — which is the argument that keeps
+`polarity` and `modality` separate fields (`packages/llmwiki-kg/ts/src/core/semantic/types.ts`). The
+distribution over the existing `classification` is served instead, and neither `confidence` nor
+`sufficiency` appears anywhere in the document.
+
+**`anchors` states how much of the population the claim evidence reaches.** `recordedPair` counts the
+`edge-pair` rows whose two anchors are stored, `notEdgePair` counts the two node passes — which have
+no claim to name, so they are anchorless BY DESIGN — and `nullAnchor` counts every row without a
+recorded pair, so `nullAnchor - notEdgePair` is exactly the part whose anchor was never recorded,
+and `nullAnchor + recordedPair` is the population. Half a pair counts as no pair: the same rule the
+verdict reader applies (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`).
+
+**The answers, told apart, and one of them is LOUD.** A Stack with at least one verdict row answers
+`200` with the view. A Stack with ZERO verdict rows is REFUSED — `isError` with the sentence `No
+contradiction verdict rows were read for Stack '<id>' in kg_contradiction_verdicts: zero rows read
+is not zero contradictions.` over MCP, and `409` carrying that same sentence over HTTP — because a
+document of zeros cannot distinguish a Stack that was read and holds nothing from a Stack nothing
+was read for, and this repository has paid for that class of false green before. A Stack id that
+names NO row keeps the resolver's own sentence instead — `Error: Stack '<id>' not found` over MCP,
+the sibling routes' `404` over HTTP — so "there is no such Stack" and "there is nothing to count"
+never collapse into one answer. No LLM call is made on either transport and nothing is written.
 
 #### `resolve_contradiction`: the verdict a human records
 

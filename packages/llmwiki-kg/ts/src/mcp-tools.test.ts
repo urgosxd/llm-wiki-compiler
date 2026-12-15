@@ -186,11 +186,12 @@ describe("listTools", () => {
       "resolve_contradiction",
       "list_contradiction_blocks",
       "resolve_contradiction_block",
+      "contradiction_veracity",
     ]);
   });
 
-  it("advertises fifteen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver and the quarantine pair", () => {
-    // Guards the exact staleness documented in the module header: four of the fifteen
+  it("advertises sixteen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair and the derived veracity view", () => {
+    // Guards the exact staleness documented in the module header: four of the sixteen
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
     // `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
@@ -199,15 +200,17 @@ describe("listTools", () => {
     // contradiction READER, its VERDICTS reader and its RESOLVER are the last three of
     // those, and the quarantine PAIR comes last because a block is not a finding: the
     // queue that answers a grave judgement and the one-way transition that closes it
-    // were the surfaces the table lacked. Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(15);
+    // were the surfaces the table lacked. `contradiction_veracity` is the aggregate over
+    // the verdict rows the reader serves, and it is last because a VIEW is not a
+    // population of its own. Do not align these by editing the code.
+    expect(MCP_TOOLS).toHaveLength(16);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(15);
+    expect(listTools()).toHaveLength(16);
   });
 
   it("requires stackId on all three graph tools", () => {

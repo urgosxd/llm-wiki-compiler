@@ -12,6 +12,7 @@ import {
   resolveContradictionBlockTool,
 } from "./contradiction-blocks.js";
 import { listContradictionVerdicts } from "./contradiction-verdicts.js";
+import { contradictionVeracity } from "./contradiction-veracity.js";
 import { resolveContradiction } from "./resolve-contradiction.js";
 import { graphHealth } from "./graph-health.js";
 import { kgMaintenance } from "./kg-maintenance.js";
@@ -91,20 +92,21 @@ export async function callTool(
 }
 
 /**
- * The five contradiction tools, routed by name, or `undefined` for a call this population does not
+ * The six contradiction tools, routed by name, or `undefined` for a call this population does not
  * serve.
  *
  * They are together because they are one population read and written: the stored findings, the
- * evaluations they were concluded from, the verdict about one finding, and the quarantine block a
- * grave judgement opened plus the one-way transition that closes it. All five take the RAW
- * dependencies rather than the resolved ones — they read and write stored rows through the caller's
- * own handle instead of sending a request — which is the one thing every arm here shares and the
- * reason a single router cannot drift from itself.
+ * evaluations they were concluded from, the verdict about one finding, the quarantine block a
+ * grave judgement opened plus the one-way transition that closes it, and the DERIVED VIEW over
+ * those evaluations — which counts the rows the verdict reader serves rather than a second
+ * population. All six take the RAW dependencies rather than the resolved ones — they read and write
+ * stored rows through the caller's own handle instead of sending a request — which is the one thing
+ * every arm here shares and the reason a single router cannot drift from itself.
  *
  * @param name - The tool name the call carried.
  * @param args - The arguments, already normalised.
  * @param dependencies - The caller's handle, unresolved on purpose.
- * @returns The tool's answer, or `undefined` when the name is not one of the five.
+ * @returns The tool's answer, or `undefined` when the name is not one of the six.
  */
 function contradictionTool(
   name: string,
@@ -122,6 +124,8 @@ function contradictionTool(
       return listContradictionBlocks(args, dependencies);
     case "resolve_contradiction_block":
       return resolveContradictionBlockTool(args, dependencies);
+    case "contradiction_veracity":
+      return contradictionVeracity(args, dependencies);
     default:
       return undefined;
   }

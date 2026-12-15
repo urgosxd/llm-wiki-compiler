@@ -332,21 +332,52 @@ undeliverable, never as delivered — the two must be distinguishable to the nex
 therefore reads `none` and the status reads `UNBUILDABLE`; if an entity-level contradiction source is
 added later, this row is the place to reopen, with that source cited.
 
-T5 — THE DERIVED VERACITY VIEW (S3), and it must FAIL LOUDLY. `contradiction_cases` is OUT as a source
-(see the open defect named above). T5 reports over `kg_contradiction_verdicts`: counts by `classification`, by
-`severity_band` and by `rule`, plus the count of verdicts whose anchor is NULL, per Stack. Never
-stored, and no scalar confidence anywhere in the shape (S3, L4).
+T5 — THE DERIVED VERACITY VIEW (S3), DELIVERED, and it FAILS LOUDLY. `contradiction_cases` is OUT as a source
+(see the open defect named above), so the population is `kg_contradiction_verdicts`: counts by
+`classification`, by `severity_band` and by `rule`, plus how much of the population carries an
+anchor, per Stack. Never stored, and no scalar confidence anywhere in the shape (S3, L4).
 
-Three obligations on the shape, and none of them is optional:
+DELIVERED as the `contradiction_veracity` tool (`mcp/contradiction-veracity.ts`, registered in
+`mcp/tools.ts` and routed by `mcp/dispatch.ts`) and its HTTP twin
+`GET /stacks/:stackId/contradiction-veracity` (`routes/stacks-contradiction-veracity.ts`, registered
+in `routes/stacks.ts`), both over ONE read (`core/lint/contradiction-veracity.ts`). Measured before
+writing, because the shape follows the measurement:
 
-- It STATES ITS POPULATION explicitly in the output — the table read, the Stack, and the number of rows
-  the answer was formed over — so a reader can tell what the number is a number OF.
-- It FAILS LOUDLY when the population is zero. The ruling: "Zero rows read is not zero contradictions.
-  A count that cannot distinguish 'I found none' from 'I read nothing' is the false-green class, and
-  this repository has paid for it before." A view that reports `{ detected: 0 }` for a Stack it never
-  read is that defect, and it is a RED.
-- It counts the NULL anchors as their own number, because that number is the measure of how much of the
-  surface predates T4c.
+- The read is ONE `group by` over the four axes — `kind`, `classification`, `severity_band`, `rule`
+  plus the computed `claim_a_id is null or claim_b_id is null` — folded once in code, so the
+  population and all three distributions come from the same rows. `kg_contradiction_verdicts`
+  carries NO index that a per-Stack aggregate can use beyond the primary key `(stack_id,
+  candidate_key)`, which already leads with `stack_id`; the aggregate is therefore a scan of THIS
+  Stack's rows, and no migration is proposed by this task.
+- The vocabularies counted are the ones the row already holds: `classification` is
+  `SemanticClassification` (`core/semantic/types.ts`, seven arms), `severity_band` is
+  `SEVERITY_BANDS` (`core/semantic/questions.ts`, `none`..`critical`), and `rule` is the pass's own
+  rule id (`kg.semantic-contradiction` / `kg.semantic-node-conflict` /
+  `kg.semantic-type-mismatch`, `core/lint/semantic-contradiction.ts` `ruleOf`). All three columns are
+  nullable and a NULL is counted under the bucket `unanswered`, never dropped: a dropped NULL would
+  make the buckets under-sum the population beside them.
+
+Three obligations on the shape, and none of them is optional — each met in the payload the
+transports serve:
+
+- It STATES ITS POPULATION explicitly in the output — `population` carries the table read
+  (`kg_contradiction_verdicts`), the number of rows the answer was formed over (`verdictRowsRead`),
+  and what that number counted in words (`label`) — beside the `stackId` the document is about, so a
+  reader can tell what each number is a number OF.
+- It FAILS LOUDLY when the population is zero. The ruling: "Zero rows read is not zero
+  contradictions. A count that cannot distinguish 'I found none' from 'I read nothing' is the
+  false-green class, and this repository has paid for it before." The tool answers `isError` with
+  the sentence `No contradiction verdict rows were read for Stack '<id>' in
+  kg_contradiction_verdicts: zero rows read is not zero contradictions.`, its HTTP twin answers `409`
+  carrying that same sentence in `detail` (this router's state refusal about ROWS; `404` would claim
+  the Stack is missing and `200` would be the false green itself), and NO zeroed breakdown travels
+  with either. An ABSENT Stack keeps the resolver's own sentence — `Error: Stack '<id>' not found`
+  over MCP, the sibling routes' `404` over HTTP — unchanged.
+- It counts the anchorless rows as their own numbers, because that number is the measure of how much
+  of the surface predates T4c: `anchors` carries `recordedPair` (both anchors stored, so the claim
+  evidence reaches the row), `notEdgePair` (the two node passes, anchorless BY DESIGN) and
+  `nullAnchor` (every row without a recorded pair), with `nullAnchor + recordedPair = population`
+  and `nullAnchor - notEdgePair` the part whose anchor was never recorded.
 
 Risk: item 3 — the payload is pinned, so any key this view adds carries the same exact-pin obligation
 T2 states, up to and including the ban on `toMatchObject` and its siblings.
@@ -995,3 +1026,129 @@ both are ADDITIVE.
   (`CONTRADICTORY_CLASSIFICATIONS`, now exported) rather than restated, for the same reason the
   support predicate is imported from `core/source-forget.ts` instead of re-spelled: two definitions
   of one shared set agree today and drift later, and the drift here would be silent.
+
+**L17** (T5, worker): the derived veracity view is served on both transports, and a Stack with no
+verdict row is REFUSED rather than answered a table of zeros.
+
+- **The source is the verdict table, not the case table.** `contradiction_cases` has no production
+  writer (the OPEN DEFECT at the top of this document), so `openCase`
+  (`core/registry/case-store.ts:110`) is reached only by `core/registry/case-harness.ts:190` while
+  `routes/ingest/compile-stages.ts:172` writes verdicts and never a case. A count over it would
+  report zeros for a Stack nobody wrote — the precise false green this task exists to remove — so
+  every figure is counted over `kg_contradiction_verdicts`, the table the engine fills.
+- **The population is stated in the output, and the read is ONE statement.** `population` carries
+  the table (`kg_contradiction_verdicts`), `verdictRowsRead` and a `label` saying what that number
+  counted in words, beside the `stackId` the document is about. One `group by` over
+  `kind, rule, classification, severity_band, has_null_anchor` produces the population and all
+  three distributions together — a query per bucket would read the same rows three times and could
+  disagree with itself. MEASURED, and reported rather than acted on: `kg_contradiction_verdicts`
+  carries no index beyond its primary key `(stack_id, candidate_key)`, which already leads with
+  `stack_id`, so the aggregate is a scan of THIS Stack's rows and no migration is proposed here.
+  The vocabularies counted are the ones the row holds — `SemanticClassification`
+  (`core/semantic/types.ts`, seven arms), `SEVERITY_BANDS`
+  (`core/semantic/questions.ts`, `none`..`critical`) and the pass's own rule id (`ruleOf`,
+  `core/lint/semantic-contradiction.ts`) — and a NULL judgement is counted under the bucket
+  `unanswered` rather than dropped, because dropping it would make the buckets silently under-sum
+  the population beside them.
+- **The loud refusal, verbatim, on both transports.** For a Stack with ZERO verdict rows the tool
+  answers `isError` with
+  `No contradiction verdict rows were read for Stack '<id>' in kg_contradiction_verdicts: zero rows
+  read is not zero contradictions.`, and the twin answers `409` carrying that same sentence in
+  `detail` — `409` because the Stack exists and the ROWS are what refuse the answer (`404` would
+  claim the Stack is missing, `200` would be the false green itself). The sentence is built once
+  (`noVerdictRowsRefusal`, `core/lint/contradiction-veracity.ts`) and both transports take it from
+  there, so they cannot drift. NO zeroed breakdown travels with either, which the tests assert by
+  the exact body and by the absence of every key name from the refusal text. An ABSENT Stack keeps
+  the resolver's own answer unchanged — `Error: Stack '<id>' not found` over MCP, the sibling
+  routes' `404` over HTTP — because "there is no such Stack" and "there is nothing to count" are
+  two facts.
+- **No scalar, and what is served instead.** The document carries neither `confidence` nor
+  `sufficiency` — not even averaged, since an average over rows whose `confidence` may be NULL is a
+  number nobody gave — and the distribution over the existing `classification` is the answer
+  instead, per S3 and L4. The anchor facts are three counts named apart rather than one number:
+  `recordedPair` (both anchors stored, so the claim evidence reaches the row), `notEdgePair` (the
+  node passes, anchorless BY DESIGN) and `nullAnchor` (every row without a recorded pair), with
+  `nullAnchor + recordedPair = population` and `nullAnchor - notEdgePair` the part whose anchor
+  was never recorded. The kind is narrowed through the store's own `storedKind`, now exported
+  (`core/lint/contradiction-verdict-store.ts`), so this count and that reader can never disagree
+  about what a pass is.
+- **RED then GREEN, observed.** RED before any source edit: `Test Files 2 failed (2)`,
+  `Tests 8 failed (8)`, exit 1 — the tool did not exist (`Unknown tool: contradiction_veracity`) and
+  the route answered Express' own `404`. GREEN after the change: the MCP suite `5 passed (5)` and
+  the twin suite `3 passed (3)`, `Tests 8 passed (8)`. The six required rules are one case each:
+  population + three breakdowns with real values (whole-document `toEqual`), the anchorless counts
+  cross-checked against the `claimAnchor` states a sibling reader serves, the exact key sets plus
+  the absence of both scalar words from the serialised document, the loud refusal with its exact
+  text and no breakdown, and the resolver's `404` sentence for an absent Stack; the twin suite adds
+  `expect(response.body).toEqual(twin)` plus the `409` body. No `toMatchObject`, no
+  `objectContaining`, no `expect.anything()`, no `expect.any()`.
+- **Every pin the new NAME touches was updated, not bypassed.** A tool is an additive contract
+  change, so the censuses grew by one: `mcp-tools.test.ts` (the registry-order array, `toHaveLength`
+  15→16 twice and the prose), `mcp-transport.test.ts` (the `tools/list` array),
+  `kg-app.test.ts` (`EXPECTED_TOOLS`), and the union inventory the spawned-image suites share,
+  `test/mcp/union-inventory.ts` plus `test/mcp/no-graph-inventory.test.ts` (`GRAPH_ONLY_TOOLS`),
+  which is where the union's NAME list is pinned.
+- **CORRECTION, and the first draft of this bullet is kept as the falsified claim it was.** The
+  draft said `mcp/flow-surface.ts` needed no edit because the register's completeness "is asserted
+  in the other direction only", and that was FALSE. DECISION: the register DOES assert completeness
+  in the missing direction too — `packages/api/src/parity/flow-surface-parity.test.ts`
+  (`undeclaredToolProblems`) requires every registered tool to be either a flow operation's tool or
+  an explicit out-of-flow entry, and `flow-surface-http-direction.test.ts` requires every live route
+  to be a flow route or an out-of-flow route group. MEASURED before deciding, and the register's
+  own precedent settled the shape: a DERIVED READ over rows the flow already produced is declared
+  OUT OF FLOW — `list_link_candidates` is exactly that, with the reason "a read path over the rows
+  the flow already produced, not a step" — so `contradiction_veracity` went to
+  `KG_OUT_OF_FLOW_TOOLS` and its route to a new out-of-flow route group, rather than into the
+  `contradiction_cases` operation, whose `HIGH` tier would have claimed a tier consumer this
+  aggregate read does not have. The route group is declared in `flow-surface-out-of-flow.ts` and
+  spliced in, because a group written inline pushed `flow-surface.ts` from 399 code lines to 400 and
+  the house `max-lines` rule caught it; that module's header records the reason.
+  CORRECTION, and the same hazard twice: the registry splice was ALSO the wrong shape on the first
+  pass — a BARE IDENTIFIER element, which the union walk
+  (`test/mcp/union-inventory-matches-registries.test.ts`) refuses, because it reads an object
+  literal or a spread and nothing else. The module now exports `CONTRADICTION_VERACITY_TOOLS`, an
+  ARRAY spread into `MCP_TOOLS` exactly as `...CONTRADICTION_TOOLS` is. The walk was NOT loosened to
+  accept the identifier: it is a guard, and accommodating a shape by relaxing its reader is the
+  relaxation this feature forbids.
+- **A third census the first sweep could not see, because it used `--include=*.ts`.**
+  `.github/scripts/docker-images-check.sh` holds `UNION_TOOL_NAMES`, the image gate's own copy of the
+  union record, and `test/artifact/docker-images-check-union-record.test.ts` compares it with
+  `EXPECTED_UNION_TOOLS` in both directions. The name was added at the END, which is the order the
+  array has always used (each arrival appended), and the file's two stale counts — "the 30 names"
+  and the `all 28 union tool names` / `exactly the 28 recorded names` failure messages — were
+  corrected to the measured 32 in the same edit. The sweep was then re-run across
+  `--include=*.ts --include=*.sh --include=*.md --include=*.json --include=*.yml --include=*.yaml`
+  and every hit judged: the remaining `31`/`fifteen` hits are line citations and unrelated counts,
+  not censuses.
+- **The record moved with the behaviour.** `docs/kg-mcp.md` gained the `contradiction_veracity`
+  subsection in its contradiction section, and `docs/mcp-payload-pins.md` gained the section "A view
+  that states its population, and refuses a population of zero". Both cite living documents as
+  `path (section)`. The union section's TWO counts were stale before this unit — "the wiki's 16
+  tools" and "**31 names**" — and this unit had edited that sentence and carried them forward, so
+  they are corrected to the measured 17 and 32. Measured, not assumed: 17 is the length of the
+  `WIKI_MCP_TOOL_NAMES` array in `packages/wiki/src/mcp/tool-names.ts`, and 32 is the length of
+  `EXPECTED_UNION_TOOLS` in `test/mcp/union-inventory.ts`, which
+  `test/mcp/union-inventory-matches-registries.test.ts` derives from both live registries with
+  `UNION_YIELDS_TO_WIKI` applied (17 + 16 − 1), plus the mode table's "the union of all 30 tools",
+  which was the same off-by-two carried in a second paragraph of the same page.
+- Validation, re-run as one round after the corrective pass:
+  `corepack pnpm run build` exits 0. The three census suites the first pass never ran are GREEN —
+  `test/mcp/union-inventory-matches-registries.test.ts` `4 passed (4)`,
+  `test/artifact/docker-images-check-union-record.test.ts` `2 passed (2)`,
+  `packages/api/src/parity/flow-surface-parity.test.ts` `15 passed (15)` — and so is the route
+  direction of the same register, `packages/api/src/parity/flow-surface-http-direction.test.ts`
+  `3 passed (3)`, plus `test/mcp/no-graph-inventory.test.ts` `1 passed (1)` and
+  `routes/stacks-flow-http.test.ts` `8 passed (8)`. This unit's own suites:
+  `contradiction-veracity` (5), `stacks-contradiction-veracity` (3), `mcp-tools` (11),
+  `mcp-transport` (14), `kg-app` (7) = `40 passed (40)`. The regression set — `quarantine-filter`,
+  `stack-graph-contested`, `contradiction-verdict-claims`, `contradiction-verdict-evidence` —
+  `42 passed (42)`. `corepack pnpm run typecheck:kg` exits 0, `784 files checked; 0 diagnostics
+  baselined across 0 entries ... no regression`. `corepack pnpm run lint` exits 1 with TEN
+  violations, every one of them the pre-existing population in files this unit does not touch
+  (`core/document-consolidation.ts` ×2, `core/kg-events/flip-certificate.ts` ×2,
+  `core/kg-events/live-projection.test.ts`, `core/kg-events/verdict-writers.test.ts`,
+  `core/source-forget.test.ts` ×2, `routes/reclassify/reclassify.test.ts`,
+  `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`) — ZERO attributable to any
+  file this unit touched, including `flow-surface.ts`, which the first shape of the register edit
+  had pushed to 400 code lines.
+  Risk: item 3 — the payload is pinned.

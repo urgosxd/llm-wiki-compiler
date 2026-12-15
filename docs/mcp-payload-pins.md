@@ -185,6 +185,62 @@ The graph is unchanged in what it SERVES: a held row still hides. What the paylo
 of rows the STACK is holding — Stack-wide and per kind, so it can exceed what one filtered page
 would have carried — and the judgement responsible for each, never the row.
 
+## A view that states its population, and refuses a population of zero
+
+`contradiction_veracity` (MCP) and its twin `GET /stacks/:stackId/contradiction-veracity` serve one
+DERIVED document per Stack:
+
+```text
+{ stackId,
+  population: { table, verdictRowsRead, label },
+  byClassification, bySeverityBand, byRule,
+  anchors: { nullAnchor, notEdgePair, recordedPair } }
+```
+
+It is a new payload rather than an added key, so no existing pin was touched — but every decision in
+it is the kind a future reader would otherwise "fix", so they are recorded here.
+
+**The population is part of the answer, not a decoration.** `population` names the table read
+(`kg_contradiction_verdicts`), the number of its rows for this Stack the answer was formed over, and
+what that number counted in words. `count` without a denominator is uninterpretable, and here the
+denominator is also the thing that makes the three breakdowns checkable: they must sum to
+`verdictRowsRead`, which is why the NULL judgement columns are counted under the bucket `unanswered`
+rather than dropped. Dropping them would make the buckets under-sum the population they sit beside
+— a silent subtraction, which is the same defect class as the zero below.
+
+**A Stack with zero verdict rows is REFUSED, never answered zeroed.** `Zero rows read is not zero
+contradictions.` A table of zeros cannot distinguish "this Stack was read and holds no judgement"
+from "nothing was read at all", so the tool answers `isError: true` with the sentence
+`No contradiction verdict rows were read for Stack '<id>' in kg_contradiction_verdicts: zero rows
+read is not zero contradictions.` and the HTTP twin answers `409` carrying that same sentence in
+`detail`. `409` rather than `404` because the Stack exists and the ROWS are what refuse the answer,
+and rather than `200` because a zeroed document is exactly the false green this surface forbids. An
+ABSENT Stack keeps the resolver's own sentence (`404`, `Stack '<id>' not found`): "there is no such
+Stack" and "there is nothing to count" are two facts and must stay distinguishable. Do not
+"improve" the refusal into a document with zeros, and do not merge it with the `404`.
+
+**No scalar confidence, not even an average.** The document carries neither `confidence` nor
+`sufficiency` anywhere. One number cannot tell "a model that was unsure" from "a deterministic
+rule that was wrong" — both produce `0.6` — so the distribution over the existing `classification`
+is the answer, and an "average confidence" field would be a number nobody gave over rows whose
+`confidence` may be NULL. The tests pin the WHOLE key set at every level and separately assert the
+serialised document contains neither word, so such a field cannot arrive unnoticed.
+
+**`anchors` keeps the three readings of an anchor apart, as counts.** `recordedPair` is the
+`edge-pair` rows whose two anchors are stored, `notEdgePair` is the two node passes — anchorless BY
+DESIGN, because a node pass has no claim to name — and `nullAnchor` is every row without a recorded
+pair. So `nullAnchor - notEdgePair` is the part whose anchor was never recorded (every row written
+before the anchor existed), and `nullAnchor + recordedPair` is the population. Half a pair is not a
+pair, exactly as the verdict reader decides it.
+
+The exact pins are the two new suites — `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.test.ts`
+and `packages/llmwiki-kg/ts/src/routes/stacks-contradiction-veracity.test.ts` — plus the tool-NAME
+censuses the new tool joins: `packages/llmwiki-kg/ts/src/mcp-tools.test.ts`,
+`packages/llmwiki-kg/ts/src/mcp-transport.test.ts`, `packages/llmwiki-kg/ts/src/kg-app.test.ts`,
+`test/mcp/union-inventory.ts` and `test/mcp/no-graph-inventory.test.ts`. The twin equality is
+`expect(response.body).toEqual(twin)`. No `toMatchObject`, no `objectContaining`, no
+`expect.anything()`, no `expect.any()`.
+
 ## A block hit is its own field, and the discard record gained a third store
 
 `search_pages` returns `{ pages, refs, blocks, warnings, discards, population }`. `blocks` is an ADDED key:

@@ -1,7 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/mcp/flow-surface-out-of-flow.ts
  * @description The live tools the flow does NOT drive, with the reason each one is outside it -
- * plus the one operation whose surface text names two transports of two directions.
+ * plus the one operation whose surface text names two transports of two directions, and the one
+ * out-of-flow ROUTE group that arrived after the register hit its size ceiling.
  *
  * ## Why this is its own module
  *
@@ -10,10 +11,12 @@
  * register had to describe a read AND a write for one operation, and those descriptions are DATA,
  * not comments, so they count against the budget. The split is by subject rather than by alphabet:
  * the register keeps the twelve operations, and everything that is explicitly NOT one of them lives
- * here.
+ * here. That budget is also why {@link KG_OUT_OF_FLOW_ROUTE_GROUPS} is declared here and spliced
+ * into the register's own group list: the register was at 399 code lines, one short of a violation,
+ * and a group written inline pushed it over.
  *
  * Nothing in this module imports the register, so the boundary stays one-way: `flow-surface.ts`
- * imports these two values and splices them in.
+ * imports these three values and splices them in.
  */
 
 /**
@@ -98,4 +101,29 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
     reason:
       "Proposes page links from the Stack's stored evidence: a read path over the rows the flow already produced, not a step.",
   },
+  {
+    tool: "contradiction_veracity",
+    reason:
+      "Counts the contradiction verdict rows the flow already produced, per Stack, by classification," +
+      " severity band and rule, and refuses a Stack whose population is empty" +
+      " (packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts): an aggregate read over stored" +
+      " rows, not a step that produces, lints or decides anything.",
+  },
 ];
+
+/**
+ * The out-of-flow ROUTE groups the register splices, declared here for the reason the header gives:
+ * the register sits one code line under the `max-lines` ceiling, and a group written inline took it
+ * over. `as const` keeps each method a literal, which is what the register's own `FlowRoute` type
+ * requires, so the boundary stays one-way — this module never imports the register's types.
+ */
+export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
+  {
+    routes: [{ method: "GET", path: "/stacks/:stackId/contradiction-veracity" }],
+    reason:
+      "The derived veracity view" +
+      " (packages/llmwiki-kg/ts/src/routes/stacks-contradiction-veracity.ts): an aggregate over the" +
+      " verdict rows the flow already produced, not a step of it — its MCP twin" +
+      " contradiction_veracity is declared out of flow for the same reason.",
+  },
+] as const;

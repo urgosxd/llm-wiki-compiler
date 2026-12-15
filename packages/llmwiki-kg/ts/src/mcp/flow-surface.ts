@@ -67,7 +67,11 @@
  */
 
 import type { Threat } from "@repo/foundation";
-import { CONTRADICTION_SURFACE, KG_OUT_OF_FLOW_TOOLS } from "./flow-surface-out-of-flow.js";
+import {
+  CONTRADICTION_SURFACE,
+  KG_OUT_OF_FLOW_ROUTE_GROUPS,
+  KG_OUT_OF_FLOW_TOOLS,
+} from "./flow-surface-out-of-flow.js";
 
 /** The twelve flow operation ids of `odd/tasks/flow-surface-parity.md` S1, as this dimension spells them. */
 export type FlowOperationId =
@@ -666,5 +670,6 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " review surface with no MCP tool registered for it, and not the flow's findings decision," +
         " which is finding_accept / accept_finding.",
     },
+    ...KG_OUT_OF_FLOW_ROUTE_GROUPS,
   ]),
 };

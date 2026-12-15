@@ -4,7 +4,7 @@
  *
  * ## Why `list_stacks` is CALLED and not merely enumerated
  *
- * Four of the fifteen tools are HTTP clients of the KG API (`handlers.ts` fetches
+ * Four of the SIXTEEN tools are HTTP clients of the KG API (`handlers.ts` fetches
  * `${baseUrl}/stacks`, `/aks/v1/context`, `/aks/v1/traverse`, `/aks/v1/entities`);
  * `lint_kg` and `accept_finding` are the exceptions, reading the Stack's stored rows
  * directly — the detector and the repair path that receives only the id it reports.
@@ -12,7 +12,8 @@
  * read those same stored rows directly too: the bare list of the detector's findings,
  * the health measured over the graph they were measured on, and the three maintenance
  * operations. `list_contradictions`, `list_contradiction_verdicts`, `resolve_contradiction`,
- * `list_contradiction_blocks` and `resolve_contradiction_block` are exceptions by the same
+ * `list_contradiction_blocks`, `resolve_contradiction_block` and `contradiction_veracity` are
+ * exceptions by the same
  * mechanism: they read and write the contradiction tables through the package's own handle, and
  * none requests a provider. None of them takes anything but a `stackId` and its own subject from
  * the caller.
@@ -48,6 +49,7 @@ import {
 /** The tool names the KG server must expose, exactly, sorted for comparison. */
 const EXPECTED_TOOLS = [
   "accept_finding",
+  "contradiction_veracity",
   "get_entities",
   "graph_health",
   "kg_maintenance",
@@ -68,7 +70,7 @@ const EXPECTED_TOOLS = [
 const HEALTH_BODY = { status: "ok", service: "aks-reference-server", version: "0.2.0" };
 
 describe("MCP over HTTP on the composed KG app", () => {
-  it("enumerates exactly the fifteen tools through the wire", async () => {
+  it("enumerates exactly the sixteen tools through the wire", async () => {
     await withApp(async (app) => {
       const client = await connect(app.origin);
       const { tools } = await client.listTools();

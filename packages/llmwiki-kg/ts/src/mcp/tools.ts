@@ -9,6 +9,7 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { CONTRADICTION_TOOLS } from "./contradiction-tools.js";
+import { CONTRADICTION_VERACITY_TOOLS } from "./contradiction-veracity.js";
 import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
 
 // ============================================================
@@ -566,4 +567,9 @@ export const MCP_TOOLS: readonly Tool[] = [
   // The contradiction pair — the stored findings and the verdict a human records about one of them —
   // declared in their own slice (`./contradiction-tools.ts`) and spliced here in registration order.
   ...CONTRADICTION_TOOLS,
+  // The AGGREGATE over the verdict rows the reader above serves: a derived view, never a stored
+  // total, and the one entry of this population that refuses a Stack whose population is empty.
+  // Spliced as a slice, like the pair above, because a registry element has to be an object literal
+  // or a spread for the union inventory walk to read its name.
+  ...CONTRADICTION_VERACITY_TOOLS,
 ];

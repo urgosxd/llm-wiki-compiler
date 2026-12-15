@@ -357,11 +357,15 @@ type StoredVerdictRow = {
  * row could hold a pass nothing can interpret. Failing loudly beats serving a verdict whose origin
  * nothing downstream can weigh.
  *
+ * EXPORTED so the aggregate view (`contradiction-veracity.ts`) narrows a count of rows by the SAME
+ * vocabulary this reader narrows a row: a second copy of the three pass names would agree today and
+ * drift the first one an engine pass is added, and the drift would be a count nothing could weigh.
+ *
  * @param value - The stored text.
  * @returns The pass, narrowed.
  * @throws {Error} When the stored value is not one of the engine's passes.
  */
-function storedKind(value: string): BilledEvaluationKind {
+export function storedKind(value: string): BilledEvaluationKind {
   if (!(STORED_KINDS as readonly string[]).includes(value)) {
     throw new Error(
       `kg_contradiction_verdicts.kind holds "${value}", which is not one of ${STORED_KINDS.join(", ")}`,
