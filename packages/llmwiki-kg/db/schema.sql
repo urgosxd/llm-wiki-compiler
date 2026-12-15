@@ -1191,6 +1191,22 @@ drop policy if exists tenant_isolation on kg_contradiction_verdicts;
 create policy tenant_isolation on kg_contradiction_verdicts
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
+-- Mirrors `migration_contradiction_verdict_claim_anchor.sql`; keep both in step. The two anchors
+-- name the claims a verdict was formed on. NULLABLE on purpose: every row written before the
+-- anchor existed has no referent and a backfill is not authorized, so `not null` would fail on
+-- those rows or force an invented claim id. NO foreign key, also on purpose: a verdict must
+-- outlive the edge it judged -- `on delete cascade` would erase the record of a judgement when
+-- the asserted row is retired, and `on delete restrict` would block retiring a contradicted edge,
+-- which is what the retirement path exists to do. `finding_id` above is bare `text` for the same
+-- family of reasons. The two indexes serve the derived mark's per-row "which verdicts judged this"
+-- lookup; both lead with `stack_id`, the same shape and the same reason as
+-- `idx_cases_claim_a` / `idx_cases_claim_b` on `contradiction_cases`.
+alter table kg_contradiction_verdicts add column if not exists claim_a_id text;
+alter table kg_contradiction_verdicts add column if not exists claim_b_id text;
+
+create index if not exists idx_verdicts_claim_a on kg_contradiction_verdicts (stack_id, claim_a_id);
+create index if not exists idx_verdicts_claim_b on kg_contradiction_verdicts (stack_id, claim_b_id);
+
 -- ============================================================
 -- GROUP 16: Contradiction quarantine
 -- ============================================================

@@ -161,6 +161,19 @@ const REMOVED_PAGES = "packages/wiki/src/dimensions/wiki/migration_wiki_removed_
  */
 const CASE_CLAIM_INDEXES = "packages/llmwiki-kg/db/migration_contradiction_case_claim_indexes.sql";
 
+/**
+ * The claim anchor on `kg_contradiction_verdicts` (`odd/tasks/contradiction-surfaces.md`, T4c).
+ *
+ * Pinned for the same hazard as the entry above, on the table production actually writes: its
+ * `schema.sql` mirror carries the same columns and indexes and `schema.sql` is ITSELF an entry of
+ * this array, so a catalog that reports the anchors is satisfiable by either path and cannot
+ * witness that this file was applied -- and `scripts/schema-parity-check.ts` compares columns but
+ * not indexes. Without the registration an operator upgrade would silently produce verdicts with no
+ * referent. The pin is the only witness that the registration exists, and deleting the line from
+ * `SCHEMA_FILES` must fail it.
+ */
+const VERDICT_CLAIM_ANCHOR = "packages/llmwiki-kg/db/migration_contradiction_verdict_claim_anchor.sql";
+
 /** The schema-file entries a merge must keep BY NAME, with the chain that added each. */
 const PINNED_SCHEMA_FILES: readonly string[] = [
   FENCED_BLOCKS,
@@ -168,6 +181,7 @@ const PINNED_SCHEMA_FILES: readonly string[] = [
   FENCED_CLASSIFICATION,
   REMOVED_PAGES,
   CASE_CLAIM_INDEXES,
+  VERDICT_CLAIM_ANCHOR,
 ];
 
 /** The tenant tables a merge must keep BY NAME: the fenced pair plus the retraction table. */

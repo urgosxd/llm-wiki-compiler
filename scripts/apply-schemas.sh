@@ -153,6 +153,16 @@ readonly SCHEMA_FILES=(
   # file the runner never applies is a deployment that silently misses the table -- and it is ALSO
   # mirrored into `schema.sql`, which is what a fresh volume actually executes.
   "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql"
+  # The claim ANCHOR on those verdicts: `claim_a_id` and `claim_b_id`, both nullable `text`, plus
+  # the two claim indexes. It ALTERs `kg_contradiction_verdicts`, which `schema.sql` above creates
+  # and `migration_contradiction_verdicts.sql` immediately above mirrors, so it must follow both --
+  # and it is ALSO mirrored into `schema.sql`, which is what a fresh volume actually executes. Keep
+  # both in step. Registered rather than mirrored-only for the reason every entry here gives: an
+  # operator file the runner never applies is a deployment whose verdicts carry no referent, so the
+  # derived mark has nothing to join and silently marks nothing. Nothing later in this list names
+  # these columns, so its position immediately after the file that shapes the same table is the
+  # only order it needs.
+  "packages/llmwiki-kg/db/migration_contradiction_verdict_claim_anchor.sql"
   # The QUARANTINE: the rows a finding affects, the document it came from, and the block a grave
   # judgement is answered through. It ALTERS the findings table and creates two tables that reference
   # it, so it must follow every file that shapes that sibling -- and it is ALSO mirrored into

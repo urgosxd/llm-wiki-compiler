@@ -592,3 +592,49 @@ than built):
   reads `candidateKey: row.candidate.key` and nothing else from a candidate that holds `touchedEdge`
   and `peerEdge` (`core/contradiction/types.ts:80-88`), while `core/semantic/assess.ts:358-359` had
   already put `claimAId` / `claimBId` on the assessment.
+
+**L13** (T4c, worker): the verdict now has an anchor, and it is NULLABLE with NO foreign key — both
+by decision, and both stated in the migration header rather than left to be inferred.
+
+- NULLABLE: every verdict row written before this migration has no referent and a backfill is NOT
+  authorized, so `not null` would either fail on those rows or force an invented claim id. A NULL
+  anchor is a FACT about the row ("this verdict predates the anchor"), to be rendered as UNKNOWN by
+  the surface T2 builds, never as an absent claim.
+- NO FOREIGN KEY: a verdict must OUTLIVE the edge it judged. `on delete cascade` would erase the
+  record of a judgement when the asserted row is retired; `on delete restrict` would block retiring
+  a contradicted edge, which is the one thing the retirement path must be able to do. The column is
+  bare `text`, exactly as `finding_id` on the same table is bare `text` with no key declared.
+- The two indexes were ALSO added, on instruction, and the reason is T4a's, one table over: the
+  derived mark (T4b) resolves for each served row WHICH verdicts judged it, which is a lookup by
+  claim id per served row. Indexing `contradiction_cases` while leaving the table production
+  actually writes unindexed would reproduce the sequential-scan-per-served-row defect T4a exists to
+  prevent. `idx_verdicts_claim_a` / `idx_verdicts_claim_b`, both `(stack_id, <claim column>)`, are
+  the same shape as T4a's `idx_cases_claim_a` / `_b`, with `stack_id` leading for the same reason.
+- Five files, three of them the T4a convention: the new
+  `packages/llmwiki-kg/db/migration_contradiction_verdict_claim_anchor.sql`; the MIRROR beside the
+  `kg_contradiction_verdicts` RLS block in `packages/llmwiki-kg/db/schema.sql` (`:1204-1208`,
+  "Mirrors `migration_contradiction_verdict_claim_anchor.sql`"); the registration in `SCHEMA_FILES=(...)`
+  in `scripts/apply-schemas.sh` (`:165`, immediately after `migration_contradiction_verdicts.sql`,
+  the comment naming that dependency); the pin `VERDICT_CLAIM_ANCHOR` in `PINNED_SCHEMA_FILES` in
+  `test/schema/merge-union-registry.test.ts` (`:175`); and the catalog test
+  `packages/llmwiki-kg/ts/src/schema-contradiction-verdict-claim-anchor.test.ts` (178 lines, four
+  cases: the two columns' `text`/`YES`/no-default shape from `information_schema.columns`, the two
+  indexes' `indexdef` from `pg_indexes`, the fourteen pre-existing columns in declaration order plus
+  `PRIMARY KEY (stack_id, candidate_key)`, and a double re-apply with a byte-identical catalog
+  snapshot).
+- RED then GREEN, observed. The database came from the repository's own root harness
+  (`npx vitest run <path>` from the repo root, which starts the pgvector container through
+  `test/global-setup.ts` and publishes `LLMWIKI_TEST_DATABASE_URL`; the package-local config has no
+  such setup and refuses with ECONNREFUSED on 5434 — the same refusal the T4a test gives there, so
+  the package-local command is not the witness). RED was taken with the pre-change state restored in
+  place (mirror and registration at `HEAD`, migration file absent) and reported `3 failed | 1 passed
+  (4)`, exit 1: `expected [] to deeply equal [ { …(4) }, { …(4) } ]` for the columns, `expected [] to
+  deeply equal [ …(2) ]` for the indexes, and the expected ENOENT for the not-yet-existing migration
+  file — the additive guard (fourteen columns plus the key) passed on the base schema, which is what
+  proves it is an additive guard. GREEN after the DDL: `4 passed (4)`, exit 0. The pin was proven to
+  bite on a scratch copy outside the worktree: with the registration line deleted and
+  `LLMWIKI_SCHEMA_RUNNER` pointed at that copy, `test/schema/merge-union-registry.test.ts` reports
+  `1 failed | 18 passed`, `… is missing from SCHEMA_FILES in /tmp/t4c-runner-*.sh`; unmodified it is
+  `19 passed` (the 18 recorded at L10 plus this entry), and
+  `test/schema/tenant-registration-coverage.test.ts` is `2 passed`. Risk: item 1 — a migration on
+  live data shape, and this one adds COLUMNS plus indexes.
