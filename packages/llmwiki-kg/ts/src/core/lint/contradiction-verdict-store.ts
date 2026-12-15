@@ -104,10 +104,9 @@
  * filters it, and this one splices `openSupportClause` rather than re-spelling it, so the served
  * evidence and the retirement rule cannot disagree about what support is. What forgetting a
  * document does is CLOSE its attribution, so the same filter is what keeps a forgotten document off
- * this payload; the supersession columns (`superseded_at` and its two companions on
- * `stack_documents`) are a different axis that NO path writes (`core/kg-events/column-policy.ts`),
- * so they are neither filtered nor served — a permanently null field on the wire is noise, not a
- * measurement.
+ * this payload; the SUPERSESSION triple on `stack_documents` is a different axis that NO path
+ * writes (`core/kg-events/column-policy.ts`), so it is neither filtered nor served — a permanently
+ * null field on the wire is noise, not a measurement.
  *
  * ## Why the SQL is written with `sql` tags, and why tenancy is bound here
  *

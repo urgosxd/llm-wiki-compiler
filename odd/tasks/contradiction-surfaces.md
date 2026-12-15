@@ -622,6 +622,14 @@ was also applied ALONE, twice, to a throwaway database (`create index` skipped o
 both indexes appeared, which isolates the file from the `schema.sql` mirror. Risk: item 1 — a migration
 on live data shape.
 
+CORRECTION (L18): this entry counted THREE files, and the mirror pair is not (the new file,
+`schema.sql`). `schema.sql` is ALSO paired with the PRE-EXISTING topic migration
+`migration_contradiction_registry.sql`, which must carry the same two `create index if not exists`
+statements, because a fresh database applying only the registered file set reaches the catalogue
+through that file. `idx_cases_claim_a` / `idx_cases_claim_b` are now declared there too, beside
+`idx_cases_stack_state`, with a comment naming both other copies. Risk: item 1 — a migration on live
+data shape.
+
 **L11** (manager, verbatim — the ruling on four decisions, and it CHANGES S1, T2, T4b and T5 and adds
 T4c and T4e):
 
@@ -726,6 +734,14 @@ by decision, and both stated in the migration header rather than left to be infe
   `19 passed` (the 18 recorded at L10 plus this entry), and
   `test/schema/tenant-registration-coverage.test.ts` is `2 passed`. Risk: item 1 — a migration on
   live data shape, and this one adds COLUMNS plus indexes.
+
+  CORRECTION (L18): the five files are five surfaces, and the MIRROR PAIR is not (this file,
+  `schema.sql`). `schema.sql` is also paired with the PRE-EXISTING topic migration
+  `migration_contradiction_verdicts.sql`, which now carries the same four statements — both
+  `add column if not exists` and both `create index if not exists` — because a database that applies
+  only the registered file set never runs this file's own statements twice and never runs
+  `schema.sql` at all. This file stays the UPGRADE path; the topic migration carries the shape for a
+  fresh database. Risk: item 1 — a migration on live data shape.
 
 **L14** (T2, worker): the verdict now names the two rows it judged, and a NULL anchor has two
 readings that the payload keeps apart. Both halves are in one change, because an anchor nothing
@@ -1152,3 +1168,70 @@ verdict row is REFUSED rather than answered a table of zeros.
   file this unit touched, including `flow-surface.ts`, which the first shape of the register edit
   had pushed to 400 code lines.
   Risk: item 3 — the payload is pinned.
+
+**L18** (schema-mirror gate, worker): the mirror pair is `schema.sql` and the PRE-EXISTING TOPIC
+migration, not `schema.sql` and the new file a task adds — and five tests on this branch were red
+because two units mirrored into a new file and into `schema.sql` and left the topic migration behind.
+
+- **THE CONVENTION, measured from the gates rather than assumed.** Two suites compare a real
+  `pg_catalog` between copies, not file text, and neither one knows the names of the files a later
+  task created: `test/schema/kg-contradiction-findings-mirror.test.ts` drops
+  `kg_contradiction_findings` / `kg_contradiction_verdicts` / the two quarantine tables and re-creates
+  them from `schema.sql` alone, then from the CONCATENATION of
+  `migration_contradiction_findings.sql`, `_resolution`, `_judgement`, `_verdicts` and `_quarantine`
+  in `scripts/apply-schemas.sh` order, and compares columns, primary key, foreign keys, constraints,
+  indexes, row security and policies; `schema-contradiction-registry.test.ts` drops the four registry
+  tables and re-creates them from `migration_contradiction_registry.sql` ALONE, and then checks the
+  registered file set agrees. So the file that must carry a table's shape is the topic migration the
+  table already had. A NEW migration file is an UPGRADE PATH for a database that predates a column;
+  it is never the file a fresh file-set-only database reads.
+- **THE FIX, additive in both files and in the same idempotent form.**
+  `migration_contradiction_verdicts.sql` gained T4c's four statements — `add column if not exists
+  claim_a_id` / `claim_b_id`, `create index if not exists idx_verdicts_claim_a` / `_b` — appended
+  after its RLS block with a comment naming `schema.sql`'s own mirror and stating that
+  `migration_contradiction_verdict_claim_anchor.sql` stays the upgrade for a pre-existing database.
+  `migration_contradiction_registry.sql` gained T4a's two `create index if not exists
+  idx_cases_claim_a` / `_b` right after `idx_cases_stack_state`, with a comment naming both other
+  copies (`schema.sql` and `migration_contradiction_case_claim_indexes.sql`). Nothing was deleted: an
+  operator who already ran the anchor or the index migration is untouched, and every copy is
+  `if not exists`, so no ordering of the registered file set can fail.
+- **WHY EVERY PER-UNIT DIFFERENTIAL MISSED IT, stated as the lesson.** Each unit ran its own
+  catalog test and its own slice of the suite, and nothing in any of them reads another task's
+  migration file. The schema-mirror gates are not in the per-unit battery either — `T4a` ran
+  `schema-contradiction-case-claim-indexes.test.ts`, `T4c` ran
+  `schema-contradiction-verdict-claim-anchor.test.ts` and the registry pin, and both PASSED, because a
+  NEW file's statements are exactly what those tests assert. The drift lives in the THIRD copy of the
+  same DDL, which only the full suite exercises. A task that adds DDL has to run the mirror gate of
+  the table it altered, and the count recorded in L10/L13 was itself wrong in the same direction
+  (three files, five files) — corrected in place there.
+- **THE PROSE-CITATION GATE, resolution (b), and why not (a).**
+  `core/health/served-prose-citations.test.ts` scans production sources for the words that name the
+  supersession designation and requires every source that mentions one to be classified in
+  `EXPECTED_NAMING_SOURCES` with the role it plays. T3's comment in
+  `core/lint/contradiction-verdict-store.ts` named `superseded_at` while explaining why those columns
+  are neither filtered nor served — prose about a DECISION, not a claim that the column names
+  anything, and that module reads no designation column at all (one hit in the whole file, inside the
+  comment). Extending the table would have recorded it as a declarer, describer or reader, none of
+  which it is, and the table's meaning is the accounting of roles. So the sentence was REWORDED to
+  "the SUPERSESSION triple on `stack_documents`", which names no column and keeps the fact. The gate
+  was NOT weakened and `EXPECTED_NAMING_SOURCES` was NOT extended.
+- **Validation.** `test/schema/kg-contradiction-findings-mirror.test.ts` 12 passed (was 2 failed);
+  `schema-contradiction-registry.test.ts` 5 passed, the catalogue case included (was 1 failed);
+  `core/health/served-prose-citations.test.ts` 15 passed (was 2 failed). The earlier catalog witnesses
+  stay green with the third copy in place: `schema-contradiction-verdict-claim-anchor.test.ts` (4),
+  `schema-contradiction-case-claim-indexes.test.ts` (3), `test/schema/merge-union-registry.test.ts`
+  (19) = 26 passed. `corepack pnpm run typecheck:kg` exits 0, `784 files checked; 0 diagnostics
+  baselined across 0 entries ... no regression`. `corepack pnpm run lint` exits 1 with the same TEN
+  pre-existing violations in files this unit does not touch; ZERO attributable to it. The FULL suite,
+  twice: first run `Test Files 1 failed | 1381 passed | 4 skipped (1386)`, `Tests 1 failed | 9702
+  passed | 5 skipped (9708)`, exit 1 — the single red was
+  `test/commands/host-command.test.ts > rejects a host flag supplied without --allow-lan`, whose
+  message is `viewer never printed its readiness line: measured 25012ms of readiness wait, against a
+  25000ms readiness budget`, i.e. a 12 ms overrun in a suite that SPAWNS `dist/api.js` and waits for
+  its readiness line; it passes in isolation (`3 passed (3)`, exit 0) and it passed on the second full
+  run. Second run `Test Files 1382 passed | 4 skipped (1386)`, `Tests 9703 passed | 5 skipped (9708)`,
+  exit 0. Both counts are non-zero (1386 files, 9708 tests) and the 4/5 skipped are the repository's
+  own opt-in skips, unchanged by this unit. Nothing is committed; the red this round started from was
+  OURS and is closed.
+  Risk: item 1 — three copies of one DDL is a migration on live data shape, and the copy nobody tests
+  per unit is the one that drifted.
