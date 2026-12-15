@@ -625,6 +625,89 @@ dupe clone groups that fallow itself does not treat as above threshold
 `packages/llmwiki-kg/ts/baselines/` is the separate delivery named in the
 out-of-scope list below.
 
+## A unit test cannot see a whole-tree property
+
+**A branch that only ever meets its own tests never meets the whole-tree instrument.** The
+merge-gate unit was green on every in-process measure — `6/6` and `11/11` suites, `tsc --noEmit`
+exit 0, `typecheck:foundation` exit 0, and `fallow:ci` exit 0 in the worktree where the work was
+written — and this instrument still refused the merge that would have carried it. **The lesson is
+not that those tests were weak: none of them claimed the property that failed.** It is that a pass
+set collected against a BRANCH cannot testify about a TREE the branch has never been in, and a merge
+is exactly such a tree. The previous feature produced the same shape at larger scale: ten per-unit
+greens coexisting with a red suite.
+
+## A green can depend on a build artifact
+
+**`fallow` reads the base string of a `new URL("<path>", import.meta.url)` call as a MODULE
+SPECIFIER.** When that string names a directory, the specifier resolves through the root
+`package.json` `main` — `./dist/index.js` — so whether the import RESOLVES depends on whether the
+worktree has been BUILT. Measured on one commit (`71476f2d`) at one base (`c2fc1838`):
+
+| state | `changed_files_count` | dead code introduced | exit |
+| --- | --- | --- | --- |
+| built worktree, `dist/` present | 6 | 0 | **0** |
+| fresh clone, no `dist/` | 6 | 1 — `test/fixtures/hooks-git-fixture.ts` `"../.."` | **1** |
+| fresh clone + stub `dist/index.js` + `dist/index.d.ts` | 6 | 0 | **0** |
+
+**The honest reproduction shape is `dist/` ABSENT**, because that is the state a fresh clone, CI and
+a merge all have. A built worktree is the one state where this class of finding is invisible, and it
+is the state a developer commits from — so "`fallow:ci` passed when I committed" is not a statement
+about what a merge will see.
+
+**Two exit codes and one warning that get conflated, stated once.** Exit **1** is *introduced
+findings* (`scripts/check-fallow-report.mjs:82-89`). Exit **2** is *vacuity or an unverifiable
+report* (`:77-80`, `:91-93`). The `refs/heads/main already contains everything this checkout has`
+WARNING can appear beside a REAL finding, because the warning judges a ref-versus-ref merge-base
+while the report judges the tree the audit compared — so a reading that takes the warning for the
+whole diagnosis misses the finding that actually refused.
+
+## The `new URL(<path>, import.meta.url)` idiom: the class, and the three sites closed
+
+**`fallow` reports the base string of a `new URL("<path>", import.meta.url)` call as a module
+specifier, so the idiom is a latent unresolved-import finding in ANY file a comparison base
+includes.** Three sites carried it: the shared fixture root this branch introduced
+(`test/fixtures/hooks-git-fixture.ts:56`) and two local bindings,
+`test/fixtures/no-database-skip-census.ts:61` and
+`test/dimensions/wiki-projection-sole-writer.test.ts:80`. **All three are now computed with `path`** —
+`path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")`, or `resolve(dirname(…))` in
+the two files that import `path` by name — so the analyzer is handed no specifier at all. **Nothing
+was excluded to achieve it:** no `ignorePatterns` entry, no ignore comment, no rule turned off.
+
+**What the refusal actually measured.** A merge's `origin/main` can BE the merge's first parent, and
+then `scripts/fallow-ci.sh:62`/`:87` resolve the base to a commit that already contains `HEAD`:
+`merge-base(origin/main, HEAD) == HEAD`, so the changeset becomes the whole **318-file incoming
+side** and pre-existing findings inside main's own files are attributed as *introduced*. Measured on
+that merge state with `dist/` ABSENT, 318 compared files, **before** the two-file repair:
+`Fallow CI: 2 dead-code, 0 complexity, 0 duplication introduced since d5173379… (verdict fail)` →
+**exit 1**, `dead_code_introduced: 2`, naming `test/dimensions/wiki-projection-sole-writer.test.ts:80`
+and `test/fixtures/no-database-skip-census.ts:61`, both specifier `"../.."`, both `introduced: true`
+only because of that base. With a stub `dist/index.js` present the same run was **exit 0** with those
+same two as *inherited* — one tree, two answers, decided again by a build artifact.
+
+**The Manager's refusal and this reproduction differ in the BASE, not in the fix.** The first refusal
+reported `dead_code_introduced: 1` against base `c2fc1838`, because that clone's `origin/main`
+pointed at the fork point; the reproduction reported 2 against a base that WAS the first parent,
+because that clone's `origin/main` pointed at main's tip. Neither number is a property of the branch,
+and reading either as one is how the earlier counts went wrong.
+
+**After the repair the same merge state is green in the honest environment:** `dist/` absent, cache
+cold, through `bash scripts/fallow-ci.sh` → **exit 0**,
+`Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since d5173379… (verdict pass; 3
+dead-code, … inherited, not counted)`, `changed_files_count: 318`, `dead_code_introduced: 0`, and no
+`"../.."` anywhere in the report; the 3 inherited are two unused exports
+(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:349`/`:708`) and `@repo/kg` specifiers in
+`test/dimensions/kg-forget.test.ts:34-37`. **What this closed:** the idiom is gone from all three
+files, so a merge no longer refuses over it. **What it did not close:** the CLASS — any future
+`new URL("<path>", import.meta.url)` inside a file a comparison base includes will reproduce it, and
+the base-collapse shape above will keep promoting inherited findings to *introduced* whenever
+`origin/main` is the merge's first parent.
+
+**One measurement caveat, because two people measured "the same" tree differently:** a `node_modules`
+symlinked from another worktree produces spurious *unused dependency* findings (measured:
+`@repo/foundation`, `introduced: true`) because the installed workspace links do not match the
+clone's `package.json` set. The numbers above come from a clone with no fake install — only
+`node_modules/.bin/fallow`, which is all `scripts/fallow-ci.sh` needs.
+
 ## Explicitly out of scope, and named so they cannot be read as solved
 
 - The repo-wide gate reads `audit`'s attribution and nothing else, so root scope

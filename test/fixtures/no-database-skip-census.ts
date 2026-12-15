@@ -52,13 +52,18 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stripComments } from "./strip-comments.js";
 
-/** The repository root, derived from this file's location (`test/fixtures/`). */
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+/**
+ * The repository root, derived from this file's location (`test/fixtures/`).
+ *
+ * `path`, not `new URL("../..", import.meta.url)`: fallow reads a `new URL` base string as a module
+ * specifier and the audit reports it as an unresolved import — see `docs/fallow-gates.md`.
+ */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** One no-database skip site: where it is, and the condition it gates on, collapsed to one line. */
 export interface SkipSite {

@@ -593,6 +593,10 @@ traded-away coverage and what would buy it back are written down here rather tha
    this hook, so the fatal branch fires on every merge. One instrument gap survives
    the fix and is not this entry's to close: `REQUIRED_HOOKS` (`scripts/hooks-wiring.ts:59`) does not
    list `pre-merge-commit`, so `hooks-wiring.ts --verify` reports wired with the merge gate missing.
+   **And a refusal at that hook can name a finding a BUILT worktree cannot see** — the audit resolves
+   the base string of a `new URL("<path>", import.meta.url)` call as a specifier, so the same tree is
+   green in a built checkout and red in a fresh one; see "A green can depend on a build artifact" in
+   `docs/fallow-gates.md`.
 
 Both are the same class the certification produced repeatedly: **a check that appears to cover a step
 and does not.** Neither was this feature's; **the second has since been closed by the owner of that

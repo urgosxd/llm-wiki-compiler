@@ -52,8 +52,18 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Repository root: the source of every file a fixture copies. */
-export const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+/**
+ * Repository root: the source of every file a fixture copies.
+ *
+ * Built from `path`, NOT from `new URL("../..", import.meta.url)`. Fallow reads the base string of
+ * a `new URL(...)` call as a module specifier, so the URL form makes the audit report an unresolved
+ * import `"../.."` for this file — and whether that finding appears depends on whether the root
+ * package's `main` target (`dist/index.js`) happens to exist, because the specifier then resolves
+ * through `package.json` instead of failing. That is why the finding was invisible in a built
+ * worktree and fatal in a fresh checkout, and it refused a merge commit. This form hands the
+ * analyzer no specifier at all.
+ */
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** The committed hooks directory git is pointed at through `core.hooksPath`. */
 export const HOOKS_DIR = ".husky";
