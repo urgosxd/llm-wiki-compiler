@@ -115,13 +115,16 @@ const FROZEN_ORPHANS: readonly string[] = [
   // argument the entry also carried — that a FOUR-roots census must not be relocated under one of the
   // packages it censuses, or `turbo run test --filter=@repo/wiki` would run an assertion about kg and
   // foundation — is still true and now lives in that file's own header, beside the thing it constrains.
-  // LEGITIMATELY ORPHAN, investigated not pasted: test/engines-node-range.test.ts,
-  // test/hook-node-selection.test.ts and test/hooks-wiring.test.ts are the hook-chain and
-  // `engines` guards added by odd/tasks/fix-husky-gate-fails-open.md. Each imports no repo
+  // LEGITIMATELY ORPHAN, investigated not pasted: test/engines-node-range.test.ts and
+  // test/hook-node-selection.test.ts are the hook-chain and `engines` guards added by
+  // odd/tasks/fix-husky-gate-fails-open.md. Each imports no repo
   // module — only `vitest` and node builtins — and reaches its subject as TEXT or as a
   // spawned process (`.husky/*`, `package.json`), never through the import graph, so no
   // `@repo/*` package filter can select them and they run in the full suite only. There is
-  // nothing to fix; a test written this way lands here by construction.
+  // nothing to fix; a test written this way lands here by construction. The third hook-chain
+  // guard, `test/hooks-wiring.test.ts`, was re-attributed from `orphan` to `meta` when commit
+  // `71476f2d` made it import `test/fixtures/hooks-git-fixture.ts` under the `test/fixtures`
+  // META_ROOT, and its frozen entry was removed per the decrease rule.
   "test/engines-node-range.test.ts",
   // LEGITIMATELY ORPHAN, investigated not pasted: this file pins the env example
   // files `packages/llmwiki-kg/.env.example`, `docker/hub.env.example`,
@@ -133,7 +136,6 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/env-examples-and-dotenv-cwd.test.ts",
   "test/gate-zone-paths-exist.test.ts",
   "test/hook-node-selection.test.ts",
-  "test/hooks-wiring.test.ts",
   "test/kg-test-program-coverage.test.ts",
   "test/no-executable-root-src-walks.test.ts",
   "test/no-removed-cli-adverts.test.ts",
