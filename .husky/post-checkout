@@ -1,0 +1,66 @@
+#!/bin/sh
+# A TRIPWIRE, not a guard. The owner's primary checkout was found detached at a bare sha
+# instead of on `main`, and nothing said so; this hook prints a notice whenever a checkout
+# leaves HEAD detached. It cannot prevent or undo that checkout: a `post-checkout` hook runs
+# after HEAD and the work tree have already moved, and git does not use its exit status to
+# revert the checkout (measured). Auto-restore is refused on purpose: a hook that changes the
+# checkout it was invoked by can fight a human, and returning to a branch from inside
+# `post-checkout` can re-enter the hook and loop.
+#
+# NO `-e`, deliberately. The shebangs of `pre-commit`/`pre-push` carry `-e` so a failing gate
+# stops the commit or push, but this hook MUST NEVER exit non-zero: a non-zero `post-checkout`
+# exit makes `git worktree add` itself exit 1 while the worktree survives, which would break
+# fallow's audit-cache worktrees behind `pnpm run fallow:ci`. Every path below ends in an
+# explicit `exit 0`, internal failures included.
+#
+# NO `lib/node-runtime.sh`, deliberately. This hook runs no Node at all, and the shared helper
+# exits non-zero when it cannot prove an accepted Node major, which would break the exit-0
+# rule above. `.husky/pre-merge-commit` sources nothing for the same kind of reason.
+#
+# `$3` is `1` when HEAD moved and `0` for a file checkout. The `$3` gate is load-bearing: in
+# an already-detached tree a file checkout leaves HEAD detached too, so without it this hook
+# would fire spuriously on `git checkout -- <path>`.
+#
+# Detection uses `git symbolic-ref -q --short HEAD`: exit 0 plus a branch name on a branch,
+# exit 1 and empty output when detached. `git rev-parse --abbrev-ref HEAD` cannot be used:
+# it prints `HEAD` with exit 0 when detached, so its exit status does not distinguish them.
+#
+# The branch left behind is resolved through git's own `@{-1}` (previous branch checked out)
+# and validated against `refs/heads/`. Measured: `git rev-parse --abbrev-ref 'HEAD@{1}'` prints
+# nothing inside `post-checkout`, because `HEAD@{1}` is the previous commit, not a symbolic
+# ref. `@{-1}` yields the branch name after a checkout from a branch, empty after an
+# already-detached checkout, and the literal `@{-1}` in a fresh `git worktree add --detach`;
+# the `refs/heads/` check turns the last two into "(none: HEAD was already detached)".
+[ "$3" = "1" ] || exit 0
+
+if git symbolic-ref -q --short HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+sha=$(git rev-parse HEAD 2>/dev/null)
+[ -n "$sha" ] || sha="(unknown)"
+
+candidate=$(git rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
+branch=""
+if [ -n "$candidate" ] && git show-ref --verify --quiet "refs/heads/$candidate" 2>/dev/null; then
+  branch="$candidate"
+fi
+
+if [ -n "$branch" ]; then
+  branch_line="post-checkout:   branch left   $branch"
+  return_line="post-checkout:   return with   git switch $branch"
+else
+  branch_line="post-checkout:   branch left   (none: HEAD was already detached)"
+  return_line="post-checkout:   return with   git switch -"
+fi
+
+{
+  printf '%s\n' 'post-checkout: HEAD is now DETACHED — this checkout is not on a branch.'
+  printf 'post-checkout:   detached at   %s\n' "$sha"
+  printf '%s\n' "$branch_line"
+  printf '%s\n' "$return_line"
+  printf '%s\n' 'post-checkout:   limit         a post-checkout hook cannot cancel or undo a checkout: this is a tripwire, not a guard.'
+  printf '%s\n' "post-checkout:   exit 0        on purpose: a non-zero exit would make \`git worktree add\` fail, breaking fallow's audit worktrees."
+} >&2
+
+exit 0
