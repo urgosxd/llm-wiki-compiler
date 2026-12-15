@@ -5,6 +5,13 @@ surfaces of the knowledge graph, derived at read time from rows that already exi
 no stored mark. A contradicted row is today either served with no mark at all or silently withheld,
 and this document measures which — and where the evidence chain breaks.
 
+**LIMIT (a limit, not a defect).** This feature makes "why is this row absent" ANSWERABLE. It does NOT
+make absent rows visible. A row under a `kg_contradiction_blocks` row with `status <> 'justified'`
+keeps hiding: un-hiding a human-resolved block would change what a serving surface returns, which is
+a contract change nobody requested. What this feature adds instead is reportability — the count and
+the reason reachable through the existing surfaces — so absence stops being silent without becoming
+a disclosure.
+
 ## Specs
 
 **S1 — The verdict's evidence is not reachable.** Verbatim:
@@ -78,7 +85,8 @@ persistence of the claim (L2, L3).
 | T1 | S1-S6 | verify + worker (doc edit) | done | `pending close-out` — the measurement (M1-M5, M6-M8) and this contract; the SHA is filled by the feature's close-out commit, because the document cannot name the commit that contains it |
 | T2 | S1, S4 | worker | pending | `pending close-out` |
 | T3 | S1, S2 | worker | pending | `pending close-out` |
-| T4 | S1, S3 | worker | pending | `pending close-out` |
+| T4a | S1, S3 | worker | pending | `pending close-out` |
+| T4b | S1, S3 | worker | pending | `pending close-out` |
 | T5 | S3 | worker | pending | `pending close-out` |
 | T6 | all | worker | pending | `pending close-out` |
 
@@ -100,6 +108,29 @@ text; the cast is on the read side and is the whole point of M4. Risk: item 3 �
 pinned in `docs/mcp-payload-pins.md` (An optional field means "unknown", never zero), and adding a
 key to a payload is a contract change that pin must be updated with.
 
+The convention gate fixed the shape of this edit, and none of it may be reopened:
+
+- ADDITIVE ONLY: a new optional field on the payload. Never rename, remove or restructure an existing
+  key.
+- The shape is produced by `asStoredVerdict`
+  (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts:182-199`) over
+  `STORED_COLUMNS` (`:64-67`). There is NO separate mapper for `list_contradiction_verdicts`: it
+  serialises those rows directly (`mcp/contradiction-verdicts.ts:88`,
+  `textResult(JSON.stringify(answer.verdicts))`), because "a projection would be a second definition of
+  the row" (`:18`). The producer is that mapper and the SQL is the join site.
+- The HTTP twin shares the mapper — `routes/stacks-contradiction-verdicts.ts:25` imports
+  `listContradictionVerdicts` from `../mcp/contradiction-verdicts.js` and serves its answer — so ONE
+  edit covers both transports.
+- EVERY exact pin on that shape is updated with the new key's REAL expected value, never relaxed: the
+  key-set pin (`mcp/contradiction-verdicts.test.ts:74` defines `VERDICT_KEYS`, `:158` asserts it) and
+  `routes/stacks-contradiction-verdicts.test.ts:125` (`expect(response.body).toEqual(twin)`). The
+  rule, quoted from `docs/mcp-payload-pins.md` (An optional field means "unknown", never zero): "Add
+  the new key with its REAL expected value in every one of them and keep each assertion exact."
+  `toMatchObject`, `objectContaining`, `expect.anything()` and `expect.any(Array)` are forbidden as
+  relaxations.
+- `docs/mcp-payload-pins.md` is edited in the SAME change; `AGENTS.md` names it explicitly for a new
+  MCP payload key.
+
 T3 — THE EVIDENCE CHAIN, END TO END (S1, S2). Resolve claim id -> `ontology_relationships` row ->
 `relationship_source_documents` -> `stack_documents` (filename, storage path, superseded mark), so a
 served verdict reaches the documents that stated it. HARD RULE, quoted from the schema's own comment
@@ -108,27 +139,87 @@ at `schema.sql:1291-1296`: `A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS UNKNOW
 UNKNOWN and never as unsupported; a surface that reports "no documents" for it is a RED. No new
 persistence is introduced: every hop already exists and is already populated (M3).
 
-T4 — THE DERIVED MARK, AND THE WITHHELD-ROW ACCOUNTING (S1, S3). `loadNodes` and `loadEdges`
+The convention gate added three constraints:
+
+- Cardinality is real: the PK of `relationship_source_documents` is `(relationship_id, document_id)`
+  (`schema.sql:1302`), so ONE edge may cite MANY documents. The shape must be a collection, never a
+  single document field.
+- A key added here is also ADDITIVE, and carries the same exact-pin obligations T2 states.
+- The regression risk specific to this task: an edge with no rows must render as UNKNOWN. A surface
+  that renders an empty array, a zero, or "unsupported" as if it were a measurement is a RED — the
+  schema's own rule at `schema.sql:1291-1296`, quoted above, governs.
+
+T4 — RE-SLICED by Manager ruling (L8) into **T4a** (the migration, committed ALONE so native review can
+take it by itself) and **T4b** (the mark and the reportability). The split is recorded rather than
+absorbed, because the two halves carry different risks: a live-data shape change, and a pinned graph
+payload.
+
+T4a — THE ADDITIVE INDEX MIGRATION, ALONE (S1, S3). Add index support for joining
+`contradiction_cases` by claim id, the scan M5 measured (only `(stack_id, state)` exists today at
+`schema.sql:907`). Measured convention, which this task MUST follow:
+
+- THREE files change, not one: a new `packages/llmwiki-kg/db/migration_<snake_topic>.sql`; a MIRROR of
+  the same idempotent statement in `packages/llmwiki-kg/db/schema.sql`; and a registration line inside
+  `SCHEMA_FILES=(...)` in `scripts/apply-schemas.sh` (`:77`), because nothing discovers migration
+  files — `testing/per-run-database.ts:257-261` PARSES that list and `scripts/schema-parity-check.ts`
+  reads the same marker. Precedent for the mirror rule: `migration_kg_retirement.sql:9-14` ("Keep both
+  in step") and `schema.sql:794` ("Mirrors `migration_kg_retirement.sql`").
+- NO GATE DETECTS A FORGOTTEN REGISTRATION: `test/schema/merge-union-registry.test.ts:29` records that
+  whole-registry membership "has no witness to assert against in this repository". The registration is
+  therefore proven by observation, never assumed.
+- Every statement is idempotent: `create index if not exists`.
+- Test precedent to follow: `packages/llmwiki-kg/ts/src/schema-kg-retirement.test.ts` holds an
+  `EXPECTED_INDEXES` list (`:70`), reads the shape back out of the CATALOG (`:102-106`,
+  `select indexdef from pg_indexes where schemaname='public' and indexname in (...)`), and re-applies
+  the migration twice requiring a byte-identical catalog. `scripts/schema-parity-check.ts:57-58` does
+  NOT compare indexes — explicitly considered and left out — so that catalog test is the only witness.
+
+Risk: item 1 — a migration on live data shape.
+
+T4b — THE DERIVED MARK AND THE WITHHELD-ROW REPORTABILITY (S1, S3). `loadNodes` and `loadEdges`
 (`packages/llmwiki-kg/ts/src/core/stack_graph.ts:224`, `:264`) already interpolate `quarantineClause`
 from `core/lint/contradiction-quarantine-filter.ts` (`:89`, `:100`), which `not exists`-filters every
 row under a block whose `status <> 'justified'`. Today such a row is HIDDEN, and hidden is
 indistinguishable from never-existed — that is the defect, stated plainly. The mark must separate
-three states: present-but-contested, withheld-and-why, and never-existed. Risk: item 1 —
-`contradiction_cases` carries NO index on `claim_a_id` / `claim_b_id` (only `(stack_id, state)` at
-`schema.sql:907`, M5), so any per-row mark join is a table scan and the index is part of the work,
-which makes this task a migration.
+three states: present-but-contested, withheld-and-why, and never-existed. `contradiction_cases`
+carries NO index on `claim_a_id` / `claim_b_id` (M5), so any per-row mark join is a table scan; that
+index is T4a's work, which is why T4a exists and is committed first.
+
+What this task does under the LIMIT stated at the top of this document:
+
+- The mark is ADDITIVE on the served row: a new optional field, never a changed or removed one.
+- `quarantineClause` is UNCHANGED. Its behaviour is not to be altered, wrapped, relaxed or bypassed.
+  Any behaviour change to that predicate is out of scope and is a RED.
+- TEST PLAN, from the convention gate, and it is mostly about NOT duplicating: "a block whose status is
+  not `justified` still hides" is ALREADY pinned on all five surfaces at
+  `routes/quarantine-filter.test.ts:171-188`. Cite that test as the existing guard; do NOT write a
+  second copy of it. The property with NO witness today is the fail-closed unknown-status arm:
+  `core/lint/contradiction-quarantine-filter.ts:36-37` states that the predicate "fails CLOSED on a
+  status value this build does not know", `kg_contradiction_blocks.status` carries no CHECK
+  (`schema.sql:1236`; grep for a CHECK over the table finds none), and no test writes a non-vocabulary
+  status. THAT is the new test this task must add.
+
+Risk: item 3 — the graph payload is pinned.
 
 T5 — THE DERIVED VERACITY VIEW (S3). Counts by case state and by rule, per Stack, derived on read
 from `contradiction_cases` and the `kg_contradiction_*` side. Never stored, and no scalar confidence
 anywhere in the shape (S3, L4). A view that reports a number for a Stack it never read is the
 "measured zero that was never measured" failure, so an empty population and an unreadable one must be
-distinguishable.
+distinguishable. Risk: item 3 — the payload is pinned, so any key this view adds carries the same
+exact-pin obligation T2 states, up to and including the ban on `toMatchObject` and its siblings.
 
-T6 — THE DOCS UPDATE AGENTS.md REQUIRES, IN THE SAME CHANGE. `docs/kg-mcp.md` (section "The tools the
-flow-parity work added, and the contradiction reader") owns the serving surface and the contradiction
-reader; `docs/contradiction-false-positives.md` owns the doctrine. Cite living documents as
-`path (section)`, never `path:line` (`docs/AGENTS.md`, "Citations"). MCP payload keys land in
-`docs/mcp-payload-pins.md` in the same change that adds them, per that record's own rule.
+T6 — THE CLOSE-OUT AND RECORD AUDIT (all). `AGENTS.md` requires each record edit in the SAME change as
+the behaviour it records, so the record edits are NOT collected here: T2, T3, T4b and T5 each carry
+their own record edit in their own commit — `docs/mcp-payload-pins.md` for any added key, and
+`docs/kg-mcp.md` (section "The tools the flow-parity work added, and the contradiction reader") for the
+serving surface and the contradiction reader. Cite living documents as `path (section)`, never
+`path:line` (`docs/AGENTS.md`, "Citations"). T6's job is exactly three things: (a) confirm no record
+was left behind by any of those tasks; (b) update `docs/contradiction-false-positives.md` for the
+doctrine the mark introduces — the LIMIT above, and that detection stays offline (L5); (c) fill every
+`Commit:` cell in the table with the real observed SHA once the work is committed. The
+`pending close-out` marker is what stands in for a SHA until then, because a document cannot name the
+commit that contains it. `test-typecheck-baseline.json` is NEVER touched: `typecheck:tests` is red on
+`main` as pre-existing debt and this feature does not absorb it.
 
 Every task above carries its own tests in its own commit, and every test must assert every observable
 effect of the rule it covers: exit or status code, exact stdout, stderr or payload, AND that a
@@ -253,3 +344,49 @@ being resolved against the file, recorded because a spec built on it would have 
   `loadEdges` at `:264`, and the `quarantineClause` splices are `:237` and `:278`. The
   `kg-events/live-rows.ts:238` anchor in the brief names a doc comment, not the write site; the write
   site is `:342`.
+
+**L8** (manager, verbatim — the scope ruling; it supersedes no spec, and it BOUNDS the implementation):
+``SCOPE RULING — this is the one decision I am making, and here is why. You established there are TWO
+mechanisms: `contradiction_cases` (the judgement) and `kg_contradiction_blocks` (the quarantine,
+resolved by a human through `resolve_contradiction_block`). They are not the same act and they must
+not get the same treatment. 1. A row that appears in `contradiction_cases` is served WITH an additive
+`contested` mark. Additive only — a new optional field, never a changed or removed one. 2. A row under
+a `kg_contradiction_blocks` row with `status <> 'justified'` KEEPS HIDING. Un-hiding a human-resolved
+block is a change to what a serving surface returns, which is a contract change nobody asked for. Do
+NOT implement it in this feature. What you DO add is reportability: the count and the reason
+reachable through the existing surfaces, so absence stops being silent without becoming a disclosure.
+3. Consequence to state in the document: this feature makes "why is this absent" answerable. It does
+not make absent rows visible. Write that limit down as a limit, not as a defect.``
+
+**L9** (T4a/T2/T3/T4b/T5, convention gate — measured, and each item resolves an open question the
+implementation must not reopen):
+
+- Three files for one index, not one: the migration, the `schema.sql` mirror, and a `SCHEMA_FILES=(...)`
+  registration in `scripts/apply-schemas.sh`. `packages/llmwiki-kg/ts/src/testing/per-run-database.ts`
+  parses that list (`:257-261`); nothing discovers files.
+- No gate detects a forgotten registration: `test/schema/merge-union-registry.test.ts:29` records that
+  whole-registry membership "has no witness to assert against in this repository".
+- `scripts/schema-parity-check.ts` does NOT catch a missing index (`:57-58`), so a catalog test is the
+  only witness. Precedent: `packages/llmwiki-kg/ts/src/schema-kg-retirement.test.ts`.
+- The additive-payload rule, verbatim from `docs/mcp-payload-pins.md`: "an additive change is not a
+  one-file edit and not even reliably a two-file edit: it is the producer plus EVERY exact pin that
+  covers that shape" and "Do not relax the pin to `toMatchObject`, `objectContaining`,
+  `expect.anything()` or `expect.any(Array)`."
+- `list_contradiction_verdicts` has NO projection mapper: `mcp/contradiction-verdicts.ts` serialises
+  the rows `asStoredVerdict` produces, because "a projection would be a second definition of the row"
+  (`:18`). The HTTP twin shares that mapper — `routes/stacks-contradiction-verdicts.ts:25` imports it —
+  so one edit covers both transports.
+- Tests are UNIT tier, on `perRunDatabase`; MCP tests use `connectMcpClient` and `payloadOf` from
+  `mcp-harness.js`, HTTP tests use supertest and assert `expect(response.body).toEqual(twin)`
+  (`routes/stacks-contradiction-verdicts.test.ts:125`).
+- "Not justified still hides" is ALREADY pinned on all five surfaces at
+  `routes/quarantine-filter.test.ts:171-188`. The fail-closed unknown-status arm has NO witness
+  (`core/lint/contradiction-quarantine-filter.ts:36-37`), and `kg_contradiction_blocks.status` has no
+  CHECK by design. That uncovered arm is the new guard.
+- Anchors from the ruling re-resolved against the tree before citing, three of them off by a few lines
+  and written here at their measured positions: the fail-closed statement is
+  `contradiction-quarantine-filter.ts:36-37` (given as `:44-46`, which is the tenancy prose); the
+  SCHEMA_FILES parse is `per-run-database.ts:257-261` (given as `:36-39`, which is the doc block that
+  states the list is parsed); and the pin count in `mcp/contradiction-verdicts.test.ts` is ONE key-set
+  pin (`VERDICT_KEYS`, defined `:74`, asserted `:158`), not two — no other assertion in that file pins
+  the key set.
