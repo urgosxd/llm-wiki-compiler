@@ -554,14 +554,51 @@ traded-away coverage and what would buy it back are written down here rather tha
    than the one the caller chose. **The standing rule:** every fallow verdict written into any record
    states which form was used, and **never quote that parenthetical as evidence of how the base was
    chosen.**
-2. **No `pre-merge-commit` hook.** Git dispatches `pre-merge-commit` for merge commits, and this
-   repository's `.husky` holds `commit-msg`, `lib`, `pre-commit` and `pre-push` — no
-   `pre-merge-commit`, no `post-merge`. So `fallow:ci`, `tsc --noEmit` and `typecheck:foundation` **do
-   not vet a merge commit at all**, and a merge is where two histories combine.
+2. **No `pre-merge-commit` hook — CLOSED.** Git dispatches `pre-merge-commit` for merge commits and
+   chains it to `pre-commit` only when a file of that name exists; this repository's `.husky` held
+   `commit-msg`, `lib`, `pre-commit` and `pre-push` and no `pre-merge-commit`, no `post-merge`, so
+   `fallow:ci`, `tsc --noEmit` and `typecheck:foundation` **did not vet a merge commit at all**, and a
+   merge is where two histories combine. **The merge gate now exists:** `.husky/pre-merge-commit`
+   `exec`s `.husky/pre-commit`, so those three gates keep exactly one definition, no gate is copied
+   into a second file, and the runtime decision stays in the delegated hook because it already
+   happens there before any gate line. **Its scope is those three gates and nothing more, and it
+   blocks:** a delegated gate that fails stops the merge — non-zero exit, `main` unmoved and
+   `MERGE_HEAD` left set — and, being a sequence, an abort at `fallow:ci` leaves `tsc` and
+   `typecheck:foundation` **UNREACHED, not passed**, by the standing rule above. **Its exclusions are
+   the four static gates no hook runs** — `lint`, `typecheck:tests`, `typecheck:kg` and `fallow:kg`
+   (`scripts/static-gates.ts:127-137`, whose runner `gates:static` has no automated caller) — so a
+   merge is not where those are met either. **Two merge paths never reach this hook, and both
+   exclusions are sound rather than merely unavoidable.** (i) A FAST-FORWARD merge creates no merge
+   commit, so git never dispatches `pre-merge-commit`: `git merge <branch>` prints `Fast-forward`,
+   exits 0, and shows neither the hook's line nor any gate output (measured). That is sound because a
+   fast-forward writes no tree and creates no commit — every commit it moves `main` onto was already
+   created through `pre-commit` on its own branch — while what a real merge uniquely introduces is a
+   COMBINED tree no commit gate has ever seen. (ii) COMPLETING A CONFLICTED MERGE never runs this hook
+   either, because git dispatches it only for a ready merge; the concluding `git commit` runs
+   `pre-commit` instead, which is the same three gates (verified, not assumed). **Two boundaries of
+   the path that does run are stated rather than hidden.** (a) An empty merge is REFUSED exactly when
+   the resolved comparison base ALREADY CONTAINS everything `HEAD` has — the condition the report
+   gate can see. At `pre-merge-commit` time the merge commit does not exist, so `HEAD` is the first
+   parent and the audit compares the staged merged tree against the merge-base it resolved; when that
+   base holds everything `HEAD` holds, the report says `changed_files_count: 0` and
+   `scripts/check-fallow-report.mjs:77-80` exits 2 naming the base. That is the repository's own
+   vacuity rule, and the converse does NOT hold: `merge-base(main, HEAD) == HEAD` on its own proves
+   nothing about the comparison, because the audit resolves its base from `origin/main`, which can
+   trail local `main` — in that state the same empty merge is a real comparison and LANDS (measured:
+   exit 0 while `origin/main` was behind local `main`). A merge that brings content compares nonzero
+   (`changed_files_count: 1` measured for a one-file merge). (b) `FALLOW_CI_REQUIRE_DISTINCT_BASE=1`
+   is unset in the ambient local configuration and set by CI (`.github/workflows/ci.yml:330`);
+   **exported in a local shell it makes EVERY merge refuse**, because `refuse_vacuous_base` judges
+   `refs/heads/main` against `HEAD` (`scripts/fallow-ci.sh:132-141`) and local `main` IS `HEAD` at
+   this hook, so the fatal branch fires on every merge. One instrument gap survives
+   the fix and is not this entry's to close: `REQUIRED_HOOKS` (`scripts/hooks-wiring.ts:59`) does not
+   list `pre-merge-commit`, so `hooks-wiring.ts --verify` reports wired with the merge gate missing.
 
 Both are the same class the certification produced repeatedly: **a check that appears to cover a step
-and does not.** Neither is this feature's and neither is fixed here; each needs the owner of that gate
-surface.
+and does not.** Neither was this feature's; **the second has since been closed by the owner of that
+gate surface** (the merge gate above), and the first still needs one. The heading states the state
+found at certification, which is why it still reads "neither fixed here": the fix is not part of that
+certification.
 
 ## A hook is a sequence, so citing it requires naming which gates ran
 

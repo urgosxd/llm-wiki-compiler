@@ -125,6 +125,19 @@ collects both tiers.
 `test/sdk/packaging.test.ts` spawns too but `vitest.config.ts` excludes it from
 that collection; it runs only via `pnpm run test:pack`.
 
+**A shared fixture moves the spawn pattern out of the test's own source, and the
+partitioner reads source, not imports.** `test/pre-merge-commit-gate.test.ts` spawns
+through `test/fixtures/hooks-git-fixture.ts`, so `scripts/test-partition.ts` classifies it
+as `unit` today — a file that spawns is not in the tier named for spawning. Nothing is
+skipped: `pnpm test` and the turbo `//#test` gate still collect the file, and
+`test:integration` simply no longer lists it. **The scan reads raw text, comments and string
+literals included**, so `test/hooks-wiring.test.ts` is in the integration tier because its
+banned-token case lists the literal `"spawn("` (`test/hooks-wiring.test.ts:355`, in
+"spawns nothing but git and stays a config write plus read-only checks"), not because of a spawn
+call — tidy that list and the tier moves without a word. The repair belongs in the partitioner —
+treat that fixture module as a spawn source, the way it already treats
+`fixtures/run-cli-server` and `fixtures/mcp-test-env`.
+
 **Workers are capped by measured memory, not by core count.** `vitest.config.ts`
 pins `maxWorkers: 4`, and `pnpm run test:integration` lowers it further with
 `--maxWorkers=2`, because those files spawn `node dist/api.js` children — the
@@ -317,12 +330,37 @@ compare zero files and report as failed by design (exit 2, from
 how you give them a real base. The commit hook runs `fallow:ci`
 (`.husky/pre-commit:26`), `tsc --noEmit` (`.husky/pre-commit:27`) and
 `typecheck:foundation` (`.husky/pre-commit:32`); the push hook runs `build`
-(`.husky/pre-push:32`) and nothing else. `typecheck:tests`, `typecheck:kg`, `lint` and
+(`.husky/pre-push:32`) and nothing else. The merge-commit hook (`.husky/pre-merge-commit`)
+`exec`s the commit hook, so a merge runs those same three gates and no others: git chains
+`pre-merge-commit` to `pre-commit` only while a file of that name exists, and delegating is what
+keeps ONE definition of the gates instead of a second copy that drifts. A merge refused at gate
+one leaves the other two UNREACHED, not passed, exactly as on a commit — see "A hook is a
+sequence, so citing it requires naming which gates ran" in `docs/wiki-event-sourced-topology.md`.
+Two limits of that merge gate are stated rather than hidden: an empty merge is REFUSED exactly
+when the resolved comparison base ALREADY CONTAINS everything `HEAD` has, because the audit then
+compares 0 files (`scripts/check-fallow-report.mjs:77-80`, exit 2) — the repository's own vacuity
+rule applied to a merge that brought nothing to compare. That condition is not the same thing as
+`merge-base(main, HEAD)` being `HEAD`: the audit resolves its base from `origin/main`, which can
+trail local `main`, and in that state an otherwise empty merge is a real comparison and lands. And
+`FALLOW_CI_REQUIRE_DISTINCT_BASE=1`, which CI sets (`.github/workflows/ci.yml:330`) and the ambient
+local shell does not, makes EVERY merge refuse when it is exported locally, because
+`refuse_vacuous_base` judges `refs/heads/main` against `HEAD` (`scripts/fallow-ci.sh:132-141`) and
+local `main` IS `HEAD` at this hook. Two merge paths never reach the merge hook at all, and both
+exclusions are sound: a FAST-FORWARD merge creates no merge commit, so git dispatches nothing (no
+hook line, no gate output, exit 0) and nothing new enters — every commit it moves onto was already
+created through `pre-commit` on its own branch, while a real merge uniquely introduces a combined
+tree no commit gate has seen; and COMPLETING A CONFLICTED MERGE runs `pre-commit` through the
+concluding `git commit` instead — the same three gates (verified). `REQUIRED_HOOKS` in
+`scripts/hooks-wiring.ts` does not list
+`pre-merge-commit`, so `node scripts/hooks-wiring.ts --verify` still reports "wired" with the
+merge gate missing (measured: exit 0 with `.husky/pre-merge-commit` removed) — a known gap, not
+a covered case. `typecheck:tests`, `typecheck:kg`, `lint` and
 `fallow:kg` are declared in CI (`.github/workflows/typecheck-tests.yml:25`,
 `.github/workflows/ci.yml:211`, `.github/workflows/ci.yml:126`,
-`.github/workflows/ci.yml:234`), but no hook runs them, and whether those workflow runs
-are being created at all is the open question recorded under "Branch protection" — so
-before a push they are an obligation a human must remember, not a gate that fires.
+`.github/workflows/ci.yml:234`), but no hook runs them, the merge-commit hook included, and
+whether those workflow runs are being created at all is the open question recorded under
+"Branch protection" — so before a push they are an obligation a human must remember, not a gate
+that fires.
 `typecheck:foundation` is the one gate declared in **both** paths: CI declares it on the
 same step as `typecheck:kg` (`.github/workflows/ci.yml:210`), and the commit hook runs it,
 so a contributor meets it before pushing rather than at CI. `build` stays ordered ahead of
