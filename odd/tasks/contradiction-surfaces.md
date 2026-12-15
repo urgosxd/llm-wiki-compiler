@@ -12,20 +12,37 @@ a contract change nobody requested. What this feature adds instead is reportabil
 the reason reachable through the existing surfaces — so absence stops being silent without becoming
 a disclosure.
 
+**OPEN DEFECT (named, NOT fixed here, has its own number).** `contradiction_cases` has NO production
+writer. `openCase` (`packages/llmwiki-kg/ts/src/core/registry/case-store.ts:110`) is exported at
+`core-index.ts:304` and its only caller is `core/registry/case-harness.ts:190`, a test harness, while
+`routes/ingest/compile-stages.ts:172` writes verdicts and never a case. Therefore
+`resolve_contradiction` (`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts:154`) and the whole
+case-store path operate on a table production never populates. Fixing that here would let a surface
+change carry an architecture change, so it is RECORDED, not repaired. It is also why this feature's
+mark sources from `kg_contradiction_verdicts` — the table production actually writes — instead of from
+`contradiction_cases`.
+
 ## Specs
 
 **S1 — The verdict's evidence is not reachable.** Verbatim:
 `entonces falta ver la evidencia del veredicto`
 
 The user states a missing thing, not a shape for a replacement, and the measurement agrees with the
-statement. MEASURED: `list_contradiction_verdicts`
-(`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts:145`) emits exactly `stackId, candidateKey,
-kind, rule, classification, severityBand, confidence, sufficiency, explanation, becameFinding,
-findingId, runs, firstSeenAt, lastSeenAt` — no claim ids, no claim content, no document. And no file
-under `mcp/` reads `ontology_relationships` or `relationship_source_documents` at all (grep, 0
-non-test hits, M7). The evidence chain is broken at the FIRST hop, before any join could be wrong.
-Requirement: a served verdict must name its two claims and resolve them to the assertions and the
-documents behind them.
+statement — and finds the chain broken EARLIER than the first reading of it suggested. MEASURED:
+`list_contradiction_verdicts` (`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts:145`) emits
+exactly `stackId, candidateKey, kind, rule, classification, severityBand, confidence, sufficiency,
+explanation, becameFinding, findingId, runs, firstSeenAt, lastSeenAt`. The rows behind it come from
+`kg_contradiction_verdicts` (`packages/llmwiki-kg/db/schema.sql:1164-1179`): fourteen columns,
+`candidate_key`, and NO claim id. No file under `mcp/` reads `ontology_relationships` or
+`relationship_source_documents` at all (grep, 0 non-test hits, M7). And `candidate_key` is a DIFFERENT
+derivation from `contradiction_cases.contradiction_key`: plaintext entity ids from `pairKey`
+(`core/contradiction/candidates.ts:231-241`) versus a `cck:` sha256 over edge ids from
+`contradictionKeyOfPair` -> `contradictionKeyOfIdentities`
+(`packages/foundation/src/contradiction-key.ts:95-98`, L12). So NO stored route exists from a served
+verdict to a claim id — no foreign key, no shared key, no lookup table — and the evidence chain is
+broken at the FIRST hop. Requirement: a served verdict must name its two claims and resolve them to
+the assertions and the documents behind them. That requirement is met by RECORDING the anchor at the
+write site (T4c, then T2), because the derivation needs an anchor and the anchor does not exist.
 
 **S2 — What the KG actually asserts.** Verbatim:
 `para ver que afirma KG`
@@ -47,9 +64,11 @@ both force axes, never a single confidence number. The document behind it is rea
 A requirement for a derived view of veracity state per Stack. It is NOT a score, and the scalar form
 is refused on this feature's own terms: "a model that was unsure" and "a deterministic rule that was
 wrong" both produce `0.6`, so one number cannot tell them apart (`types.ts:61-68` makes the same
-argument for force). The view is counts by case state — the six the schema admits, `detected`,
-`under_review`, `resolved`, `unresolved`, `false_positive`, `reopened` (`schema.sql:889`,
-`:898-899`) — and counts by rule, derived on read, never stored.
+argument for force). The six-state vocabulary it would count — `detected`, `under_review`, `resolved`,
+`unresolved`, `false_positive`, `reopened` — belongs to the REGISTRY (`schema.sql:889`, `:898-899`),
+and the registry has no production writer (the open defect named above). The served view therefore counts the
+lint side's own state axes, `classification`, `severity_band` and `rule`, over
+`kg_contradiction_verdicts`, always naming the population it read, derived and never stored (T5, L11).
 
 **S4 — Which contradiction does retrieval use?** Verbatim:
 `que pasa si hago una pregunta y el retrieve encuentra 2 contadicions cual usa ?`
@@ -85,8 +104,10 @@ persistence of the claim (L2, L3).
 | T1 | S1-S6 | verify + worker (doc edit) | done | `pending close-out` — the measurement (M1-M5, M6-M8) and this contract; the SHA is filled by the feature's close-out commit, because the document cannot name the commit that contains it |
 | T2 | S1, S4 | worker | pending | `pending close-out` |
 | T3 | S1, S2 | worker | pending | `pending close-out` |
-| T4a | S1, S3 | worker | pending | `pending close-out` |
+| T4a | S1, S3 | worker | done | `6d677562730403e7dd33281d43f86362eff26752` — the index migration: three files, two indexes, re-applied twice to a byte-identical catalog (L10) |
 | T4b | S1, S3 | worker | pending | `pending close-out` |
+| T4c | S1 | worker | pending | `pending close-out` |
+| T4e | S1 | none | UNBUILDABLE | — (undeliverable; reason recorded) |
 | T5 | S3 | worker | pending | `pending close-out` |
 | T6 | all | worker | pending | `pending close-out` |
 
@@ -97,16 +118,19 @@ output is the measurement block of the Log below (M1-M8 plus the corrections ent
 above are written from it. Route is `verify + worker (doc edit)` because the measurement was taken
 read-only and the worker wrote the record.
 
-T2 — SERVE THE CLAIM PAIR (S1, S4). Extend the verdict-listing MCP tools and their HTTP twins so a
-verdict returns `claimAId` / `claimBId` read from `contradiction_cases` (`schema.sql:892-893`), plus
-each claim's resolved force fields (`polarity`, `modality`, `statement`) read from
-`ontology_relationships`. The join predicate is
-`cast(contradiction_cases.claim_a_id as uuid) = ontology_relationships.id`: the claim ids are
-uuid-as-text canonicalised by `orderClaimPair` (`core/semantic/pair.ts:54`) then `caseIdentityOf`
-(`core/registry/case-key.ts:61`), and ZERO code performs that cast today (M4). The id columns stay
-text; the cast is on the read side and is the whole point of M4. Risk: item 3 — the served payload is
-pinned in `docs/mcp-payload-pins.md` (An optional field means "unknown", never zero), and adding a
-key to a payload is a contract change that pin must be updated with.
+T2 — FILL THE CLAIM PAIR, THEN SERVE IT (S1, S4). Two halves, one change, because a served anchor that
+nothing writes is the same false green as a mark over an unwritten table.
+
+The FILL happens at `core/lint/semantic-contradiction.ts:316`, in `verdictOf`, from `row.candidate` — the
+ids are already carried by `core/semantic/assess.ts:358-359` as `claimAId: input.claimA.id` /
+`claimBId: input.claimB.id`, and the candidate's own edges are `touchedEdge` / `peerEdge`
+(`core/contradiction/types.ts:80-88`) whose ids are `edge.id`. The columns are T4c's.
+
+The SERVE happens through `asStoredVerdict` (`core/lint/contradiction-verdict-store.ts:182-199`) over
+`STORED_COLUMNS` (`:64-67`), with the claim content resolved from `ontology_relationships` by
+`claim_a_id = ontology_relationships.id::text` — T4a's measured predicate (L10): cast the UUID side,
+NEVER the column, because a cast on the indexed text column is non-sargable and throws on a stored
+value that is not a uuid.
 
 The convention gate fixed the shape of this edit, and none of it may be reopened:
 
@@ -128,16 +152,22 @@ The convention gate fixed the shape of this edit, and none of it may be reopened
   the new key with its REAL expected value in every one of them and keep each assertion exact."
   `toMatchObject`, `objectContaining`, `expect.anything()` and `expect.any(Array)` are forbidden as
   relaxations.
+- A NULL anchor — an old row written before T4c, with no referent — must render as UNKNOWN, never as an
+  absent claim, an empty claim, or a partly-filled one. Same rule as T3's documents: absence is a
+  fact, and a zero that answers a question nobody asked is the false-green class.
 - `docs/mcp-payload-pins.md` is edited in the SAME change; `AGENTS.md` names it explicitly for a new
   MCP payload key.
 
-T3 — THE EVIDENCE CHAIN, END TO END (S1, S2). Resolve claim id -> `ontology_relationships` row ->
-`relationship_source_documents` -> `stack_documents` (filename, storage path, superseded mark), so a
-served verdict reaches the documents that stated it. HARD RULE, quoted from the schema's own comment
-at `schema.sql:1291-1296`: `A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS UNKNOWN, NEVER
-"UNSUPPORTED".` An edge with no row in `relationship_source_documents` must therefore render as
-UNKNOWN and never as unsupported; a surface that reports "no documents" for it is a RED. No new
-persistence is introduced: every hop already exists and is already populated (M3).
+T3 — THE EVIDENCE CHAIN, END TO END (S1, S2). The chain starts at the verdict's RECORDED anchor:
+verdict -> `claim_a_id` -> `ontology_relationships` -> `relationship_source_documents` ->
+`stack_documents` (filename, storage path, superseded mark), so a served verdict reaches the documents
+that stated it, and the documents come back as a COLLECTION because the PK is
+`(relationship_id, document_id)` (`schema.sql:1302`). A verdict whose anchor is NULL starts nowhere:
+that is UNKNOWN, and it is reported as such rather than resolved by a guess. HARD RULE, quoted from
+the schema's own comment at `schema.sql:1291-1296`: `A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS
+UNKNOWN, NEVER "UNSUPPORTED".` An edge with no row in `relationship_source_documents` must therefore
+render as UNKNOWN and never as unsupported; a surface that reports "no documents" for it is a RED. No
+new persistence is introduced by this task: every hop already exists and is already populated (M3).
 
 The convention gate added three constraints:
 
@@ -176,6 +206,30 @@ T4a — THE ADDITIVE INDEX MIGRATION, ALONE (S1, S3). Add index support for join
 
 Risk: item 1 — a migration on live data shape.
 
+T4c — THE VERDICT'S CLAIM ANCHOR (S1). Add NULLABLE `claim_a_id` / `claim_b_id` text columns to
+`kg_contradiction_verdicts`, filled at the WRITE SITE from `row.candidate`, which already holds
+`touchedEdge` / `peerEdge` (`core/contradiction/types.ts:80-88`) and whose ids are `edge.id`. The writer
+DISCARDS them today: `core/lint/semantic-contradiction.ts:311-326` `verdictOf` reads only
+`candidateKey: row.candidate.key` at `:316`. The governing distinction, and it settles the argument
+S6 raised against a claim store: "A foreign key naming the row that already holds the assertion is
+PROVENANCE… Storing 'which two rows did the judge compare' is not storing the judgement twice; it is
+recording what the judgement was about. Without it the verdict is an assertion with no referent." And
+the operational form of it: "Re-deriving a discarded fact is strictly worse than recording it."
+
+The REJECTED alternative, stated plainly so it is not revisited: deriving the pair from the plaintext
+`candidate_key` would parse an UNVERSIONED composite string that is ambiguous when two edges share
+from/type/objects, to recover a fact the writer had in hand.
+
+Migration obligations are the same three files as T4a — a new
+`packages/llmwiki-kg/db/migration_<snake_topic>.sql`, its MIRROR in
+`packages/llmwiki-kg/db/schema.sql`, and a `SCHEMA_FILES=(...)` registration in
+`scripts/apply-schemas.sh` — plus a catalog test in the shape of
+`schema-contradiction-case-claim-indexes.test.ts` (catalog read plus a re-apply, byte-identical). The
+columns are NULLABLE because every existing row has no referent and a backfill is NOT authorized; a
+NULL anchor is a fact about the row, not a gap to be filled by guessing.
+
+Risk: item 1 — a migration on live data shape, and this one adds COLUMNS rather than indexes.
+
 T4b — THE DERIVED MARK AND THE WITHHELD-ROW REPORTABILITY (S1, S3). `loadNodes` and `loadEdges`
 (`packages/llmwiki-kg/ts/src/core/stack_graph.ts:224`, `:264`) already interpolate `quarantineClause`
 from `core/lint/contradiction-quarantine-filter.ts` (`:89`, `:100`), which `not exists`-filters every
@@ -184,6 +238,11 @@ indistinguishable from never-existed — that is the defect, stated plainly. The
 three states: present-but-contested, withheld-and-why, and never-existed. `contradiction_cases`
 carries NO index on `claim_a_id` / `claim_b_id` (M5), so any per-row mark join is a table scan; that
 index is T4a's work, which is why T4a exists and is committed first.
+
+The mark is derivable for RELATIONSHIP rows ONLY, and its source is `kg_contradiction_verdicts` — the
+table production writes (`routes/ingest/compile-stages.ts:172`) — and NOT `contradiction_cases`, which
+has no production writer (the open defect named above). An entity row has no such source; that half is T4e, and
+it closes as UNBUILDABLE rather than being fabricated.
 
 What this task does under the LIMIT stated at the top of this document:
 
@@ -201,12 +260,39 @@ What this task does under the LIMIT stated at the top of this document:
 
 Risk: item 3 — the graph payload is pinned.
 
-T5 — THE DERIVED VERACITY VIEW (S3). Counts by case state and by rule, per Stack, derived on read
-from `contradiction_cases` and the `kg_contradiction_*` side. Never stored, and no scalar confidence
-anywhere in the shape (S3, L4). A view that reports a number for a Stack it never read is the
-"measured zero that was never measured" failure, so an empty population and an unreadable one must be
-distinguishable. Risk: item 3 — the payload is pinned, so any key this view adds carries the same
-exact-pin obligation T2 states, up to and including the ban on `toMatchObject` and its siblings.
+T4e — THE ENTITY HALF (UNBUILDABLE, reason recorded). `contradiction_cases` has NO entity column — its
+columns are exactly `id, stack_id, contradiction_key, state, classification, confidence, claim_a_id,
+claim_b_id, detected_at, updated_at` (`schema.sql:885-897`, M5) — and a claim id is an EDGE id, so an
+entity row has no direct contradiction source at all. The only per-entity evidence in the tree is
+`kg_contradiction_affected_rows` with `row_kind='entity'`, which is the quarantine mechanism and must
+stay unchanged under the LIMIT above.
+
+What is NOT done, and why it is not a shortcut worth taking: do NOT invent a column so a task can be
+ticked. An entity would have to be marked `contested` by INFERRING a node-level conflict from an
+edge-level one, which manufactures a claim the data does not contain — the same class of defect as a
+zero that answers a question nobody asked. The ruling: "A task that cannot be done is recorded as
+undeliverable, never as delivered — the two must be distinguishable to the next reader." The route cell
+therefore reads `none` and the status reads `UNBUILDABLE`; if an entity-level contradiction source is
+added later, this row is the place to reopen, with that source cited.
+
+T5 — THE DERIVED VERACITY VIEW (S3), and it must FAIL LOUDLY. `contradiction_cases` is OUT as a source
+(see the open defect named above). T5 reports over `kg_contradiction_verdicts`: counts by `classification`, by
+`severity_band` and by `rule`, plus the count of verdicts whose anchor is NULL, per Stack. Never
+stored, and no scalar confidence anywhere in the shape (S3, L4).
+
+Three obligations on the shape, and none of them is optional:
+
+- It STATES ITS POPULATION explicitly in the output — the table read, the Stack, and the number of rows
+  the answer was formed over — so a reader can tell what the number is a number OF.
+- It FAILS LOUDLY when the population is zero. The ruling: "Zero rows read is not zero contradictions.
+  A count that cannot distinguish 'I found none' from 'I read nothing' is the false-green class, and
+  this repository has paid for it before." A view that reports `{ detected: 0 }` for a Stack it never
+  read is that defect, and it is a RED.
+- It counts the NULL anchors as their own number, because that number is the measure of how much of the
+  surface predates T4c.
+
+Risk: item 3 — the payload is pinned, so any key this view adds carries the same exact-pin obligation
+T2 states, up to and including the ban on `toMatchObject` and its siblings.
 
 T6 — THE CLOSE-OUT AND RECORD AUDIT (all). `AGENTS.md` requires each record edit in the SAME change as
 the behaviour it records, so the record edits are NOT collected here: T2, T3, T4b and T5 each carry
@@ -447,3 +533,62 @@ Idempotency is proven the way an operator meets it — the migration is re-appli
 was also applied ALONE, twice, to a throwaway database (`create index` skipped on the second pass) and
 both indexes appeared, which isolates the file from the `schema.sql` mirror. Risk: item 1 — a migration
 on live data shape.
+
+**L11** (manager, verbatim — the ruling on four decisions, and it CHANGES S1, T2, T4b and T5 and adds
+T4c and T4e):
+
+- ``STOP ACCEPTED. All three findings stand. You were right to refuse a mark that never fires — a green
+  over an unwritten table is the same class as a green over zero files, and shipping it as satisfied
+  would have been the defect, not the fix.``
+- ``DECISION 1 — option (a) APPROVED. Your framing is the answer and it goes into the document
+  VERBATIM: 'the derivation needs an anchor, and the anchor does not exist.' … the 'no claim store'
+  argument forbids duplicating the ASSERTION — subject, predicate, object, force. A foreign key naming
+  the row that already holds the assertion is PROVENANCE. Storing 'which two rows did the judge
+  compare' is not storing the judgement twice; it is recording what the judgement was about. Without
+  it the verdict is an assertion with no referent.``
+- ``And you found the stronger reason yourself: the writer HELD the pair at :316 and discarded it one
+  line later, while assess.ts:358-359 already carried claimAId/claimBId. Option (b) would re-derive,
+  from an unversioned composite string that is ambiguous when two edges share from/type/objects, a fact
+  that was in hand. Re-deriving a discarded fact is strictly worse than recording it.``
+- ``DECISION 2 — finding 2 is a scope change AND a separate defect. Do both, separately. 1. In this
+  feature: the mark sources from kg_contradiction_verdicts, the table production actually writes.
+  contradiction_cases is OUT as a source. Your T4a indexes (6d677562) stay — they are correct and
+  necessary under either route. 2. NOT in this feature: that resolve_contradiction
+  (mcp/contradiction-tools.ts:154) and the whole case-store path operate on a table production never
+  populates. That is its own defect with its own number, and fixing it here would let a surface change
+  carry an architecture change. Record it in the document's limits with the two anchors above, as a
+  named open defect, not as a note.``
+- ``DECISION 3 — T5 redefined, and it must fail loudly. Counts over contradiction_cases are gone with
+  the source. T5 reports over kg_contradiction_verdicts, states its population explicitly in the
+  output, and FAILS LOUDLY when the population is zero. Zero rows read is not zero contradictions. A
+  count that cannot distinguish 'I found none' from 'I read nothing' is the false-green class, and this
+  repository has paid for it before.``
+- ``DECISION 4 — the entity half of T4b closes as UNBUILDABLE, with the reason. contradiction_cases has
+  no entity column and a claim id is an edge id. Do not invent a column so a task can be checked off.
+  Close it with the measured reason in the document. A task that cannot be done is recorded as
+  undeliverable, never as delivered — the two must be distinguishable to the next reader.``
+
+**L12** (T2/T3/T4b/T5, measured — the fourth premise to fall, and the reason T2 was re-specified rather
+than built):
+
+- `kg_contradiction_verdicts` (`schema.sql:1164-1179`) has 14 columns and NO claim id — `stack_id`,
+  `candidate_key`, `kind`, `rule`, `classification`, `severity_band`, `confidence`, `sufficiency`,
+  `explanation`, `became_finding`, `finding_id`, `runs`, `first_seen_at`, `last_seen_at`, PK
+  `(stack_id, candidate_key)`. Only `candidate_key` could carry identity, and it does not.
+- The two key derivations DIFFER. `pairKey` (`core/contradiction/candidates.ts:231-241`) builds a
+  plaintext composite of entity ids (`stackId|fromEntityId|type|objectA|objectB`, plus a force suffix
+  when both objects are equal); `contradictionKeyOfIdentities`
+  (`packages/foundation/src/contradiction-key.ts:95-98`) returns `cck:` plus the first sixteen hex of a
+  sha256 over the sorted EDGE ids. So two edge pairs sharing the same subject, predicate and objects
+  share ONE `candidate_key` and have TWO `contradiction_key`s.
+- There is therefore NO stored route from a served verdict to a claim id: no foreign key, no shared
+  key, no lookup table. Commands: `sed -n '1160,1182p' packages/llmwiki-kg/db/schema.sql`,
+  `sed -n '228,244p' packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts`,
+  `sed -n '90,100p' packages/foundation/src/contradiction-key.ts`.
+- `contradiction_cases` has no production writer: `openCase` (`core/registry/case-store.ts:110`) is
+  exported at `core-index.ts:304`, called only by `core/registry/case-harness.ts:190`, and
+  `routes/ingest/compile-stages.ts:172` writes verdicts and never a case.
+- The claim pair WAS in memory at `semantic-contradiction.ts:316` and was discarded there: `verdictOf`
+  reads `candidateKey: row.candidate.key` and nothing else from a candidate that holds `touchedEdge`
+  and `peerEdge` (`core/contradiction/types.ts:80-88`), while `core/semantic/assess.ts:358-359` had
+  already put `claimAId` / `claimBId` on the assessment.
