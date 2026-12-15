@@ -185,6 +185,23 @@ The graph is unchanged in what it SERVES: a held row still hides. What the paylo
 of rows the STACK is holding — Stack-wide and per kind, so it can exceed what one filtered page
 would have carried — and the judgement responsible for each, never the row.
 
+**The two new keys are REQUIRED members, and requiredness is not the point.** `edges[].contested`
+and `withheld` are members of every response rather than optional additions, and the reason is the
+one stated above: both come from the same read that serves the page, so a member that could be
+absent would put "not judged" and "not answered" back on one footing. What follows from that is
+narrower than it looks. Optionality does NOT protect a closed-schema consumer: a consumer that
+validates against a CLOSED schema rejects ANY key it does not know, through
+`additionalProperties: false`, whether that key is required or optional. Requiredness decides only
+whether the producer may omit the key; it decides nothing about a rejection. The risk is therefore
+the KEY itself, and nothing in this repository validates this payload against a closed schema — the
+closed schema vendored here is the AKS 0.1.0 oracle
+(`packages/llmwiki-kg/ts/oracle/aks-specification-v0.1.0/SCHEMA.json`), which describes the AKS
+bundle and not the render payload this section is about — so the exposure is entirely OUT OF REPO,
+and it is OURS to state rather than to leave to discovery: **an out-of-repo consumer that validates
+against a closed schema must be told before it reads this stack.** That is an obligation on this
+repository, not a defect in the payload, and no test in this tree can discharge it: a validator
+that does not live in this tree is invisible to every suite in it.
+
 ## A view that states its population, and refuses a population of zero
 
 `contradiction_veracity` (MCP) and its twin `GET /stacks/:stackId/contradiction-veracity` serve one

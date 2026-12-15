@@ -825,9 +825,15 @@ writes and a served value no writer fills are the same false green.
   `mcp/contradiction-verdict-claims.test.ts` (9), `mcp/contradiction-verdicts.test.ts` (7) and
   `routes/stacks-contradiction-verdicts.test.ts` (3); `corepack pnpm exec tsc --noEmit` exits 0. The
   guards the change does not touch stay green: `mcp/contradictions.test.ts` (5),
-  `routes/stacks-contradictions.test.ts` (1), `routes/quarantine-filter.test.ts` (10) — the last is
-  the mandated "a block whose status is not `justified` still hides" guard, unchanged. The write
+  `routes/stacks-contradictions.test.ts` (1), `routes/quarantine-filter.test.ts` (10 at this
+  measurement, 11 at this commit) — the last is the mandated "a block whose status is not
+  `justified` still hides" guard, and the guard itself is unchanged; the FILE grew by one case
+  after this run, T4b's fail-closed `escalated` case being the eleventh (L20). The write
   path's own suite, `routes/ingest/compile-contradiction-verdicts.test.ts` (5), is green unchanged.
+  Every count in this bullet is the run at this measurement and three of them were superseded by
+  later units, recorded rather than swapped: the claim suite 9 -> 12 and the verdict reader 7 -> 8
+  (L15), and the quarantine filter 10 -> 11 (T4b, L20). At this commit the same seven files report
+  12, 8, 3, 5, 1, 11 and 5, in the order this bullet names them.
 - **Order is not pinned as identity.** Which edge retrieval STARTS from depends on the change set's
   own id order, so the tests pin the pair (both statements, both ids) and the id-to-statement mapping
   through the graph render payload, never "a before b". That is not a relaxation: every assertion is
@@ -926,13 +932,17 @@ measurement rather than from taste.
   Stack's document) plus the HTTP twin, every one of them on the missing key (`expected undefined to
   deeply equal { resolution: 'stated', …(1) }`), while the PRESERVE case ("a node verdict gains no
   evidence") already passed, which is what makes it a guard rather than a restatement. GREEN after
-  the change: `Tests 8 passed (8)`. The additive change then broke exactly the five exact pins that restate the
+  the change: `Tests 8 passed (8)` — and 9 at this commit, because the corrective round recorded at
+  the end of this same entry added the ROUTE-level unknown-state pin to that file; the 8 is the run
+  taken BEFORE that case existed, not a miscount. The additive change then broke exactly the five exact pins that restate the
   claim object — every one updated with the new key's REAL value, none relaxed: the claim objects and
   the claim key list in `mcp/contradiction-verdict-claims.test.ts` (12 passed) and the claim key
   lists in `mcp/contradiction-verdicts.test.ts` (8 passed), whose `compiledStack` now also returns
   the document id the compile attributed the edges to, plus the twin equality in
   `routes/stacks-contradiction-verdicts.test.ts` (3 passed). `routes/quarantine-filter.test.ts`
-  stays green unchanged (10 passed) — it is the mandated "a block whose status is not `justified`
+  stays green unchanged at 11 passed at this commit and was 10 when this unit measured it — T4b's
+  fail-closed `escalated` case is the eleventh and landed after this run, so neither the measurement
+  nor the guard was wrong (L20) — it is the mandated "a block whose status is not `justified`
   still hides" guard. `corepack pnpm run typecheck:kg` exits 0, "778 files checked; 0 diagnostics
   baselined across 0 entries … no regression".
 - **The house limit caught this unit in the act, again.** `corepack pnpm run lint` (exit 1) first
@@ -1355,3 +1365,85 @@ tree at `e5056a9a`, and two statements that were true when written are no longer
   re-read every task's ASSERTIONS against the Log, not only every citation against the tree.
   Risk: item 6 — no gate watches a record, so every falsifiable claim in this document is witnessed
   by a hand measurement that expires the next time a file above it grows.
+
+**L20** (final documentation corrections — documentation only; this entry commits nothing): three
+corrections, one obligation recorded, and the distinction this record must keep between a property
+that was verified and a suite that was gated.
+
+- **A TEST COUNT AGED BY ONE, AND IT IS CORRECTED BY SAYING SO RATHER THAN BY CHANGING A DIGIT.**
+  L14 and L15 both cite `routes/quarantine-filter.test.ts` as `10 passed`. MEASURED at this commit
+  from the repository root: `npx vitest run
+  packages/llmwiki-kg/ts/src/routes/quarantine-filter.test.ts` reports `Test Files 1 passed (1)`,
+  `Tests 11 passed (11)`, exit 0. The eleventh case is T4b's fail-closed `escalated` case, so the
+  earlier reading was RIGHT for the tree it was taken on and the file grew after it. Both sentences
+  now say 10 at their measurement and 11 at this commit, with the reason named, because a silent
+  digit swap would erase the fact that a case was ADDED — which is the fact the next reader needs,
+  and the same defect as a record that quietly rewrites its own measurement.
+- **Every other test count in this document was swept against the tip, and the sweep is the
+  evidence.** Re-measured and HOLDING at this commit: `mcp/contradictions.test.ts` 5,
+  `routes/stacks-contradictions.test.ts` 1, `routes/ingest/compile-contradiction-verdicts.test.ts`
+  5, `routes/stacks-contradiction-verdicts.test.ts` 3, `mcp/contradiction-verdict-claims.test.ts`
+  12, `mcp/contradiction-verdicts.test.ts` 8, `mcp/contradiction-veracity.test.ts` 5,
+  `routes/stacks-contradiction-veracity.test.ts` 3, `mcp-tools.test.ts` 11, `mcp-transport.test.ts`
+  14 and `kg-app.test.ts` 7 — which is L17's own-suite figure of 40, still 40 — plus
+  `routes/stack-graph-contested.test.ts` 10, `routes/stack-graph.test.ts` 10 and
+  `routes/stack-graph-health.test.ts` 7, which is L16's three-file battery of 28 and, with the
+  quarantine filter, its four-file battery of 38; `routes/stacks-flow-http.test.ts` 8,
+  `test/mcp/union-inventory-matches-registries.test.ts` 4,
+  `test/artifact/docker-images-check-union-record.test.ts` 2, `test/mcp/no-graph-inventory.test.ts`
+  1, `flow-surface-parity.test.ts` 15, `flow-surface-http-direction.test.ts` 3,
+  `test/schema/kg-contradiction-findings-mirror.test.ts` 12,
+  `schema-contradiction-registry.test.ts` 5, `core/health/served-prose-citations.test.ts` 15,
+  `schema-contradiction-verdict-claim-anchor.test.ts` 4,
+  `schema-contradiction-case-claim-indexes.test.ts` 3 and `test/schema/merge-union-registry.test.ts`
+  19, which is L18's 26 with the two catalog witnesses beside it;
+  `test/schema/tenant-registration-coverage.test.ts` 2; and L17's regression set is still exactly
+  42, now as 11 + 10 + 12 + 9. THREE did not hold and are corrected here or beside it: the
+  quarantine filter 10 -> 11 in L14 and L15, and
+  `mcp/contradiction-verdict-evidence.test.ts` 8 -> 9 in L15, whose ninth case is the ROUTE-level
+  unknown-state pin that entry's own corrective round added. L10's `merge-union-registry` 18 was
+  already corrected to 19 by L13 with its reason, and that pair is left as the model: the old number
+  kept, the new number stated, the cause named. NOT RE-MEASURABLE by construction, and therefore
+  left as the run records they are: the RED lines (`10 failed | 20 passed (30)`; `3 failed | 1
+  passed (4)`; `7 failed | 1 passed (8)`) were taken against pre-change trees that no longer exist,
+  and the full-suite lines belong to the gate of record named below.
+- **THE `e5056a9a` FILE COUNT, MEASURED, AND THE PREMISE THAT DID NOT SURVIVE RESOLUTION.** The
+  correction brief stated that this record claims `e5056a9a` touched three
+  `migration_contradiction_*.sql` files. A sweep of the whole document for that claim returns
+  NOTHING: the two cells that name `e5056a9a` (the T4a and T4c rows) each name exactly ONE topic
+  migration, and the only "three files" phrase in the document is T4a's DDL-surface count, which
+  L10's own correction already bounds. So there was no false count to re-count, and the measurement
+  is recorded anyway, as the evidence a later reader can re-run instead of trusting a number:
+  `git show --stat e5056a9a` reports `4 files changed, 134 insertions(+), 4 deletions(-)` over
+  `odd/tasks/contradiction-surfaces.md`, `packages/llmwiki-kg/db/migration_contradiction_registry.sql`,
+  `packages/llmwiki-kg/db/migration_contradiction_verdicts.sql` and
+  `packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`, and `git show --name-status
+  e5056a9a` prints those same four paths, every one of them `M`. TWO migrations, and NEITHER
+  standalone upgrade file — `migration_contradiction_case_claim_indexes.sql` and
+  `migration_contradiction_verdict_claim_anchor.sql` — appears, which is precisely what L18 says the
+  follow-up was for: it added the TOPIC-migration copies and left the upgrade paths alone. The count
+  is stated as the command's own output shape, never as a number to take on trust: re-run either
+  command and the shape comes back.
+- **THE DISCLOSURE THE TWO GRAPH KEYS OBLIGE, RECORDED AS AN OBLIGATION AND NOT AS A DEFECT.**
+  `edges[].contested` and `withheld` landed as REQUIRED members of the served shape while the
+  authorization said "add an optional field". The shape is ACCEPTED, and the reasoning is recorded
+  here because it is sharper than the advisory it replaces: OPTIONALITY DOES NOT PROTECT A
+  CLOSED-SCHEMA CONSUMER — a new KEY of any kind breaks `additionalProperties: false`, whether it is
+  required or optional — so the risk is the KEY and not its requiredness, and nothing in this
+  repository validates this payload against a closed schema. The obligation is therefore OURS and it
+  is not a defect: **an out-of-repo consumer that validates against a closed schema must be told
+  before it reads this stack.** It is written into `docs/mcp-payload-pins.md` (section "A mark that
+  asserts one state, and a summary that names a judgement instead of a row") in that record's own
+  idiom, and it was NOT weakened into "consumers may need to update": an obligation a consumer can
+  discover after the fact is not an obligation, it is a surprise.
+- **"VERIFIED" AND "GATED" ARE TWO CLAIMS, AND THIS RECORD KEEPS THEM APART.** The independent
+  verification of this unit executed PROPERTIES — the targeted suites and the measurements listed
+  above — and did NOT re-run the FULL suite. The gate of record therefore remains the OWNER'S full
+  run at `23805681`, whose population is the one L18 records (1386 files, 9708 tests, 9703 passed, 5
+  skipped, exit 0 on the second run), and this entry adds no full-suite figure of its own. The two
+  words are not interchangeable: "verified" says a named property was executed and its outcome
+  observed, "gated" says the whole suite ran green at a named commit. A documentation-only change
+  executes no property beyond the re-measurement of its own sentences, so it is verified in that
+  narrow sense and NOT gated at all — and saying "the suite is green" on the strength of a targeted
+  battery is the false green this whole feature exists to remove, one level up.
+  Risk: none (documentation only)
