@@ -384,7 +384,11 @@ What each member MEANS is the part the command cannot print:
   and no meta root; each entry in `FROZEN_ORPHANS` (`test/package-selection-union.test.ts`) is
   investigated and annotated with why it is legitimately unattributable, and a name APPEARING there
   fails the run. The declared `import type` dependents sit here too — see
-  [Named gap 2](#named-gap-2-import-type-orphans).
+  [Named gap 2](#named-gap-2-import-type-orphans). Commit `71476f2d`, which added the pre-merge-commit
+  gate, rewrote `test/hooks-wiring.test.ts` to import `test/fixtures/hooks-git-fixture.ts` under the
+  `test/fixtures` `META_ROOTS` directory, so the census re-attributed the test from `orphan` to
+  `meta` while `FROZEN_ORPHANS` still named it. That commit shipped to `main` (merged at `3eecde69`)
+  with the stale entry, and the entry was removed later per the decrease rule.
 - **`uncovered` is an ASSERTION, not a reading.** `UNATTRIBUTABLE` is empty and the guard asserts the
   leftover bucket against it, so a collected test that reaches neither a package nor a meta root
   fails the run instead of joining a list. `distinct` is how many files the buckets cover at all.
