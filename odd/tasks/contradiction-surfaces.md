@@ -75,7 +75,7 @@ persistence of the claim (L2, L3).
 
 | ID | Serves | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1-S6 | verify + worker (doc edit) | done | `pending close-out` — the measurement (M1-M5, M6-M8) and this contract; the document is UNTRACKED and no commit holds it yet |
+| T1 | S1-S6 | verify + worker (doc edit) | done | `pending close-out` — the measurement (M1-M5, M6-M8) and this contract; the SHA is filled by the feature's close-out commit, because the document cannot name the commit that contains it |
 | T2 | S1, S4 | worker | pending | `pending close-out` |
 | T3 | S1, S2 | worker | pending | `pending close-out` |
 | T4 | S1, S3 | worker | pending | `pending close-out` |
