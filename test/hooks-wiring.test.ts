@@ -22,22 +22,29 @@
  * worktree to it, and never reads git history or a fixed commit from it. Global and
  * system git config are isolated so a developer's machine cannot decide the verdict,
  * and the hooks' `node` is this runner's Node, not whatever PATH happens to hold.
+ *
+ * The preamble itself — root, hooks directory, child-process runner, temp-directory registry,
+ * `git init` and identity — is `test/fixtures/hooks-git-fixture.ts`, shared with
+ * `test/pre-merge-commit-gate.test.ts` so both suites agree on what "hermetic" means. What stays
+ * HERE is how this suite populates a fixture: it copies whatever the repository index lists
+ * under `.husky`, which is a different intent from copying the two files a suite is about.
  */
-import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
-
-/** Repository root: the source of every file a fixture copies. */
-const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
+import {
+  HOOKS_DIR,
+  REPO_ROOT,
+  cleanupTempDirs,
+  createTempDir,
+  gitRunner,
+  initFixtureRepo,
+  run,
+  type RunResult,
+} from "./fixtures/hooks-git-fixture.js";
 
 /** The wiring script, relative to a work-tree top (both here and in a fixture). */
 const WIRING_SCRIPT = "scripts/hooks-wiring.ts";
-
-/** The committed hooks directory `core.hooksPath` must name. */
-const HOOKS_DIR = ".husky";
 
 /** Every hook the gate needs; git silently skips any of them that is unusable. */
 const REQUIRED_HOOKS = ["pre-commit", "pre-push", "commit-msg"] as const;
@@ -67,9 +74,6 @@ const SKIP_MESSAGE =
 /** Machine-readable path the fixture's stub `pre-commit` writes when git runs it. */
 const MARKER_NAME = "hook-ran";
 
-/** A path that does not exist, used to shadow the developer's global git config. */
-const NO_GLOBAL_GITCONFIG = path.join(os.tmpdir(), "hooks-wiring-no-global-gitconfig");
-
 /*
  * The exact messages, duplicated here on purpose: a test that imported them from the
  * implementation could not notice the implementation changing them.
@@ -91,13 +95,6 @@ function outsideTreeMessage(value: string): string {
   return `hooks: core.hooksPath names "${value}", which is outside the work tree; the gate must live in the repository.`;
 }
 
-/** One finished child process, reduced to what these assertions read. */
-interface RunResult {
-  status: number | null;
-  stdout: string;
-  stderr: string;
-}
-
 /** A hermetic `git init` fixture holding a copy of the committed hook chain. */
 interface Fixture {
   dir: string;
@@ -109,36 +106,6 @@ interface Fixture {
   wiring: (args: readonly string[], extraEnv?: Readonly<Record<string, string>>) => RunResult;
   setHooksPath: (value: string) => RunResult;
   state: () => { commits: string; porcelain: string };
-}
-
-const tempDirs: string[] = [];
-
-/**
- * Run one child process in `cwd`, with isolated git config and this runner's Node.
- *
- * `extraEnv` is layered last so a case can set exactly the variable it is about; the
- * inherited environment is not trusted to be empty, so nothing else is inherited by name.
- */
-function run(
-  command: string,
-  args: readonly string[],
-  cwd: string,
-  extraEnv: Readonly<Record<string, string>> = {},
-): RunResult {
-  const nodeBin = path.dirname(process.execPath);
-  const result = spawnSync(command, [...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: 20_000,
-    env: {
-      ...process.env,
-      PATH: `${nodeBin}${path.delimiter}${process.env.PATH ?? ""}`,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: NO_GLOBAL_GITCONFIG,
-      ...extraEnv,
-    },
-  });
-  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
 /** Commit count as text, with an unborn HEAD reported as `0` rather than as a failure. */
@@ -180,8 +147,7 @@ function copyCommittedHooks(target: string): void {
 
 /** Create a fresh fixture: `git init`, identity, the real guard, stub sibling hooks. */
 function createFixture(): Fixture {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-wiring-"));
-  tempDirs.push(dir);
+  const dir = createTempDir("hooks-wiring-");
   const marker = path.join(dir, MARKER_NAME);
   mkdirSync(path.join(dir, "scripts"), { recursive: true });
   copyFileSync(path.join(REPO_ROOT, WIRING_SCRIPT), path.join(dir, WIRING_SCRIPT));
@@ -190,13 +156,10 @@ function createFixture(): Fixture {
   copyCommittedHooks(dir);
   writeStubHook(dir, "pre-commit", marker);
   writeStubHook(dir, "pre-push", marker);
-  const git = (args: readonly string[]): RunResult => run("git", args, dir);
+  const git = gitRunner(dir);
   const wiring = (args: readonly string[], extraEnv: Readonly<Record<string, string>> = {}): RunResult =>
     run(process.execPath, [WIRING_SCRIPT, ...args], dir, extraEnv);
-  git(["init", "-q", "."]);
-  git(["config", "--local", "user.email", "fixture@example.test"]);
-  git(["config", "--local", "user.name", "hooks-wiring fixture"]);
-  git(["config", "--local", "commit.gpgsign", "false"]);
+  initFixtureRepo(git);
   // git's own "hook was ignored" advice is two extra stderr lines on the case that is ABOUT
   // an ignored hook; the guard's message is the verdict under test, so the advice is off.
   git(["config", "--local", "advice.ignoredHook", "false"]);
@@ -223,8 +186,7 @@ function createFixture(): Fixture {
  * location is that it is not in the repository.
  */
 function createOutsideHooks(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-outside-"));
-  tempDirs.push(dir);
+  const dir = createTempDir("hooks-outside-");
   copyCommittedHooks(dir);
   return dir;
 }
@@ -241,9 +203,7 @@ function expectRefusedCommit(fixture: Fixture, message: string): void {
   expect(after.porcelain).toBe(before.porcelain);
 }
 
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+afterEach(cleanupTempDirs);
 
 /**
  * A directory that is NOT a git work tree, holding only the wiring script in `scripts/`.
@@ -254,8 +214,7 @@ afterEach(() => {
  * `os.tmpdir()` is outside every repository on the machine running the suite.
  */
 function createNonGitDirectory(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-nogit-"));
-  tempDirs.push(dir);
+  const dir = createTempDir("hooks-nogit-");
   mkdirSync(path.join(dir, "scripts"), { recursive: true });
   copyFileSync(path.join(REPO_ROOT, WIRING_SCRIPT), path.join(dir, WIRING_SCRIPT));
   const top = run("git", ["rev-parse", "--show-toplevel"], dir);

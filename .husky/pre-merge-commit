@@ -1,0 +1,40 @@
+#!/bin/sh -e
+# A SIBLING hook with its own reason to exist. Git creates a merge commit through
+# `pre-merge-commit`, and it chains that hook to `pre-commit` ONLY when a file of this name
+# exists — so a repository that guards the commit path and not the merge path reports success
+# on a merge nothing vetted. Non-firing was indistinguishable from passing, which is why the
+# merge of `feature/contradiction-surfaces` produced no gate output and nobody could tell.
+#
+# It reimplements nothing. The gates are `.husky/pre-commit`'s, reached by `exec`, so there is
+# ONE definition of them; a copy of its command lines here is the drift that made three copies
+# of the claim DDL with only two gated, and it would drift again the first time a gate is added
+# to one file and not the other. The runtime decision travels with them for the same reason:
+# `pre-commit` already refuses to run under a Node major the gates do not accept, and it does so
+# BEFORE any gate line, so asking again here would be a second copy of a shared fact that could
+# answer differently from the one that decides.
+#
+# `fallow:ci` is MEANINGFUL at this point even though `merge-base(main, HEAD)` is `HEAD` — the
+# merge commit does not exist yet, so the first parent IS `HEAD`. The audit compares the STAGED
+# MERGED TREE against the base IT resolved — `origin/main` by default — and a merge that brings
+# content therefore has files to compare; it is not the empty comparison the shape suggests. The
+# refusal is narrower than `base == HEAD` and must not be confused with it: a merge is refused only
+# when the resolved base ALREADY CONTAINS everything `HEAD` has, so the report says
+# `changed_files_count: 0` and `scripts/check-fallow-report.mjs` exits 2 naming that base. A base
+# that merely equals `HEAD` while `origin/main` trails it is a real comparison, and such a merge
+# lands (measured). When the comparison IS empty, the refusal is this repository's own vacuity rule
+# applied honestly — an empty merge measured nothing — and it is refused here rather than waved
+# through.
+#
+# Two merge paths never reach this file, and both are sound: a fast-forward merge creates no merge
+# commit at all, so there is nothing new for a gate to see (every commit it moves onto was already
+# created through `pre-commit` on its own branch), and completing a CONFLICTED merge runs
+# `pre-commit` through the concluding `git commit` instead — the same three gates. Stated, because a
+# path nobody names is the omission this whole file exists to remove.
+#
+# The line below is not decoration. Without it, "the gates ran during this merge" and "this hook
+# does not fire" produce the same transcript, one abort apart, which is the ambiguity this file
+# exists to remove.
+hook_dir=.
+case $0 in */*) hook_dir=${0%/*} ;; esac
+printf '%s\n' 'pre-merge-commit: running the commit gates for this merge through .husky/pre-commit.' >&2
+exec "$hook_dir/pre-commit"

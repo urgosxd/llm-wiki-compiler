@@ -64,7 +64,7 @@
  * {@link SOLE_WRITER_INVENTORY} is.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -76,8 +76,13 @@ import {
   type SkipSite,
 } from "../fixtures/no-database-skip-census.js";
 
-/** The repository root, derived from this file's location (`test/dimensions/`). */
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+/**
+ * The repository root, derived from this file's location (`test/dimensions/`).
+ *
+ * `path`, not `new URL("../..", import.meta.url)`: fallow reads a `new URL` base string as a module
+ * specifier and the audit reports it as an unresolved import — see `docs/fallow-gates.md`.
+ */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /**
  * The production source roots S3's claim is made over, repository-relative.
