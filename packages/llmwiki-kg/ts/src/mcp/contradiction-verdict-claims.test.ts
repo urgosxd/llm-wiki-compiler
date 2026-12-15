@@ -295,7 +295,9 @@ describe.skipIf(skipReason !== false)("an edge-pair verdict names the two rows i
       graph.edges.map((edge) => edge.id).sort(),
     );
   });
+});
 
+describe.skipIf(skipReason !== false)("an edge-pair verdict resolves each claim to what the row states", () => {
   it("resolves each anchored claim to the statement and the force the row states", async () => {
     const { app, stackId } = await compiled();
     const graph = await graphOf(app, stackId);
@@ -313,7 +315,9 @@ describe.skipIf(skipReason !== false)("an edge-pair verdict names the two rows i
       });
     }
   });
+});
 
+describe.skipIf(skipReason !== false)("a resolved claim carries force as two axes and no scalar", () => {
   it("carries both force axes and the statement, and no scalar confidence of its own", async () => {
     const { stackId } = await compiled();
     const [verdict] = await rowsOf(stackId);
@@ -461,7 +465,7 @@ describe.skipIf(skipReason !== false)("the HTTP twin serves the same anchored pa
   });
 });
 
-describe.skipIf(skipReason !== false)("the anchor state is decided by the kind, never by a value", () => {
+describe.skipIf(skipReason !== false)("a pair with only one anchor names no claim", () => {
   it("classifies a half-filled pair as unrecorded and serves no claim for either side", async () => {
     const stackId = await createStack();
     const storedFirst = randomUUID();
@@ -481,7 +485,9 @@ describe.skipIf(skipReason !== false)("the anchor state is decided by the kind, 
     expect(verdict?.["claimA"]).toBeNull();
     expect(verdict?.["claimB"]).toBeNull();
   });
+});
 
+describe.skipIf(skipReason !== false)("a non-uuid anchor is an unknown claim, not a failure", () => {
   it("serves a non-uuid anchor as an unknown claim instead of throwing", async () => {
     const stackId = await createStack();
     // `class:<Name>` is what the `node-ontology` pass compares against, and it is not a uuid. The
@@ -511,7 +517,9 @@ describe.skipIf(skipReason !== false)("the anchor state is decided by the kind, 
       modality: null,
     });
   });
+});
 
+describe.skipIf(skipReason !== false)("a node kind is never promoted to a claim by its ids", () => {
   it("keeps a node kind carrying two real ids classified as no claim at all", async () => {
     const stackId = await createStack();
     const storedFirst = randomUUID();

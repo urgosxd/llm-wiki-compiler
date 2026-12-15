@@ -738,5 +738,7 @@ writes and a served value no writer fills are the same false green.
   guard cases were added after independent verification — a half-filled pair, a non-uuid anchor and a
   node kind carrying two real ids — because a future rule that checked only whether `claim_a_id` held
   a value would satisfy the earlier suite while breaking the invariant that a node id can never be
-  read as a claim.
+  read as a claim. `pnpm run lint` then caught two `describe` callbacks over the 40-line cap that
+  every earlier measurement missed because only `it` bodies were measured, and they were split into
+  one-rule blocks in a follow-up commit because amend is forbidden.
   Risk: item 3 — the payload is pinned.
