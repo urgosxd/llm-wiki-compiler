@@ -59,9 +59,10 @@ The property "a checkout cannot leave HEAD detached" is not available: a `post-c
 
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1-S5 | worker: author `.husky/post-checkout`, wire it into `REQUIRED_HOOKS` | done — Commit: pending close-out |
-| T2 | S6 | worker: committed tests — fires on a sha, silent on a branch, silent on a file checkout; name the partitioner tier | done — Commit: pending close-out |
-| T3 | S7, S8 | worker: extend `AGENTS.md` where it becomes false; name the limits | done — Commit: pending close-out |
+| T1 | S1-S5 | worker: author `.husky/post-checkout`, wire it into `REQUIRED_HOOKS` | done — Commit: 622942538b12d978a8a901543271912ad7266679 |
+| T2 | S6 | worker: committed tests — fires on a sha, silent on a branch, silent on a file checkout; name the partitioner tier | done — Commit: 622942538b12d978a8a901543271912ad7266679 |
+| T3 | S7, S8 | worker: extend `AGENTS.md` where it becomes false; name the limits | done — Commit: 622942538b12d978a8a901543271912ad7266679 |
+| T4 | S7 | worker: pin the REQUIRED_HOOKS decision and the pre-merge-commit gap in a test | this commit |
 
 ## Log
 
@@ -88,3 +89,7 @@ L4 — T1-T3 implemented test-first; no commit made (the work-unit commit is pen
 Convention: an informational hook must exit 0 because `git worktree add` propagates a non-zero `post-checkout` and would fail while leaving the worktree in place.
 
 Convention: a hook that runs no Node is exempt from `.husky/lib/node-runtime.sh`, because that helper exits non-zero when no accepted major is proven and would break the exit-0 rule.
+
+L5 — feature close-out and the T4 pin. The feature-close verifier's verdict was ACCEPT with S1-S8 MET; its measured summary: the implementation landed as `622942538b12d978a8a901543271912ad7266679` (six paths: `.husky/lib/node-runtime.sh`, `.husky/post-checkout`, `AGENTS.md`, `odd/tasks/detached-checkout-tripwire.md`, `scripts/hooks-wiring.ts`, `test/post-checkout-tripwire.test.ts`; 293 insertions, 7 deletions), the pre-commit gate passed 14 tests before that commit and `node scripts/hooks-wiring.ts --verify` exited 0, and the `--verify` triple was measured directly: exit 0 with everything present and no output, exit 0 with `.husky/pre-merge-commit` removed (the documented, unchanged gap), and exit 1 with `.husky/post-checkout` removed with stderr exactly `hooks: .husky/post-checkout is missing, so git would skip it and the commit gate would not run.` The gap T4 closes: `test/hooks-wiring.test.ts` holds its OWN three-entry copy of `REQUIRED_HOOKS` (`pre-commit`, `pre-push`, `commit-msg`), so removing `"post-checkout"` from the real list in `scripts/hooks-wiring.ts` broke no committed test — the unit's central wiring decision was unpinned; that stale duplicate is named here as known debt and NOT repaired in this unit. `test/post-checkout-required-hook.test.ts` copies the real script (self-contained: imports only `node:` builtins, no sibling files needed) and the five hooks into a fresh `git init` fixture and asserts the triple; measured RED against a scratch copy of the script with `"post-checkout"` removed from `REQUIRED_HOOKS` (missing-hook `--verify` exited 0 with empty stderr where the pin expects exit 1), GREEN as written (1 test passed), and the existing suites stayed green (14 tests across `test/post-checkout-tripwire.test.ts` and `test/hooks-wiring.test.ts`). Partitioner tier for the new file is `unit` (`node scripts/test-partition.ts unit` lists it; `integration` does not), because `SPAWN_PATTERNS` does not name `fixtures/hooks-git-fixture` and the scan reads this file's own raw source, not its imports. Package-selection union remains RED at the base on its orphan ratchet only (`FROZEN_ORPHANS` still lists `test/hooks-wiring.test.ts`, 40 expected vs 39 derived); the new file lands in `meta` (meta=88, orphan=39, no `FROZEN_ORPHANS` edit needed). `pnpm run lint` remains RED at the base and neither of this unit's two files appears in its output.
+
+Convention: `--verify` requires every `REQUIRED_HOOKS` entry, while `pre-merge-commit` is documented as an intentional gap pinned green by `test/post-checkout-required-hook.test.ts`.
