@@ -81,8 +81,8 @@ INITIALIZE_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 INITIALIZED_NOTIFICATION='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
-# The 30 names the one published image's MCP surface must advertise: the wiki's 16 plus
-# the fifteen the graph contributes. `list_stacks` exists in BOTH surfaces and is resolved
+# The 32 names the one published image's MCP surface must advertise: the wiki's 17 plus
+# the sixteen the graph contributes. `list_stacks` exists in BOTH surfaces and is resolved
 # in favour of the wiki implementation, so it is counted ONCE — a duplicated name in one
 # `tools/list` is a defect, not a union. Written as a literal list on purpose: a gate
 # that derives its expectation from the code it checks asserts nothing about that code.
@@ -101,6 +101,7 @@ UNION_TOOL_NAMES=(
   traverse_stack get_entities lint_kg accept_finding list_findings graph_health
   kg_maintenance list_link_candidates list_contradictions resolve_contradiction
   list_contradiction_verdicts list_contradiction_blocks resolve_contradiction_block
+  contradiction_veracity
 )
 
 fail() {
@@ -274,13 +275,13 @@ assert_union_tools_list() {
   missing="$(LC_ALL=C comm -23 "$expected" "$served" | tr '\n' ' ')"
   unexpected="$(LC_ALL=C comm -13 "$expected" "$served" | tr '\n' ' ')"
   if [ -n "$missing" ]; then
-    fail "root serve mode: tools/list advertises all 28 union tool names" \
+    fail "root serve mode: tools/list advertises all 32 union tool names" \
       "one tool per name, for all of: ${UNION_TOOL_NAMES[*]}" \
       "recorded but served nowhere: ${missing}"
   fi
   if [ -n "$unexpected" ]; then
     fail "root serve mode: tools/list advertises nothing the record omits" \
-      'exactly the 28 recorded names, no others' \
+      'exactly the 32 recorded names, no others' \
       "served but unrecorded: ${unexpected}"
   fi
   count="$(grep -o '"name":"list_stacks"' "$tools_dump" | wc -l | tr -d ' ')" || count=0

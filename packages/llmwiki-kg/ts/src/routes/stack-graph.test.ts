@@ -38,7 +38,15 @@ useDomainPrefix("stackgraph");
 const GRAPH_BASE = "/domain/kg/stacks";
 
 /** Envelope keys, in the order the response schema declares them. */
-const GRAPH_KEYS = ["stack_id", "node_count", "edge_count", "truncated", "nodes", "edges"] as const;
+const GRAPH_KEYS = [
+  "stack_id",
+  "node_count",
+  "edge_count",
+  "truncated",
+  "nodes",
+  "edges",
+  "withheld",
+] as const;
 
 /** Node keys, in declaration order. */
 const NODE_KEYS = [
@@ -60,6 +68,7 @@ const EDGE_KEYS = [
   "confidence",
   "verified",
   "ontology_classification",
+  "contested",
 ] as const;
 
 interface GraphBody {
@@ -69,6 +78,7 @@ interface GraphBody {
   truncated: boolean;
   nodes: Array<Record<string, unknown>>;
   edges: Array<Record<string, unknown>>;
+  withheld: Record<string, unknown>;
 }
 
 /**
@@ -159,6 +169,9 @@ describe.skipIf(state.skipReason !== false)("stack graph (live database)", () =>
       confidence: 0.75,
       verified: false,
       ontology_classification: { verdict: "accepted", reason: null, offending_type: null },
+      // This fixture writes no verdict rows, which is UNKNOWN and never "uncontested": the
+      // absence of a verdict is not evidence that a judgement was made about this edge.
+      contested: { resolution: "unknown" },
     });
   });
 

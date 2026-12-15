@@ -117,6 +117,69 @@ On dispositions, and counting only what the mechanism would settle if its eviden
 without it), and **four cannot ask at all** (4, 6, 7, 8). The split is not the tier's: an `ABORT`
 and an `ASK` can sit at the same tier, which is why the tier alone must not open the door.
 
+## What a serving surface asserts, and what it withholds
+
+This file is about DETECTION: which classes the tree can decide, and with what evidence. The serving
+consequence is narrower than "the contradiction is shown", and it is recorded here because a reader
+who finds a mark, an absence or a count on a graph read needs to know what that surface is entitled to
+mean. None of the eight classes is decided on a read path, and none of the five statements below
+closes one.
+
+- **`contested` is the only assertion a served edge makes, and everything else is `unknown`.** The
+  linter buys one evaluation per candidate PAIR, so `kg_contradiction_verdicts` holds a row only for a
+  pair that was actually judged. An edge with no row naming it was therefore either never considered
+  or considered and found compatible, and nothing in the tree can tell those apart — so the ABSENCE of
+  a row cannot mean clean. The graph payload
+  (`packages/llmwiki-kg/ts/src/core/stack_graph.ts`, `StackGraphEdgeMark`) serves
+  `{ resolution: "contested", rules }` or `{ resolution: "unknown" }`, and `"uncontested"` is emitted
+  nowhere. A row that names the edge with no contradicting classification is `unknown` too, because a
+  clean evaluation of one PAIR is not a clean EDGE. Nodes carry no mark at all: a verdict anchors
+  relationship rows, and inferring an entity's state from its incident edges would manufacture a claim
+  the data does not contain. Recorded in `docs/mcp-payload-pins.md` (A mark that asserts one state, and
+  a summary that names a judgement instead of a row).
+- **Detection stays offline in the linter, and no read path detects or chooses.** Retrieval cannot
+  detect contradiction even in principle: similarity and opposition are orthogonal axes, so two
+  contradictory claims are near-identical in subject and predicate and opposite in force, and a
+  relevance search ranks them as near-DUPLICATES — conflict disguises itself as redundancy. Every mark
+  and every count a read path serves is DERIVED from a judgement the linter already recorded; none of
+  them forms a judgement, ranks two cases, or picks which of two contradictions a result carries.
+  There is no order to rank on either: no verdict carries a score, and a scalar strength is the wrong
+  instrument for the reason case 5 is about two axes rather than one.
+- **A claim's evidence is a named state, and absence is `unknown`, never `unsupported`.** A row in
+  `relationship_source_documents` is evidence of SUPPORT. Zero rows is not a measurement of no
+  support: an edge written before that table existed, or by a path holding no document, has none. The
+  verdict payload (`packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.ts`) therefore serves each
+  claim's `evidence` as `{ resolution, documents }`, with `resolution: "unknown"` and
+  `documents: null` rather than an empty list — the empty array is a count nobody took wearing the
+  shape of a measurement, and a caller's `documents ?? []` converts "not measured" into "measured
+  zero". This is class 6's mechanism problem stated on the wire: the claim arrives with the
+  attribution it has, or says that it has none. The verdict's own `claimAnchor` keeps the two readings
+  of a missing anchor apart — `not-a-claim` for a node pass, whose subject is not a claim at all, and
+  `unrecorded` for an `edge-pair` verdict written before the anchor column existed. Recorded in
+  `docs/mcp-payload-pins.md` (ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED": a claim's evidence is a named
+  state and a list; and A NULL anchor has two meanings, and one field cannot carry both).
+- **A held row keeps hiding, and the payload reports the count and the judgement instead.** A row
+  under a `kg_contradiction_blocks` row whose status is not `justified` is still filtered out of every
+  serving surface, unchanged: un-hiding a human-resolved block is a contract change nobody asked for.
+  What the graph payload adds is `withheld` — how many rows of each kind the Stack holds under a
+  non-justified block, with the `finding_id` and `rule` of each judgement holding them. It names the
+  judgement and never the withheld row, so "why is this absent" becomes answerable without becoming a
+  disclosure. Absence stops being silent; it does not become visible. Recorded in
+  `docs/mcp-payload-pins.md` (A mark that asserts one state, and a summary that names a judgement
+  instead of a row) and in `docs/kg-mcp.md` (The tools the flow-parity work added, and the
+  contradiction reader).
+- **The aggregate states its own population, and refuses to answer over zero rows.**
+  `contradiction_veracity` counts over `kg_contradiction_verdicts` — `contradiction_cases` has no
+  production writer, so a count over it would report a clean Stack nobody wrote. It carries the table
+  it read, how many rows the answer was formed over, and a label saying what that number counted; for
+  a Stack with no verdict row it answers `409` over HTTP and `isError` over MCP instead of a table of
+  zeros, because zero rows read is not zero contradictions. Recorded in `docs/mcp-payload-pins.md` (A
+  view that states its population, and refuses a population of zero).
+
+The statements above share one shape: a surface may REPORT a judgement, and may never SUPPLY one, and
+every absence it shows is a named state rather than a zero. A reader who wants a verdict should ask the
+linter; a reader who wants to know what the linter said should read the mark.
+
 ## What the claim-force slice covers, and what it does not
 
 The slice that added `polarity`/`modality` to `ontology_relationships` closes **case 5 only**, and

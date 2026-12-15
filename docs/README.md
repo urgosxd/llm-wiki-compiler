@@ -44,7 +44,7 @@ Two rules:
 | `vendor-ingest-e2e.md` | The one lane that drives real extraction and compile end to end against the vendor, and which cheaper suites replace one half of the pipeline each. |
 | `ingest-dimension-observability.md` | Why a dimension that never runs leaves no trace: the two silent-skip sites, measured, and what a settled run reports since. |
 | `mcp-payload-pins.md` | Why specific MCP payload keys are deliberate — an optional field means unknown, never zero — so a later reader does not "fix" them. |
-| `contradiction-false-positives.md` | The eight classes that make an apparent contradiction false, the three dispositions, and which class any guard in the tree can actually fire on. |
+| `contradiction-false-positives.md` | The eight classes that make an apparent contradiction false, the three dispositions, which class any guard in the tree can actually fire on, and what a serving surface now asserts (`contested`), withholds and counts about a judgement. |
 | `kg-mcp-stdio-entrypoint.md` | Why the old "the graph tools need no `serve` entrypoint" argument is obsolete, and what the container's default mode serves now. |
 | `finding-questions-contract.md` | The finding-questions and run-token contract, written so a consumer can implement against it without opening this repository. |
 | `provider-endpoint-resolution-hazards.md` | The two ways a provider setting silently lies: the endpoint it ignores, and the 200 that proves nothing. |

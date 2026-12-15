@@ -16,13 +16,15 @@
 
 /**
  * The union the one image must advertise, sorted: the 17 wiki tools this server registers plus the
- * fifteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 31 names and not 32. The three KG
+ * sixteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 32 names and not 33. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
  * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
  * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
  * resolver of the rows it persists — and are here for the same reason: all three are served by this
  * image, so an inventory that omitted any of them would be a lie about the surface.
+ * `contradiction_veracity` is the derived view over the rows the verdict reader serves, and it is
+ * here for that reason too.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
  * first, then this package's registry order, which puts `lint_kg` before `accept_finding` and both
@@ -32,6 +34,10 @@
 export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "accept_finding",
   "compile_wiki",
+  // The DERIVED veracity view: one aggregate document over the verdict rows the verdict reader
+  // serves, refused with a status when the Stack holds no verdict row at all
+  // (`mcp/contradiction-veracity.ts`).
+  "contradiction_veracity",
   "export_okf",
   "get_context_pack",
   "get_entities",

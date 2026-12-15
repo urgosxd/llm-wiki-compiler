@@ -41,8 +41,11 @@
  *
  * ## Why the lists are PARSED and not restated
  *
- * A test that writes the 35 file paths and the 44 table names back out proves only that two copies
- * of the same list agree; it goes green the moment both copies lose the same line. So both arrays
+ * A test that writes the 41 file paths and the 49 table names back out proves only that two copies
+ * of the same list agree; it goes green the moment both copies lose the same line. (Both figures are
+ * prose, not assertions: counted at the close-out of the contradiction-surfaces feature with the
+ * parsing rule the next paragraph states, over `scripts/apply-schemas.sh` — 41 `SCHEMA_FILES` entries
+ * and 49 `REQUIRED_TENANT_TABLES` entries there.) So both arrays
  * are read out of the runner's own source, following the parsing approach its existing consumer
  * uses (`scripts/schema-parity-check.ts`, the `schemaFiles`/`quotedPaths` pair): find
  * `<NAME>=(`, stop at the `)` in column zero the runner closes every array with, drop blank and
@@ -50,7 +53,7 @@
  * are these three groups and nothing else: the entries case one pins BY NAME, the ordering anchors
  * case three names, and the two control literals the declarer sweep is calibrated with (a table that
  * is certainly declared and one that is certainly not). Neither array is copied into this file, and
- * the numbers 35 and 44 appear in this header as prose, never as assertions.
+ * the numbers 41 and 49 appear in this header as prose, never as assertions.
  *
  * ## Why every failure names its entry
  *
@@ -148,12 +151,40 @@ const FENCED_CLASSIFICATION =
 /** Source retirement: `wiki.removed_pages` and the pages a retraction deletes. */
 const REMOVED_PAGES = "packages/wiki/src/dimensions/wiki/migration_wiki_removed_pages.sql";
 
+/**
+ * The claim-id indexes on `contradiction_cases` (`odd/tasks/contradiction-surfaces.md`, T4a).
+ *
+ * Pinned for a DIFFERENT hazard than the four above, and the difference is why it is named here
+ * instead of left as an ordinary entry. Those are lines a merge resolution can lose; this one is a
+ * line that can be forgotten from the start while every other gate stays green. `schema.sql` carries
+ * the same `create index` statements as their mirror and is ITSELF an entry of this array, so an
+ * index found in a runner-built database is satisfiable by either path and cannot witness that this
+ * file was applied; `scripts/schema-parity-check.ts` does not compare indexes at all. The pin is the
+ * only witness that the registration exists, and deleting the line from `SCHEMA_FILES` must fail it.
+ */
+const CASE_CLAIM_INDEXES = "packages/llmwiki-kg/db/migration_contradiction_case_claim_indexes.sql";
+
+/**
+ * The claim anchor on `kg_contradiction_verdicts` (`odd/tasks/contradiction-surfaces.md`, T4c).
+ *
+ * Pinned for the same hazard as the entry above, on the table production actually writes: its
+ * `schema.sql` mirror carries the same columns and indexes and `schema.sql` is ITSELF an entry of
+ * this array, so a catalog that reports the anchors is satisfiable by either path and cannot
+ * witness that this file was applied -- and `scripts/schema-parity-check.ts` compares columns but
+ * not indexes. Without the registration an operator upgrade would silently produce verdicts with no
+ * referent. The pin is the only witness that the registration exists, and deleting the line from
+ * `SCHEMA_FILES` must fail it.
+ */
+const VERDICT_CLAIM_ANCHOR = "packages/llmwiki-kg/db/migration_contradiction_verdict_claim_anchor.sql";
+
 /** The schema-file entries a merge must keep BY NAME, with the chain that added each. */
 const PINNED_SCHEMA_FILES: readonly string[] = [
   FENCED_BLOCKS,
   REMOVED_FENCED_BLOCKS,
   FENCED_CLASSIFICATION,
   REMOVED_PAGES,
+  CASE_CLAIM_INDEXES,
+  VERDICT_CLAIM_ANCHOR,
 ];
 
 /** The tenant tables a merge must keep BY NAME: the fenced pair plus the retraction table. */

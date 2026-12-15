@@ -113,3 +113,35 @@ alter table kg_contradiction_verdicts force row level security;
 drop policy if exists tenant_isolation on kg_contradiction_verdicts;
 create policy tenant_isolation on kg_contradiction_verdicts
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ------------------------------------------------------------
+-- The claim anchor: WHICH two claims a judgement was about
+-- ------------------------------------------------------------
+-- A verdict records what a judgement was about, and for the relationship pass that is two
+-- `ontology_relationships` rows. `claim_a_id` / `claim_b_id` hold their ids, filled at the write
+-- site from the candidate's own two edges; the two node passes write NULL for both, because a node
+-- verdict's subject is an entity or a `class:<Name>` literal and not a claim at all.
+--
+-- NULLABLE on purpose: every row written before the anchor existed has no referent and a backfill is
+-- not authorized, so `not null` would fail on those rows or force an invented claim id. NO foreign
+-- key, also on purpose: a verdict must outlive the edge it judged -- `on delete cascade` would erase
+-- the record of a judgement when the asserted row is retired, and `on delete restrict` would block
+-- retiring a contradicted edge, which is what the retirement path exists to do. `finding_id` above
+-- is bare `text` for the same family of reasons. A NULL anchor is a FACT about the row, rendered as
+-- UNKNOWN by the reader (`core/lint/contradiction-verdict-store.ts`), never as an absent claim.
+--
+-- The two indexes serve the derived mark's per-row "which verdicts judged this" lookup, and both
+-- lead with `stack_id`: the same shape, and the same reason, as `idx_cases_claim_a` /
+-- `idx_cases_claim_b` on `contradiction_cases`.
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, where the same four statements sit beside this
+-- table's own RLS block; keep both in step. `migration_contradiction_verdict_claim_anchor.sql` is the
+-- UPGRADE for a database that predates these columns, and it stays its own file because a migration
+-- an operator already ran is never rewritten. This file must carry the same shape, or a fresh
+-- database that applies only the registered file set would reach a `kg_contradiction_verdicts`
+-- without them -- which is the drift `test/schema/kg-contradiction-findings-mirror.test.ts` refuses.
+alter table kg_contradiction_verdicts add column if not exists claim_a_id text;
+alter table kg_contradiction_verdicts add column if not exists claim_b_id text;
+
+create index if not exists idx_verdicts_claim_a on kg_contradiction_verdicts (stack_id, claim_a_id);
+create index if not exists idx_verdicts_claim_b on kg_contradiction_verdicts (stack_id, claim_b_id);

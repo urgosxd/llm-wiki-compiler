@@ -131,6 +131,22 @@ create table if not exists contradiction_cases (
 -- so the pair is the index. Without it the filter is correct and scans the whole Stack.
 create index if not exists idx_cases_stack_state on contradiction_cases (stack_id, state);
 
+-- The pair lookup: "every case whose claim is edge X", which is what a derived mark over a served
+-- row reads. `stack_id` leads, exactly as on `idx_assessment_cache_claim_a` / `_b` below, because
+-- every read of this registry is already scoped to one Stack. The predicate these serve is TEXT
+-- equality against the rendered uuid -- `claim_a_id = ontology_relationships.id::text` -- never a
+-- cast on the indexed column.
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, where the same two statements sit beside
+-- `idx_cases_stack_state`; keep both in step. They are ALSO declared in
+-- `migration_contradiction_case_claim_indexes.sql`, the upgrade an operator runs for a database
+-- that already holds the registry, and every copy is `create index if not exists`, so applying the
+-- registered file set is a no-op here and no ordering of the two files can fail. Additive on
+-- purpose: `idx_cases_stack_state` stays, because replacing it would charge these indexes to every
+-- `(stack_id, state)` read.
+create index if not exists idx_cases_claim_a on contradiction_cases (stack_id, claim_a_id);
+create index if not exists idx_cases_claim_b on contradiction_cases (stack_id, claim_b_id);
+
 -- ------------------------------------------------------------
 -- Transitions: append-only, and undeletable by construction
 -- ------------------------------------------------------------

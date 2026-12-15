@@ -30,8 +30,11 @@ vi.mock("../core/llm_clients.js", async (importOriginal) =>
   (await import("./quarantine-seams.js")).llmSeam(await importOriginal()),
 );
 
+import { sql } from "drizzle-orm";
+
 import type { AffectedRowInput } from "../core/contradiction/affected-rows.js";
-import { state } from "./aks-harness.js";
+import { database, state } from "./aks-harness.js";
+import { withFixtureTenant } from "./fixture-tenant.js";
 import {
   answerBlock,
   contextView,
@@ -185,6 +188,44 @@ it.skipIf(skip)("keeps serving nothing on all five surfaces after the block is r
   expect(view.nodes.map((node) => node.label)).not.toContain("Quota Policy");
   expect(context.entities).not.toContain("Quota Policy");
   expect(context.relationships).not.toContain("HAS");
+});
+
+/**
+ * Overwrite one block's status with a value OUTSIDE this build's vocabulary.
+ *
+ * `kg_contradiction_blocks.status` carries no CHECK, deliberately (`db/schema.sql`: the closed
+ * vocabulary lives in TypeScript, and a constraint over live rows is a migration failure waiting
+ * for the first unexpected value an older derivation left). Its only writer,
+ * `resolveContradictionBlock`, refuses anything outside the three, so the value has to be written
+ * here directly — which is exactly the situation the predicate must survive in production.
+ */
+async function writeUnknownBlockStatus(graph: QuarantineGraph, status: string): Promise<void> {
+  await withFixtureTenant(database(), { stackId: graph.stackId }, async (tx) => {
+    await tx.execute(sql`
+      update kg_contradiction_blocks set status = ${status} where stack_id = ${graph.stackId}
+    `);
+  });
+}
+
+it.skipIf(skip)("fails CLOSED on a block status this build does not know", async () => {
+  const graph = await seedGraph();
+  await holdRows(graph, heldRows(graph));
+  // `escalated` is not one of `open | justified | rejected`. The predicate reads "not justified"
+  // rather than "open or rejected" so that this row STAYS HIDDEN: a status this build cannot
+  // interpret must never publish held content. Fails closed BY DESIGN, not by accident.
+  await writeUnknownBlockStatus(graph, "escalated");
+
+  const [entities, view] = await Promise.all([getEntitiesText(graph), graphView(graph)]);
+
+  expect(entities).not.toContain("Quota Policy");
+  expect(view.nodes.map((node) => node.label)).toEqual([
+    "Gateway",
+    "Embedding Model",
+    "Rate Limit",
+    "Orphan",
+  ]);
+  expect(view.edges.map((edge) => edge.type)).toEqual(["USED_BY", "LIMITS"]);
+  expect([view.node_count, view.edge_count]).toEqual([4, 2]);
 });
 
 it.skipIf(skip)("hides an entity no edge touches and leaves every neighbour served", async () => {

@@ -1,0 +1,64 @@
+-- ============================================================
+-- Migration: the claim anchor a verdict was formed on (additive, idempotent, no data change)
+-- ============================================================
+-- Run once against an existing database, after `schema.sql`, or -- which is what an operator
+-- actually does -- let `scripts/apply-schemas.sh` apply it in the order that file registers.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with the same
+-- effect. `schema.sql` is the container's own init script, so a fresh volume gets both columns and
+-- both indexes from it and never runs this file; this file is the upgrade a database that already
+-- exists needs. Keep both in step, for the reason `migration_kg_retirement.sql` states: a mirror
+-- that drifts from its migration is two shapes of one schema, and `scripts/schema-parity-check.ts`
+-- compares a live database against every registered file, so drift shows up as a parity failure
+-- instead of as a silent difference.
+--
+-- ## Non-destructive by construction
+--
+-- No `drop table`, no `drop column`, no `drop index`, no `truncate`, no rebuild, no volume reset,
+-- no UPDATE and NO BACKFILL. Both columns arrive through `add column if not exists` and both
+-- indexes through `create index if not exists`, so re-running this file on an up-to-date database
+-- is a no-op -- which matters because `scripts/apply-schemas.sh` replays its whole list on every
+-- apply. Each column is nullable with no default, which makes it a catalog-only change that
+-- rewrites no row, and neither index is unique or partial, so no existing row can be rejected by
+-- it. No row is read, written or rewritten.
+--
+-- ## Why the columns are NULLABLE, and what that means
+--
+-- Every verdict row written before this file has no referent, and a backfill is NOT authorized: the
+-- pair was discarded at the write site and cannot be recovered from anything stored (measured --
+-- `candidate_key` is a plaintext composite of ENTITY ids whose derivation differs from the registry
+-- key, so parsing it would re-derive a fact the writer held, and re-deriving a discarded fact is
+-- strictly worse than recording it). `not null` would either fail on those rows or force an
+-- invented value, and an invented claim id is a fabricated judgement. A NULL anchor is therefore a
+-- FACT about the row -- "this verdict predates the anchor" -- never a gap to be filled by guessing,
+-- which is why a reader of this surface must render it as UNKNOWN rather than as an absent claim.
+--
+-- ## Why there is NO foreign key, deliberately
+--
+-- A verdict must OUTLIVE the edge it judged. A foreign key to `ontology_relationships` would give
+-- exactly two choices and both are wrong: `on delete cascade` erases the record of a judgement when
+-- the asserted row is retired, so the history of what was decided disappears with the data it was
+-- about; `on delete restrict` blocks retiring a contradicted edge, which is the one thing the
+-- retirement path exists to be able to do. The column is therefore bare `text`, exactly as
+-- `finding_id` on the same table is bare `text` with no key declared. The columns also cannot be a
+-- key themselves: one claim legally appears in MANY verdicts, and a pair may recur under a
+-- different `candidate_key`.
+--
+-- ## Why the two indexes belong in this file
+--
+-- The derived mark (T4b) resolves, for each served row, WHICH verdicts judged it, and that is a
+-- lookup by claim id per served row. Leaving the table production actually writes unindexed while
+-- `contradiction_cases` carries claim indexes would reproduce, one table over, the
+-- sequential-scan-per-served-row defect T4a exists to prevent: the answer would be correct and the
+-- cost would scale with the verdict count instead of with the answer. These two indexes are the
+-- same shape as T4a's `idx_cases_claim_a` / `_b` and lead with `stack_id` for the same reason:
+-- every read of this table is already scoped to one Stack, so one index serves the tenant predicate
+-- and the claim predicate together instead of two racing each other, and one index per column is
+-- what lets the "either side of the pair" lookup be an index scan on both arms.
+alter table kg_contradiction_verdicts add column if not exists claim_a_id text;
+alter table kg_contradiction_verdicts add column if not exists claim_b_id text;
+
+create index if not exists idx_verdicts_claim_a on kg_contradiction_verdicts (stack_id, claim_a_id);
+create index if not exists idx_verdicts_claim_b on kg_contradiction_verdicts (stack_id, claim_b_id);

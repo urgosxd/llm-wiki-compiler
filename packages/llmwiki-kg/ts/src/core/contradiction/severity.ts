@@ -57,8 +57,13 @@ import type { SemanticClassification, SemanticConflictAssessment } from "../sema
  * `partial_conflict` is an overlap, not a contradiction, so it is not a member: the
  * gate keeps the most severe findings and does not become a second classifier by
  * relabelling a weaker one as severe.
+ *
+ * EXPORTED because the vocabulary is not this gate's private business: a serving surface that
+ * marks a row as contested must classify by the same set the JUDGEMENT did
+ * (`core/stack_graph.ts`, the derived mark). A copy of this list in the reader would agree with
+ * it today and drift the first time a classification is added here, and nothing would fail.
  */
-const CONTRADICTORY_CLASSIFICATIONS: readonly SemanticClassification[] = Object.freeze([
+export const CONTRADICTORY_CLASSIFICATIONS: readonly SemanticClassification[] = Object.freeze([
   "direct_contradiction",
 ]);
 

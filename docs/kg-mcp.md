@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 30 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 32 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,19 +67,26 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 30 tools, and `list_stacks` answered by the wiki
+## The union: 32 tools, and `list_stacks` answered by the wiki
 
-The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's fifteen (`MCP_TOOLS`,
+The surface is the union of the wiki's 17 tools (`WIKI_MCP_TOOL_NAMES`,
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's sixteen (`MCP_TOOLS`,
 `packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose five contradiction tools are declared in
-`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`), minus the name both
-declare: **30 names**, with `list_stacks` advertised **once**. Four of the fifteen graph tools are
-HTTP clients of the graph API; the other eleven work on the Stack's stored rows instead — `lint_kg`,
+`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` and whose derived veracity view is declared
+in `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`), minus the name both
+declare: **32 names**, with `list_stacks` advertised **once**. Those two counts are measured, not
+carried: 17 is the length of the `WIKI_MCP_TOOL_NAMES` array (`packages/wiki/src/mcp/tool-names.ts`)
+and 32 is the length of `EXPECTED_UNION_TOOLS` (`test/mcp/union-inventory.ts`), which
+`test/mcp/union-inventory-matches-registries.test.ts` derives from BOTH live registries with
+`UNION_YIELDS_TO_WIKI` applied — 17 + 16 − 1.
+Four of the sixteen graph tools are
+HTTP clients of the graph API; the other twelve work on the Stack's stored rows instead — `lint_kg`,
 `list_findings`, `list_contradictions` and `list_contradiction_verdicts` read them, `graph_health`
 measures them, `list_link_candidates` proposes from them, `accept_finding` records one decision in
 them, `resolve_contradiction` records one verdict in them, `list_contradiction_blocks` reads the
 quarantine their grave judgements opened, `resolve_contradiction_block` closes one of those blocks,
-and `kg_maintenance` runs the three maintenance operations the HTTP routes own. The three
+`contradiction_veracity` counts the verdict rows the reader above serves, and `kg_maintenance` runs
+the three maintenance operations the HTTP routes own. The three
 flow-parity tools are
 [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
@@ -98,6 +105,7 @@ so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`,
 `graph_health`, `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
 `list_contradiction_verdicts`, `resolve_contradiction`, `list_contradiction_blocks` and
 `resolve_contradiction_block` join the surface while the graph's `list_stacks` does not.
+`contradiction_veracity` joins it last, as the aggregate over the verdict rows the reader serves.
 The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
@@ -137,6 +145,7 @@ the nine that do not say why.
 | `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
 | `list_contradiction_blocks` | absent (its whole schema is `stackId` and an optional `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the QUARANTINE rows, not graph rows: a block records that acting on a judgement was suspended, and `kg_contradiction_blocks` carries no graph verdict to narrow |
 | `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution` and an optional `note`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the quarantine rows, not graph rows: it records a verdict, a note and an instant on one `kg_contradiction_blocks` row and returns no rows to narrow |
+| `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -847,8 +856,10 @@ entry, the handler at `packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.ts`
 `GET /stacks/:stackId/contradiction-verdicts`
 (`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.ts`), which serves the same payload
 unwrapped. Both read through ONE function, `readContradictionVerdicts`
-(`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`), and neither composes
-anything: the rows are that read's own `StoredContradictionVerdict` values, serialised.
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`), and neither transport composes
+anything: the rows are that read's own `StoredContradictionVerdict` values, serialised. The read
+itself resolves each recorded claim anchor against `ontology_relationships`, so the evidence a
+verdict serves is the graph's own statement rather than a second opinion about it.
 
 **A different table, because an evaluation is not a finding.** `kg_contradiction_findings` holds
 conclusions. A candidate the severity gate rejected produced none: the model answered, the answer was
@@ -874,19 +885,127 @@ ceilings — bill nothing, so no model judged those candidates and none of them 
 paid and this is what came back" and "we never asked" are different facts, and a reader that
 conflated them would read a never-billed skip as a judgement.
 
-**Every column the row holds is served**, in the store's own order: `stackId`, `candidateKey`,
-`kind`, `rule`, `classification`, `severityBand`, `confidence`, `sufficiency`, `explanation`,
-`becameFinding`, `findingId`, `runs`, `firstSeenAt`, `lastSeenAt`. `kind` is which pass produced the
-evaluation — `edge-pair`, `node-node` or `node-ontology` — and `rule` is the finding rule that pass
-raises (`kg.semantic-contradiction`, `kg.semantic-node-conflict`, `kg.semantic-type-mismatch`), so a
-client reads a verdict in the same vocabulary it reads a finding. The five judgement columns are
-nullable with no default, because absence is honest and a zero would read as an answer nobody gave.
+**Every column the row holds is served**, in the store's own order, and the two claims it names are
+resolved beside it: `stackId`, `candidateKey`, `kind`, `claimAnchor`, `claimAId`, `claimBId`,
+`claimA`, `claimB`, `rule`, `classification`, `severityBand`, `confidence`, `sufficiency`,
+`explanation`, `becameFinding`, `findingId`, `runs`, `firstSeenAt`, `lastSeenAt`. `kind` is which
+pass produced the evaluation — `edge-pair`, `node-node` or `node-ontology` — and `rule` is the
+finding rule that pass raises (`kg.semantic-contradiction`, `kg.semantic-node-conflict`,
+`kg.semantic-type-mismatch`), so a client reads a verdict in the same vocabulary it reads a finding.
+The five judgement columns are nullable with no default, because absence is honest and a zero would
+read as an answer nobody gave.
+
+**The two claims the judgement was about.** `claimAId` and `claimBId` name the two
+`ontology_relationships` rows the evaluation compared — the touched edge first, its peer second — and
+they are RECORDED at the write site rather than re-derived when the payload is built. Only
+`edge-pair` carries an anchor, because only that pass compares claims: a claim is a projection of
+one relationship row, while `node-node` compares two `ontology_entities` rows and `node-ontology`
+compares one entity against the literal `class:<Name>` of its declared class. Neither of those ids
+names a claim, so both node kinds carry `null` here BY DESIGN. An entity id or a `class:` string
+stored in this position would answer no relationship row at all, and would then read as a claim that
+does not exist — absence wearing the shape of a measurement.
+
+**`claimAnchor` is what tells the two nulls apart.** It is `claim-pair` when both anchors are
+recorded, `not-a-claim` for a node pass (this evaluation was never about a claim: a stated fact, not
+a gap) and `unrecorded` for an `edge-pair` row written before the anchor was recorded (an unknown).
+`claimAId: null` on its own does not say which of the two it is, so reading a null claim as "unknown"
+without checking the discriminator is the mistake this key exists to prevent.
+
+**What a claim resolves to, and what is never invented.** For a recorded anchor, `claimA` and
+`claimB` carry the claim's `statement`, its force as `polarity` plus `modality`, and a `resolution`;
+for a node kind both are `null`, never an empty claim. The content comes from the relationship row
+and the statement is COMPOSED by `normalizeEdge`
+(`packages/llmwiki-kg/ts/src/core/contradiction/normalize.ts`) as `<subject> <predicate> <object>`, not
+read from a column. The force travels as two axes and never as one scalar confidence: "a model that
+was unsure" and "a deterministic rule that was wrong" both produce a single number, so one number
+cannot tell them apart. It is the force the classifier read, which means a row that states none
+reads as a plain positive assertion rather than as a blank. An anchored claim that was retired, or
+that no row answers, reads `resolution: "unknown"` while the VERDICT is still served: a judgement
+does not stop having happened when the row it judged goes.
+
+**The documents behind a claim, as a LIST.** Each claim carries one more key, `evidence`, holding
+`{ resolution, documents }`. `documents` is every stored document that stated the claim —
+`documentId`, `filename`, `storagePath`, `sizeBytes` and `contentType` — read through
+`relationship_source_documents` -> `stack_documents` (`packages/llmwiki-kg/db/schema.sql`, GROUP 17
+and GROUP 3). The hop is EDGE level and it is a SET: the attribution table is keyed
+`(relationship_id, document_id)`, so one claim may cite MANY documents, and a single document field
+would answer one source for a claim two sources stated. The rows arrive in the order they became
+sources, and the whole Stack's claims are resolved by one statement per table rather than one per
+claim.
+
+**`A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED".`** That is the
+schema's own sentence beside the attribution table, and it governs `evidence`. Every edge written
+before that table existed has zero rows there, and so does every row a path that holds no document
+wrote — a backfeed, a consolidation, a repair — so an empty list would report a count nobody took.
+The claim therefore answers `resolution: "unknown"` with `documents: null` when nothing measured it,
+and `resolution: "stated"` with the list when something did. The two resolutions are INDEPENDENT: a
+claim the graph still states (`claimA.resolution: "stated"`) can have UNKNOWN evidence, and that
+combination is the exact false green this surface removes. `[]`, `0` or the word "unsupported" in
+place of the unknown state is a defect, not a formatting choice.
+
+**A closed attribution is not support.** A document that stopped being a source gains `detached_at`
+and KEEPS its row, so forgetting a document closes its attribution instead of erasing it
+(`packages/llmwiki-kg/ts/src/core/source-forget.ts`). This read splices that same
+`detached_at is null` predicate, which is why a forgotten document never appears in `documents`: the
+filter the retirement rule reads is what decides what support is, and it is one definition rather
+than two. A claim whose every attribution row is closed therefore reads UNKNOWN, not empty. The
+supersession columns on `stack_documents` are a different axis that no write path sets
+(`packages/llmwiki-kg/ts/src/core/kg-events/column-policy.ts`), so they are neither filtered nor
+served.
 
 **The answers, told apart.** An empty array means this Stack's compiles billed nothing, which is a
 successful answer; a Stack id that names NO row is refused with the resolver's own sentence instead,
 because `[]` for a Stack that does not exist would report a Stack that never paid for a judgement.
 Over HTTP that refusal is the sibling routes' `404`, and an id that is not a UUID is the router's
 `422`. No LLM call is made on either transport and nothing is written.
+
+#### `contradiction_veracity`: the aggregate a Stack's verdicts form
+
+`contradiction_veracity` answers a **derived view** of one Stack's contradiction state as one JSON
+document (`packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts` is its registry entry and its
+handler, the aggregate at
+`packages/llmwiki-kg/ts/src/core/lint/contradiction-veracity.ts`). Its HTTP twin is
+`GET /stacks/:stackId/contradiction-veracity`
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-veracity.ts`), which serves the same payload
+unwrapped. The two readers above answer LISTS; this answers the shape of the same rows, so a client
+learns how a Stack is doing without paging every evaluation it paid for.
+
+**It counts `kg_contradiction_verdicts`, never `contradiction_cases`.** `contradiction_cases` holds
+the six-state registry vocabulary and has NO production writer — `openCase`
+(`packages/llmwiki-kg/ts/src/core/registry/case-store.ts`) is reached only by a test harness, while
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-stages.ts` writes verdicts and never a case — so a
+count over it would report zeros for a Stack nobody wrote. The verdict table is the one production
+fills, and it is the population this view states.
+
+**The population is part of the answer.** `population` names the table (`kg_contradiction_verdicts`),
+the number of verdict rows the document was formed over (`verdictRowsRead`), and what that number
+counted in words (`label`), so no breakdown can be read without knowing what it is a breakdown OF.
+One `group by` produces every figure: `byClassification`, `bySeverityBand` and `byRule`. All three
+judgement columns are nullable, and a NULL answer is counted under `unanswered` rather than dropped,
+because dropping it would make the buckets silently under-sum the population beside them.
+
+**No scalar confidence, not even averaged.** A single number cannot tell "a model that was unsure"
+from "a deterministic rule that was wrong" — both produce `0.6` — which is the argument that keeps
+`polarity` and `modality` separate fields (`packages/llmwiki-kg/ts/src/core/semantic/types.ts`). The
+distribution over the existing `classification` is served instead, and neither `confidence` nor
+`sufficiency` appears anywhere in the document.
+
+**`anchors` states how much of the population the claim evidence reaches.** `recordedPair` counts the
+`edge-pair` rows whose two anchors are stored, `notEdgePair` counts the two node passes — which have
+no claim to name, so they are anchorless BY DESIGN — and `nullAnchor` counts every row without a
+recorded pair, so `nullAnchor - notEdgePair` is exactly the part whose anchor was never recorded,
+and `nullAnchor + recordedPair` is the population. Half a pair counts as no pair: the same rule the
+verdict reader applies (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`).
+
+**The answers, told apart, and one of them is LOUD.** A Stack with at least one verdict row answers
+`200` with the view. A Stack with ZERO verdict rows is REFUSED — `isError` with the sentence `No
+contradiction verdict rows were read for Stack '<id>' in kg_contradiction_verdicts: zero rows read
+is not zero contradictions.` over MCP, and `409` carrying that same sentence over HTTP — because a
+document of zeros cannot distinguish a Stack that was read and holds nothing from a Stack nothing
+was read for, and this repository has paid for that class of false green before. A Stack id that
+names NO row keeps the resolver's own sentence instead — `Error: Stack '<id>' not found` over MCP,
+the sibling routes' `404` over HTTP — so "there is no such Stack" and "there is nothing to count"
+never collapse into one answer. No LLM call is made on either transport and nothing is written.
 
 #### `resolve_contradiction`: the verdict a human records
 
@@ -981,6 +1100,48 @@ before the filter existed.
 silently omitted rows would not be a copy of the Stack. The rendered pages are a synthesis of what
 the documents said, which a quarantined edge does not un-say. A client that needs to know what is
 held reads `list_contradiction_blocks`, which is the answer surface for exactly that question.
+
+**Two payload members make contradiction state and its absence answerable, and neither of them is a
+disclosure.** They are ADDED to `GET /domain/kg/stacks/{stackId}/graph` and nothing existing was
+renamed, removed or restructured.
+
+`edges[].contested` is a NAMED state derived at read time from `kg_contradiction_verdicts`, the
+table the compile actually writes:
+
+- `{ "resolution": "contested", "rules": [...] }` is an ASSERTION — a stored verdict says a pair
+  this edge belongs to is contradictory, and `rules` names the judgements that said so.
+- `{ "resolution": "unknown" }` is everything else, and the payload never emits `"uncontested"`.
+  The linter buys one evaluation per CANDIDATE PAIR, so an edge carries a verdict row only if some
+  pair involving it was judged. Zero rows does not mean the edge is clean; it means the system
+  cannot tell "never considered" from "considered and found compatible", and neither can a reader.
+  A verdict whose classification is not contradictory — including a `compatible` answer — is not
+  an assertion either: one compatible PAIR is not a clean EDGE, because every other pair that edge
+  belongs to is still unevaluated.
+
+NODES CARRY NO MARK AT ALL. A verdict anchors `ontology_relationships` rows and nothing else, so a
+node's state would have to be inferred from its incident edges, which would manufacture a claim the
+data does not contain. The entity half is recorded as undeliverable rather than faked.
+
+`withheld` reports what this Stack is holding, not what one page would have carried: `{ nodes: {
+count, reasons }, edges: { count, reasons } }`, where a reason is `{ finding_id, rule, count }`. The
+number is Stack-wide — every row of each kind that a judgement holds under a block that is not
+`justified` — so a row your `limit`, `min_confidence`, `accepted_only` or a retired edge would have
+excluded anyway is still counted, and it can exceed what one filtered page would have shown. The two
+kinds are separate because the graph serves both. `count` is DISTINCT ROWS and a reason is per
+judgement, so the reasons out-sum the count when one row is held twice — the row was withheld once
+and is attributable twice. The read
+behind it is the COMPLEMENT of the predicate that hides rows (`<> 'justified'`, so a status this
+build does not know fails closed and is counted too); the two must stay in step, because a summary
+computed by a second query is free to disagree with the filter and then it is a lie rather than a
+measurement. It names the FINDING and never the row: a client takes a finding id to
+`list_contradiction_blocks` and asks what is being held, while the payload itself carries no id, no
+label and no type of anything it withheld. That is this feature's LIMIT: it makes "why is this
+absent" answerable, not absent rows visible.
+
+A zero `count` is a MEASUREMENT, not a fabricated one. Every member of the payload is built inside
+the request transaction after the Stack resolver succeeded, so a Stack that does not exist answers
+that resolver's `404` and never reaches the object at all; a served Stack always comes from a
+statement that ran. `0` means "read and found none" and cannot mean "not read".
 
 #### `resolve_contradiction_block`: the one-way transition that closes a block
 

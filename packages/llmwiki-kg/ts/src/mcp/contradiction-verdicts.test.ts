@@ -70,11 +70,21 @@ const WITHHELD_CONFIDENCE = 0.4;
 /**
  * Every key one served verdict carries. A LIST, not a set: a column dropped on the way out is a
  * fact nobody can reach, which is the defect this reader exists to close.
+ *
+ * The four anchor keys follow `kind` because the kind is what decides whether a claim exists at all:
+ * `claimAnchor` names which of the three states the row is in (`claim-pair`, `not-a-claim`,
+ * `unrecorded`), so the two different NULL anchors on `claimAId` / `claimBId` never collapse into
+ * one reading.
  */
 const VERDICT_KEYS = [
   "stackId",
   "candidateKey",
   "kind",
+  "claimAnchor",
+  "claimAId",
+  "claimBId",
+  "claimA",
+  "claimB",
   "rule",
   "classification",
   "severityBand",
@@ -87,6 +97,14 @@ const VERDICT_KEYS = [
   "firstSeenAt",
   "lastSeenAt",
 ];
+
+/**
+ * Every key one served CLAIM carries, sorted, and the one place the claim's shape is pinned.
+ *
+ * `evidence` is the documents that stated the claim (`{ resolution, documents }`), so the shape is
+ * four keys about the assertion and one about its support.
+ */
+const CLAIM_KEYS = ["evidence", "modality", "polarity", "resolution", "statement"];
 
 /** The engine's own answer, carrying the vendor confidence a case needs. */
 function systemOne(confidence: number): SystemOneAnswer {
@@ -103,9 +121,9 @@ function systemOne(confidence: number): SystemOneAnswer {
  * Ingest and compile one document with the engine on, so the table holds the compile's own rows.
  *
  * @param confidence - What the vendor answers, so a case can choose a reported or a withheld one.
- * @returns The Stack the rows landed on.
+ * @returns The Stack the rows landed on, and the document the compile attributed them to.
  */
-async function compiledStack(confidence = 0.9): Promise<string> {
+async function compiledStack(confidence = 0.9): Promise<{ stackId: string; documentId: string }> {
   const app = buildApp();
   const extraction = citaPairNoNodeCandidates();
   const stackId = await createStack();
@@ -118,7 +136,35 @@ async function compiledStack(confidence = 0.9): Promise<string> {
   // every row of it, so the rows below exist either way; what this helper needs is the rows.
   const compiled = await request(app).post(compileUrl(stackId, documentId));
   expect([200, 409]).toContain(compiled.status);
-  return stackId;
+  return { stackId, documentId };
+}
+
+/**
+ * The evidence one claim of a compiled fixture is expected to serve.
+ *
+ * The compile attributes both edges of the fixture to the ONE document it ingested, so both claims
+ * cite it. Every field is derived from the harness's own registration rule rather than written as a
+ * literal, so the expectation cannot drift from what the route writes.
+ *
+ * @param compiled - The Stack and the document `compiledStack` created.
+ * @returns The exact value the served `evidence` key must equal.
+ */
+function evidenceOfCompiledDocument(compiled: {
+  readonly stackId: string;
+  readonly documentId: string;
+}): Record<string, unknown> {
+  return {
+    resolution: "stated",
+    documents: [
+      {
+        documentId: compiled.documentId,
+        filename: "fixture.txt",
+        storagePath: `uploads/${compiled.stackId}/${compiled.documentId}.txt`,
+        sizeBytes: Buffer.byteLength(BODY, "utf8"),
+        contentType: null,
+      },
+    ],
+  };
 }
 
 /**
@@ -151,16 +197,40 @@ afterEach(async () => {
 
 describe.skipIf(skipReason !== false)("the verdict reader serves every column a row holds", () => {
   it("serves every key one billed evaluation carries, in the store's own order", async () => {
-    const stackId = await compiledStack();
+    const { stackId } = await compiledStack();
     const rows = await rowsOverMcp(stackId);
 
     expect(rows).toHaveLength(1);
     expect(Object.keys(rows[0] ?? {})).toEqual(VERDICT_KEYS);
     expect(rows[0]?.["stackId"]).toBe(stackId);
+    // The anchor is the two relationship rows this verdict judged, and it is RECORDED, not derived:
+    // the two node passes carry NULLs and the same discriminator reads `not-a-claim`.
+    expect(rows[0]?.["claimAnchor"]).toBe("claim-pair");
+    expect(typeof rows[0]?.["claimAId"]).toBe("string");
+    expect(typeof rows[0]?.["claimBId"]).toBe("string");
+    expect(rows[0]?.["claimAId"]).not.toBe(rows[0]?.["claimBId"]);
+  });
+
+  it("serves both claims as the graph states them, with both force axes and no scalar of their own", async () => {
+    const { stackId } = await compiledStack();
+    const [verdict] = await rowsOverMcp(stackId);
+    const claimA = verdict?.["claimA"] as Record<string, unknown>;
+    const claimB = verdict?.["claimB"] as Record<string, unknown>;
+
+    expect(Object.keys(claimA).sort()).toEqual(CLAIM_KEYS);
+    expect(Object.keys(claimB).sort()).toEqual(CLAIM_KEYS);
+    // Which edge retrieval STARTED from depends on the change set's own id order, so the pair is
+    // pinned as the two statements it holds rather than as "a first".
+    expect([String(claimA["statement"]), String(claimB["statement"])].sort()).toEqual([
+      "runbook CITA política de borrado",
+      "runbook CITA política de retención",
+    ]);
+    expect([claimA["polarity"], claimB["polarity"]]).toEqual(["positive", "positive"]);
+    expect([claimA["modality"], claimB["modality"]]).toEqual(["asserted", "asserted"]);
   });
 
   it("serves an evaluation that became a finding with the id the store kept", async () => {
-    const stackId = await compiledStack();
+    const { stackId } = await compiledStack();
     const [verdict] = await rowsOverMcp(stackId);
 
     expect(verdict?.["kind"]).toBe("edge-pair");
@@ -171,9 +241,22 @@ describe.skipIf(skipReason !== false)("the verdict reader serves every column a 
   });
 });
 
+describe.skipIf(skipReason !== false)("the verdict reader serves the documents behind each claim", () => {
+  it("serves the documents that stated each claim, with their real values", async () => {
+    const compiled = await compiledStack();
+    const [verdict] = await rowsOverMcp(compiled.stackId);
+    const evidence = evidenceOfCompiledDocument(compiled);
+
+    // One document stated both edges of the fixture, so both claims cite it — as a LIST, because the
+    // attribution table's key is `(relationship_id, document_id)` and one claim may cite many.
+    expect((verdict?.["claimA"] as Record<string, unknown>)["evidence"]).toEqual(evidence);
+    expect((verdict?.["claimB"] as Record<string, unknown>)["evidence"]).toEqual(evidence);
+  });
+});
+
 describe.skipIf(skipReason !== false)("the verdict reader's Stack boundary", () => {
   it("serves the judgement of a candidate that became no finding, which had no audit trail", async () => {
-    const stackId = await compiledStack(WITHHELD_CONFIDENCE);
+    const { stackId } = await compiledStack(WITHHELD_CONFIDENCE);
     const [verdict] = await rowsOverMcp(stackId);
 
     expect(verdict?.["becameFinding"]).toBe(false);
@@ -184,7 +267,7 @@ describe.skipIf(skipReason !== false)("the verdict reader's Stack boundary", () 
   });
 
   it("never serves one Stack's evaluations to another", async () => {
-    const populated = await compiledStack();
+    const { stackId: populated } = await compiledStack();
     const quiet = await createStack();
 
     expect((await rowsOverMcp(populated)).length).toBe(1);

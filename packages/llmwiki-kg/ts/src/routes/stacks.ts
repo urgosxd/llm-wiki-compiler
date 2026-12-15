@@ -36,6 +36,7 @@ import {
   resolveStackContradictionBlock,
 } from "./stacks-contradiction-blocks.js";
 import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
+import { getStackContradictionVeracity } from "./stacks-contradiction-veracity.js";
 import { toolPayload } from "./tool-payload.js";
 
 /**
@@ -692,6 +693,9 @@ export function createStacksRouter(
   // for, the withheld ones included. A route of its own rather than a field on the reader above, so
   // a client cannot mistake a rejected judgement for a contradiction it has to resolve.
   router.get("/:stackId/contradiction-verdicts", deps.wrap(listStackContradictionVerdicts));
+  // The DERIVED view over those evaluations: one aggregate document, refused with a status when the
+  // Stack holds no verdict row at all, so a table of zeros cannot be read as a clean Stack.
+  router.get("/:stackId/contradiction-veracity", deps.wrap(getStackContradictionVeracity));
   // The QUARANTINE blocks those findings open: one route lists them and one performs the one-way
   // transition that answers a block. A block is not a finding — a finding says what the graph
   // disagrees about, a block says acting on it was suspended — so they are two routes, and both

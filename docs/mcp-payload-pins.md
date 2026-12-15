@@ -32,6 +32,232 @@ reason the key is omitted, so:
 A synthetic zero against index-fallback refs would have been worse than absent: it would have been a
 confident wrong number on every result.
 
+## A NULL anchor has two meanings, and one field cannot carry both
+
+`list_contradiction_verdicts` and its HTTP twin, `GET /stacks/:stackId/contradiction-verdicts`,
+serve five ADDED keys about the claims a verdict was formed on: `claimAnchor`, `claimAId`,
+`claimBId`, `claimA` and `claimB`. Nothing existing was renamed, removed or restructured.
+
+A verdict records what a judgement was about, and for the relationship pass that is two
+`ontology_relationships` rows — `kg_contradiction_verdicts.claim_a_id` / `claim_b_id`, filled at the
+write site from the candidate's own two edges. Those columns are bare `text` with NO foreign key and
+NO check, deliberately: a verdict must outlive the row it judged, so `on delete cascade` would erase
+the record of a judgement when the assertion retires and `on delete restrict` would block retiring a
+contradicted edge. Nothing at the database would refuse a value that names no relationship at all.
+
+Only one of the three passes may carry an anchor, and the other two must carry `NULL`:
+
+- `edge-pair` compares two relationship rows, so `claimAId` / `claimBId` are their ids, in the order
+the candidate held them (the touched edge first). They are not sorted here — the registry's
+`contradiction_cases` is what canonicalises a pair, and this column records which rows were judged.
+- `node-node` compares two `ontology_entities` rows. An ENTITY id in this column would join to no
+relationship: it would render as a claim that does not exist, which is the "absence as a fact"
+defect wearing the opposite costume.
+- `node-ontology` compares one entity against the literal `class:<Name>` of its declared class, which
+is not a row of any table.
+
+Because both of those are `NULL`, `claimAId: null` alone is ambiguous, and these are two DIFFERENT
+facts rather than one blank:
+
+| state | `kind` | `claimAnchor` | meaning |
+| --- | --- | --- | --- |
+| a recorded pair | `edge-pair` | `claim-pair` | the two rows that were compared |
+| not a claim at all | `node-node`, `node-ontology` | `not-a-claim` | a STATED fact: this judgement was never about a claim |
+| never recorded | `edge-pair` | `unrecorded` | an UNKNOWN: every row written before the anchor existed |
+
+A NULL anchor is never rendered as an absent or empty claim. `claimA` / `claimB` are `null` unless
+the verdict names a claim, and where one does they carry their own `resolution`:
+
+- `stated` — the anchored row is still there, and `statement`, `polarity` and `modality` are what the
+claim projection reads off it. Both force axes travel and there is NO scalar confidence beside them:
+"a model that was unsure" and "a deterministic rule that was wrong" both produce `0.6`, so one number
+cannot tell them apart.
+- `unknown` — the anchored row answers nothing. That verdict is still SERVED, with that claim
+`unknown` and the other one whatever it is: a judgement does not stop having happened when the row it
+judged is retired, and a claim reported as absent would be a measurement nobody took.
+
+The force served is the claim's RESOLVED force, the one the classifier read — a row that states no
+force reads as a plain positive assertion, which is the normalizer's own answer for it. Serving the
+raw column instead would put a second reading of absence on the wire.
+
+One edit produces both transports: there is no second mapper for this payload. The producer is
+`asStoredVerdict` in `packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`, and the
+HTTP route serialises the same rows the tool does. Every exact pin on the shape carries all five keys
+with their real values: the `VERDICT_KEYS` list and its assertion in
+`packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.test.ts`, and the twin equality in
+`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.test.ts`. Neither was relaxed.
+
+## ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED": a claim's evidence is a named state and a list
+
+The same two payloads — `list_contradiction_verdicts` and
+`GET /stacks/:stackId/contradiction-verdicts` — gained ONE more ADDED key, on each claim object:
+`evidence`, holding `resolution` (`"stated"` or `"unknown"`) and `documents` (a list of
+`{ documentId, filename, storagePath, sizeBytes, contentType }`, or `null`). Nothing existing was
+renamed, removed or restructured, and no verdict-level key was added: the evidence belongs to the
+CLAIM, because the attribution it reads is edge level.
+
+`relationship_source_documents` is keyed `(relationship_id, document_id)`, so ONE claim may cite MANY
+documents. The value is therefore a COLLECTION and never a single document field — a `document`
+field would answer one source for a claim two sources stated, which is the same class of defect as
+this section's next paragraph.
+
+The rule is the schema's own, and it is quoted rather than paraphrased: `A ROW HERE IS EVIDENCE OF
+SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED".` Every edge written before that table existed has
+ZERO rows there, and so does every row a path that holds no document wrote (a backfeed, a
+consolidation, a repair). An unmeasured claim must therefore render as a NAMED unknown —
+`resolution: "unknown"` with `documents: null` — and never as `[]`, as `0`, as `"none"` or as
+"unsupported". An empty array for an unmeasured edge is a RED in review, not a style question: it
+is a count nobody took, wearing the shape of a measurement, and it is precisely the false green this
+feature exists to remove. That is why the discriminator sits BESIDE the items and why `documents`
+is withheld (`null`) rather than emptied: `evidence.documents ?? []` in a future caller converts
+"not measured" into "measured zero", and it typechecks, which is exactly why it will be proposed.
+
+The two states are INDEPENDENT of the claim's own `resolution`, and that is the point of the key. A
+claim the graph still states reads `claimA.resolution: "stated"` while its `evidence.resolution` is
+`"unknown"` whenever the attribution was never recorded — a measured assertion with unmeasured
+support. A claim the graph no longer answers reads `unknown` for both, and never inherits its
+sibling's documents as a partial answer.
+
+A document whose attribution was CLOSED is not evidence either. Forgetting a document sets
+`detached_at` on its attribution rows and keeps them, so the read splices the same
+`detached_at is null` predicate the retirement rule uses (`core/source-forget.ts`) instead of
+re-spelling it. A claim whose only attribution row is closed therefore reads UNKNOWN, not `[]`.
+
+Every exact pin carries the new key with its REAL value, and none was relaxed: the two claim key
+lists and both claim objects in `packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.test.ts`, the
+claim objects in `packages/llmwiki-kg/ts/src/mcp/contradiction-verdict-claims.test.ts`, the twin
+equality in `packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.test.ts`, and the new
+`packages/llmwiki-kg/ts/src/mcp/contradiction-verdict-evidence.test.ts`, which asserts the unknown
+state as `{ resolution: "unknown", documents: null }` so a `?? []` default fails it. No
+`toMatchObject`, no `objectContaining`, no `expect.anything()`, no `expect.any(Array)`.
+
+## A mark that asserts one state, and a summary that names a judgement instead of a row
+
+`GET /domain/kg/stacks/{stackId}/graph` serves the render payload, and it gained two members: one on
+each edge (`contested`) and one on the envelope (`withheld`). Nothing existing was renamed, removed
+or restructured, and both are derived at read time — no column stores either of them.
+
+**`contested` is an assertion, and it is the only one this payload makes.** The state is named
+rather than flagged because two of its three readings are not a fact about the edge:
+
+| state | when | meaning |
+| --- | --- | --- |
+| `{ resolution: "contested", rules }` | a stored verdict classified a pair this edge belongs to as contradictory | an ASSERTION: a judgement contested this row |
+| `{ resolution: "unknown" }` | no verdict row names the edge | the system cannot tell "never considered" from "considered and found compatible" |
+| `{ resolution: "unknown" }` | verdict rows name it and none asserts a conflict | one compatible PAIR is not a clean EDGE: every other pair is still unevaluated |
+
+`"uncontested"` is never emitted, and an `edge.contested ?? { resolution: "uncontested" }`
+default is a RED in review rather than a convenience: a verdict row exists only for the candidate
+pairs the linter PAID to evaluate, so the absence of a row is not evidence that a judgement was
+made. `0` and `"unknown"` are not interchangeable in either direction here — an invented clean bill
+of health and an invented contradiction are the same defect wearing opposite costumes.
+
+The source is `kg_contradiction_verdicts`, the table the compile writes, matched by
+`claim_a_id = <edge id>::text OR claim_b_id = <edge id>::text` in ONE statement for the whole page,
+scoped by `stack_id`, with the cast on the UUID side so `idx_verdicts_claim_a` / `idx_verdicts_claim_b`
+stay usable and a stored value that is not a uuid cannot throw. NODES CARRY NO MARK: a verdict
+anchors relationship rows only, so an entity mark would be a claim the data does not contain.
+
+**`withheld` is answerable, not visible.** Its shape is
+`{ nodes: { count, reasons }, edges: { count, reasons } }`, where one reason is
+`{ finding_id, rule, count }`. The two kinds are separate because the graph serves both and
+`row_kind` already distinguishes them.
+
+- The count is computed by the SAME predicate that hides the rows — the same three tables, the same
+  `finding_id` join and the same `status <> 'justified'` — and the two must stay in step. A summary
+  counted by a different query is free to disagree with the filter, and then the number is a lie
+  rather than a measurement. `<> 'justified'` also means an uninterpretable status stays HIDDEN and
+  is still COUNTED, which is the only reading that keeps the summary honest about rows this build
+  cannot explain.
+- A reason names the FINDING and never the ROW. The finding id is opaque, so a client can take it to
+  `list_contradiction_blocks` and ask what is being held; the payload itself carries no id, no label
+  and no type of anything it withheld. That is the line: absence stops being silent without becoming
+  a disclosure.
+- `count` is DISTINCT ROWS while a reason is per judgement, so the reasons out-sum the count when one
+  row is held by two findings. The row was withheld once and is attributable twice; stating how many
+  and stating why are different questions and the shape answers both.
+- A zero is a MEASUREMENT. The summary is built inside the request transaction after the Stack
+  resolver succeeded, so an unread Stack answers that resolver's `404` and never reaches the object;
+  a served Stack always comes from a statement that ran. Nothing here is optional, because an
+  optional field would make `0` and "not measured" one value again.
+
+The graph is unchanged in what it SERVES: a held row still hides. What the payload adds is the count
+of rows the STACK is holding — Stack-wide and per kind, so it can exceed what one filtered page
+would have carried — and the judgement responsible for each, never the row.
+
+**The two new keys are REQUIRED members, and requiredness is not the point.** `edges[].contested`
+and `withheld` are members of every response rather than optional additions, and the reason is the
+one stated above: both come from the same read that serves the page, so a member that could be
+absent would put "not judged" and "not answered" back on one footing. What follows from that is
+narrower than it looks. Optionality does NOT protect a closed-schema consumer: a consumer that
+validates against a CLOSED schema rejects ANY key it does not know, through
+`additionalProperties: false`, whether that key is required or optional. Requiredness decides only
+whether the producer may omit the key; it decides nothing about a rejection. The risk is therefore
+the KEY itself, and nothing in this repository validates this payload against a closed schema — the
+closed schema vendored here is the AKS 0.1.0 oracle
+(`packages/llmwiki-kg/ts/oracle/aks-specification-v0.1.0/SCHEMA.json`), which describes the AKS
+bundle and not the render payload this section is about — so the exposure is entirely OUT OF REPO,
+and it is OURS to state rather than to leave to discovery: **an out-of-repo consumer that validates
+against a closed schema must be told before it reads this stack.** That is an obligation on this
+repository, not a defect in the payload, and no test in this tree can discharge it: a validator
+that does not live in this tree is invisible to every suite in it.
+
+## A view that states its population, and refuses a population of zero
+
+`contradiction_veracity` (MCP) and its twin `GET /stacks/:stackId/contradiction-veracity` serve one
+DERIVED document per Stack:
+
+```text
+{ stackId,
+  population: { table, verdictRowsRead, label },
+  byClassification, bySeverityBand, byRule,
+  anchors: { nullAnchor, notEdgePair, recordedPair } }
+```
+
+It is a new payload rather than an added key, so no existing pin was touched — but every decision in
+it is the kind a future reader would otherwise "fix", so they are recorded here.
+
+**The population is part of the answer, not a decoration.** `population` names the table read
+(`kg_contradiction_verdicts`), the number of its rows for this Stack the answer was formed over, and
+what that number counted in words. `count` without a denominator is uninterpretable, and here the
+denominator is also the thing that makes the three breakdowns checkable: they must sum to
+`verdictRowsRead`, which is why the NULL judgement columns are counted under the bucket `unanswered`
+rather than dropped. Dropping them would make the buckets under-sum the population they sit beside
+— a silent subtraction, which is the same defect class as the zero below.
+
+**A Stack with zero verdict rows is REFUSED, never answered zeroed.** `Zero rows read is not zero
+contradictions.` A table of zeros cannot distinguish "this Stack was read and holds no judgement"
+from "nothing was read at all", so the tool answers `isError: true` with the sentence
+`No contradiction verdict rows were read for Stack '<id>' in kg_contradiction_verdicts: zero rows
+read is not zero contradictions.` and the HTTP twin answers `409` carrying that same sentence in
+`detail`. `409` rather than `404` because the Stack exists and the ROWS are what refuse the answer,
+and rather than `200` because a zeroed document is exactly the false green this surface forbids. An
+ABSENT Stack keeps the resolver's own sentence (`404`, `Stack '<id>' not found`): "there is no such
+Stack" and "there is nothing to count" are two facts and must stay distinguishable. Do not
+"improve" the refusal into a document with zeros, and do not merge it with the `404`.
+
+**No scalar confidence, not even an average.** The document carries neither `confidence` nor
+`sufficiency` anywhere. One number cannot tell "a model that was unsure" from "a deterministic
+rule that was wrong" — both produce `0.6` — so the distribution over the existing `classification`
+is the answer, and an "average confidence" field would be a number nobody gave over rows whose
+`confidence` may be NULL. The tests pin the WHOLE key set at every level and separately assert the
+serialised document contains neither word, so such a field cannot arrive unnoticed.
+
+**`anchors` keeps the three readings of an anchor apart, as counts.** `recordedPair` is the
+`edge-pair` rows whose two anchors are stored, `notEdgePair` is the two node passes — anchorless BY
+DESIGN, because a node pass has no claim to name — and `nullAnchor` is every row without a recorded
+pair. So `nullAnchor - notEdgePair` is the part whose anchor was never recorded (every row written
+before the anchor existed), and `nullAnchor + recordedPair` is the population. Half a pair is not a
+pair, exactly as the verdict reader decides it.
+
+The exact pins are the two new suites — `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.test.ts`
+and `packages/llmwiki-kg/ts/src/routes/stacks-contradiction-veracity.test.ts` — plus the tool-NAME
+censuses the new tool joins: `packages/llmwiki-kg/ts/src/mcp-tools.test.ts`,
+`packages/llmwiki-kg/ts/src/mcp-transport.test.ts`, `packages/llmwiki-kg/ts/src/kg-app.test.ts`,
+`test/mcp/union-inventory.ts` and `test/mcp/no-graph-inventory.test.ts`. The twin equality is
+`expect(response.body).toEqual(twin)`. No `toMatchObject`, no `objectContaining`, no
+`expect.anything()`, no `expect.any()`.
+
 ## A block hit is its own field, and the discard record gained a third store
 
 `search_pages` returns `{ pages, refs, blocks, warnings, discards, population }`. `blocks` is an ADDED key:

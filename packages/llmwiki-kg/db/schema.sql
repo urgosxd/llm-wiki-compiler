@@ -906,6 +906,17 @@ create table if not exists contradiction_cases (
 
 create index if not exists idx_cases_stack_state on contradiction_cases (stack_id, state);
 
+-- The pair lookup: "every case whose claim is edge X". `stack_id` leads, as on
+-- `idx_assessment_cache_claim_a` / `idx_assessment_cache_claim_b` below, because every read of this
+-- registry is already scoped to one Stack. The predicate these serve is TEXT equality against the
+-- rendered uuid -- `claim_a_id = ontology_relationships.id::text` -- never a cast on the indexed
+-- column: a cast there is non-sargable, so no btree index could serve it, and it throws on a stored
+-- value that is not a valid uuid. Additive on purpose: `idx_cases_stack_state` stays, because
+-- replacing it would charge this feature's indexes to every `(stack_id, state)` read.
+-- Mirrors `migration_contradiction_case_claim_indexes.sql`; keep both in step.
+create index if not exists idx_cases_claim_a on contradiction_cases (stack_id, claim_a_id);
+create index if not exists idx_cases_claim_b on contradiction_cases (stack_id, claim_b_id);
+
 create table if not exists contradiction_case_transitions (
     id uuid primary key default gen_random_uuid(),
     case_id uuid not null references contradiction_cases(id) on delete restrict,
@@ -1179,6 +1190,22 @@ alter table kg_contradiction_verdicts force row level security;
 drop policy if exists tenant_isolation on kg_contradiction_verdicts;
 create policy tenant_isolation on kg_contradiction_verdicts
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- Mirrors `migration_contradiction_verdict_claim_anchor.sql`; keep both in step. The two anchors
+-- name the claims a verdict was formed on. NULLABLE on purpose: every row written before the
+-- anchor existed has no referent and a backfill is not authorized, so `not null` would fail on
+-- those rows or force an invented claim id. NO foreign key, also on purpose: a verdict must
+-- outlive the edge it judged -- `on delete cascade` would erase the record of a judgement when
+-- the asserted row is retired, and `on delete restrict` would block retiring a contradicted edge,
+-- which is what the retirement path exists to do. `finding_id` above is bare `text` for the same
+-- family of reasons. The two indexes serve the derived mark's per-row "which verdicts judged this"
+-- lookup; both lead with `stack_id`, the same shape and the same reason as
+-- `idx_cases_claim_a` / `idx_cases_claim_b` on `contradiction_cases`.
+alter table kg_contradiction_verdicts add column if not exists claim_a_id text;
+alter table kg_contradiction_verdicts add column if not exists claim_b_id text;
+
+create index if not exists idx_verdicts_claim_a on kg_contradiction_verdicts (stack_id, claim_a_id);
+create index if not exists idx_verdicts_claim_b on kg_contradiction_verdicts (stack_id, claim_b_id);
 
 -- ============================================================
 -- GROUP 16: Contradiction quarantine

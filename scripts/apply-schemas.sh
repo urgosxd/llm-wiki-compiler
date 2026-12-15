@@ -115,6 +115,16 @@ readonly SCHEMA_FILES=(
   # (see the file) because the tenancy migration lists the tables that existed when it was
   # written.
   "packages/llmwiki-kg/db/migration_contradiction_registry.sql"
+  # The CLAIM-ID indexes on `contradiction_cases`: `idx_cases_claim_a` and `idx_cases_claim_b`, both
+  # leading with `stack_id` so one index serves the tenant predicate and the claim predicate. It
+  # indexes the table `schema.sql` above creates and `migration_contradiction_registry.sql` above
+  # mirrors, so it must follow that file -- and it is ALSO mirrored into `schema.sql`, which is what
+  # a fresh volume actually executes. Keep both in step. Registered rather than mirrored-only for
+  # the reason every entry here gives: an operator file the runner never applies is a deployment
+  # whose claim lookup stays a sequential scan of every case in every Stack, which is slow and
+  # nothing says so. Nothing later in this list names these indexes, and it adds no column, so its
+  # position immediately after the file that shapes the same table is the only order it needs.
+  "packages/llmwiki-kg/db/migration_contradiction_case_claim_indexes.sql"
   # Durable contradiction findings: one table the lint surface writes after an assessment, so a
   # contradiction outlives the response that reported it. It references `public.stacks`, which
   # `schema.sql` above creates, so it must follow it -- and it is ALSO mirrored into `schema.sql`,
@@ -143,6 +153,16 @@ readonly SCHEMA_FILES=(
   # file the runner never applies is a deployment that silently misses the table -- and it is ALSO
   # mirrored into `schema.sql`, which is what a fresh volume actually executes.
   "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql"
+  # The claim ANCHOR on those verdicts: `claim_a_id` and `claim_b_id`, both nullable `text`, plus
+  # the two claim indexes. It ALTERs `kg_contradiction_verdicts`, which `schema.sql` above creates
+  # and `migration_contradiction_verdicts.sql` immediately above mirrors, so it must follow both --
+  # and it is ALSO mirrored into `schema.sql`, which is what a fresh volume actually executes. Keep
+  # both in step. Registered rather than mirrored-only for the reason every entry here gives: an
+  # operator file the runner never applies is a deployment whose verdicts carry no referent, so the
+  # derived mark has nothing to join and silently marks nothing. Nothing later in this list names
+  # these columns, so its position immediately after the file that shapes the same table is the
+  # only order it needs.
+  "packages/llmwiki-kg/db/migration_contradiction_verdict_claim_anchor.sql"
   # The QUARANTINE: the rows a finding affects, the document it came from, and the block a grave
   # judgement is answered through. It ALTERS the findings table and creates two tables that reference
   # it, so it must follow every file that shapes that sibling -- and it is ALSO mirrored into
