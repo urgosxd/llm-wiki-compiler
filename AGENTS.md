@@ -330,7 +330,17 @@ compare zero files and report as failed by design (exit 2, from
 how you give them a real base. The commit hook runs `fallow:ci`
 (`.husky/pre-commit:26`), `tsc --noEmit` (`.husky/pre-commit:27`) and
 `typecheck:foundation` (`.husky/pre-commit:32`); the push hook runs `build`
-(`.husky/pre-push:32`) and nothing else. The merge-commit hook (`.husky/pre-merge-commit`)
+(`.husky/pre-push:32`) and nothing else. The post-checkout hook (`.husky/post-checkout`) runs no
+gate at all: it is a TRIPWIRE, not a guard, and it is listed here because it shares the hook
+chain and is now the fourth entry in `REQUIRED_HOOKS`. A non-zero `post-checkout` exit cannot
+cancel or revert a checkout (measured), and this hook exits 0 deliberately because a non-zero
+exit makes `git worktree add` exit 1 while the worktree survives, breaking the audit-cache
+worktrees `fallow` creates behind `pnpm run fallow:ci`. It prints a notice when a checkout leaves
+HEAD detached, naming the sha, the branch left behind and the command that returns; it does NOT
+auto-restore, because a hook that changes the checkout it was invoked by can fight a human or
+re-enter itself and loop. Two things it cannot catch: any detachment by a tool that ignores
+hooks, and any detachment on a machine where `core.hooksPath` is unset. The merge-commit hook
+(`.husky/pre-merge-commit`)
 `exec`s the commit hook, so a merge runs those same three gates and no others: git chains
 `pre-merge-commit` to `pre-commit` only while a file of that name exists, and delegating is what
 keeps ONE definition of the gates instead of a second copy that drifts. A merge refused at gate
@@ -351,10 +361,14 @@ hook line, no gate output, exit 0) and nothing new enters — every commit it mo
 created through `pre-commit` on its own branch, while a real merge uniquely introduces a combined
 tree no commit gate has seen; and COMPLETING A CONFLICTED MERGE runs `pre-commit` through the
 concluding `git commit` instead — the same three gates (verified). `REQUIRED_HOOKS` in
-`scripts/hooks-wiring.ts` does not list
+`scripts/hooks-wiring.ts:59` now lists `post-checkout` last and still does not list
 `pre-merge-commit`, so `node scripts/hooks-wiring.ts --verify` still reports "wired" with the
-merge gate missing (measured: exit 0 with `.husky/pre-merge-commit` removed) — a known gap, not
-a covered case. `typecheck:tests`, `typecheck:kg`, `lint` and
+merge gate missing (measured: exit 0 with `.husky/pre-merge-commit` removed) — a known gap,
+unchanged by this unit, not a covered case. The shared refusal text in
+`scripts/hooks-wiring.ts:182` now reads "the commit gate would not run" for a missing
+`post-checkout`, which is inaccurate for a non-committing tripwire; the wording is shared and
+byte-pinned at `test/hooks-wiring.test.ts:83-84`, so it is kept and named here rather than
+silently split. `typecheck:tests`, `typecheck:kg`, `lint` and
 `fallow:kg` are declared in CI (`.github/workflows/typecheck-tests.yml:25`,
 `.github/workflows/ci.yml:211`, `.github/workflows/ci.yml:126`,
 `.github/workflows/ci.yml:234`), but no hook runs them, the merge-commit hook included, and

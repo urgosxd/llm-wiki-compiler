@@ -56,7 +56,7 @@ import path from "node:path";
 const HOOKS_DIR = ".husky";
 
 /** Every hook the gate needs. Git skips — silently — any of them it cannot run. */
-const REQUIRED_HOOKS = ["pre-commit", "pre-push", "commit-msg"] as const;
+const REQUIRED_HOOKS = ["pre-commit", "pre-push", "commit-msg", "post-checkout"] as const;
 
 /** Exit status for "the gate is not wired": the commit or install must stop. */
 const EXIT_UNWIRED = 1;

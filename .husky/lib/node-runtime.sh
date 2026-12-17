@@ -1,8 +1,10 @@
 #!/bin/sh
 # .husky/lib/node-runtime.sh — the ONE definition of the Node major this hook chain accepts.
 #
-# SOURCED, never executed. Every hook starts with these three lines and nothing else about
-# runtimes:
+# SOURCED, never executed. Every hook that runs Node starts with these lines and nothing else
+# about runtimes. A hook that runs no Node is exempt: `.husky/post-checkout` never sources
+# this file, because it must always exit 0 and this helper exits non-zero when no accepted
+# Node major can be proven:
 #
 #     hook_dir=.
 #     case $0 in */*) hook_dir=${0%/*} ;; esac
