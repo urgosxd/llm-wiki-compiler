@@ -28,6 +28,11 @@ State at `4455a0b6`: **DOES NOT EXIST** (see S6, S8).
 - The event envelope carries no actor and no free-text reason: `envelope.ts` fields are `graphKind, streamKind, streamKey, streamVersion, eventType, schemaVersion, jobId, payload, metadata, occurredAt`, `occurredAt` supplied by the caller; every `reason` in `kg-events/*.ts` is the closed `RejectionReason` vocabulary, not a note (`core/kg-events/canonical.ts:57` and its siblings).
 - `packages/llmwiki-kg/db/schema.sql:1108-1110` states the absence outright: "No `resolved_by`: nothing on either transport carries an authenticated ACTOR".
 
+Decided (L6, L7):
+
+- **Q3 — the event lives in the LOG (RESOLVED).** The resolution event is a new member of `KgEventPayload` — a seventeenth member, appended to the append-only log. State is derived from the event. The log must be able to answer *why*.
+- **Q1 — the actor is PROVIDED, NOT VERIFIED (RESOLVED), as a LIMIT.** The resolution event carries a caller-supplied `actor` field, recorded as the caller provided it. It is not an authenticated identity: no transport carries one — `schema.sql:1108-1110` says so, and the event envelope has no `actor` field (S8). LIMIT: the log records who *said* they acted; it cannot prove it.
+
 ### S3 — The source-authority policy (piece 2), verbatim
 
 Verbatim, the user's three admissible grounds:
@@ -43,7 +48,13 @@ State at `4455a0b6`: **DOES NOT EXIST.** Storage for the middle ground exists an
 - No implementation of recency, precedence, source authority or trust ranking exists in `packages/llmwiki-kg` (searched; no hit).
 - The columns are the work of `odd/tasks/kg-claim-supersession.md` S1-S7, which records them as declared with no writer.
 
-OPEN QUESTION: the precedence among the three grounds is not stated — L2 Q2.
+**Precedence (L2 Q2 — RESOLVED; L6, L7).** The three grounds are ordered, strongest first:
+
+1. a **human decision**;
+2. an explicit **"this supersedes that"**;
+3. **recency**.
+
+A human decision beats an explicit "this supersedes that", which beats recency.
 
 ### S4 — The override path over extraction (piece 3), verbatim
 
@@ -65,7 +76,11 @@ Observable: a retraction is an appended event; no statement writes a row of `ont
 
 State at `4455a0b6`: **the EVENT exists; an INVOCATION SURFACE does not.** No MCP tool writes KG graph rows (the 16-name registry, S8), and no `addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge` operation exists anywhere in `packages/` — the only `addEdge` is a private helper at `core/rdf/cycle-detection.ts:205`.
 
-OPEN QUESTION: whether retraction (this S) and supersession (S3) are the same act — L2 Q5.
+Decided (L6, L7):
+
+- **Q5 — retract and supersede are TWO distinct acts (RESOLVED).** `retired` records that the edge was FALSE; `superseded` records that the edge was TRUE and is replaced. `odd/tasks/kg-claim-supersession.md` S1 forbids deletion, so both are marks, never deletes: a retirement appends an `EdgeRetired` event, a supersession sets the `superseded_*` mark (S3).
+- **Q6 — the invocation surface is a NEW MCP mutation tool (RESOLVED).** An agent must be able to invoke the override, so the override path is reached through a new MCP mutation tool. This closes the verified absence: today no MCP tool writes KG graph rows — the sixteen tools (S8) read and resolve, and the only writer is the internal emitter and fold API (`emissions.ts`, `folds.ts`).
+- **Q10 — the missing producer is a named gap (RESOLVED, as a gap).** The payload `EdgeRetiredPayload` (`vocabulary.ts:396`) and the fold `retireEdge` (`folds.ts`) exist; the emitter that appends a retirement does not — `emissions.ts` names `nodeDeclaration, nodeCorroboration, nodeVerdict, edgeDeclaration, edgeCorroboration, nodeAttachment, edgeAttachment` and no retirement emitter. That emitter is work of this piece (piece 3).
 
 ### S5 — What a resolution would have to unblock today
 
@@ -79,18 +94,20 @@ The block path at `4455a0b6`:
 - `resolve_contradiction { stackId, findingId, status }` (`mcp/contradiction-tools.ts:154`) says of itself: the graph: no entity, no relationship and no finding status is touched.
 - `odd/tasks/high-blocks-and-quarantine.md` S5 already set the rule: "A block must never be a deadlock: blocking is only legitimate once the block itself is recorded and resolvable."
 
-Observable gap: the block can be answered, the answer carries a note and a time — and it carries NO actor (`schema.sql:1108-1110`) and is NOT an event (S2). And answering a block does not resolve the PAIR: both sides stay in the graph.
+**Q4 — the resolution event IS the answer (RESOLVED; L6, L7).** The resolution event (S2) is what answers the block: justifying a block is not a second mechanism. One act, one record.
+
+Observable gap at `4455a0b6`: the block can be answered, the answer carries a note and a time — and it carries NO actor (`schema.sql:1108-1110`) and is NOT an event (S2). And answering a block does not resolve the PAIR: both sides stay in the graph. Under the decision above the answer IS the resolution event, so it carries the pair, the decision, the reason, the time and the actor of S2, in one record.
 
 ### S6 — The action table, verified row by row at `4455a0b6`
 
 | situation | action | exists? |
 |---|---|---|
-| AUSENCIA | AGREGAR from a real document (`ingest_source` → compile) | **exists, with a corrected referent.** There is no `ingest_source` tool: the 16-name MCP registry carries no ingestion tool. The path is HTTP `POST /api/ingest` (`packages/api/src/host/api.ts:898`) then `POST /api/compile` (`:903`); `POST /api/lint` is documented beside them (`:3-9`). |
-| OPOSICIÓN / DIVERGENCIA / prosa / arista mal extraída | choose one side, RETRACT by an `Edge*` event — never by writing `ontology_relationships` | **the event exists; the action does not.** `EdgeRetiredPayload` (`vocabulary.ts:396`), fold `retireEdge` (`folds.ts`). No MCP or HTTP operation invokes it and no MCP tool writes KG graph rows — an agent cannot retract an edge today (S4). |
+| AUSENCIA | AGREGAR from a real document: the referenced document is the document/source id from `POST /api/ingest`, then `POST /api/compile` | **exists, with the decided referent (Q8 — RESOLVED).** There is no `ingest_source` tool: the 16-name MCP registry carries no ingestion tool. The real AGREGAR path is HTTP `POST /api/ingest` (`packages/api/src/host/api.ts:898`) then `POST /api/compile` (`:903`), and the referent is the document/source id that `POST /api/ingest` returns; `POST /api/lint` is documented beside them (`:3-9`). |
+| OPOSICIÓN / DIVERGENCIA / prosa / arista mal extraída | choose one side, RETRACT by an `Edge*` event — never by writing `ontology_relationships` | **the event exists; the action does not.** `EdgeRetiredPayload` (`vocabulary.ts:396`), fold `retireEdge` (`folds.ts`). No MCP or HTTP operation invokes it and no MCP tool writes KG graph rows — an agent cannot retract an edge today (S4). Decided (Q6): the surface is a new MCP mutation tool (S4). |
 | supersession mark | "this supersedes that" | **does NOT exist** — piece 2. The columns exist (`schema.sql:773-778`, indexes `:783-784`); `column-policy.ts:205` labels `superseded_reason` `ceases-to-be-stored`; there is no writer (S3). |
-| duplicate entities | `mergeNodes` / `redirectNode` / `deduplicateEdges` | **do NOT exist.** Zero occurrences in `packages/` (non-test) and in `packages/llmwiki-kg/ts/src/mcp`; absent from the MCP registry and from the event union. `kg_maintenance` has three modes only: `reclassify`, `prune`, `synthesize` (`mcp/tools.ts:531`). |
-| split an entity | `splitNode` | **does NOT exist.** Zero occurrences repo-wide. |
-| the resolution event itself | records the decision, its reason, its time and its actor | **does NOT exist** — piece 1. Nearest precedents, none of them an event: `contradiction_case_transitions` (`schema.sql:929`: `reason text not null` with `btrim(reason) <> ''` and `recorded_at`, no actor), and the block answer `kg_contradiction_blocks.note` + `resolved_at` (S5). `kg_contradiction_findings` has `resolved_at` and explicitly no `resolved_by` (`schema.sql:1108-1110, :1111`). |
+| duplicate entities | `mergeNodes` / `redirectNode` / `deduplicateEdges` | **do NOT exist.** Zero occurrences in `packages/` (non-test) and in `packages/llmwiki-kg/ts/src/mcp`; absent from the MCP registry and from the event union. `kg_maintenance` has three modes only: `reclassify`, `prune`, `synthesize` (`mcp/tools.ts:531`). (L2 Q7 — DEFERRED: out of this half; recorded as an absence, not a requirement.) |
+| split an entity | `splitNode` | **does NOT exist.** Zero occurrences repo-wide. (L2 Q7 — DEFERRED: out of this half; recorded as an absence, not a requirement.) |
+| the resolution event itself | records the decision, its reason, its time and its actor | **does NOT exist** — piece 1. Nearest precedents, none of them an event: `contradiction_case_transitions` (`schema.sql:929`: `reason text not null` with `btrim(reason) <> ''` and `recorded_at`, no actor), and the block answer `kg_contradiction_blocks.note` + `resolved_at` (S5). `kg_contradiction_findings` has `resolved_at` and explicitly no `resolved_by` (`schema.sql:1108-1110, :1111`). Decided (Q3): the event is a seventeenth `KgEventPayload` member in the log (S2). |
 
 ### S7 — The two traps, and the ground that is never a ground
 
@@ -144,11 +161,11 @@ Observable:
 ## Tasks
 
 - **T1** — Author this resolution-half feature document — S1-S10 — `gentle-ai-worker` — commit `docs(odd): add the resolution-half feature document` — status: done
-- **T2** — Piece 1, the resolution event: a record carrying the pair, the decision, the reason, the time and the actor, appended as an event — S2, S7 — `gentle-ai-worker` — status: pending, blocked on L2 Q1 (the actor) and Q3 (log payload or case table)
-- **T3** — Piece 2, the source-authority policy: recency, explicit supersedes, human decision — S3 — `gentle-ai-worker` — status: pending, blocked on L2 Q2 (precedence)
-- **T4** — Piece 3, the override path over extraction: an invocation surface that appends an `Edge*` retirement or supersession event and never writes `ontology_relationships` — S4 — `gentle-ai-worker` — status: pending, blocked on L2 Q5 (retract versus supersede) and Q6 (the surface)
-- **T5** — What a resolution clears: the relation between the resolution event and the existing block answer path — S5 — `gentle-ai-worker` — status: pending, blocked on L2 Q4
-- **T6** — The absent actions the user listed but did not require: `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` — S6, S8 — not routed — status: pending, scope undecided (L2 Q7)
+- **T2** — Piece 1, the resolution event: a record carrying the pair, the decision, the reason, the time and the actor, appended as an event — a seventeenth `KgEventPayload` member in the log, its state derived from it, the actor PROVIDED and NOT VERIFIED — S2, S7 — `gentle-ai-worker` — status: pending (L2 Q1 and Q3 resolved, S2) — commit: pending
+- **T3** — Piece 2, the source-authority policy: recency, explicit supersedes, human decision, ordered human decision > explicit "this supersedes that" > recency — S3 — `gentle-ai-worker` — status: pending (L2 Q2 resolved, S3) — commit: pending
+- **T4** — Piece 3, the override path over extraction: a new MCP mutation tool that appends an `Edge*` retirement or supersession event and never writes `ontology_relationships`, with the missing `EdgeRetiredPayload` emitter — S4 — `gentle-ai-worker` — status: pending (L2 Q5, Q6 and Q10 resolved, S4) — commit: pending
+- **T5** — What a resolution clears: the resolution event IS the block answer — one act, one record — S5 — `gentle-ai-worker` — status: pending (L2 Q4 resolved, S5) — commit: pending
+- **T6** — The absent actions the user listed but did not require: `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` — S6, S8 — not routed — status: deferred, out of this half (L2 Q7 deferred) — commit: pending
 
 ## Log
 
@@ -206,16 +223,16 @@ Write the document in YOUR worktree (create it on a new branch off `main`; commi
 
 ### L2 — OPEN QUESTIONS the code could not answer
 
-- **Q1 — the actor.** The event must record "por este actor", and no transport carries an authenticated actor: `schema.sql:1108-1110` says so in the schema's own comment, and the event envelope has no `actor` field. Whether the actor is the MCP client identity, the stack owner, a caller-supplied string, or `unknown` is not decidable from the code.
-- **Q2 — precedence among the three grounds.** `recency / an explicit "this supersedes that" / a human decision` are listed in that order, but no sentence states what wins when they disagree, and there is no precedence implementation to read.
-- **Q3 — where the resolution event lives.** A 17th `KgEventPayload` member in the append-only log, or a row in `contradiction_cases`/`contradiction_case_transitions` (state, not event). The choice decides whether the log can answer why the system believes, or only what its state is.
-- **Q4 — what a resolution unblocks.** Justifying a block lifts the quarantine today (`contradiction-quarantine-filter.ts:100`). Whether the resolution event IS that answer or a second mechanism beside it is undecided; two mechanisms for one act would duplicate.
-- **Q5 — retract versus supersede.** Piece 3 retracts an edge by event (`EdgeRetiredPayload`), piece 2 marks "this supersedes that" (`superseded_*`); `kg-claim-supersession` S1 forbids deletion. Whether they are one act with one record or two acts is unresolved.
-- **Q6 — the invocation surface.** The override path must be invocable, and no MCP tool writes KG graph rows; the emitters and folds are internal. Whether a new MCP mutation is expected, or retraction is only ever emitted by the compiler on a new ground, is undecided.
-- **Q7 — scope of the merge/split actions.** The user lists `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` as "verify — believed NOT to exist", a record of absence. Whether this half owns them or a separate feature does is not stated.
-- **Q8 — the ingestion referent.** The action table names `ingest_source`, which is not an MCP tool; the real path is `POST /api/ingest` then `POST /api/compile`. Which referent the table should carry for an agent is undecided.
-- **Q9 — two retraction vocabularies.** The wiki dimension marks a SOURCE retracted (`retracted_at`, `markSourceRetracted`); the KG retires entities and relationships (`retired_at`). Which one the override path over extraction uses, and whether they must agree, is unresolved.
-- **Q10 — the producer of `EdgeRetiredPayload`.** The fold `retireEdge` exists and the payload exists; the emitter list in `emissions.ts` (`nodeDeclaration, nodeCorroboration, nodeVerdict, edgeDeclaration, edgeCorroboration, nodeAttachment, edgeAttachment`) names no retirement emitter, so no producer was located in this pass.
+- **Q1 — the actor.** The event must record "por este actor", and no transport carries an authenticated actor: `schema.sql:1108-1110` says so in the schema's own comment, and the event envelope has no `actor` field. Whether the actor is the MCP client identity, the stack owner, a caller-supplied string, or `unknown` is not decidable from the code. → **RESOLVED** — carried by S2 (L7), as a LIMIT: the actor is caller-supplied, provided not verified.
+- **Q2 — precedence among the three grounds.** `recency / an explicit "this supersedes that" / a human decision` are listed in that order, but no sentence states what wins when they disagree, and there is no precedence implementation to read. → **RESOLVED** — carried by S3 (L7): human decision > explicit "this supersedes that" > recency.
+- **Q3 — where the resolution event lives.** A 17th `KgEventPayload` member in the append-only log, or a row in `contradiction_cases`/`contradiction_case_transitions` (state, not event). The choice decides whether the log can answer why the system believes, or only what its state is. → **RESOLVED** — carried by S2 (L7): a seventeenth `KgEventPayload` member in the log; state derived from it; the log answers why.
+- **Q4 — what a resolution unblocks.** Justifying a block lifts the quarantine today (`contradiction-quarantine-filter.ts:100`). Whether the resolution event IS that answer or a second mechanism beside it is undecided; two mechanisms for one act would duplicate. → **RESOLVED** — carried by S5 (L7): the resolution event IS the answer; one act, one record.
+- **Q5 — retract versus supersede.** Piece 3 retracts an edge by event (`EdgeRetiredPayload`), piece 2 marks "this supersedes that" (`superseded_*`); `kg-claim-supersession` S1 forbids deletion. Whether they are one act with one record or two acts is unresolved. → **RESOLVED** — carried by S4 (L7): two distinct acts; both marks, never deletes.
+- **Q6 — the invocation surface.** The override path must be invocable, and no MCP tool writes KG graph rows; the emitters and folds are internal. Whether a new MCP mutation is expected, or retraction is only ever emitted by the compiler on a new ground, is undecided. → **RESOLVED** — carried by S4 (L7): a new MCP mutation tool; it closes the absence that no MCP tool writes KG graph rows today.
+- **Q7 — scope of the merge/split actions.** The user lists `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` as "verify — believed NOT to exist", a record of absence. Whether this half owns them or a separate feature does is not stated. → **DEFERRED** — out of this half; the absence stays recorded in S6 and S8, not a requirement.
+- **Q8 — the ingestion referent.** The action table names `ingest_source`, which is not an MCP tool; the real path is `POST /api/ingest` then `POST /api/compile`. Which referent the table should carry for an agent is undecided. → **RESOLVED** — carried by S6 (L7): the document/source id from `POST /api/ingest`, path `POST /api/ingest` → `POST /api/compile`.
+- **Q9 — two retraction vocabularies.** The wiki dimension marks a SOURCE retracted (`retracted_at`, `markSourceRetracted`); the KG retires entities and relationships (`retired_at`). Which one the override path over extraction uses, and whether they must agree, is unresolved. → **DEFERRED** — the two vocabularies stay separate for now (wiki `retracted_at` on sources vs KG `retired_at` on entities/relationships); a read-side unification is deferred until needed, not a requirement.
+- **Q10 — the producer of `EdgeRetiredPayload`.** The fold `retireEdge` exists and the payload exists; the emitter list in `emissions.ts` (`nodeDeclaration, nodeCorroboration, nodeVerdict, edgeDeclaration, edgeCorroboration, nodeAttachment, edgeAttachment`) names no retirement emitter, so no producer was located in this pass. → **RESOLVED** — carried by S4 (L7), as a named gap: the payload and the fold exist, the emitter does not, and that emitter is work of piece 3.
 
 ### L3 — reconnaissance evidence, read-only at `4455a0b6`
 
@@ -240,3 +257,28 @@ Measured by `gentle-ai-verify` and `gentle-ai-explore` in the worktree `docs-res
 ### L5 — T1 closure
 
 T1 is this document and only this document: no source file, no test, no migration. It is written on branch `docs/resolution-half-spec` at base `4455a0b6` and committed with `docs(odd): add the resolution-half feature document`. The `S#` list is S1-S10 and the open items are L2 Q1-Q10; nothing in S1-S10 is implemented by this change.
+
+### L6 — the owner's message, verbatim
+
+```text
+haz tu recomendacion en todo , lo que no entiedo es q6 , que es override
+```
+
+### L7 — the owner's decisions on L2 Q1-Q10
+
+The owner accepted the recommendations in full — "haz tu recomendacion en todo" — and asked what Q6 (the invocation surface) means: "lo que no entiedo es q6 , que es override". Each decision below is a recommendation the owner accepted, recorded as decided; nothing here is a requirement invented beyond them.
+
+- **Q1 — RESOLVED, carried by S2, as a LIMIT.** The actor is a caller-supplied `actor` field on the resolution event, recorded as PROVIDED, NOT VERIFIED: no transport carries an authenticated actor (`schema.sql:1108-1110`) and the event envelope has no `actor` field. The log records who *said* they acted; it cannot prove it.
+- **Q2 — RESOLVED, carried by S3.** Precedence is a rule, strongest first: a human decision beats an explicit "this supersedes that", which beats recency.
+- **Q3 — RESOLVED, carried by S2.** The event lives in the LOG, as a new (seventeenth) member of `KgEventPayload`. State is derived from it. The log must be able to answer *why*.
+- **Q4 — RESOLVED, carried by S5.** The resolution event IS the answer: justifying a block is not a second mechanism. One act, one record.
+- **Q5 — RESOLVED, carried by S4.** Retract and supersede are two distinct acts: `retired` = the edge was FALSE; `superseded` = the edge was TRUE and is replaced. `kg-claim-supersession` S1 forbids deletion, so both are marks, never deletes.
+- **Q6 — RESOLVED, carried by S4.** The invocation surface is a NEW MCP mutation tool so an agent can invoke the override. It closes the verified absence that today no MCP tool writes KG graph rows (only the internal emitter and fold API).
+- **Q7 — DEFERRED, out of this half.** `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` are verified ABSENT and stay a record of absence (S6, S8), not a requirement of the resolution half.
+- **Q8 — RESOLVED, carried by S6.** The referent for AGREGAR is the document/source id from `POST /api/ingest`; the real AGREGAR path is `POST /api/ingest` → `POST /api/compile`.
+- **Q9 — DEFERRED, not a requirement.** The two retraction vocabularies stay separate for now — wiki `retracted_at` on sources vs KG `retired_at` on entities and relationships; unify at read only if it is needed.
+- **Q10 — RESOLVED, carried by S4, as a named gap.** `EdgeRetiredPayload` and the fold `retireEdge` exist; the emitter does not, and that emitter is work of piece 3.
+
+### L8 — decision record closure
+
+This work unit revises `odd/tasks/resolution-half.md` only — documentation only: no source, no test, no migration. It records the owner's decisions under L6/L7 and rewrites the affected spec rows (S2, S3, S4, S5, S6) and the T2-T6 lines. It sits on branch `docs/resolution-half-decisions` off `docs/resolution-half-spec` (`d1d97318`). Status: pending close-out; commit: pending close-out (no SHA invented). Next step: T2, piece 1, the resolution event (S2, S7).
