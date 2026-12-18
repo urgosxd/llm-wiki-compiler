@@ -485,14 +485,17 @@ through the edge family, `pass-outcome.ts` answers `edge` on `AXIS_OF`, `changed
 edge record, and `canonicalEdge` carries `superseded`/`supersededBy` on the canonical form while
 leaving them off B2's keyed surface, following `retired`'s documented rule. `writer-inventory.ts`
 names `EdgeSuperseded` (minted) in `WRITER_INVENTORY`'s single writer row, `fixtures.ts` covers it with
-`KG_EVENT_SAMPLES.EdgeSuperseded`, and `stack_documents.superseded_*` keeps no writer in this change.
+`KG_EVENT_SAMPLES.EdgeSuperseded`. What T8 delivered was the EDGE axis: `stack_documents.superseded_*`
+kept no writer then, and the document axis recorded below gives it one through the
+`DocumentSuperseded` decision path (`supersede_document`).
 
 The two served health sentences that said "no statement in this codebase marks a row superseded" are
 corrected in the same act (`core/health/report.ts`, `core/health/staleness.ts`, with their frozen
 pins): they now state that a relationship row's supersession has a writer — an `EdgeSuperseded`
 event states it and the single projector writes `superseded_at` and `superseded_by` on
-`ontology_relationships`, while `superseded_reason` is never written — and that no statement in this
-codebase marks a document row superseded, so every version of a document stays designated current.
+`ontology_relationships`, while `superseded_reason` is never written — leaving the document row
+unmarked at that point; the document axis below states the designation it now has, and
+`superseded_reason` is still never written on either table, with nothing deriving a designation.
 The decision path that appends it is the narrow MCP tool `supersede_relationship`
 (`mcp/supersede-relationship.ts`) and its HTTP twin
 `POST /stacks/:stackId/relationships/:relationshipId/supersede`

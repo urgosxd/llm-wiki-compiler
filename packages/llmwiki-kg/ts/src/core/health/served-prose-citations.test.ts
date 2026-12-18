@@ -517,12 +517,12 @@ describe("S3 — the prose names its writers, and the accounting proves exactly 
     expect(designationWriters(typed)).toEqual(EXPECTED_DESIGNATION_WRITERS);
   });
 
-  it("still rejects a sixth naming source and a writer hidden inside an already-named one", () => {
+  it("still rejects a twenty-fourth naming source and a writer hidden inside an already-named one", () => {
     const sixth = [
       ...PRODUCTION_SOURCES,
       { path: "core/lint/reads-current.ts", text: "select id from stack_documents where superseded_at is null" },
     ];
-    // A sixth source — even another pure reader — breaks the accounting, so it reopens the sentence.
+    // A twenty-fourth source — even another pure reader — breaks the accounting, so it reopens the sentence.
     expect(namingSources(sixth)).not.toEqual(EXPECTED_NAMING_SOURCES);
     expect(namingSources(sixth)).toContain("core/lint/reads-current.ts");
 
