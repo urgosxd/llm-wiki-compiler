@@ -123,7 +123,7 @@ const CLASSIFICATION_CRITERIA: Readonly<Record<SemanticClassification, string>> 
   context_mismatch:
     "The claims speak about different contexts — a differing environment, version or validity window — so neither refutes the other, even when their polarity is opposite.",
   partial_conflict:
-    "The claims overlap without being exact opposites: they disagree about part of the same subject or context while part of each could still hold.",
+    "The claims share subjectId and predicate but name DIFFERENT objectIds that are mutually exclusive definitions or values of that predicate — a divergence: each object excludes the other as what the predicate names, so both cannot hold even though the claims are not exact opposites. Consult the `predicateCardinality` field in the state before choosing this arm: `single_valued` supports a divergence over the object's value; `multi_valued` means different objects can coexist and is NOT this arm; `unknown` requires the objects themselves to be mutually exclusive definitions, not merely different.",
   insufficient_information:
     "The state does not carry the material the distinction needs: a field it depends on is missing, or the claims are not comparable at all.",
 });
@@ -142,6 +142,15 @@ const SUFFICIENCY_CRITERIA: JevNoulQuestion["criteria"] = Object.freeze({
 const SUFFICIENCY_INSTRUCTIONS =
   "Does the state carry enough contextual evidence to decide how the two claims relate, without further review? Answer true only when the material needed to tell a contradiction from a context divergence, a temporal change or a compatible difference is actually present.";
 
+/**
+ * The declared cardinality of a pair's shared predicate, as the state reports it (S1).
+ *
+ * A closed union rather than the caller's raw declaration lists: the state names what
+ * the declarations MEAN for this pair, so the model reads one deterministic label and
+ * no caller array reaches the wire.
+ */
+type PredicateCardinality = "single_valued" | "multi_valued" | "unknown";
+
 /** What a semantic conflict request needs from its caller. */
 export interface SemanticConflictRequestInput {
   /** One claim of the pair. Which one is irrelevant: the state is ordered. */
@@ -152,6 +161,10 @@ export interface SemanticConflictRequestInput {
   readonly evidenceIds: readonly string[];
   /** The model id the caller's configuration resolved, as every Jev request carries. */
   readonly model: string;
+  /** Predicates the caller's sources assert exclusive: declares the shared predicate `single_valued`. */
+  readonly exclusivePredicates?: readonly string[];
+  /** Predicates the caller declares multi-valued: declares the shared predicate `multi_valued`. */
+  readonly multiValuedPredicates?: readonly string[];
 }
 
 /** One claim as the state renders it: every field the distinction depends on. */
@@ -214,26 +227,55 @@ function orderPair(claimA: SemanticClaim, claimB: SemanticClaim): readonly [Sema
 }
 
 /**
+ * The declared cardinality of the pair's shared predicate (S1).
+ *
+ * Mirrors the guards' precedence: an exclusive declaration wins over a multi-valued
+ * one, and neither declared is `unknown`. Different predicates share none, so the pair
+ * has no shared declaration. The lookup is symmetric in the two claims, which is what
+ * keeps (A,B) and (B,A) byte-identical.
+ *
+ * @param claimA - One claim of the pair.
+ * @param claimB - The other claim of the pair.
+ * @param exclusivePredicates - The caller's exclusive declarations.
+ * @param multiValuedPredicates - The caller's multi-valued declarations.
+ * @returns The declared cardinality label.
+ */
+function predicateCardinalityOf(
+  claimA: SemanticClaim,
+  claimB: SemanticClaim,
+  exclusivePredicates: readonly string[] | undefined,
+  multiValuedPredicates: readonly string[] | undefined,
+): PredicateCardinality {
+  if (claimA.predicate !== claimB.predicate) return "unknown";
+  if (exclusivePredicates?.includes(claimA.predicate) === true) return "single_valued";
+  if (multiValuedPredicates?.includes(claimA.predicate) === true) return "multi_valued";
+  return "unknown";
+}
+
+/**
  * Renders the shared state of the three questions.
  *
- * Deterministic by construction: fixed key order, claims in canonical order, and
- * evidence ids sorted by code unit (the default `sort`, which is not
- * collation-aware). No clock, no randomness, no dependence on iteration order of
- * anything the caller could reorder.
+ * Deterministic by construction: fixed key order, claims in canonical order, the
+ * declared cardinality as one fixed label, and evidence ids sorted by code unit (the
+ * default `sort`, which is not collation-aware). No clock, no randomness, no
+ * dependence on iteration order of anything the caller could reorder.
  *
  * @param claimA - One claim of the pair.
  * @param claimB - The other claim of the pair.
  * @param evidenceIds - The evidence the caller already validated.
+ * @param predicateCardinality - The declared cardinality of the shared predicate.
  * @returns The state as JSON text.
  */
 function renderState(
   claimA: SemanticClaim,
   claimB: SemanticClaim,
   evidenceIds: readonly string[],
+  predicateCardinality: PredicateCardinality,
 ): string {
   const [first, second] = orderPair(claimA, claimB);
   return JSON.stringify({
     untrustedDataNotice: UNTRUSTED_DATA_NOTICE,
+    predicateCardinality,
     claims: [claimState(first), claimState(second)],
     evidenceIds: [...evidenceIds].sort(),
   });
@@ -262,9 +304,15 @@ export function buildSemanticConflictRequest(input: SemanticConflictRequestInput
     instructions: SUFFICIENCY_INSTRUCTIONS,
     criteria: SUFFICIENCY_CRITERIA,
   };
+  const cardinality = predicateCardinalityOf(
+    input.claimA,
+    input.claimB,
+    input.exclusivePredicates,
+    input.multiValuedPredicates,
+  );
   return {
     model: input.model,
-    state: renderState(input.claimA, input.claimB, input.evidenceIds),
+    state: renderState(input.claimA, input.claimB, input.evidenceIds, cardinality),
     questions: {
       [SEMANTIC_CONFLICT_QUESTION_IDS.classification]: classification,
       [SEMANTIC_CONFLICT_QUESTION_IDS.severity]: severity,

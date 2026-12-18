@@ -417,10 +417,10 @@ export interface RunContradictionEngineDeps {
   /**
    * The confidence floor a reported finding must reach (S17).
    *
-   * Defaults to {@link DEFAULT_MIN_REPORTED_CONFIDENCE}, which is 0 and keeps every
-   * contradiction: the gate exists to keep only the most severe findings while
-   * precision is unproven, not to hide them, so a caller that wants a strict floor
-   * asks for one and nothing here guesses it.
+   * Defaults to {@link DEFAULT_MIN_REPORTED_CONFIDENCE}, which is the reported-confidence
+   * threshold (0.7): the gate exists to keep only the most severe findings while
+   * precision is unproven, so a caller that wants a stricter floor asks for one and
+   * nothing here guesses it.
    */
   readonly minReportedConfidence?: number;
 }

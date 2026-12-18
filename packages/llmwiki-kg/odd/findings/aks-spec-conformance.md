@@ -1,6 +1,6 @@
 # AKS spec conformance: where this package diverges, and where the spec is silent
 
-**Status:** open — two real divergences, one extension, two registered oracle
+**Status:** open — two real divergences, one extension, three registered oracle
 departures, several unverified MUSTs, and one recorded NON-divergence (§3b: the ontology
 class, which complies and cannot be extended onto a relationship)
 **Reference:** `ts/oracle/aks-specification-v0.1.0/` (vendored, commit `bc82307`, spec `0.1.0`)
@@ -242,6 +242,76 @@ harness comparing prompts will find this difference.
 Both byte-pins that observe the prompt were rewritten to the new text rather than
 removed (`src/core/ontology-prompt.test.ts`, `src/core/extraction-graph.test.ts`),
 so the bytes stay pinned and any further edit shows up in the diff.
+
+## 2d. DIVERGENCE: the extraction prompts carry an absence clause and nullable force fields
+
+**Severity:** none against the spec, which governs no prompt at all; a real break
+in oracle parity, made on purpose and recorded because `README.local.md:52-54`
+requires a deviation from (1) to be "deliberate and recorded".
+
+What the model is sent, before and after, in **both** contracts
+(`EXTRACTION_PROMPT` and `OPEN_EXTRACTION_PROMPT`):
+
+```
+# oracle, and this package before the change
+Given the following text, extract the knowledge graph according to the provided schema. Try to limit to the output 20 extracted triplets
+
+# this package after the change
+Given the following text, extract the knowledge graph according to the provided schema. A relation or attribute the text does not assert must NOT be emitted: do not connect an entity to a type or property the text leaves unspecified. An explicitly stated denial is still a relation: emit it with polarity "negative". When the text states no polarity or modality force, answer null for polarity and modality together instead of rounding to positive/asserted. Try to limit to the output 20 extracted triplets
+```
+
+The clause is the constant `ABSENCE_CLAUSE`
+(`packages/llmwiki-kg/ts/src/core/graph-prompt.ts:439-444`), interpolated into
+`EXTRACTION_PROMPT` at `:448` and into `OPEN_EXTRACTION_PROMPT` at `:627`. The
+tool schema's two force fields become nullable in required — `polarity` at
+`:365-373`, `modality` at `:374-382`, `required` still
+`["type", "polarity", "modality"]` at `:384` — answered `null`/`null` together
+for an unstated force; columns persist NULL because `claimForceOf(null, null)`
+returns `undefined`.
+
+### Why
+
+Measured on c5: "Every incident review requires a written timeline. The retention
+period for those timelines is not specified." The model emitted `Written Timeline
+HAS Retention Period`, a phantom claim the text never asserted: a schema that
+demanded a non-null polarity and modality left it no honest answer, so an
+unspecified property was rounded into an affirmation. Three sentences state the
+honest options — silence for an unasserted relation, `negative` for a stated
+denial, `null`/`null` together when no force is stated — and nullable force
+fields make that answer schema-legal. A `'not stated'` enum literal was rejected:
+the database CHECKs (`db/schema.sql:563,567`) and `POLARITIES`/`MODALITIES`
+(`src/core/claim-force.ts:39,42`) admit only the closed vocabularies, and the
+parser drops the whole triplet for an unadmitted force
+(`src/core/graph-parse.ts:210-217`).
+
+### Why this is not a spec violation
+
+The spec deliberately does not govern the prompt. `DECISIONS.md:123`: *"AKS
+defines what compiled knowledge looks like when it leaves a system. It says
+nothing about how that knowledge was produced."* `CONTRIBUTING.md:66` lists
+"chunking strategy, embedding model, extraction prompt" as internal compilation
+detail. No `CONFORMANCE.md` item and no `SCHEMA.json` property is affected; the
+stored NULL force is a nullable absence, not a new vocabulary value.
+
+It is still a divergence from (1) in the ranking `README.local.md:44-54` sets,
+where the port follows the oracle by default.
+
+### What this costs
+
+Every ingest uses these prompts, so the changed bytes and nullable force fields
+apply to every extraction in both contracts: the same text can yield different
+triplets and entities than the Python server would. There is a recall risk on
+stated denials — a model that over-reads `null`/`null` can drop a negative
+relation — mitigated only by the clause telling it a stated denial is still a
+relation. The behaviour on the phantom claim is not proven by any local test: the
+local suite pins the prompt bytes, the schema shape and the parse path; only the
+T4 vendor probe measures the model's behaviour.
+
+Both byte-pins that observe the strict prompt were rewritten to the new text
+rather than removed (`src/core/ontology-prompt.test.ts`,
+`src/core/open-extraction-contract.test.ts`), and
+`src/core/graph-prompt-absence.test.ts` pins the clause and the nullable force
+fields, so the bytes stay pinned and any further edit shows up in the diff.
 
 ## 3. UNVERIFIED MUSTs that touch code in this package
 

@@ -29,6 +29,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_STRICT_EXTRACTION_PROMPT } from "./extraction-prompt.fixture.js";
 import {
   buildExtractionPrompt,
   buildOpenExtractionPrompt,
@@ -162,14 +163,8 @@ describe("the open extraction prompt treats the catalog as orientation", () => {
     expect(DEFAULT_MAX_TRIPLETS_PER_CHUNK).toBe(20);
   });
 
-  it("leaves the default strict prompt byte for byte as it was", () => {
-    expect(buildExtractionPrompt("body", 0, "demo")).toBe(
-      "Given the following text, extract the knowledge graph according to the provided schema. " +
-        "Try to limit to the output 20 extracted triplets\n" +
-        "-------\n" +
-        "chunk_index: 0\nstack_name: demo\n\nbody\n" +
-        "-------\n",
-    );
+  it("pins the default strict prompt byte-for-byte with the absence clause", () => {
+    expect(buildExtractionPrompt("body", 0, "demo")).toBe(DEFAULT_STRICT_EXTRACTION_PROMPT);
   });
 });
 

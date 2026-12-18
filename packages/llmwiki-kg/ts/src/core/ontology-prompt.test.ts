@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_STRICT_EXTRACTION_PROMPT } from "./extraction-prompt.fixture.js";
 import { buildExtractionPrompt, buildToolSchema, KG_TOOL } from "./graph-prompt.js";
 import { validateOntology } from "./ontology.js";
 
@@ -45,15 +46,8 @@ describe("default rendering is unchanged", () => {
   it("keeps the extraction prompt pinned byte for byte", () => {
     // Pinned on purpose. A refactor of the renderer that moves a byte of the
     // model's input should show up here as a deliberate edit, never as an
-    // incidental one. The text departs from the oracle's on purpose; the
-    // departure is registered in `odd/findings/aks-spec-conformance.md`.
-    expect(buildExtractionPrompt("body", 0, "demo")).toBe(
-      "Given the following text, extract the knowledge graph according to the provided schema. " +
-        "Try to limit to the output 20 extracted triplets\n" +
-        "-------\n" +
-        "chunk_index: 0\nstack_name: demo\n\nbody\n" +
-        "-------\n",
-    );
+    // incidental one. The shared literal lives in `extraction-prompt.fixture.ts`.
+    expect(buildExtractionPrompt("body", 0, "demo")).toBe(DEFAULT_STRICT_EXTRACTION_PROMPT);
   });
 });
 

@@ -25,16 +25,23 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { defaultTypeCatalog } from "../catalog/default_catalog.js";
 import { selectCandidatePairs } from "../contradiction/candidates.js";
 import {
   changeFor,
   contradictionAssessment,
   fanOutEdges,
+  fixtureNode,
 } from "../contradiction/contradiction-test-fixtures.js";
 import type { CandidateAssessment } from "../contradiction/evaluate.js";
+import { selectNodeCandidates } from "../contradiction/node-candidates.js";
 import type { ContradictionCandidate } from "../contradiction/types.js";
 import { stampFindingIds } from "./finding-id.js";
-import { KG_SEMANTIC_CONTRADICTION_RULE, findingOf } from "./semantic-contradiction.js";
+import {
+  KG_SEMANTIC_CONTRADICTION_RULE,
+  findingOf,
+  nodeFindingOf,
+} from "./semantic-contradiction.js";
 
 /** The compile's change set: Ada was touched, so her outgoing edges are the neighbourhood. */
 const CHANGE = changeFor(["ent-ada"]);
@@ -72,6 +79,31 @@ describe("S1 — a severe judgement becomes a finding under a written HIGH threa
     expect(finding.class).toBe("relationship");
     expect(finding.severity).toBe("error");
     expect(finding.assumption).toBe("open-world");
+  });
+});
+
+describe("S1 — a partial_conflict finding never claims a direct contradiction", () => {
+  it("branches the edge message on classification, leaving the direct wording intact", () => {
+    const direct = findingOf(assessed(0.9));
+    const partial = findingOf({
+      candidate: candidate(),
+      assessment: contradictionAssessment(0.9, "partial_conflict"),
+    });
+
+    expect(direct.message).toContain("judged a direct contradiction:");
+    expect(partial.message).toContain("judged a partial conflict:");
+    expect(partial.message).not.toContain("direct contradiction");
+  });
+
+  it("branches the node message on classification too", () => {
+    const node = fixtureNode("ent-manual", "manual", "Policy");
+    const [only] = selectNodeCandidates([node], changeFor([node.id]), defaultTypeCatalog()).candidates;
+    if (only === undefined) throw new Error("the fixture produced no node candidate");
+
+    const partial = nodeFindingOf({ candidate: only, assessment: contradictionAssessment(0.9, "partial_conflict") });
+
+    expect(partial.message).toContain("judged these statements a partial conflict:");
+    expect(partial.message).not.toContain("direct contradiction");
   });
 });
 
