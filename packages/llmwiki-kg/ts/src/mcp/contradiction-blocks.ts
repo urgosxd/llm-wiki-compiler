@@ -55,6 +55,8 @@ import type {
 } from "../core/lint/contradiction-quarantine-store.js";
 import { createTransactionRunner, db } from "../db.js";
 import type { Database } from "../db.js";
+import type { BuiltRequest } from "./contradiction-block-shared.js";
+import { runResolutionTool } from "./contradiction-block-shared.js";
 import type { McpDependencies } from "./handlers.js";
 import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
@@ -330,6 +332,35 @@ function checkedTokenReasonActor(
 }
 
 /**
+ * The validated call, or the argument refusal to answer with.
+ *
+ * Runs AFTER the Stack authority check the runner owns, in the order this tool has always answered
+ * its refusals in: the verdict, then the token, the reason and the actor.
+ *
+ * @param args - The tool arguments.
+ * @param stackId - The resolved Stack id.
+ * @returns The request, or the refusal text.
+ */
+function blockResolutionRequest(
+  args: Record<string, unknown>,
+  stackId: string,
+): BuiltRequest<BlockResolutionRequest> {
+  const resolution = checkedResolution(args);
+  if ("refusal" in resolution) return resolution;
+  const named = checkedTokenReasonActor(args);
+  if ("refusal" in named) return named;
+  return {
+    request: {
+      stackId,
+      token: named.token,
+      resolution: resolution.resolution,
+      reason: named.reason,
+      actor: named.actor,
+    },
+  };
+}
+
+/**
  * Record one human verdict about one open quarantine block.
  *
  * @param args - The tool arguments: `stackId`, `token`, `resolution`, `reason` and `actor`.
@@ -340,21 +371,10 @@ export async function resolveContradictionBlockTool(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = stackAuthorityRequest(args);
-  if (checked.refusal !== undefined) return checked.refusal;
-  const resolution = checkedResolution(args);
-  if ("refusal" in resolution) return errorResult(resolution.refusal);
-  const named = checkedTokenReasonActor(args);
-  if ("refusal" in named) return errorResult(named.refusal);
-
-  const request: BlockResolutionRequest = {
-    stackId: checked.request.stackId,
-    token: named.token,
-    resolution: resolution.resolution,
-    reason: named.reason,
-    actor: named.actor,
-  };
-  const run = createTransactionRunner(dependencies.database ?? db);
-  const payload = await run((tx) => resolveInTransaction(tx, request));
-  return textResult(JSON.stringify(payload));
+  return runResolutionTool(
+    args,
+    dependencies,
+    (stackId) => blockResolutionRequest(args, stackId),
+    resolveInTransaction,
+  );
 }

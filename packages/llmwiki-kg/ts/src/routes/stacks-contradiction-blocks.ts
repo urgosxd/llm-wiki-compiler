@@ -46,6 +46,12 @@ import {
   listContradictionBlocks,
   resolveContradictionBlockTool,
 } from "../mcp/contradiction-blocks.js";
+import type { ResolutionAnswer } from "./contradiction-block-shared.js";
+import {
+  admittedBody,
+  sendResolutionAnswer,
+  stackNotFound,
+} from "./contradiction-block-shared.js";
 import {
   boundStackId,
   parseBlockToken,
@@ -54,11 +60,6 @@ import {
   stackRowExists,
 } from "./stack-request.js";
 import { toolPayload } from "./tool-payload.js";
-
-/** The 404 this router answers for a Stack no row carries, in the sibling routes' own wording. */
-function stackNotFound(stackId: string): string {
-  return `Stack '${stackId}' not found`;
-}
 
 /**
  * The query the listing accepts: one optional state, and nothing else.
@@ -87,14 +88,7 @@ const BlockResolutionBody = z.object({
   actor: nonBlankText("actor"),
 });
 
-/** The one fact the route reads out of a resolver payload: what happened, and in which words. */
-interface ResolutionAnswer {
-  readonly reason: string;
-  readonly message: string;
-}
-
-/**
- * The HTTP status one refusal `reason` earns, or `undefined` for a recorded verdict.
+/** The HTTP status one refusal `reason` earns, or `undefined` for a recorded verdict.
  *
  * A switch on the tool's own refusal codes rather than a lookup table, so a code the resolver starts
  * answering without a status here fails the type check of the `default` branch instead of silently
@@ -173,28 +167,16 @@ export async function resolveStackContradictionBlock(
     return;
   }
   const rawBody: unknown = req.body;
-  const body = BlockResolutionBody.safeParse(rawBody);
-  if (!body.success) {
-    sendValidationError(res, toFastApiValidationError(body.error, "body", rawBody));
-    return;
-  }
-  if (!(await stackRowExists(tx, stackId))) {
-    sendApiError(res, apiError(404, stackNotFound(stackId)));
-    return;
-  }
+  const body = await admittedBody(res, tx, stackId, BlockResolutionBody, rawBody);
+  if (body === undefined) return;
 
   const args = {
     stackId,
     token: token.value,
-    resolution: body.data.resolution,
-    reason: body.data.reason,
-    actor: body.data.actor,
+    resolution: body.resolution,
+    reason: body.reason,
+    actor: body.actor,
   };
   const answer = toolPayload(await resolveContradictionBlockTool(args, { database: tx })) as ResolutionAnswer;
-  const status = refusalStatus(answer.reason);
-  if (status === undefined) {
-    res.json(answer);
-    return;
-  }
-  sendApiError(res, apiError(status, answer.message));
+  sendResolutionAnswer(res, answer, refusalStatus);
 }

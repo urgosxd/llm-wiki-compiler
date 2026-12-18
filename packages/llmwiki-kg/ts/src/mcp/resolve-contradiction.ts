@@ -49,10 +49,10 @@ import type {
   ContradictionResolutionStatus,
   StoredContradictionFinding,
 } from "../core/lint/contradiction-store.js";
-import { createTransactionRunner, db } from "../db.js";
 import type { Database } from "../db.js";
+import type { BuiltRequest } from "./contradiction-block-shared.js";
+import { runResolutionTool } from "./contradiction-block-shared.js";
 import type { McpDependencies } from "./handlers.js";
-import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
 /** The token a recorded verdict answers with. */
 const RESOLVED = "resolved";
@@ -216,6 +216,27 @@ function checkedFindingId(
 }
 
 /**
+ * The validated call, or the argument refusal to answer with.
+ *
+ * Runs AFTER the Stack authority check the runner owns, in the order this tool has always answered
+ * its refusals in: the status, then the finding id.
+ *
+ * @param args - The tool arguments.
+ * @param stackId - The resolved Stack id.
+ * @returns The request, or the refusal text.
+ */
+function resolutionRequest(
+  args: Record<string, unknown>,
+  stackId: string,
+): BuiltRequest<ResolutionRequest> {
+  const status = checkedStatus(args);
+  if ("refusal" in status) return status;
+  const findingId = checkedFindingId(args);
+  if ("refusal" in findingId) return findingId;
+  return { request: { stackId, findingId: findingId.findingId, status: status.status } };
+}
+
+/**
  * Record one human verdict about one stored contradiction finding.
  *
  * @param args - The tool arguments: `stackId`, `findingId`, `status`.
@@ -226,19 +247,10 @@ export async function resolveContradiction(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = stackAuthorityRequest(args);
-  if (checked.refusal !== undefined) return checked.refusal;
-  const status = checkedStatus(args);
-  if ("refusal" in status) return errorResult(status.refusal);
-  const findingId = checkedFindingId(args);
-  if ("refusal" in findingId) return errorResult(findingId.refusal);
-
-  const request: ResolutionRequest = {
-    stackId: checked.request.stackId,
-    findingId: findingId.findingId,
-    status: status.status,
-  };
-  const run = createTransactionRunner(dependencies.database ?? db);
-  const payload = await run((tx) => resolveInTransaction(tx, request));
-  return textResult(JSON.stringify(payload));
+  return runResolutionTool(
+    args,
+    dependencies,
+    (stackId) => resolutionRequest(args, stackId),
+    resolveInTransaction,
+  );
 }

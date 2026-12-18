@@ -30,8 +30,6 @@ import { sql } from "drizzle-orm";
 import express from "express";
 import type { Express } from "express";
 import request from "supertest";
-import { createEventStore } from "@repo/foundation/graph-events";
-import type { StoredEvent } from "@repo/foundation/graph-events";
 
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
@@ -45,6 +43,7 @@ import { callTool } from "../mcp/dispatch.js";
 import { payloadOf } from "../mcp-harness.js";
 import { withKgAxisFixture } from "../testing/kg-axis-suite.js";
 import type { KgAxisFixture } from "../testing/kg-axis-suite.js";
+import { resolutionEvents } from "./contradiction-block-fixtures.js";
 import { createStacksRouter } from "./stacks.js";
 
 /** The stored finding both cases seed; its threat is what opens a block. */
@@ -108,18 +107,6 @@ async function toolBlocks(fixture: KgAxisFixture, status?: string): Promise<Bloc
   return payloadOf(
     await callTool("list_contradiction_blocks", args, { database: fixture.db }),
   ) as Block[];
-}
-
-/** The `ResolutionRecorded` events in one Stack's log, read from the event store. */
-async function resolutionEvents(
-  fixture: KgAxisFixture,
-): Promise<readonly StoredEvent<Record<string, unknown>>[]> {
-  const events = await createEventStore(fixture.db).readFrom<Record<string, unknown>>(
-    fixture.stackId,
-    "kg",
-    "0",
-  );
-  return events.filter((event) => event.eventType === "ResolutionRecorded");
 }
 
 /** A SHA-256 digest over the rows an answer could write, for one Stack. */

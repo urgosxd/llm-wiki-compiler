@@ -32,7 +32,6 @@
 import { describe, expect, it } from "vitest";
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { createEventStore } from "@repo/foundation/graph-events";
 import type { StoredEvent } from "@repo/foundation/graph-events";
 
 import type { AffectedRowInput } from "../core/contradiction/affected-rows.js";
@@ -40,6 +39,7 @@ import { contradictionEvidenceFingerprint } from "../core/lint/contradiction-evi
 import { persistContradictionFindings } from "../core/lint/contradiction-store.js";
 import type { ContradictionFindingInput } from "../core/lint/contradiction-store.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
+import { resolutionEvents } from "../routes/contradiction-block-fixtures.js";
 import { kgAxisStack, withKgAxisFixture } from "../testing/kg-axis-suite.js";
 import type { KgAxisFixture } from "../testing/kg-axis-suite.js";
 
@@ -115,18 +115,6 @@ async function seedFindings(
   await fixture.db.transaction(async (tx) => {
     await persistContradictionFindings(tx, fixture.stackId, findings, fingerprint(fixture.stackId));
   });
-}
-
-/** Every `ResolutionRecorded` event in one Stack's log, read from the event store. */
-async function resolutionEvents(
-  fixture: KgAxisFixture,
-): Promise<readonly StoredEvent<Record<string, unknown>>[]> {
-  const events = await createEventStore(fixture.db).readFrom<Record<string, unknown>>(
-    fixture.stackId,
-    "kg",
-    "0",
-  );
-  return events.filter((event) => event.eventType === "ResolutionRecorded");
 }
 
 /** The ONE `ResolutionRecorded` event a Stack's log holds, refusing zero or many. */

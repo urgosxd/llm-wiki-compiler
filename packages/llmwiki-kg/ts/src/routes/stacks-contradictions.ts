@@ -38,9 +38,15 @@ import {
   RESOLUTION_STATUSES,
 } from "../core/lint/contradiction-store.js";
 import type { Database } from "../db.js";
-import { apiError, toFastApiValidationError } from "../errors.js";
+import { apiError } from "../errors.js";
 import { listContradictions } from "../mcp/contradictions.js";
 import { resolveContradiction } from "../mcp/resolve-contradiction.js";
+import type { ResolutionAnswer } from "./contradiction-block-shared.js";
+import {
+  admittedBody,
+  sendResolutionAnswer,
+  stackNotFound,
+} from "./contradiction-block-shared.js";
 import {
   boundStackId,
   parseFindingId,
@@ -49,11 +55,6 @@ import {
   stackRowExists,
 } from "./stack-request.js";
 import { toolPayload } from "./tool-payload.js";
-
-/** The 404 this router answers for a Stack no row carries, in the sibling routes' own wording. */
-function stackNotFound(stackId: string): string {
-  return `Stack '${stackId}' not found`;
-}
 
 /**
  * The request body of the resolve route: one `status`, and nothing else.
@@ -65,14 +66,7 @@ function stackNotFound(stackId: string): string {
  */
 const ResolutionBody = z.object({ status: z.enum(RESOLUTION_STATUSES) });
 
-/** The one fact the route reads out of a resolver payload: what happened, and in which words. */
-interface ResolutionAnswer {
-  readonly reason: string;
-  readonly message: string;
-}
-
-/**
- * The HTTP status one refusal `reason` earns, or `undefined` for a recorded verdict.
+/** The HTTP status one refusal `reason` earns, or `undefined` for a recorded verdict.
  *
  * A switch on the store's own refusal codes rather than a lookup table, so a code the resolver
  * starts answering without a status here fails the type check of the switch's `default` branch
@@ -148,26 +142,14 @@ export async function resolveStackContradiction(
     return;
   }
   const rawBody: unknown = req.body;
-  const body = ResolutionBody.safeParse(rawBody);
-  if (!body.success) {
-    sendValidationError(res, toFastApiValidationError(body.error, "body", rawBody));
-    return;
-  }
-  if (!(await stackRowExists(tx, stackId))) {
-    sendApiError(res, apiError(404, stackNotFound(stackId)));
-    return;
-  }
+  const body = await admittedBody(res, tx, stackId, ResolutionBody, rawBody);
+  if (body === undefined) return;
 
   const answer = toolPayload(
     await resolveContradiction(
-      { stackId, findingId: findingId.value, status: body.data.status },
+      { stackId, findingId: findingId.value, status: body.status },
       { database: tx },
     ),
   ) as ResolutionAnswer;
-  const status = refusalStatus(answer.reason);
-  if (status === undefined) {
-    res.json(answer);
-    return;
-  }
-  sendApiError(res, apiError(status, answer.message));
+  sendResolutionAnswer(res, answer, refusalStatus);
 }
