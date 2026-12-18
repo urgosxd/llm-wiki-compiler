@@ -14,14 +14,16 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { UnadmittedForceError } from "../claim-force.js";
 import {
   decidedClass,
   edgeDeclaration,
+  edgeRetirement,
   nodeDeclaration,
   nodeVerdict,
 } from "./emissions.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
-import type { NodeDeclaredPayload } from "./vocabulary.js";
+import type { EdgeClaim, NodeDeclaredPayload } from "./vocabulary.js";
 import { edge, node } from "./shadow-emission-harness.js";
 
 describe("the class an assertion carries", () => {
@@ -107,5 +109,56 @@ describe("the events one assertion states", () => {
       documentId: "document-id",
       class: ACCEPTED_CLASS,
     });
+  });
+});
+
+/** One edge identity the retirement builder is asked to state. */
+const BASE_CLAIM: EdgeClaim = {
+  from: "alpha",
+  to: "beta",
+  type: "RELATES_TO",
+  polarity: "positive",
+  modality: "asserted",
+};
+
+describe("the edge retirement builder", () => {
+  it("states the five-part identity and leaves an absent force null", () => {
+    expect(edgeRetirement({ ...BASE_CLAIM, polarity: null, modality: null })).toEqual({
+      eventType: "EdgeRetired",
+      from: "alpha",
+      to: "beta",
+      type: "RELATES_TO",
+      polarity: null,
+      modality: null,
+    });
+  });
+
+  it("carries an admitted force verbatim", () => {
+    expect(edgeRetirement(BASE_CLAIM)).toEqual({
+      eventType: "EdgeRetired",
+      ...BASE_CLAIM,
+    });
+  });
+
+  it("refuses a blank from, to or type naming the missing part", () => {
+    expect(() => edgeRetirement({ ...BASE_CLAIM, from: "  " })).toThrow(
+      "EdgeRetired requires a from",
+    );
+    expect(() => edgeRetirement({ ...BASE_CLAIM, to: "" })).toThrow("EdgeRetired requires a to");
+    expect(() => edgeRetirement({ ...BASE_CLAIM, type: " " })).toThrow(
+      "EdgeRetired requires a type",
+    );
+  });
+
+  it("refuses a missing from as the same named error", () => {
+    const missing = { ...BASE_CLAIM, from: undefined as unknown as string };
+    expect(() => edgeRetirement(missing)).toThrow("EdgeRetired requires a from");
+  });
+
+  it("refuses a half-stated or unadmitted force with UnadmittedForceError", () => {
+    expect(() => edgeRetirement({ ...BASE_CLAIM, modality: null })).toThrow(UnadmittedForceError);
+    expect(() =>
+      edgeRetirement({ ...BASE_CLAIM, polarity: "maybe", modality: "asserted" }),
+    ).toThrow(UnadmittedForceError);
   });
 });

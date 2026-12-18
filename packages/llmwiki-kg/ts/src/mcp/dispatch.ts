@@ -19,6 +19,7 @@ import { kgMaintenance } from "./kg-maintenance.js";
 import { lintKg } from "./lint-kg.js";
 import { listLinkCandidates } from "./link-candidates.js";
 import { listFindings } from "./list-findings.js";
+import { retireRelationshipTool } from "./retire-relationship.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
   asArguments,
@@ -86,6 +87,10 @@ export async function callTool(
       // The route's own detect function, read through the caller's handle for the same reason
       // `lint_kg` is — it answers from stored rows rather than from a request. Nothing is written.
       return listLinkCandidates(args, dependencies);
+    case "retire_relationship":
+      // The override path: appends one `EdgeRetired` event and lets the single projector write the
+      // mark, through the caller's own handle like the other row-writing tools.
+      return retireRelationshipTool(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

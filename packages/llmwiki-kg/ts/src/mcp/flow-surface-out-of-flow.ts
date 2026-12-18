@@ -109,6 +109,13 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
       " (packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts): an aggregate read over stored" +
       " rows, not a step that produces, lints or decides anything.",
   },
+  {
+    tool: "retire_relationship",
+    reason:
+      "Retires one live relationship row by APPENDING ONE EdgeRetired event through the log and the" +
+      " single projector (packages/llmwiki-kg/ts/src/mcp/retire-relationship.ts): a narrow override" +
+      " of an extraction, not a step of the ingest-to-findings flow and never a delete.",
+  },
 ];
 
 /**
@@ -125,5 +132,15 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " (packages/llmwiki-kg/ts/src/routes/stacks-contradiction-veracity.ts): an aggregate over the" +
       " verdict rows the flow already produced, not a step of it — its MCP twin" +
       " contradiction_veracity is declared out of flow for the same reason.",
+  },
+  {
+    routes: [
+      { method: "POST", path: "/stacks/:stackId/relationships/:relationshipId/retire" },
+    ],
+    reason:
+      "The HTTP twin of retire_relationship" +
+      " (packages/llmwiki-kg/ts/src/routes/stacks-relationship-retirement.ts): retires one" +
+      " relationship row by event, an override of an extraction and not a step of the flow — its MCP" +
+      " twin retire_relationship is declared out of flow for the same reason.",
   },
 ] as const;

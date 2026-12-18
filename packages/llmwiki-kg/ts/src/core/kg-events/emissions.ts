@@ -25,13 +25,14 @@
  *    would record a fact the transaction then rolls back. The projection write is left to refuse it,
  *    which is the fail-closed behaviour S8 asks for.
  *
- * ## What is deliberately absent
+ * ## The consolidation path states no rename and no retirement
  *
- * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`: this write path never renames and never
- * retires (the forget path DELETES rows, which the vocabulary cannot express as a retirement — see
- * T5's Log entry). An emitter that could state one of those here would be inventing facts the
- * write path did not decide.
+ * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`: the CONSOLIDATION write path never renames
+ * and never retires. The decision path now does — `edgeRetirement` below builds the `EdgeRetired`
+ * payload the source-forget path and the override path state — because a mark nobody states is a
+ * projection change no replay can see.
  */
+import { claimForceOf } from "../claim-force.js";
 import type { RejectionReason } from "../ontology.js";
 import type { OntologyVerdict } from "../../schema.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
@@ -41,6 +42,7 @@ import type {
   EdgeClaim,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
+  EdgeRetiredPayload,
   JsonValue,
   KgClass,
   NodeCorroboratedPayload,
@@ -238,6 +240,48 @@ export function edgeCorroboration(
     description: asserted.description,
     documentId,
     class: decidedClass(asserted),
+  };
+}
+
+/**
+ * One required part of the edge identity, refusing a blank or absent value by name.
+ *
+ * @param value - The part the caller stated.
+ * @param part - Its name, as the refusal spells it.
+ * @returns The non-blank value.
+ * @throws {Error} Naming the missing part.
+ */
+function requireClaimPart(value: string | null | undefined, part: string): string {
+  if (value === null || value === undefined || isBlank(value)) {
+    throw new Error(`EdgeRetired requires a ${part}`);
+  }
+  return value;
+}
+
+/**
+ * `EdgeRetired` for one live edge slot.
+ *
+ * Pure: no database handle and no clock live here; the instant rides the envelope's `occurredAt`.
+ * The claim is the five-part identity the live row carries, and its force is admitted through
+ * `claimForceOf` so a half-stated or unadmitted force is refused while an absent force is legal.
+ *
+ * @param claim - The five components that identify the edge.
+ * @returns The retirement event body.
+ * @throws {Error} Naming the missing part when `from`, `to` or `type` is blank or absent.
+ * @throws {UnadmittedForceError} When the force has one half stated or a value outside the vocabulary.
+ */
+export function edgeRetirement(claim: EdgeClaim): EdgeRetiredPayload {
+  const from = requireClaimPart(claim.from, "from");
+  const to = requireClaimPart(claim.to, "to");
+  const type = requireClaimPart(claim.type, "type");
+  claimForceOf(claim.polarity, claim.modality);
+  return {
+    eventType: "EdgeRetired",
+    from,
+    to,
+    type,
+    polarity: claim.polarity,
+    modality: claim.modality,
   };
 }
 

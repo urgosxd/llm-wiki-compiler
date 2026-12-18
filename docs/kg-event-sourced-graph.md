@@ -444,6 +444,22 @@ vocabulary kind still closed. `fixtures.ts` and the `## Writer inventory` table 
 `odd/tasks/kg-event-sourced-graph.md` are left as they stand: that table asserts inventoried kinds,
 not the produced-outside or unproduced lists.
 
+**The override path retires an edge by event (T4).** `EdgeRetired` already had a producer — the
+source-forget closure in `core/source-forget.ts` (`retireRelationshipsOnlySupportedBy`) — and now
+has a named pure builder and a decision path beside it. `edgeRetirement` in
+`core/kg-events/emissions.ts` returns the `EdgeRetiredPayload` for one `EdgeClaim`, refusing a blank
+or absent `from`, `to` or `type` by name and admitting the force through `claimForceOf` (an absent
+force is legal; a half-stated or unadmitted one throws `UnadmittedForceError`). Both producers now
+build through it. The new decision path is the narrow MCP tool `retire_relationship`
+(`mcp/retire-relationship.ts`) and its HTTP twin
+`POST /stacks/:stackId/relationships/:relationshipId/retire`
+(`routes/stacks-relationship-retirement.ts`): it locks and READS the live `ontology_relationships`
+row, appends ONE `EdgeRetired` event through `createKgEmitter`, folds it through the projector's own
+`retireEdge` arm, and calls `projectStack`, which writes `retired_at` as the one projector. No
+statement of that path writes `ontology_relationships`, no event is updated or deleted, and the row
+is MARKED rather than deleted. `WRITER_INVENTORY` is unchanged: `EdgeRetired` was already an
+inventoried kind, and the projector remains the only writer of the four projection tables.
+
 ## An index re-exports only what a consumer imports through it
 
 The rule this feature's barrel broke, and the reason it is recorded as prose rather than as a check:
@@ -525,7 +541,9 @@ that sentence is corrected beside the field it describes.
    a write decision made blind to a row the Stack still holds is how an identity forks.
 
    Re-typing an edge is still ONE event at re-typing time, and the reason is narrower than "nothing
-   produces `EdgeRetired`": the producer that exists is the forget's. A re-typing opens a NEW stream
+   produces `EdgeRetired`": the producers that exist are the forget's (`core/source-forget.ts`,
+   through `edgeRetirement` in `core/kg-events/emissions.ts`) and the override decision path
+   (`mcp/retire-relationship.ts`, through the same builder). A re-typing opens a NEW stream
    (`EdgeDeclared`, measured in the corpus) and closes nothing at the moment of the re-typing, so a
    reader of the log sees two live claims until a forget of the source that alone supported the old
    edge closes it. Closing the old stream AT the re-typing is a command-layer decision, and it is not

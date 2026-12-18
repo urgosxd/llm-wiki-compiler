@@ -91,6 +91,7 @@ import type { SQL } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 
+import { edgeRetirement } from "./kg-events/emissions.js";
 import { createKgEmitter } from "./kg-events/emitter.js";
 import type { EdgeRetiredPayload, NodeRetiredPayload } from "./kg-events/vocabulary.js";
 import { retirementClause } from "./retirement-filter.js";
@@ -287,16 +288,7 @@ export async function retireRelationshipsOnlySupportedBy(
   await stateRetirements(
     tx,
     stackId,
-    rows.map(
-      (row): EdgeRetiredPayload => ({
-        eventType: "EdgeRetired",
-        from: row.from,
-        to: row.to,
-        type: row.type,
-        polarity: row.polarity,
-        modality: row.modality,
-      }),
-    ),
+    rows.map((row): EdgeRetiredPayload => edgeRetirement(row)),
   );
 }
 
