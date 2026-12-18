@@ -25,13 +25,14 @@
  *    would record a fact the transaction then rolls back. The projection write is left to refuse it,
  *    which is the fail-closed behaviour S8 asks for.
  *
- * ## What is deliberately absent
+ * ## The consolidation path states no rename and no retirement
  *
- * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`: this write path never renames and never
- * retires (the forget path DELETES rows, which the vocabulary cannot express as a retirement — see
- * T5's Log entry). An emitter that could state one of those here would be inventing facts the
- * write path did not decide.
+ * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`: the CONSOLIDATION write path never renames
+ * and never retires. The decision path now does — `edgeRetirement` below builds the `EdgeRetired`
+ * payload the source-forget path and the override path state — because a mark nobody states is a
+ * projection change no replay can see.
  */
+import { claimForceOf } from "../claim-force.js";
 import type { RejectionReason } from "../ontology.js";
 import type { OntologyVerdict } from "../../schema.js";
 import { ACCEPTED_CLASS } from "./vocabulary.js";
@@ -41,12 +42,17 @@ import type {
   EdgeClaim,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
+  EdgeRetiredPayload,
   JsonValue,
   KgClass,
   NodeCorroboratedPayload,
   NodeDeclaredPayload,
   NodeTypeClassifiedPayload,
   NodeTypeRejectedPayload,
+  ResolutionDecision,
+  ResolutionRecordedPayload,
+  ResolutionSide,
+  ResolutionSides,
 } from "./vocabulary.js";
 
 /** The class columns one assertion states, as the classifying caller supplied them. */
@@ -238,6 +244,48 @@ export function edgeCorroboration(
 }
 
 /**
+ * One required part of the edge identity, refusing a blank or absent value by name.
+ *
+ * @param value - The part the caller stated.
+ * @param part - Its name, as the refusal spells it.
+ * @returns The non-blank value.
+ * @throws {Error} Naming the missing part.
+ */
+function requireClaimPart(value: string | null | undefined, part: string): string {
+  if (value === null || value === undefined || isBlank(value)) {
+    throw new Error(`EdgeRetired requires a ${part}`);
+  }
+  return value;
+}
+
+/**
+ * `EdgeRetired` for one live edge slot.
+ *
+ * Pure: no database handle and no clock live here; the instant rides the envelope's `occurredAt`.
+ * The claim is the five-part identity the live row carries, and its force is admitted through
+ * `claimForceOf` so a half-stated or unadmitted force is refused while an absent force is legal.
+ *
+ * @param claim - The five components that identify the edge.
+ * @returns The retirement event body.
+ * @throws {Error} Naming the missing part when `from`, `to` or `type` is blank or absent.
+ * @throws {UnadmittedForceError} When the force has one half stated or a value outside the vocabulary.
+ */
+export function edgeRetirement(claim: EdgeClaim): EdgeRetiredPayload {
+  const from = requireClaimPart(claim.from, "from");
+  const to = requireClaimPart(claim.to, "to");
+  const type = requireClaimPart(claim.type, "type");
+  claimForceOf(claim.polarity, claim.modality);
+  return {
+    eventType: "EdgeRetired",
+    from,
+    to,
+    type,
+    polarity: claim.polarity,
+    modality: claim.modality,
+  };
+}
+
+/**
  * `DocumentAttached` for a node.
  *
  * @param identityKey - The node's domain identity.
@@ -257,4 +305,70 @@ export function nodeAttachment(identityKey: string, documentId: string): Documen
  */
 export function edgeAttachment(claim: EdgeClaim, documentId: string): DocumentAttachedPayload {
   return { eventType: "DocumentAttached", subject: { kind: "edge", identity: claim }, documentId };
+}
+
+/** The parts a resolution states; the time rides the envelope's `occurredAt`, never this input. */
+interface ResolutionRecordedInput {
+  readonly findingId: string;
+  readonly sides: readonly ResolutionSide[];
+  readonly decision: ResolutionDecision;
+  readonly reason: string;
+  readonly actor: string;
+}
+
+/** Whether a required text field states nothing (empty or whitespace only). */
+function isBlank(value: string): boolean {
+  return value.trim() === "";
+}
+
+/** What they answer when the pair is neither one side nor two. */
+const SIDES_ERROR = "ResolutionRecorded requires one or two sides";
+
+/**
+ * Validate the pair and copy it into the payload's immutable tuple.
+ *
+ * One side answers a finding that names a single stored row (a node's entity row); two answer an
+ * edge pair. Zero and three-or-more are refused rather than padded or truncated, because a pair
+ * nobody named is a pair nobody decided.
+ *
+ * @param sides - The sides the caller stated.
+ * @returns The pair as a one- or two-side tuple.
+ * @throws {Error} When the count is outside one or two, or a side names no row id.
+ */
+function pairOfSides(sides: readonly ResolutionSide[]): ResolutionSides {
+  const [first, second] = sides;
+  if (sides.length < 1 || sides.length > 2 || first === undefined) throw new Error(SIDES_ERROR);
+  for (const side of sides) {
+    if (isBlank(side.rowId)) {
+      throw new Error("ResolutionRecorded requires a rowId on every side");
+    }
+  }
+  return second === undefined ? [first] : [first, second];
+}
+
+/**
+ * `ResolutionRecorded` for one decided pair (S2, Q3).
+ *
+ * Pure: no database handle and no clock live here. The four parts are validated, the time is the
+ * envelope's `occurredAt` (the fact's own instant), and the actor is recorded as the caller supplied
+ * it — PROVIDED, NOT VERIFIED. The sides are copied into the payload's tuple so a caller cannot
+ * move a recorded pair after the fact.
+ *
+ * @param input - The pair, decision, reason and actor.
+ * @returns The resolution event body.
+ * @throws {Error} Naming the missing part when findingId, reason, actor or a side rowId is blank,
+ *   or when the sides are not one or two.
+ */
+export function resolutionRecorded(input: ResolutionRecordedInput): ResolutionRecordedPayload {
+  if (isBlank(input.findingId)) throw new Error("ResolutionRecorded requires a findingId");
+  if (isBlank(input.reason)) throw new Error("ResolutionRecorded requires a reason");
+  if (isBlank(input.actor)) throw new Error("ResolutionRecorded requires an actor");
+  return {
+    eventType: "ResolutionRecorded",
+    findingId: input.findingId,
+    sides: pairOfSides(input.sides),
+    decision: input.decision,
+    reason: input.reason,
+    actor: input.actor,
+  };
 }

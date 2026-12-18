@@ -32,10 +32,10 @@
  * ## Why the store does the whole transition
  *
  * This module decides no rule: `resolveContradictionBlock` (`core/lint/contradiction-quarantine-store.ts`)
- * owns the one-way predicate and reports which of the three outcomes happened, and the listing is
- * `readContradictionBlocks`'s own rows serialised. A second copy of "only `open` may be answered"
- * here would be a second answer to the same rule, and the two would disagree the first time one of
- * them changed.
+ * owns the one-way predicate, appends the `ResolutionRecorded` event the answer IS (S5, Q4) and
+ * reports which of the outcomes happened, and the listing is `readContradictionBlocks`'s own rows
+ * serialised. A second copy of "only `open` may be answered" here would be a second answer to the
+ * same rule, and the two would disagree the first time one of them changed.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
@@ -55,6 +55,8 @@ import type {
 } from "../core/lint/contradiction-quarantine-store.js";
 import { createTransactionRunner, db } from "../db.js";
 import type { Database } from "../db.js";
+import type { BuiltRequest } from "./contradiction-block-shared.js";
+import { runResolutionTool } from "./contradiction-block-shared.js";
 import type { McpDependencies } from "./handlers.js";
 import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
@@ -66,6 +68,9 @@ const BLOCK_NOT_FOUND = "block_not_found";
 
 /** The refusal code for a block a human already answered. */
 const ALREADY_RESOLVED = "already_resolved";
+
+/** The refusal code for a block whose finding names no row or more than two. */
+const UNANSWERABLE = "unanswerable";
 
 /** The refusal code for a Stack id no row carries. */
 const STACK_NOT_FOUND = "stack_not_found";
@@ -95,9 +100,9 @@ interface BlockResolutionPayload {
   readonly findingId: string | null;
   /** The block's status after this call, or `null` when no block carries the token. */
   readonly status: string | null;
-  /** `resolved`, or one of the three refusal codes. */
+  /** `resolved`, or one of the four refusal codes. */
   readonly reason: string;
-  /** The note the row now carries, or `null`. */
+  /** The note the row carries, or `null`: the answer never writes the legacy column. */
   readonly note: string | null;
   /** When the block was answered, or `null` while it is open. */
   readonly resolvedAt: string | null;
@@ -105,12 +110,13 @@ interface BlockResolutionPayload {
   readonly message: string;
 }
 
-/** What a well-formed resolution asks for: the three values it must carry, plus an optional note. */
+/** What a well-formed resolution asks for: the values it must carry. */
 interface BlockResolutionRequest {
   readonly stackId: string;
   readonly token: string;
   readonly resolution: ContradictionBlockResolution;
-  readonly note: string | undefined;
+  readonly reason: string;
+  readonly actor: string;
 }
 
 /** The payload for a Stack id nothing carries, with the resolver's own sentence. */
@@ -169,6 +175,20 @@ function recorded(block: StoredContradictionBlock): BlockResolutionPayload {
   };
 }
 
+/** The payload for a block whose finding states no answerable pair. */
+function unanswerable(block: StoredContradictionBlock, detail: string): BlockResolutionPayload {
+  return {
+    outcome: "refused",
+    token: block.token,
+    findingId: block.findingId,
+    status: block.status,
+    reason: UNANSWERABLE,
+    note: block.note,
+    resolvedAt: block.resolvedAt,
+    message: detail,
+  };
+}
+
 /**
  * Resolve the Stack and record the verdict in ONE transaction, so the tenant binding outlives both.
  *
@@ -188,13 +208,16 @@ async function resolveInTransaction(
     request.stackId,
     request.token,
     request.resolution,
-    request.note,
+    request.reason,
+    request.actor,
   );
   switch (outcome.kind) {
     case "resolved":
       return recorded(outcome.block);
     case "already_resolved":
       return alreadyResolved(outcome.block);
+    case "unanswerable":
+      return unanswerable(outcome.block, outcome.detail);
     case "absent":
       return blockAbsent(request.token);
   }
@@ -265,26 +288,82 @@ function checkedResolution(
 }
 
 /**
- * The `token` and `note` arguments, or the refusal to answer with.
+ * One required text argument, or the argument refusal naming the field.
+ *
+ * `undefined` is absent, a non-string is the wrong type and a whitespace-only value states nothing:
+ * all three are refusals BEFORE any write, because the reason and the actor are two of the four
+ * parts a resolution records (S2). The value is passed on verbatim once it is non-blank.
  *
  * @param args - The tool arguments.
- * @returns The two validated values, or the refusal text.
+ * @param field - The argument's name, as the refusal must spell it.
+ * @returns The value, or the refusal text.
  */
-function checkedTokenAndNote(
+function checkedRequiredText(
   args: Record<string, unknown>,
-): { readonly refusal: string } | { readonly token: string; readonly note: string | undefined } {
+  field: string,
+): { readonly refusal: string } | { readonly text: string } {
+  const value = args[field];
+  if (value === undefined) return { refusal: `Error: '${field}' must be provided.` };
+  if (typeof value !== "string") return { refusal: `Error: '${field}' must be a string.` };
+  return value.trim() === ""
+    ? { refusal: `Error: '${field}' must not be blank.` }
+    : { text: value };
+}
+
+/**
+ * The `token`, `reason` and `actor` arguments, or the refusal to answer with.
+ *
+ * @param args - The tool arguments.
+ * @returns The three validated values, or the refusal text.
+ */
+function checkedTokenReasonActor(
+  args: Record<string, unknown>,
+):
+  | { readonly refusal: string }
+  | { readonly token: string; readonly reason: string; readonly actor: string } {
   if (!("token" in args)) return { refusal: MISSING_TOKEN_ERROR };
   const token = args["token"];
   if (typeof token !== "string") return { refusal: TOKEN_TYPE_ERROR };
-  const note = args["note"];
-  if (note === undefined) return { token, note: undefined };
-  return typeof note === "string" ? { token, note } : { refusal: "Error: 'note' must be a string." };
+  const reason = checkedRequiredText(args, "reason");
+  if ("refusal" in reason) return reason;
+  const actor = checkedRequiredText(args, "actor");
+  if ("refusal" in actor) return actor;
+  return { token, reason: reason.text, actor: actor.text };
+}
+
+/**
+ * The validated call, or the argument refusal to answer with.
+ *
+ * Runs AFTER the Stack authority check the runner owns, in the order this tool has always answered
+ * its refusals in: the verdict, then the token, the reason and the actor.
+ *
+ * @param args - The tool arguments.
+ * @param stackId - The resolved Stack id.
+ * @returns The request, or the refusal text.
+ */
+function blockResolutionRequest(
+  args: Record<string, unknown>,
+  stackId: string,
+): BuiltRequest<BlockResolutionRequest> {
+  const resolution = checkedResolution(args);
+  if ("refusal" in resolution) return resolution;
+  const named = checkedTokenReasonActor(args);
+  if ("refusal" in named) return named;
+  return {
+    request: {
+      stackId,
+      token: named.token,
+      resolution: resolution.resolution,
+      reason: named.reason,
+      actor: named.actor,
+    },
+  };
 }
 
 /**
  * Record one human verdict about one open quarantine block.
  *
- * @param args - The tool arguments: `stackId`, `token`, `resolution` and an optional `note`.
+ * @param args - The tool arguments: `stackId`, `token`, `resolution`, `reason` and `actor`.
  * @param dependencies - Where the write goes through; the package's pool when none is injected.
  * @returns The answer as one JSON text block, or an argument refusal marked `isError`.
  */
@@ -292,20 +371,10 @@ export async function resolveContradictionBlockTool(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = stackAuthorityRequest(args);
-  if (checked.refusal !== undefined) return checked.refusal;
-  const resolution = checkedResolution(args);
-  if ("refusal" in resolution) return errorResult(resolution.refusal);
-  const named = checkedTokenAndNote(args);
-  if ("refusal" in named) return errorResult(named.refusal);
-
-  const request: BlockResolutionRequest = {
-    stackId: checked.request.stackId,
-    token: named.token,
-    resolution: resolution.resolution,
-    note: named.note,
-  };
-  const run = createTransactionRunner(dependencies.database ?? db);
-  const payload = await run((tx) => resolveInTransaction(tx, request));
-  return textResult(JSON.stringify(payload));
+  return runResolutionTool(
+    args,
+    dependencies,
+    (stackId) => blockResolutionRequest(args, stackId),
+    resolveInTransaction,
+  );
 }

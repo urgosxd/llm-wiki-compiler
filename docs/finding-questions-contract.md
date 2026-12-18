@@ -116,8 +116,9 @@ Two handles are published, and each is answered through its own closed vocabular
   `human_review`. Surface: `resolve_contradiction` (`POST
   /stacks/:stackId/contradictions/:findingId/resolve`).
 - **by `token`** — the finding's own handle, when it publishes one. Submit one resolution from this
-  closed two: `justified`, `rejected`, plus an optional free-text `note` recorded beside the verdict.
-  Surface: `resolve_contradiction_block` (`POST
+  closed two: `justified`, `rejected`, with a required non-blank `reason` and a required non-blank
+  `actor` (the actor is caller-supplied: provided, not verified). Surface:
+  `resolve_contradiction_block` (`POST
   /stacks/:stackId/contradiction-blocks/:token/resolve`).
 
 Four facts a consumer must not work around:
@@ -127,8 +128,11 @@ Four facts a consumer must not work around:
   the answer is not a submission the producer reads.
 - **The two handles are separate submissions.** Each records its own verdict on its own record;
   neither is a superset of the other, and answering through one does not answer through the other.
-- **`note` is stored, not interpreted.** It records the human's words; nothing reads it back as an
-  answer or as a value.
+- **The answer is appended as ONE `ResolutionRecorded` event, and the block is derived from it.**
+  The event carries the pair the finding named, the decision, the `reason`, the instant it was
+  recorded and the `actor`; the block's `status` and `resolvedAt` are derived from the fold of that
+  event. Nothing reads `reason` or `actor` back as an answer or as a value: both live in the log
+  only, and the legacy `note` column is never written by this answer (it stays `null`).
 - **A finding publishing `[]` asks nothing, so no answer exists for it** — and a finding publishing
   no key has published no question to answer.
 

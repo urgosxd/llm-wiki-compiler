@@ -48,6 +48,7 @@ import {
   declareNode,
   detachDocument,
   forgetDocument,
+  recordResolution,
   rejectNode,
   renameNode,
   retireEdge,
@@ -108,7 +109,7 @@ function foldOne(state: KgGraphState, event: StatedFact): KgGraphState {
   const previous = previousRecordOf(state, subject);
   // The witness is per event: cleared here so a throw cannot leak one arm's writes into the next check.
   state.touched.clear();
-  const folded = foldPayload(state, event.payload);
+  const folded = foldPayload(state, event.payload, event.occurredAt);
   // S32: the arm wrote identities into the witness; all of them must be the record the payload names. This
   // is the cross-check the whole-projection render used to give, at O(1) per write instead of O(n) per arm.
   assertArmTouched(folded, subject);
@@ -180,6 +181,9 @@ type DocumentPayload = Extract<
   { eventType: "DocumentAttached" | "DocumentDetached" | "DocumentForgotten" }
 >;
 
+/** The resolution event, as one union. */
+type ResolutionPayload = Extract<KgEventPayload, { eventType: "ResolutionRecorded" }>;
+
 /**
  * Which family one event body belongs to, as DATA.
  *
@@ -188,7 +192,9 @@ type DocumentPayload = Extract<
  * reason `pass-outcome.ts` carries `AXIS_OF`. The compiler still refuses a missing kind, and each family
  * folds in a switch over its OWN union, where the arms narrow.
  */
-const FAMILY_OF: Readonly<Record<KgEventPayload["eventType"], "node" | "edge" | "document">> = {
+const FAMILY_OF: Readonly<
+  Record<KgEventPayload["eventType"], "node" | "edge" | "document" | "resolution">
+> = {
   NodeDeclared: "node",
   NodeCorroborated: "node",
   NodeApproved: "node",
@@ -205,6 +211,7 @@ const FAMILY_OF: Readonly<Record<KgEventPayload["eventType"], "node" | "edge" | 
   DocumentAttached: "document",
   DocumentDetached: "document",
   DocumentForgotten: "document",
+  ResolutionRecorded: "resolution",
 };
 
 /**
@@ -212,9 +219,14 @@ const FAMILY_OF: Readonly<Record<KgEventPayload["eventType"], "node" | "edge" | 
  *
  * @param state - The projection so far.
  * @param payload - The event body.
+ * @param occurredAt - The fact's own instant, used only by the resolution arm to date its record.
  * @returns The next projection.
  */
-function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState {
+function foldPayload(
+  state: KgGraphState,
+  payload: KgEventPayload,
+  occurredAt: Date,
+): KgGraphState {
   switch (FAMILY_OF[payload.eventType]) {
     case "node":
       return foldNode(state, payload as NodePayload);
@@ -222,6 +234,8 @@ function foldPayload(state: KgGraphState, payload: KgEventPayload): KgGraphState
       return foldEdge(state, payload as EdgePayload);
     case "document":
       return foldDocument(state, payload as DocumentPayload);
+    case "resolution":
+      return recordResolution(state, payload as ResolutionPayload, occurredAt);
   }
 }
 

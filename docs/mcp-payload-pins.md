@@ -499,3 +499,23 @@ writing about**, read the output back, and treat a relayed absolute as an assert
 verify. This holds for a teammate, a subagent, and a manager alike — the origin of a
 range says nothing about the tree it applies to. Nine relayed ranges were checked while
 producing this document; the ones that mattered were the ones re-derived.
+
+## A retired relationship's force is the row's force, and null is not a default
+
+`retire_relationship` and its HTTP twin `POST /stacks/:stackId/relationships/:relationshipId/retire`
+serve `{ outcome: "retired", relationshipId, from, to, type, polarity, modality, retiredAt, message }`.
+The two force keys are NULLABLE on the wire for the same reason they are nullable on the row: an
+edge that stated no force stores `null` in both `polarity` and `modality`, and the payload echoes
+the row's identity verbatim rather than inventing one.
+
+Do not "normalize" an absent force to `positive`/`asserted` in this payload. That pair is the
+READ-side default (`storedForceOf` in `core/claim-force.ts`), a legacy reading applied when a
+claim's force is interpreted; a writer that defaulted the two columns would be fabricating a claim
+the source never stated (`claimForceOf` refuses a half-stated or unadmitted force and passes an
+absent one through). The same applies to a refusal payload: `{ outcome: "refused", relationshipId,
+reason, message }` is a domain answer with `isError` unset, and its three `reason` codes
+(`stack_not_found`, `edge_not_found`, `already_retired`) are the only ones the tool answers.
+
+`retiredAt` is the appended `EdgeRetired` event's `occurredAt` as the fold derived it; the live
+`ontology_relationships.retired_at` is projected from that value by `projectStack`, never read off a
+clock at request time.

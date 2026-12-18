@@ -166,10 +166,9 @@ it.skipIf(skipped)(
         if (before.get(id) === value.value) continue;
         moved += 1;
         // A clock appeared or changed: it belongs to the record this event names, or to none when the
-        // event is a document-level fact.
-        expect(subject.kind === "document" ? null : value.key).toBe(
-          subject.kind === "document" ? null : subject.key,
-        );
+        // event names no record (a document-level fact or a resolution).
+        const named = subject.kind === "node" || subject.kind === "edge";
+        expect(named ? value.key : null).toBe(named ? subject.key : null);
       }
     }
 

@@ -57,6 +57,8 @@ import type {
   NodeRetiredPayload,
   NodeTypeClassifiedPayload,
   NodeTypeRejectedPayload,
+  ResolutionRecordedPayload,
+  ResolutionSides,
 } from "./vocabulary.js";
 
 /** The three class columns of a record, spread into whichever record is being built. */
@@ -522,4 +524,46 @@ export function forgetDocument(
     ...state,
     forgottenDocuments: withMember(state.forgottenDocuments, payload.documentId),
   };
+}
+
+/**
+ * `ResolutionRecorded` — this pair was decided (S2, Q3).
+ *
+ * Writes ONE collection field, `resolutions`, keyed by the finding that reported the pair, and dates
+ * it with the fact's own `occurredAt` — no clock is read here. A second resolution for a pair that
+ * already has one is IGNORED, not overwritten: the block rule refuses a second answer with
+ * `already_resolved`, and an answer is a decision nobody can reconstruct.
+ *
+ * It writes nothing into `state.touched` on purpose: no node or edge record is written, so the S32
+ * cross-check reads "no record" and stays satisfied (`clock-projection.ts`).
+ *
+ * @param state - The projection so far.
+ * @param payload - The decided pair, its decision, reason and actor.
+ * @param occurredAt - The instant the fact became true, from the event envelope.
+ * @returns The projection holding the resolution, or the state unchanged when one was recorded.
+ */
+export function recordResolution(
+  state: KgGraphState,
+  payload: ResolutionRecordedPayload,
+  occurredAt: Date,
+): KgGraphState {
+  if (state.resolutions.has(payload.findingId)) return state;
+  state.resolutions.set(payload.findingId, {
+    sides: copiedSides(payload.sides),
+    decision: payload.decision,
+    reason: payload.reason,
+    actor: payload.actor,
+    occurredAt: occurredAt.toISOString(),
+  });
+  return { ...state };
+}
+
+/**
+ * Copy a recorded pair into a tuple of its own, so a later move of the payload cannot move it.
+ *
+ * @param sides - The pair the event carried: one side or two.
+ * @returns The same sides in a new tuple.
+ */
+function copiedSides(sides: ResolutionSides): ResolutionSides {
+  return sides.length === 1 ? [sides[0]] : [sides[0], sides[1]];
 }

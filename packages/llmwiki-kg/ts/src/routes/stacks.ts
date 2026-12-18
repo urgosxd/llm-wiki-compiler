@@ -37,6 +37,7 @@ import {
 } from "./stacks-contradiction-blocks.js";
 import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
 import { getStackContradictionVeracity } from "./stacks-contradiction-veracity.js";
+import { retireStackRelationship } from "./stacks-relationship-retirement.js";
 import { toolPayload } from "./tool-payload.js";
 
 /**
@@ -704,6 +705,12 @@ export function createStacksRouter(
   router.post(
     "/:stackId/contradiction-blocks/:token/resolve",
     deps.wrap(resolveStackContradictionBlock),
+  );
+  // The HTTP twin of `retire_relationship`: retires one live relationship by event, through the
+  // same narrow override path the MCP tool takes.
+  router.post(
+    "/:stackId/relationships/:relationshipId/retire",
+    deps.wrap(retireStackRelationship),
   );
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for

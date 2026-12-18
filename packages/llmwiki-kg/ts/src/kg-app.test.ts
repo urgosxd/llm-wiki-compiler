@@ -63,6 +63,7 @@ const EXPECTED_TOOLS = [
   "query_stack",
   "resolve_contradiction",
   "resolve_contradiction_block",
+  "retire_relationship",
   "traverse_stack",
 ];
 
@@ -70,7 +71,7 @@ const EXPECTED_TOOLS = [
 const HEALTH_BODY = { status: "ok", service: "aks-reference-server", version: "0.2.0" };
 
 describe("MCP over HTTP on the composed KG app", () => {
-  it("enumerates exactly the sixteen tools through the wire", async () => {
+  it("enumerates exactly the seventeen tools through the wire", async () => {
     await withApp(async (app) => {
       const client = await connect(app.origin);
       const { tools } = await client.listTools();

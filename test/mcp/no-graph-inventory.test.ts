@@ -55,7 +55,7 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The fifteen tools whose only implementation is the graph MCP surface. */
+/** The sixteen tools whose only implementation is the graph MCP surface. */
 const GRAPH_ONLY_TOOLS: readonly string[] = [
   "accept_finding",
   "contradiction_veracity",
@@ -73,6 +73,9 @@ const GRAPH_ONLY_TOOLS: readonly string[] = [
   // own handle, so a graph-free deployment withholds it exactly as it withholds the reader.
   "resolve_contradiction",
   "resolve_contradiction_block",
+  // The override path over extraction: appends one `EdgeRetired` event through the graph
+  // package's own handle, so a graph-free deployment withholds it as it withholds the rest.
+  "retire_relationship",
   "traverse_stack",
 ];
 
@@ -124,7 +127,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the fifteen graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the sixteen graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);

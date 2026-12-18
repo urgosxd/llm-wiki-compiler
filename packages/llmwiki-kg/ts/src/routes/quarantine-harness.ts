@@ -215,7 +215,14 @@ export async function answerBlock(
   resolution: ContradictionBlockResolution,
 ): Promise<void> {
   await withFixtureTenant(database(), { stackId: graph.stackId }, async (tx) => {
-    const outcome = await resolveContradictionBlock(tx, graph.stackId, token, resolution);
+    const outcome = await resolveContradictionBlock(
+      tx,
+      graph.stackId,
+      token,
+      resolution,
+      "the harness answered this block to test what it unblocks",
+      "harness@example.test",
+    );
     if (outcome.kind !== "resolved") throw new Error(`block not resolved: ${outcome.kind}`);
   });
 }

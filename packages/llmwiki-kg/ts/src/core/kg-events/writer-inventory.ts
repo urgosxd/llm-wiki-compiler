@@ -224,6 +224,33 @@ export const MINTED_KINDS: readonly KgEventType[] = INVENTORIED_KINDS.filter(
   (entry) => entry.source === "minted",
 ).map((entry) => entry.kind);
 
+/** One kind a producer appends although it writes none of the four projection tables. */
+export interface ProducedKind extends InventoryKind {
+  /** The file, relative to this package's `src/`, whose code appends that kind. */
+  readonly producer: string;
+}
+
+/**
+ * The kinds the vocabulary declares that ARE produced, by a file that is not IN
+ * {@link WRITER_INVENTORY}.
+ *
+ * The inventory measures writers of `ontology_entities` / `ontology_relationships`, so a producer
+ * that states a fact about ANOTHER table cannot be a row of it: adding one would break the
+ * equality between the inventory and the source scan. Its producer is named here instead, so
+ * "produced" is as measured a statement as "unproduced" and no kind leaves the accounting.
+ */
+export const PRODUCED_OUTSIDE_WRITERS: readonly ProducedKind[] = [
+  {
+    kind: "ResolutionRecorded",
+    source: "minted",
+    producer: "core/lint/contradiction-quarantine-store.ts",
+    why:
+      "the block answer appends it (T5, Q4: one act, one record) and derives the block row from the " +
+      "folded resolution; it writes no row of the four projection tables, so it is not an inventory " +
+      "writer.",
+  },
+];
+
 /**
  * The kinds the vocabulary declares that NO writer in this package produces, pinned so that "no
  * producer" is a measured statement rather than an omission.

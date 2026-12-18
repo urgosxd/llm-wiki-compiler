@@ -187,11 +187,12 @@ describe("listTools", () => {
       "list_contradiction_blocks",
       "resolve_contradiction_block",
       "contradiction_veracity",
+      "retire_relationship",
     ]);
   });
 
-  it("advertises sixteen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair and the derived veracity view", () => {
-    // Guards the exact staleness documented in the module header: four of the sixteen
+  it("advertises seventeen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair, the derived veracity view and the override path", () => {
+    // Guards the exact staleness documented in the module header: four of the seventeen
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
     // `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
@@ -203,14 +204,14 @@ describe("listTools", () => {
     // were the surfaces the table lacked. `contradiction_veracity` is the aggregate over
     // the verdict rows the reader serves, and it is last because a VIEW is not a
     // population of its own. Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(16);
+    expect(MCP_TOOLS).toHaveLength(17);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(16);
+    expect(listTools()).toHaveLength(17);
   });
 
   it("requires stackId on all three graph tools", () => {
