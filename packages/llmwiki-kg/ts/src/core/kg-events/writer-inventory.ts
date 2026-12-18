@@ -124,6 +124,14 @@ export const WRITER_INVENTORY: readonly WriterInventoryRow[] = [
         why: "the same closure about one edge slot; the row and its attribution stay.",
       },
       {
+        kind: "EdgeSuperseded",
+        source: "minted",
+        why:
+          "the edge was TRUE and is REPLACED (Q5, S11): `superseded_at` and `superseded_by` are " +
+          "projected from this fact, and `superseded_reason` is never written because the why lives " +
+          "in the log.",
+      },
+      {
         kind: "NodeDescriptionSynthesized",
         source: "minted",
         why:

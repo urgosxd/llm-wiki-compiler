@@ -48,6 +48,7 @@ import type {
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
+  EdgeSupersededPayload,
   KgClass,
   KgClassification,
   KgEdgeClassification,
@@ -363,6 +364,8 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     // S25: birth-only, exactly as the node declaration states it.
     extractedByModel: payload.extractedByModel ?? null,
     retired: false,
+    superseded: false,
+    supersededBy: null,
   };
   return withEdge(state, edge);
 }
@@ -412,6 +415,27 @@ export function retireEdge(state: KgGraphState, payload: EdgeRetiredPayload): Kg
   const edge = state.edges.get(edgeKeyOf(payload));
   if (edge === undefined) return state;
   return withEdge(state, { ...edge, retired: true });
+}
+
+/**
+ * `EdgeSuperseded` — the edge was TRUE and is REPLACED (S11, Q5).
+ *
+ * ONE-WAY, mirroring `recordResolution`: a supersession of an edge the state already marked is
+ * IGNORED rather than overwritten, and a supersession of an edge the state does not hold changes
+ * nothing. The mark is `superseded` plus the opaque reference; the instant is `supersededAt`, which
+ * `clock-projection.ts` dates from this event's `occurredAt` exactly as it dates `retired_at`.
+ *
+ * @param state - The projection so far.
+ * @param payload - The edge superseded and the reference naming its replacement.
+ * @returns The projection with the edge marked superseded, or the state unchanged.
+ */
+export function supersedeEdge(
+  state: KgGraphState,
+  payload: EdgeSupersededPayload,
+): KgGraphState {
+  const edge = state.edges.get(edgeKeyOf(payload));
+  if (edge === undefined || edge.superseded) return state;
+  return withEdge(state, { ...edge, superseded: true, supersededBy: payload.supersededBy });
 }
 
 /**

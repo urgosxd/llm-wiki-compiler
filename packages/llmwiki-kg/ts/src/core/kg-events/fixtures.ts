@@ -41,6 +41,7 @@ import type {
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
+  EdgeSupersededPayload,
   JsonValue,
   KgClass,
   KgClassification,
@@ -287,6 +288,17 @@ export function retiredEdge(card: EdgeCard = {}): EdgeRetiredPayload {
   return { ...claimOf(card), eventType: "EdgeRetired" };
 }
 
+/** `EdgeSuperseded`, naming the slot and the opaque reference that supersedes it. */
+function supersededEdge(card: EdgeCard = {}): EdgeSupersededPayload {
+  return {
+    ...claimOf(card),
+    eventType: "EdgeSuperseded",
+    supersededBy: "relationship:replacement",
+    reason: "the newer source says otherwise",
+    actor: "reviewer@example.test",
+  };
+}
+
 /** `DocumentAttached` on a node. */
 export function attachedNode(
   card: { readonly identityKey?: string; readonly documentId?: string } = {},
@@ -431,6 +443,7 @@ export const KG_EVENT_SAMPLES: {
   EdgeDeclared: declaredEdge({}),
   EdgeCorroborated: corroboratedEdge({}),
   EdgeRetired: retiredEdge({}),
+  EdgeSuperseded: supersededEdge({}),
   EdgeClassificationRecorded: classifiedEdgeRecord({}),
   DocumentAttached: attachedNode({}),
   DocumentDetached: detachedNode({}),

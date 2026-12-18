@@ -460,6 +460,44 @@ statement of that path writes `ontology_relationships`, no event is updated or d
 is MARKED rather than deleted. `WRITER_INVENTORY` is unchanged: `EdgeRetired` was already an
 inventoried kind, and the projector remains the only writer of the four projection tables.
 
+**The supersession mark has a writer (T8, S11).** `EdgeSuperseded` is the eighteenth member of
+`KgEventPayload` (`core/kg-events/vocabulary.ts`), minted rather than reused because Q5 keeps the two
+acts apart: `EdgeRetired` states that a claim was FALSE, while `EdgeSuperseded` states that it was
+TRUE and is REPLACED. Its payload extends `EdgeClaim` with the opaque reference `supersededBy`
+(deliberately not a foreign key), the caller-supplied `reason` and the caller-supplied `actor` — the
+actor PROVIDED, NOT VERIFIED, stated as a LIMIT exactly as `ResolutionRecorded` does — and its time is
+the envelope's `occurredAt`, with no time field of its own and no `SCHEMA_VERSION` bump. The named
+pure builder `edgeSupersession` (`core/kg-events/emissions.ts`) sits beside `edgeRetirement`: it
+refuses a blank or absent `from`, `to` or `type` with `EdgeSuperseded requires a <part>`, admits the
+force through `claimForceOf`, refuses blank or absent `supersededBy`, `reason` or `actor` by name, and
+stores `reason` and `actor` verbatim.
+
+The fold arm `supersedeEdge` (`core/kg-events/folds.ts`) is ONE-WAY like `recordResolution`: it marks
+`superseded` and `supersededBy` on the edge, ignores a second supersession for an edge already marked,
+changes nothing for an edge the state does not hold, and `clock-projection.ts` dates `supersededAt`
+from the event's `occurredAt` exactly as it dates `retired_at` (never a clock read). `live-rows.ts`'s
+`edgeRow` carries `superseded_at` and `superseded_by`, so the single writer `projectStack` projects
+them through `writtenColumns`; `superseded_reason` is NOT projected, because the why lives in the
+log — `column-policy.ts` labels `superseded_at` and `superseded_by` `folded-state` and leaves
+`superseded_reason` the sole `ceases-to-be-stored` member. The new kind answers every exhaustive site
+as its `EdgeRetired` sibling does: `streamOf` files it on the edge stream, `projector.ts` dispatches it
+through the edge family, `pass-outcome.ts` answers `edge` on `AXIS_OF`, `changedSubjectOf` names the
+edge record, and `canonicalEdge` carries `superseded`/`supersededBy` on the canonical form while
+leaving them off B2's keyed surface, following `retired`'s documented rule. `writer-inventory.ts`
+names `EdgeSuperseded` (minted) in `WRITER_INVENTORY`'s single writer row, `fixtures.ts` covers it with
+`KG_EVENT_SAMPLES.EdgeSuperseded`, and `stack_documents.superseded_*` keeps no writer in this change.
+
+The two served health sentences that said "no statement in this codebase marks a row superseded" are
+corrected in the same act (`core/health/report.ts`, `core/health/staleness.ts`, with their frozen
+pins): they now state that a relationship row's supersession has a writer — an `EdgeSuperseded`
+event states it and the single projector writes `superseded_at` and `superseded_by` on
+`ontology_relationships`, while `superseded_reason` is never written — and that no statement in this
+codebase marks a document row superseded, so every version of a document stays designated current.
+No production caller appends `EdgeSuperseded` yet; the invocation surface is S11 part 3 (T9).
+`core/health/served-prose-citations.test.ts` accounts for every production source that names the
+designation and extends its write-dialect rules with the row-builder key form `superseded_at:` /
+`superseded_by:`, asserting the exact writer population that scan produces.
+
 ## An index re-exports only what a consumer imports through it
 
 The rule this feature's barrel broke, and the reason it is recorded as prose rather than as a check:

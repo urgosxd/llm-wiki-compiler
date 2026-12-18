@@ -55,14 +55,17 @@ const DESIGNATION_NAMING = /\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b/;
 const DESIGNATION = String.raw`\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b`;
 
 /**
- * What a WRITE of the designation looks like, in the two dialects this package writes in.
+ * What a WRITE of the designation looks like, in the three dialects this package writes in.
  *
  * SQL: `update <table> … set <column>`, and `insert into <table> … <column>`, over a window that
  * spans newlines because the `sql` templates here are multi-line. Query builders: the object
- * literal handed to `.set(…)` or `.values(…)`, which carries the camelCase key. A write has to
- * NAME the column it assigns, so this question asked of the sources the naming scan already found
- * misses no writer — and it is the question the served sentence actually answers: the designation
- * is readable everywhere, and assigned nowhere.
+ * literal handed to `.set(…)` or `.values(…)`, which carries the camelCase key. The projection
+ * writes a row through a live-row object (`live-rows.ts`), whose keys are the snake_case column
+ * names — so a bare `superseded_at:` / `superseded_by:` object key with a VALUE expression is a
+ * write dialect too, and the row it fills is what `projectStack` binds. A type-only field
+ * declaration (a `readonly` member or a primitive type after the colon) is not a write and is
+ * excluded by the last rule's lookbehind and lookahead. A write has to NAME the column it assigns,
+ * so this question asked of the sources the naming scan already found misses no writer.
  */
 const DESIGNATION_WRITES: readonly RegExp[] = [
   new RegExp(`\\bupdate\\s+(?:only\\s+)?[\\w."']+[\\s\\S]{0,300}?\\bset\\b[\\s\\S]{0,500}?${DESIGNATION}`, "i"),
@@ -70,6 +73,7 @@ const DESIGNATION_WRITES: readonly RegExp[] = [
   new RegExp(`\\bdelete\\s+from\\s+[\\w."']+[\\s\\S]{0,500}?${DESIGNATION}`, "i"),
   /\.set\s*\(\s*\{?[^\n]{0,200}?\bsuperseded(?:At|By|Reason)\b/,
   /\.values\s*\(\s*\{?[^\n]{0,200}?\bsuperseded(?:At|By|Reason)\b/,
+  /(?<!\breadonly\s)\bsuperseded(?:_at|_by|_reason)\s*:\s*(?!(?:string|number|boolean|bigint|unknown|any|never|void)\b)/,
 ];
 
 /**
@@ -101,10 +105,10 @@ function namingSources(sources: readonly ProductionSource[]): readonly string[] 
 
 /**
  * The sorted paths of the sources that WRITE the designation — the population the served reason
- * says does not exist, and the subject the naming list is only an index into.
+ * describes, and the subject the naming list is only an index into.
  *
  * @param sources - The population to scan, so a synthetic one can be scanned too.
- * @returns The paths of the writers, sorted; empty while the served sentence is true.
+ * @returns The paths of the writers, sorted.
  */
 function designationWriters(sources: readonly ProductionSource[]): readonly string[] {
   const writers = sources
@@ -119,24 +123,40 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
 /**
  * Every source allowed to name the designation, with the role it names it in.
  *
- * The exact list is the accounting: a source that has not been classified as declarer, describer
- * or reader has not been checked. A source that ARRIVES must therefore be added here together
+ * The exact list is the accounting: a source that has not been classified as declarer, describer,
+ * writer or reader has not been checked. A source that ARRIVES must therefore be added here together
  * with the role it plays, which is what reopens the served sentence for review.
  *
- * The roles, in list order: the two drizzle schema maps DECLARE the columns, the two served
- * strings DESCRIBE them, and the last three READ them and write nothing — the RDF projection
- * publishes the marker, and the two cycle-detection modules skip an edge carrying it (S6 of the
- * acyclicity feature: a superseded relationship does not participate in a cycle).
+ * The roles: the two drizzle schema maps (`schema-kg-ontology.ts`, `schema.ts`) DECLARE the columns;
+ * the two served strings (`core/health/report.ts`, `core/health/staleness.ts`) DESCRIBE them and now
+ * name the writer that exists; `core/kg-events/column-policy.ts` DECLARES the policy labels for the
+ * columns; the event vocabulary's own sources (`core/kg-events/vocabulary.ts`, `emissions.ts`,
+ * `folds.ts`, `state.ts`, `canonical.ts`, `clock-projection.ts`, `fixtures.ts`,
+ * `writer-inventory.ts`) name the event's `supersededBy` field or its `supersededAt` instant as the
+ * vocabulary, its pure builder, its fold arm, its derived state, its canonical form, its dating
+ * projection, its fixture and its inventory row; `core/kg-events/live-rows.ts` is the row builder
+ * whose object literal the projector writes — the one real writer here; `core/rdf/projection.ts`
+ * READS `superseded_at` and publishes the marker; and the two cycle-detection modules
+ * (`core/rdf/cycle-detection.ts`, `core/lint/graph-cycles.ts`) skip an edge carrying it.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
-  "schema-kg-ontology.ts",
-  "schema.ts",
   "core/health/report.ts",
   "core/health/staleness.ts",
-  "core/rdf/projection.ts",
-  "core/rdf/cycle-detection.ts",
-  "core/lint/graph-cycles.ts",
+  "core/kg-events/canonical.ts",
+  "core/kg-events/clock-projection.ts",
   "core/kg-events/column-policy.ts",
+  "core/kg-events/emissions.ts",
+  "core/kg-events/fixtures.ts",
+  "core/kg-events/folds.ts",
+  "core/kg-events/live-rows.ts",
+  "core/kg-events/state.ts",
+  "core/kg-events/vocabulary.ts",
+  "core/kg-events/writer-inventory.ts",
+  "core/lint/graph-cycles.ts",
+  "core/rdf/cycle-detection.ts",
+  "core/rdf/projection.ts",
+  "schema-kg-ontology.ts",
+  "schema.ts",
 ].sort();
 
 /** The schema, one entry per line, so a citation's line number is a zero-based array read. */
@@ -436,16 +456,35 @@ describe("S2 — the designation exists on both tables, and no bare version colu
   });
 });
 
-describe("S3 — the prose calls no source a writer, and the accounting proves it", () => {
-  it("declares the designation in the two schema maps and writes it nowhere else", () => {
-    // Two drizzle schema maps DECLARE the columns, the two served strings DESCRIBE them, and the
-    // RDF projection READS one of them. Any OTHER source naming a supersession column is
+/**
+ * The sources the row-builder/SQL dialect really matches in production, asserted EXACTLY.
+ *
+ * `core/kg-events/live-rows.ts` is the row builder whose `superseded_at:` / `superseded_by:` keys
+ * with value expressions `projectStack` binds — the one real writer. A type-only field declaration
+ * is not a writer, so `core/rdf/projection.ts`'s `readonly superseded_at: string | null;` row-shape
+ * declaration does not match, and the population is exactly this one path.
+ */
+const EXPECTED_DESIGNATION_WRITERS: readonly string[] = ["core/kg-events/live-rows.ts"];
+
+describe("S3 — the prose names its writers, and the accounting proves exactly which sources name the designation", () => {
+  it("declares the designation across the classified sources and pins the exact writer population", () => {
+    // The event vocabulary, its builder, fold, state, canonical form, dating projection, fixture and
+    // inventory row all name the designation's fields, and the two schema maps, the two served strings
+    // and the policy declare or describe it. Any OTHER source naming a supersession column is
     // unclassified, and that arrival must reopen the sentence rather than quietly make it false.
     expect(namingSources(PRODUCTION_SOURCES)).toEqual(EXPECTED_NAMING_SOURCES);
-    // The naming list is an index, not the claim: the sentence says nothing WRITES the designation,
-    // and a reader is not a writer. Measured directly, because a source can begin writing without
-    // ever changing the population above — so the accounting alone would not notice.
-    expect(designationWriters(PRODUCTION_SOURCES)).toEqual([]);
+    // The naming list is an index, not the claim: measured directly, the exact set the write rules
+    // match in production — non-empty, because the log now has a writer.
+    expect(designationWriters(PRODUCTION_SOURCES)).toEqual([...EXPECTED_DESIGNATION_WRITERS]);
+  });
+
+  it("does not count a type-only field declaration as a writer", () => {
+    const typed = PRODUCTION_SOURCES.map((source) =>
+      source.path === "core/kg-events/folds.ts"
+        ? { ...source, text: `${source.text}\ninterface ProbeRow {\n  readonly superseded_at: string | null;\n}\n` }
+        : source,
+    );
+    expect(designationWriters(typed)).toEqual(EXPECTED_DESIGNATION_WRITERS);
   });
 
   it("still rejects a sixth naming source and a writer hidden inside an already-named one", () => {
@@ -458,10 +497,12 @@ describe("S3 — the prose calls no source a writer, and the accounting proves i
     expect(namingSources(sixth)).toContain("core/lint/reads-current.ts");
 
     // And a source that already names the designation can start WRITING it with the population
-    // unchanged, which is the case the naming list alone cannot see. Three shapes, one per rule.
+    // unchanged, which is the case the naming list alone cannot see. Four shapes, one per rule. The
+    // target is a naming source the real writer set does NOT include, so each synthetic body changes
+    // the writer set and a rule that stopped matching would fail here.
     const writing = (body: string): readonly ProductionSource[] =>
       PRODUCTION_SOURCES.map((source) =>
-        source.path === "core/rdf/projection.ts"
+        source.path === "core/health/report.ts"
           ? { ...source, text: `${source.text}\n${body}\n` }
           : source,
       );
@@ -469,10 +510,12 @@ describe("S3 — the prose calls no source a writer, and the accounting proves i
       "await tx.execute(sql`update ontology_relationships set superseded_at = now() where id = ${id}`);",
       "await tx.insert(ontologyRelationships).values({ supersededAt: instant, supersededReason: why });",
       "await tx.update(ontologyRelationships).set({ supersededBy: by });",
+      "const row = { superseded_at: edge.supersededAt, superseded_by: edge.supersededBy };",
     ];
+    const expected = ["core/health/report.ts", ...EXPECTED_DESIGNATION_WRITERS].sort();
     for (const body of bodies) {
       expect(namingSources(writing(body))).toEqual(EXPECTED_NAMING_SOURCES);
-      expect(designationWriters(writing(body)), body).toEqual(["core/rdf/projection.ts"]);
+      expect(designationWriters(writing(body)), body).toEqual(expected);
     }
   });
 });

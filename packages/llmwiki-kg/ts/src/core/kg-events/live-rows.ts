@@ -184,6 +184,22 @@ function nodeRow(node: KgNodeState, stackId: string, index: ReadonlyMap<string, 
 }
 
 /**
+ * The edge row's validity and supersession marks, read from the fold and nothing else.
+ *
+ * @param edge - The folded edge.
+ * @returns `retired_at`, `superseded_at` and `superseded_by`.
+ */
+function edgeMarks(edge: KgEdgeState): LiveRow {
+  return {
+    retired_at: edge.retired ? edge.retiredAt ?? null : null,
+    // The supersession mark the projector writes from `EdgeSuperseded`: the reference is projected
+    // while the reason is log-only, so `superseded_reason` is left out of the statement entirely.
+    superseded_at: edge.superseded ? edge.supersededAt ?? null : null,
+    superseded_by: edge.superseded ? edge.supersededBy : null,
+  };
+}
+
+/**
  * One edge as a row, with both foreign keys resolved from the fold.
  *
  * @param edge - The folded edge.
@@ -223,7 +239,7 @@ function edgeRow(
     source_kind: provenance?.sourceKind ?? DEFAULT_SOURCE_KIND,
     pipeline: provenance?.pipeline ?? DEFAULT_PIPELINE,
     extracted_by_model: edge.extractedByModel,
-    retired_at: edge.retired ? edge.retiredAt ?? null : null,
+    ...edgeMarks(edge),
     compatibility: edge.classification === null ? null : edge.classification.compatibility,
     ontology_verdict: edge.verdict,
     ontology_rejection_reason: edge.reason,

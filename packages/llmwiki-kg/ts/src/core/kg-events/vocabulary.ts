@@ -107,6 +107,11 @@
  * DECISION about a pair with its reason, its time and its actor. Its reason and caller-supplied actor
  * live in the log only — no live column stores a free-text note (`column-policy.ts`).
  *
+ * `EdgeSuperseded` is the eighteenth kind (T8, S11): Q5 keeps the two acts apart, so `EdgeRetired`
+ * states that a claim was FALSE while `EdgeSuperseded` states that it was TRUE and is REPLACED by an
+ * opaque reference. The reference reaches the projected mark (`superseded_by`), while the reason and
+ * the caller-supplied actor stay in the log only — the why is never a live column.
+ *
  * `DocumentForgotten` is the sixth, and S23 is its reason: the vocabulary was extended a SECOND
  * time because a compared column had no event that rebuilds it. `stack_documents.forgotten_at` is
  * that column, and S20d's reuse test fails in both directions again, measured rather than argued:
@@ -402,6 +407,31 @@ export interface EdgeRetiredPayload extends EdgeClaim {
   readonly eventType: "EdgeRetired";
 }
 
+/**
+ * `EdgeSuperseded` — the edge was TRUE and is REPLACED ("this supersedes that", S11, Q5).
+ *
+ * The second act Q5 keeps apart from retirement: an edge that was FALSE is retired, an edge that was
+ * TRUE and has a replacement is superseded, and both are marks rather than deletes. The time is the
+ * envelope's `occurredAt`; the payload carries no time field of its own.
+ */
+export interface EdgeSupersededPayload extends EdgeClaim {
+  readonly eventType: "EdgeSuperseded";
+  /**
+   * The opaque reference naming what supersedes this edge — deliberately NOT a foreign key
+   * (`db/schema.sql:768-769`).
+   */
+  readonly supersededBy: string;
+  /** The REASON, free text, log only: the why is never a live column. */
+  readonly reason: string;
+  /**
+   * The ACTOR as the caller supplied it — PROVIDED, NOT VERIFIED (Q1).
+   *
+   * LIMIT: this is not an authenticated identity; no transport carries one (`schema.sql:1108-1110`).
+   * The log records who SAID they acted; it cannot prove it.
+   */
+  readonly actor: string;
+}
+
 /** A node a document was attached to. */
 export interface NodeSubject {
   readonly kind: "node";
@@ -599,6 +629,7 @@ export type KgEventPayload =
   | EdgeDeclaredPayload
   | EdgeCorroboratedPayload
   | EdgeRetiredPayload
+  | EdgeSupersededPayload
   | EdgeClassificationRecordedPayload
   | DocumentAttachedPayload
   | DocumentDetachedPayload

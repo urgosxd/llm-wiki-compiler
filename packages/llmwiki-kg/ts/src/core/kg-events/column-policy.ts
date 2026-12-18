@@ -43,9 +43,12 @@
  *   estate), so the log states it and the column is `folded-state`. The label left the TYPE rather than
  *   sitting at zero, because an empty class is a hiding place — the next column labelled it would be
  *   exempt from comparison by default and nobody would have to argue for that.
- * - `ceases-to-be-stored` — nothing states it today and nothing will: `superseded_at`/`by`/`reason` have no
- *   writer in the census, so under projection they keep their NULL default. The column is NOT dropped here
- *   (that is a contract others consume, item 3, and it comes with its consumers named).
+ * - `ceases-to-be-stored` — nothing states it today and nothing will: `superseded_reason` has no writer
+ *   and will have none, because the WHY lives in the log — the `EdgeSuperseded` event carries it — so
+ *   under projection the column keeps its NULL default. `superseded_at` and `superseded_by` are NOT
+ *   members: the single projector writes them from `EdgeSuperseded`, so they are `folded-state`. The
+ *   column is NOT dropped here (that is a contract others consume, item 3, and it comes with its
+ *   consumers named).
  */
 import type { KgEventType } from "./vocabulary.js";
 
@@ -200,8 +203,8 @@ const RELATIONSHIPS: readonly PolicyColumn[] = [
     kind: "latest-classification",
     event: "EdgeClassificationRecorded",
   }),
-  plain("superseded_at", "ceases-to-be-stored"),
-  plain("superseded_by", "ceases-to-be-stored"),
+  plain("superseded_at", "folded-state"),
+  plain("superseded_by", "folded-state"),
   plain("superseded_reason", "ceases-to-be-stored"),
 ];
 

@@ -198,6 +198,17 @@ export interface KgEdgeState {
   readonly retired: boolean;
   /** When validity closed, as the closing event dated it; see {@link KgNodeState}. */
   readonly retiredAt?: string;
+  /**
+   * Whether the edge was TRUE and is REPLACED ("this supersedes that", S11, Q5).
+   *
+   * One-way and never cleared: a supersession for an edge already marked is IGNORED rather than
+   * overwritten, and a mark is never a delete — the row stays.
+   */
+  readonly superseded: boolean;
+  /** The opaque reference naming what supersedes this edge, or `null` while it is current. */
+  readonly supersededBy: string | null;
+  /** When the supersession was stated, as that event dated it; mirroring {@link KgNodeState.retiredAt}. */
+  readonly supersededAt?: string;
   /** The clocks `clock-projection.ts` stamps; see {@link KgNodeState}. */
   readonly clocks?: RecordClocks;
   /** Document id → the instant its attribution was first stated (`contributed_at`). */

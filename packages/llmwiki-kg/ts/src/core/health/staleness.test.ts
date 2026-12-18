@@ -53,44 +53,12 @@ import { STALENESS_AXIS, STALENESS_REASON, measureStaleness } from "./staleness.
  * computable" would leave a reader with no way to judge whether the next change fixes it or
  * whether the axis should go.
  */
-const PINNED_REASON =
-  "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
-  "came from, entity and relationship alike (db/schema.sql:689-710), and the document is named " +
-  "by a column that cannot be null (document_id, db/schema.sql:694) referencing stack_documents. " +
-  "The version hash of that input is recorded too, by the same join: the evidence row reaches " +
-  "the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk " +
-  "carrying content_hash (db/schema.sql:101). What is missing is a writer, not a column: the " +
-  "designation exists — stack_documents carries superseded_at, superseded_by and " +
-  "superseded_reason, and so does ontology_relationships (db/schema.sql:773-778), all nullable " +
-  "with no default — where superseded_at null means current, one timestamp rather than a " +
-  "second flag that could disagree with it. Nothing ever writes it: no statement in this " +
-  "codebase marks a row superseded, so every version of a document is still designated " +
-  "current, and a predicate saying this evidence was produced before the document's current " +
-  "version still cannot be written — the join in hand says which version was extracted, never " +
-  "which version is current. Document identity is content-addressed — unique_hash_per_stack " +
-  "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
-  "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
-  "over superseded_at is null (db/schema.sql:783-784), which narrow the current-row filter and " +
-  "never decide which of several never-superseded rows for one storage_path is current. The " +
-  "timestamp end is uneven, and every stamp on it needs naming. An entity row keeps last_seen_at " +
-  "(db/schema.sql:159) and updated_at (db/schema.sql:168), both restamped by the consolidation " +
-  "update (core/document-consolidation.ts:188-192) and shown to advance when a second document " +
-  "corroborates the same row (measured in core/health/reextraction-timestamps.test.ts). A " +
-  "relationship row carries neither of those two columns (db/schema.sql:181-204), and its later " +
-  "stamps are not extraction stamps: jev_classified_at (db/schema.sql:417) and " +
-  "classification_updated_at (db/schema.sql:420) are written by the one classification update " +
-  "(routes/ingest/persist-classification.ts:253), which re-judges the edge's ontology verdict " +
-  "and moves classification, support and JEV columns while leaving extracted_at alone. Nothing " +
-  "on a relationship row says when the edge was last EXTRACTED. extracted_at is not that instant " +
-  "on either table: it keeps the FIRST extraction (db/schema.sql:162 on entities, " +
-  "db/schema.sql:194 on relationships), and a re-extraction of an unchanged document leaves it " +
-  "untouched on both (measured in core/health/reextraction-timestamps.test.ts). Staleness is " +
-  "therefore not a computable measurement, for the two reasons just stated — the designation is " +
-  "unwritten, and a relationship row carries no last-extraction stamp — and this axis refuses " +
-  "to approximate it with ingested_at, updated_at or classification_updated_at: re-ingestion " +
-  "would report drift, an untouched document would report fresh, an entity restamped by a " +
-  "different document would look newer than the evidence it carries, and a re-judged verdict " +
-  "would date the edge by its classification rather than by its extraction.";
+const PINNED_REASON = [
+  "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate came from, entity and relationship alike (db/schema.sql:689-710), and the document is named by a column that cannot be null (document_id, db/schema.sql:694) referencing stack_documents. The version hash of that input is recorded too, by the same join: the evidence row reaches the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk carrying content_hash (db/schema.sql:101). What is missing is a writer over stack_documents, not a column: the designation exists — stack_documents carries superseded_at, superseded_by and superseded_reason, and so does ontology_relationships (db/schema.sql:773-778), all nullable with no default — where superseded_at null means current, one timestamp rather than a second flag that could disagree with it. A relationship row's supersessio",
+  "n has a writer: an EdgeSuperseded event states it and the single projector writes superseded_at and superseded_by on ontology_relationships, while superseded_reason is never written because the why lives in the log. A document row's does not: no statement in this codebase marks a document row superseded, so every version of a document is still designated current, and a predicate saying this evidence was produced before the document's current version still cannot be written — the join in hand says which version was extracted, never which version is current. Document identity is content-addressed — unique_hash_per_stack makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes over superseded_at is null (db/schema.sql:783-784), which narrow the current-row filter",
+  " and never decide which of several never-superseded rows for one storage_path is current. The timestamp end is uneven, and every stamp on it needs naming. An entity row keeps last_seen_at (db/schema.sql:159) and updated_at (db/schema.sql:168), both restamped by the consolidation update (core/document-consolidation.ts:188-192) and shown to advance when a second document corroborates the same row (measured in core/health/reextraction-timestamps.test.ts). A relationship row carries neither of those two columns (db/schema.sql:181-204), and its later stamps are not extraction stamps: jev_classified_at (db/schema.sql:417) and classification_updated_at (db/schema.sql:420) are written by the one classification update (routes/ingest/persist-classification.ts:253), which re-judges the edge's ontology verdict and moves classification, support and JEV columns while leaving extracted_at alone. No",
+  "thing on a relationship row says when the edge was last EXTRACTED. extracted_at is not that instant on either table: it keeps the FIRST extraction (db/schema.sql:162 on entities, db/schema.sql:194 on relationships), and a re-extraction of an unchanged document leaves it untouched on both (measured in core/health/reextraction-timestamps.test.ts). Staleness is therefore not a computable measurement, for the two reasons just stated — the document-row designation is unwritten, and a relationship row carries no last-extraction stamp — and this axis refuses to approximate it with ingested_at, updated_at or classification_updated_at: re-ingestion would report drift, an untouched document would report fresh, an entity restamped by a different document would look newer than the evidence it carries, and a re-judged verdict would date the edge by its classification rather than by its extraction.",
+].join("");
 
 /** A Stack id, and the row ids a staleness fixture created. */
 interface StaleFixture {
@@ -274,11 +242,13 @@ const DESIGNATION_CITATION = "(db/schema.sql:773-778)";
 /**
  * The absence the reason still names, and the one a reader can check by opening the source.
  *
- * It is deliberately a sentence about WRITES rather than about columns, because the columns are
- * there: what decides whether a predicate can tell two versions of one `storage_path` apart is
- * whether anything ever marks the older one superseded.
+ * It is deliberately a sentence about WRITES rather than about columns, and about the DOCUMENT
+ * row now: a relationship row's supersession has a writer (an `EdgeSuperseded` event states it
+ * and the projector writes `superseded_at` and `superseded_by` on
+ * `ontology_relationships`), while what decides whether a predicate can tell two versions of one
+ * `storage_path` apart is whether anything ever marks the older DOCUMENT row superseded.
  */
-const UNWRITTEN_DESIGNATION = "no statement in this codebase marks a row superseded";
+const UNWRITTEN_DESIGNATION = "no statement in this codebase marks a document row superseded";
 
 /** The partial indexes the reason names, and what they do NOT do. */
 const CURRENT_ROW_INDEXES = "(db/schema.sql:783-784)";
@@ -314,7 +284,7 @@ describe("S4 — the reason names the designation that exists and the writer tha
     expect(reason).toContain("ontology_relationships");
   });
 
-  it("moves the absence to the unwritten writer, and claims no writer exists", async () => {
+  it("moves the absence to the unwritten document-row designation and claims no document writer", async () => {
     const { stackId } = await staleFixture("a2-s4-unwritten");
 
     const reason = (await measure(stackId)).reason ?? "";
@@ -349,7 +319,7 @@ describe("S4 — the indexes exist without resolving which row is current", () =
 
     const reason = (await measure(stackId)).reason ?? "";
 
-    // The designation is unwritten AND a relationship row still carries no last-extraction stamp:
+    // The document-row designation is unwritten AND a relationship row still carries no last-extraction stamp:
     // dropping either half would make the refusal look like it turns on one fact alone.
     expect(reason).toContain(UNWRITTEN_DESIGNATION);
     expect(reason).toContain("Nothing on a relationship row says when the edge was last EXTRACTED");

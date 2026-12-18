@@ -41,6 +41,9 @@
  * `shadow-surfaces.ts`, against `stack_documents.forgotten_at`. `resolutions` is the seventh: it is
  * in the canonical form so a replay reproduces the decided record, and it has no compared surface
  * because no live table holds it — the reason and the actor are log-only (S2, `column-policy.ts`).
+ * `superseded` and `supersededBy` follow `retired`'s own rule as the eighth: they are on the
+ * canonical edge so the replay-twice claim covers the mark, and off {@link KeyedEdge} because B2's
+ * compared surface does not carry them.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import { deriveIdentityKey } from "../identity/key.js";
@@ -351,6 +354,8 @@ function canonicalEdge(edge: KgEdgeState) {
     provenance: canonicalProvenance(edge.provenance),
     classification: canonicalClassification(edge.classification),
     retired: edge.retired,
+    superseded: edge.superseded,
+    supersededBy: edge.supersededBy,
   };
 }
 

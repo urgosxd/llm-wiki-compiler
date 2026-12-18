@@ -101,6 +101,7 @@ const AXIS_OF: Readonly<Record<KgEventType, Axis>> = {
   EdgeDeclared: "edge",
   EdgeCorroborated: "edge",
   EdgeRetired: "edge",
+  EdgeSuperseded: "edge",
   EdgeClassificationRecorded: "edge",
   DocumentAttached: "none",
   DocumentDetached: "none",

@@ -2,7 +2,8 @@
  * @file packages/llmwiki-kg/ts/src/core/health/staleness.ts
  * @description Axis A2 of the graph health report: is an extracted row stale with respect to
  * the document it came from? The answer is `no-verificado`, always, because the designation of
- * a document row as CURRENT, though declared, is never written: nothing marks a row superseded.
+ * a document row as CURRENT, though declared, is never written: a relationship row's
+ * supersession has a writer now, while nothing marks a document row superseded.
  *
  * ## Why this axis can never report a number
  *
@@ -20,8 +21,10 @@
  * document's current version, and the missing half is a WRITE rather than a column:
  * `stack_documents` and `ontology_relationships` both declare `superseded_at`, `superseded_by`
  * and `superseded_reason` (`db/schema.sql:773-778`), with a null `superseded_at` meaning
- * current, but no statement in this codebase ever marks a row superseded, so every version of a
- * document is still designated current. Identity is content-addressed by `unique_hash_per_stack`
+ * current, and while a relationship row's supersession has a writer (an `EdgeSuperseded` event
+ * states it and the projector writes `superseded_at` and `superseded_by` on
+ * `ontology_relationships`), no statement in this codebase ever marks a document row superseded,
+ * so every version of a document is still designated current. Identity is content-addressed by `unique_hash_per_stack`
  * on `(stack_id, source_hash)` (`db/schema.sql:75`), and `idx_docs_current` / `idx_rels_current`
  * are partial, non-unique indexes over `superseded_at is null` (`db/schema.sql:783-784`): they
  * narrow the current-row filter and never choose among the rows one path has. "This evidence was
@@ -104,15 +107,18 @@ export const STALENESS_REASON =
   "by a column that cannot be null (document_id, db/schema.sql:694) referencing stack_documents. " +
   "The version hash of that input is recorded too, by the same join: the evidence row reaches " +
   "the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk " +
-  "carrying content_hash (db/schema.sql:101). What is missing is a writer, not a column: the " +
-  "designation exists — stack_documents carries superseded_at, superseded_by and " +
-  "superseded_reason, and so does ontology_relationships (db/schema.sql:773-778), all nullable " +
-  "with no default — where superseded_at null means current, one timestamp rather than a " +
-  "second flag that could disagree with it. Nothing ever writes it: no statement in this " +
-  "codebase marks a row superseded, so every version of a document is still designated " +
-  "current, and a predicate saying this evidence was produced before the document's current " +
-  "version still cannot be written — the join in hand says which version was extracted, never " +
-  "which version is current. Document identity is content-addressed — unique_hash_per_stack " +
+  "carrying content_hash (db/schema.sql:101). What is missing is a writer over stack_documents, " +
+  "not a column: the designation exists — stack_documents carries superseded_at, superseded_by " +
+  "and superseded_reason, and so does ontology_relationships (db/schema.sql:773-778), all " +
+  "nullable with no default — where superseded_at null means current, one timestamp rather than a " +
+  "second flag that could disagree with it. A relationship row's supersession has a writer: an " +
+  "EdgeSuperseded event states it and the single projector writes superseded_at " +
+  "and superseded_by on ontology_relationships, while superseded_reason is never written because " +
+  "the why lives in the log. A document row's does not: no statement in this codebase marks a " +
+  "document row superseded, so every version of a document is still designated current, and a " +
+  "predicate saying this evidence was produced before the document's current version still " +
+  "cannot be written — the join in hand says which version was extracted, never which version " +
+  "is current. Document identity is content-addressed — unique_hash_per_stack " +
   "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
   "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
   "over superseded_at is null (db/schema.sql:783-784), which narrow the current-row filter and " +
@@ -130,8 +136,9 @@ export const STALENESS_REASON =
   "on either table: it keeps the FIRST extraction (db/schema.sql:162 on entities, " +
   "db/schema.sql:194 on relationships), and a re-extraction of an unchanged document leaves it " +
   "untouched on both (measured in core/health/reextraction-timestamps.test.ts). Staleness is " +
-  "therefore not a computable measurement, for the two reasons just stated — the designation is " +
-  "unwritten, and a relationship row carries no last-extraction stamp — and this axis refuses " +
+  "therefore not a computable measurement, for the two reasons just stated — the document-row " +
+  "designation is unwritten, and a relationship row carries no last-extraction stamp — and this " +
+  "axis refuses " +
   "to approximate it with ingested_at, updated_at or classification_updated_at: re-ingestion " +
   "would report drift, an untouched document would report fresh, an entity restamped by a " +
   "different document would look newer than the evidence it carries, and a re-judged verdict " +

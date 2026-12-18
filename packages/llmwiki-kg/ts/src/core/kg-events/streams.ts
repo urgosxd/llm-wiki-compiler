@@ -171,6 +171,7 @@ export function streamOf(payload: KgEventPayload): KgStream {
     case "EdgeDeclared":
     case "EdgeCorroborated":
     case "EdgeRetired":
+    case "EdgeSuperseded":
     case "EdgeClassificationRecorded":
       return { streamKind: "edge", streamKey: edgeKeyOf(payload) };
     case "DocumentAttached":

@@ -53,6 +53,7 @@ import {
   renameNode,
   retireEdge,
   retireNode,
+  supersedeEdge,
 } from "./folds.js";
 import {
   approveNode,
@@ -172,7 +173,14 @@ type NodePayload = Extract<
 /** The edge events, as one union. */
 type EdgePayload = Extract<
   KgEventPayload,
-  { eventType: "EdgeDeclared" | "EdgeCorroborated" | "EdgeRetired" | "EdgeClassificationRecorded" }
+  {
+    eventType:
+      | "EdgeDeclared"
+      | "EdgeCorroborated"
+      | "EdgeRetired"
+      | "EdgeSuperseded"
+      | "EdgeClassificationRecorded";
+  }
 >;
 
 /** The document-level events, as one union. */
@@ -207,6 +215,7 @@ const FAMILY_OF: Readonly<
   EdgeDeclared: "edge",
   EdgeCorroborated: "edge",
   EdgeRetired: "edge",
+  EdgeSuperseded: "edge",
   EdgeClassificationRecorded: "edge",
   DocumentAttached: "document",
   DocumentDetached: "document",
@@ -369,6 +378,8 @@ function foldEdge(state: KgGraphState, payload: EdgePayload): KgGraphState {
       return corroborateEdge(state, payload);
     case "EdgeRetired":
       return retireEdge(state, payload);
+    case "EdgeSuperseded":
+      return supersedeEdge(state, payload);
     case "EdgeClassificationRecorded":
       return recordEdgeClassification(state, payload);
   }

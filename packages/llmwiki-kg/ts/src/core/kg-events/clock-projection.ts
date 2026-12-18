@@ -120,6 +120,7 @@ function withoutClocks(record: KgNodeState | KgEdgeState): string {
   delete held["contributedAt"];
   delete held["detachedAt"];
   delete held["retiredAt"];
+  delete held["supersededAt"];
   return stable(held);
 }
 
@@ -284,6 +285,7 @@ export function changedSubjectOf(payload: KgEventPayload): ChangedSubject {
     case "EdgeDeclared":
     case "EdgeCorroborated":
     case "EdgeRetired":
+    case "EdgeSuperseded":
     case "EdgeClassificationRecorded":
       return { kind: "edge", key: edgeKeyOf(payload) };
     case "DocumentAttached":
@@ -427,8 +429,41 @@ export function stampClocks(
     ...edge,
     ...stamped(previous.record, occurredAt, event.payload, true),
     ...retiredField(previous.record?.retiredAt, edge, event.payload, occurredAt),
+    ...supersededField(previousSupersededAt(previous.record), edge, event.payload, occurredAt),
   });
   return state;
+}
+
+/**
+ * The `supersededAt` member as a spreadable field, mirroring {@link retiredField}.
+ *
+ * @param previous - The instant the record held before this event.
+ * @param edge - The edge after the arm.
+ * @param payload - The event body.
+ * @param occurredAt - The instant it became true.
+ * @returns `{ supersededAt }` or an empty object while the edge is not superseded.
+ */
+function supersededField(
+  previous: string | undefined,
+  edge: KgEdgeState,
+  payload: KgEventPayload,
+  occurredAt: string,
+): { readonly supersededAt?: string } {
+  if (!edge.superseded) return {};
+  if (payload.eventType === "EdgeSuperseded") return { supersededAt: occurredAt };
+  return { supersededAt: previous ?? occurredAt };
+}
+
+/**
+ * The supersession instant the record held before this event, read off an edge record only.
+ *
+ * @param record - The record the event can change, if it existed.
+ * @returns The instant, or `undefined` when the record is absent or not an edge.
+ */
+function previousSupersededAt(
+  record: KgNodeState | KgEdgeState | undefined,
+): string | undefined {
+  return record !== undefined && "supersededAt" in record ? record.supersededAt : undefined;
 }
 
 /**

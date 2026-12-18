@@ -113,19 +113,18 @@ describe("S20d — the mapping and the vocabulary agree", () => {
   });
 
   it("names the producer of the resolution event, and it is a production file", () => {
-    const produced = PRODUCED_OUTSIDE_WRITERS.find(
-      (entry) => entry.kind === "ResolutionRecorded",
-    );
+    const produced = PRODUCED_OUTSIDE_WRITERS.find((entry) => entry.kind === "ResolutionRecorded");
     expect(produced?.producer).toBe("core/lint/contradiction-quarantine-store.ts");
     expect(productionFiles()).toContain(String(produced?.producer));
     expect(UNPRODUCED_KINDS.some((entry) => entry.kind === "ResolutionRecorded")).toBe(false);
   });
 
-  it("the minted kinds are exactly the ones this task declared, each with its own reason", () => {
+  it("the minted kinds are exactly the ones declared here, each with its own reason", () => {
     expect([...MINTED_KINDS].sort()).toEqual([
       "DocumentDetached",
       "DocumentForgotten",
       "EdgeClassificationRecorded",
+      "EdgeSuperseded",
       "NodeApproved",
       "NodeClassificationRecorded",
       "NodeDescriptionSynthesized",
