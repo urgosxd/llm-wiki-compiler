@@ -70,7 +70,7 @@ interface NamedSubject {
   readonly key: string;
 }
 
-/** Which axis a kind names, or `none` when it names a document rather than one of the two tables. */
+/** Which axis a kind names, or `none` when it names no subject of the two tables. */
 type Axis = "node" | "edge" | "none";
 
 /**
@@ -85,7 +85,8 @@ type Axis = "node" | "edge" | "none";
  *
  * The three document-level kinds are `none` on purpose: they name no subject's CLASS, and the counters
  * are about classes. A `DocumentAttached` always accompanies the corroboration that states the class, so
- * excluding it changes nothing about which subjects a pass touched.
+ * excluding it changes nothing about which subjects a pass touched. `ResolutionRecorded` is `none`
+ * for the same reason: a resolution decision is not a row's ontology class.
  */
 const AXIS_OF: Readonly<Record<KgEventType, Axis>> = {
   NodeDeclared: "node",
@@ -104,6 +105,7 @@ const AXIS_OF: Readonly<Record<KgEventType, Axis>> = {
   DocumentAttached: "none",
   DocumentDetached: "none",
   DocumentForgotten: "none",
+  ResolutionRecorded: "none",
 };
 
 /**

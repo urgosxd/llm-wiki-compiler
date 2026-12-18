@@ -47,6 +47,9 @@ import type {
   NodeDeclaredPayload,
   NodeTypeClassifiedPayload,
   NodeTypeRejectedPayload,
+  ResolutionDecision,
+  ResolutionRecordedPayload,
+  ResolutionSide,
 } from "./vocabulary.js";
 
 /** The class columns one assertion states, as the classifying caller supplied them. */
@@ -257,4 +260,56 @@ export function nodeAttachment(identityKey: string, documentId: string): Documen
  */
 export function edgeAttachment(claim: EdgeClaim, documentId: string): DocumentAttachedPayload {
   return { eventType: "DocumentAttached", subject: { kind: "edge", identity: claim }, documentId };
+}
+
+/** The parts a resolution states; the time rides the envelope's `occurredAt`, never this input. */
+interface ResolutionRecordedInput {
+  readonly findingId: string;
+  readonly sides: readonly ResolutionSide[];
+  readonly decision: ResolutionDecision;
+  readonly reason: string;
+  readonly actor: string;
+}
+
+/** Whether a required text field states nothing (empty or whitespace only). */
+function isBlank(value: string): boolean {
+  return value.trim() === "";
+}
+
+/**
+ * `ResolutionRecorded` for one decided pair (S2, Q3).
+ *
+ * Pure: no database handle and no clock live here. The four parts are validated, the time is the
+ * envelope's `occurredAt` (the fact's own instant), and the actor is recorded as the caller supplied
+ * it — PROVIDED, NOT VERIFIED. The array is copied into the payload's two-side tuple so a caller
+ * cannot move a recorded pair after the fact.
+ *
+ * @param input - The pair, decision, reason and actor.
+ * @returns The resolution event body.
+ * @throws {Error} Naming the missing part when findingId, reason, actor or a side rowId is blank, or
+ *   when the sides are not exactly two.
+ */
+export function resolutionRecorded(input: ResolutionRecordedInput): ResolutionRecordedPayload {
+  if (isBlank(input.findingId)) throw new Error("ResolutionRecorded requires a findingId");
+  if (isBlank(input.reason)) throw new Error("ResolutionRecorded requires a reason");
+  if (isBlank(input.actor)) throw new Error("ResolutionRecorded requires an actor");
+  if (input.sides.length !== 2) {
+    throw new Error("ResolutionRecorded requires exactly two sides");
+  }
+  const first = input.sides[0];
+  const second = input.sides[1];
+  if (first === undefined || second === undefined) {
+    throw new Error("ResolutionRecorded requires exactly two sides");
+  }
+  if (isBlank(first.rowId) || isBlank(second.rowId)) {
+    throw new Error("ResolutionRecorded requires a rowId on every side");
+  }
+  return {
+    eventType: "ResolutionRecorded",
+    findingId: input.findingId,
+    sides: [first, second],
+    decision: input.decision,
+    reason: input.reason,
+    actor: input.actor,
+  };
 }

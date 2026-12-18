@@ -246,7 +246,9 @@ export type ChangedSubject =
   | { readonly kind: "node"; readonly key: string }
   | { readonly kind: "edge"; readonly key: string }
   /** A document-level fact: it dates no record, because no node or edge is what it is about. */
-  | { readonly kind: "document" };
+  | { readonly kind: "document" }
+  /** A resolution fact: it names no graph record, and its own instant rides its fold record. */
+  | { readonly kind: "resolution" };
 
 /**
  * The record one event names, from the payload alone.
@@ -291,6 +293,8 @@ export function changedSubjectOf(payload: KgEventPayload): ChangedSubject {
         : { kind: "edge", key: edgeKeyOf(payload.subject.identity) };
     case "DocumentForgotten":
       return { kind: "document" };
+    case "ResolutionRecorded":
+      return { kind: "resolution" };
     default:
       return assertNever(payload);
   }
@@ -313,7 +317,10 @@ function assertNever(value: never): never {
  * @returns `node:<identityKey>`, `edge:<streamKey>`, or `null` when the fact dates no record.
  */
 function subjectIdentity(subject: ChangedSubject): string | null {
-  return subject.kind === "document" ? null : touchedIdentity(subject.kind, subject.key);
+  if (subject.kind === "node" || subject.kind === "edge") {
+    return touchedIdentity(subject.kind, subject.key);
+  }
+  return null;
 }
 
 /**
@@ -342,10 +349,15 @@ export function assertArmTouched(state: KgGraphState, subject: ChangedSubject): 
   if (state.touched.size === 0) return;
   if (state.touched.size === 1 && expected !== null && state.touched.has(expected)) return;
   const touched = [...state.touched].sort();
+  const names =
+    expected !== null
+      ? `"${expected}"`
+      : subject.kind === "document"
+        ? "no record (a document-level fact)"
+        : "no record (the fact names no graph record)";
   throw new Error(
     `the fold arm touched ${touched.map((one) => `"${one}"`).join(", ")} where its event names ` +
-      `${expected === null ? "no record (a document-level fact)" : `"${expected}"`}: an arm may write ` +
-      "only the record its payload names (S32)",
+      `${names}: an arm may write only the record its payload names (S32)`,
   );
 }
 
@@ -369,7 +381,9 @@ export interface PreviousRecord {
  * @returns The record and its form, or `{ record: undefined, form: null }` for a record not yet born.
  */
 export function previousRecordOf(state: KgGraphState, subject: ChangedSubject): PreviousRecord {
-  if (subject.kind === "document") return { record: undefined, form: null };
+  if (subject.kind === "document" || subject.kind === "resolution") {
+    return { record: undefined, form: null };
+  }
   const record =
     subject.kind === "node" ? state.nodes.get(subject.key) : state.edges.get(subject.key);
   return { record, form: record === undefined ? null : withoutClocks(record) };
@@ -395,7 +409,7 @@ export function stampClocks(
   previous: PreviousRecord,
   event: StatedFact,
 ): KgGraphState {
-  if (subject.kind === "document") return state;
+  if (subject.kind === "document" || subject.kind === "resolution") return state;
   const occurredAt = event.occurredAt.toISOString();
   if (subject.kind === "node") {
     const node = state.nodes.get(subject.key);

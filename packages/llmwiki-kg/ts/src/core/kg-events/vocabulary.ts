@@ -102,6 +102,11 @@
  * is not merely reported — a rebuild REFUSES an edge whose endpoint declaration states none
  * (`declared-ids.ts`), because a NULL foreign key is a row nobody can join, not a hole in a report.
  *
+ * `ResolutionRecorded` is the seventeenth kind and the resolution half's own mint (T2, S2): S20d's
+ * reuse test fails because `EdgeRetired` states that a claim was FALSE, while a resolution states a
+ * DECISION about a pair with its reason, its time and its actor. Its reason and caller-supplied actor
+ * live in the log only — no live column stores a free-text note (`column-policy.ts`).
+ *
  * `DocumentForgotten` is the sixth, and S23 is its reason: the vocabulary was extended a SECOND
  * time because a compared column had no event that rebuilds it. `stack_documents.forgotten_at` is
  * that column, and S20d's reuse test fails in both directions again, measured rather than argued:
@@ -521,6 +526,53 @@ export interface EdgeClassificationRecordedPayload extends EdgeClaim {
   readonly classification: KgEdgeClassification;
 }
 
+/**
+ * The closed block-answer vocabulary the resolution decision uses, value for value.
+ *
+ * The authority is `BLOCK_RESOLUTIONS` (`core/lint/contradiction-quarantine-store.ts`): Q4 makes the
+ * resolution event the block answer itself — one act, one record — so no second decision vocabulary
+ * is minted. `resolution-event.test.ts` pins the two to the same values.
+ */
+export type ResolutionDecision = "justified" | "rejected";
+
+/** One side of the resolved pair: a stored row of either graph table, as the finding listed it. */
+export interface ResolutionSide {
+  /** The table the row lives in (`kg_contradiction_affected_rows.row_kind`). */
+  readonly rowKind: "entity" | "relationship";
+  /** The stored row id (`kg_contradiction_affected_rows.row_id`). */
+  readonly rowId: string;
+}
+
+/**
+ * `ResolutionRecorded` — this pair was resolved this way, for this reason, at this moment, by this
+ * actor (S2, Q3).
+ *
+ * Minted because no existing kind states this fact (S20d): `EdgeRetired` states that a claim was
+ * FALSE, while a resolution is a DECISION about a pair, with its reason, its time and its actor. The
+ * decision is the block answer itself (Q4), the time is the envelope's `occurredAt` (no time field
+ * here), and the actor is PROVIDED, NOT VERIFIED — a caller-supplied label, not an authenticated
+ * identity (Q1; no transport carries one). The reason and the actor stay in the log only: no live
+ * column stores a free-text note (`column-policy.ts`).
+ */
+export interface ResolutionRecordedPayload {
+  readonly eventType: "ResolutionRecorded";
+  /** The finding that reported the pair (`kg_contradiction_findings.finding_id`). */
+  readonly findingId: string;
+  /** The PAIR, exactly two sides (`kg_contradiction_affected_rows.row_kind`/`row_id`). */
+  readonly sides: readonly [ResolutionSide, ResolutionSide];
+  /** The decision (`"justified" | "rejected"`), the existing block-answer vocabulary. */
+  readonly decision: ResolutionDecision;
+  /** The REASON, free text, log only. */
+  readonly reason: string;
+  /**
+   * The ACTOR as the caller supplied it — PROVIDED, NOT VERIFIED (Q1).
+   *
+   * LIMIT: this is not an authenticated identity; no transport carries one (`schema.sql:1108-1110`).
+   * The log records who SAID they acted; it cannot prove it.
+   */
+  readonly actor: string;
+}
+
 /** Every event body this graph writes. Closed: an unknown type is upcast, never folded. */
 export type KgEventPayload =
   | NodeDeclaredPayload
@@ -538,7 +590,8 @@ export type KgEventPayload =
   | EdgeClassificationRecordedPayload
   | DocumentAttachedPayload
   | DocumentDetachedPayload
-  | DocumentForgottenPayload;
+  | DocumentForgottenPayload
+  | ResolutionRecordedPayload;
 
 /**
  * One event type's name, as the payload union spells it.

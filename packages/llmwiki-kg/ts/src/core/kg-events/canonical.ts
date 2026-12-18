@@ -38,12 +38,14 @@
  * sixth, added by S23: it is in the canonical form for the same replay claim (a rebuild has to
  * reproduce the document's mark), and off the keyed surface because B2's keyed surface is about
  * subjects and not about the image — the boundary compares that mark at the attribution grain in
- * `shadow-surfaces.ts`, against `stack_documents.forgotten_at`.
+ * `shadow-surfaces.ts`, against `stack_documents.forgotten_at`. `resolutions` is the seventh: it is
+ * in the canonical form so a replay reproduces the decided record, and it has no compared surface
+ * because no live table holds it — the reason and the actor are log-only (S2, `column-policy.ts`).
  */
 import type { OntologyVerdict } from "../../schema.js";
 import { deriveIdentityKey } from "../identity/key.js";
 import type { RejectionReason } from "../ontology.js";
-import type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";
+import type { KgEdgeState, KgGraphState, KgNodeState, KgResolutionState } from "./state.js";
 import type { JsonValue, KgProvenance } from "./vocabulary.js";
 
 /** One node on B2's compared surface. No `id`, no clock, no tenant. */
@@ -352,6 +354,18 @@ function canonicalEdge(edge: KgEdgeState) {
   };
 }
 
+/** One resolved pair, in a fixed field order, keyed by the finding that reported it. */
+function canonicalResolution(findingId: string, resolution: KgResolutionState) {
+  return {
+    findingId,
+    sides: resolution.sides.map((side) => ({ rowKind: side.rowKind, rowId: side.rowId })),
+    decision: resolution.decision,
+    reason: resolution.reason,
+    actor: resolution.actor,
+    occurredAt: resolution.occurredAt,
+  };
+}
+
 /**
  * The projection as a canonical string: fixed field order, collections expanded and sorted.
  *
@@ -367,10 +381,14 @@ export function canonicalJson(state: KgGraphState): string {
   const appliedVersions = [...state.appliedVersions.entries()]
     .map(([streamKey, version]) => ({ streamKey, version }))
     .sort((left, right) => compare(left.streamKey, right.streamKey));
+  const resolutions = [...state.resolutions.entries()]
+    .map(([findingId, resolution]) => canonicalResolution(findingId, resolution))
+    .sort((left, right) => compare(left.findingId, right.findingId));
   return JSON.stringify({
     appliedVersions,
     edges,
     forgottenDocuments: sortedMembers(state.forgottenDocuments),
     nodes,
+    resolutions,
   });
 }

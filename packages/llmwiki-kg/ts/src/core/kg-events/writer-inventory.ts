@@ -230,6 +230,14 @@ export const MINTED_KINDS: readonly KgEventType[] = INVENTORIED_KINDS.filter(
  */
 export const UNPRODUCED_KINDS: readonly InventoryKind[] = [
   {
+    kind: "ResolutionRecorded",
+    source: "minted",
+    why:
+      "no writer produces it yet: T2 declares the resolution event and its derived state, and its " +
+      "producer is T5 (the block answer, one act one record) and T4 (the override invocation " +
+      "surface). It stays declared and unproduced until one of those works appends it.",
+  },
+  {
     kind: "NodeRenamed",
     source: "existing",
     why:

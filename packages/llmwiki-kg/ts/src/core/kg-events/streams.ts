@@ -125,6 +125,28 @@ function documentStreamOf(documentId: string): KgStream {
 }
 
 /**
+ * The identity prefix a RESOLUTION's own stream carries, so a finding id does not sit in the routine
+ * space of entity names.
+ *
+ * Same shared-contract boundary as {@link DOCUMENT_STREAM_PREFIX}: the only two stream kinds are
+ * `node` and `edge`, so a resolution fact rides the one-component `node` axis under `resolution:`
+ * plus the finding id, and the prefix is a NAMESPACE CONVENTION rather than a guarantee — an entity
+ * literally named `resolution:<finding id>` would derive the same key.
+ */
+const RESOLUTION_STREAM_PREFIX = "resolution:";
+
+/**
+ * The stream a resolution fact belongs to: one stream per finding, on the node axis. See
+ * {@link RESOLUTION_STREAM_PREFIX} for why the prefix is there.
+ *
+ * @param findingId - The finding that reported the pair.
+ * @returns The resolution's stream.
+ */
+function resolutionStreamOf(findingId: string): KgStream {
+  return { streamKind: "node", streamKey: nodeKeyOf(`${RESOLUTION_STREAM_PREFIX}${findingId}`) };
+}
+
+/**
  * The stream one event body belongs to.
  *
  * Exhaustive over the vocabulary on purpose: a new event type must DECIDE which subject it is about,
@@ -156,6 +178,8 @@ export function streamOf(payload: KgEventPayload): KgStream {
       return streamOfSubject(payload.subject);
     case "DocumentForgotten":
       return documentStreamOf(payload.documentId);
+    case "ResolutionRecorded":
+      return resolutionStreamOf(payload.findingId);
     default:
       return assertNever(payload);
   }

@@ -73,7 +73,14 @@
  */
 import type { OntologyVerdict } from "../../schema.js";
 import type { RejectionReason } from "../ontology.js";
-import type { JsonValue, KgClassification, KgEdgeClassification, KgProvenance } from "./vocabulary.js";
+import type {
+  JsonValue,
+  KgClassification,
+  KgEdgeClassification,
+  KgProvenance,
+  ResolutionDecision,
+  ResolutionSide,
+} from "./vocabulary.js";
 
 /**
  * The clocks one record carries, every one an `occurredAt` of the event that dates it.
@@ -199,6 +206,19 @@ export interface KgEdgeState {
   readonly detachedAt?: ReadonlyMap<string, string>;
 }
 
+/** One decided resolution as the log derives it (S2). */
+export interface KgResolutionState {
+  /** The pair, exactly two sides. */
+  readonly sides: readonly [ResolutionSide, ResolutionSide];
+  readonly decision: ResolutionDecision;
+  /** The reason, free text: log only, never a live column. */
+  readonly reason: string;
+  /** The actor as supplied: PROVIDED, NOT VERIFIED (Q1), and log only. */
+  readonly actor: string;
+  /** The dating instant of the fact: the envelope's `occurredAt`, never a clock reading. */
+  readonly occurredAt: string;
+}
+
 /** The whole projection: the graph, plus the per-stream watermark a resumed rebuild needs. */
 export interface KgGraphState {
   readonly nodes: Map<string, KgNodeState>;
@@ -212,6 +232,14 @@ export interface KgGraphState {
    * which is the gap the boundary measured (L29).
    */
   readonly forgottenDocuments: Set<string>;
+  /**
+   * The resolved pairs, by the finding that reported them (S2, Q3).
+   *
+   * A collection of its own derived from `ResolutionRecorded` and projected into NO live table: the
+   * reason and the actor are log-only (a free-text column is refused by `column-policy.ts`), so this
+   * is in `canonicalJson` for replay determinism and has no compared surface.
+   */
+  readonly resolutions: Map<string, KgResolutionState>;
   /** Stream key → the highest `streamVersion` this projection has consumed from it. */
   readonly appliedVersions: Map<string, number>;
   /**
@@ -245,6 +273,7 @@ export function initialKgState(): KgGraphState {
     nodes: new Map(),
     edges: new Map(),
     forgottenDocuments: new Set<string>(),
+    resolutions: new Map<string, KgResolutionState>(),
     appliedVersions: new Map(),
     touched: new Set<string>(),
   };
@@ -363,6 +392,7 @@ export function cloneKgState(state: KgGraphState): KgGraphState {
     nodes,
     edges,
     forgottenDocuments: new Set(state.forgottenDocuments),
+    resolutions: new Map(state.resolutions),
     appliedVersions: new Map(state.appliedVersions),
     // The witness is per-event telemetry: a clone starts a fresh one.
     touched: new Set<string>(),

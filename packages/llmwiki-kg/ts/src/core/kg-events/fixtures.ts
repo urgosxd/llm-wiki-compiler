@@ -28,6 +28,7 @@ import { SCHEMA_VERSION } from "@repo/foundation/graph-events";
 import type { StoredEvent } from "@repo/foundation/graph-events";
 
 import { deriveIdentityKey } from "../identity/key.js";
+import { resolutionRecorded } from "./emissions.js";
 import { kgEnvelope } from "./envelope.js";
 import { streamOf } from "./streams.js";
 import { ACCEPTED_CLASS, rejectedClass } from "./vocabulary.js";
@@ -434,6 +435,16 @@ export const KG_EVENT_SAMPLES: {
   DocumentAttached: attachedNode({}),
   DocumentDetached: detachedNode({}),
   DocumentForgotten: forgottenDocument({}),
+  ResolutionRecorded: resolutionRecorded({
+    findingId: "finding-1",
+    sides: [
+      { rowKind: "entity", rowId: "entity-1" },
+      { rowKind: "relationship", rowId: "relationship-1" },
+    ],
+    decision: "justified",
+    reason: "the newer source says otherwise",
+    actor: "reviewer@example.test",
+  }),
 };
 
 /**
