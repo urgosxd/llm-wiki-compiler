@@ -49,17 +49,15 @@
  * deps.config.maxPairs })` (`evaluate.ts:642-647`) — the configured ceiling, which bounds BOTH passes —
  * so `maxPairs` here is the runtime's ceiling, whose unset value is `DEFAULT_MAX_CANDIDATE_PAIRS`
  * (200, `contradiction/candidates.ts:84`); the node
- * candidates come from two places: `nodeNodeCandidates`
- * (`node-candidates.ts:294`), which pairs nodes INSIDE one `groupsByType` group, and
- * `nodeOntologyCandidates` (`node-candidates.ts:323`), which asks whether a stored class is
- * DECLARED. `groupsByType` (`node-candidates.ts:277`) groups by the stored spelling, so three
- * distinct classes are
- * three singleton groups and yield no pair; and the Stack's catalog resolves to the default one,
+ * candidates come from `nodeOntologyCandidates` (`node-candidates.ts`), which asks whether a stored
+ * class is DECLARED with a real definition. There is no `node-node` family any more (`odd/tasks/node-pass-cull.md` S1),
+ * so three distinct classes cannot pair with each other; and the Stack's catalog resolves to the
+ * default one,
  * which declares `Role`, `Process`, `Document`, `Policy` and `System` — `normalizeType` upper-cases
  * (`core/ontology-declaration.ts:50`), so `SERVICE`, `QUEUE` and `BUCKET` match none of them and no
  * node-ontology candidate is built. Zero node candidates, therefore zero node spend. The zero is
- * not vacuous because the pair probe measured the SAME code producing six node candidates for
- * declared, shared classes (`contradiction/engine-graph-pair-probe.test.ts`), and because the edge
+ * not vacuous because the pair probe measured the SAME code producing three node candidates for
+ * defined, shared classes (`contradiction/engine-graph-pair-probe.test.ts`), and because the edge
  * side of this very corpus is asserted to carry one pairable pair: the shape that produces pairs is
  * present, it simply has no node pair to produce.
  *
@@ -137,8 +135,9 @@ const OBJECT_ROWS: readonly EntityRow[] = [
 /**
  * The three rows the corpus stores: one entity per class.
  *
- * Distinct classes are what make the node pass empty, so the shape is the assertion: the same
- * three rows with one class for all of them would yield three `node-node` pairs.
+ * Distinct undeclared classes are what make the node pass empty, so the shape is the assertion:
+ * the `node-node` family that could have paired same-class nodes was removed
+ * (`odd/tasks/node-pass-cull.md` S1).
  */
 const LIVE_ROWS: readonly EntityRow[] = [SUBJECT_ROW, ...OBJECT_ROWS];
 
@@ -526,12 +525,11 @@ describe("engine graph end-to-end — the committed seam against the real client
     assertSeamOutcome(await measureLiveAssessment("engine-graph-live-e2e"));
   });
 
-  // The node zero, and why it is EARNED rather than vacuous: three touched entities of three
-  // DISTINCT classes give `groupsByType` (`node-candidates.ts:279`) three singleton groups, so
-  // `nodeNodeCandidates` (`:296`) pairs nothing, and no class is declared by the Stack's catalog,
-  // so `nodeOntologyCandidates` (`:325`) builds nothing either. The edge side of
-  // the same corpus is asserted NON-zero in the same case: the pairable shape exists, it simply has
-  // no node pair to offer. The probe measured the other direction over this same code.
+  // The node zero, and why it is EARNED rather than vacuous: no `node-node` family exists any more
+  // (`odd/tasks/node-pass-cull.md` S1), and no class is declared by the Stack's catalog, so
+  // `nodeOntologyCandidates` builds nothing either. The edge side of the same corpus is asserted
+  // NON-zero in the same case: the pairable shape exists, it simply has no node pair to offer. The
+  // probe measured the other direction over this same code.
   it("selects no node candidate from three classes the Stack does not declare", async () => {
     const measured = await measureNodeSelection("engine-graph-live-e2e-nodes");
     // All three rows are touched: a change naming one of them would measure retrieval, not pairing.

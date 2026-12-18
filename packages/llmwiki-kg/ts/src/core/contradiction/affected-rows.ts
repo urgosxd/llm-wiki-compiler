@@ -20,9 +20,9 @@
  *
  * A `node-ontology` pair compares a node against its DECLARED class, and the class side is not an
  * entity: `ontologyClaimOf` gives it `id = "class:<name>"` because no row exists to point at. Only
- * the node side of such a pair is recorded, and the exclusion is made by the CANDIDATE KIND rather
- * than by inspecting the id prefix, so a future class claim that happens to be spelled like a row
- * cannot be mistaken for one.
+ * the node side of such a pair is recorded. A pair of two nodes is never formed either: the
+ * `node-node` family was removed as structurally incapable of contradicting
+ * (`odd/tasks/node-pass-cull.md` S1), so every node candidate names exactly one stored entity row.
  *
  * ## Why duplicates are folded
  *
@@ -74,16 +74,11 @@ export function affectedRowsOfPair(candidate: ContradictionCandidate): readonly 
 }
 
 /**
- * The rows a NODE pair affects: every entity row of the pair, and never the declared class.
+ * The rows a NODE pair affects: the node's entity row, and never the declared class.
  *
  * @param candidate - The node pair the classifier judged.
- * @returns The node ids for `node-node`, the single node id for `node-ontology`.
+ * @returns The single node id; the class declaration names no row.
  */
-export function affectedRowsOfNodePair(
-  candidate: NodeCandidate,
-): readonly AffectedRowInput[] {
-  const node = { kind: "entity", rowId: candidate.left.id } as const;
-  // `node-ontology`'s right side is the class declaration, which names no row.
-  if (candidate.kind !== "node-node") return [node];
-  return distinct([node, { kind: "entity", rowId: candidate.right.id }]);
+export function affectedRowsOfNodePair(candidate: NodeCandidate): readonly AffectedRowInput[] {
+  return [{ kind: "entity", rowId: candidate.left.id }];
 }

@@ -17,7 +17,7 @@
  * ## What both shapes cost
  *
  * `collidingAnswer()` is the fixture that bills BOTH passes: two `cita` edges from one subject (the
- * edge pair) and two objects sharing a class the catalog declares (the node pair). One compile
+ * edge pair) and one object whose class the catalog declares (the node-ontology pair). One compile
  * therefore persists one `relationship` row and one `entity` row, which is what makes the "both
  * shapes are served" case a statement about ONE reader rather than two.
  *
@@ -52,7 +52,7 @@ import {
 } from "../core/extraction-harness.js";
 import {
   KG_SEMANTIC_CONTRADICTION_RULE,
-  KG_SEMANTIC_NODE_CONFLICT_RULE,
+  KG_SEMANTIC_TYPE_MISMATCH_RULE,
 } from "../core/lint/semantic-contradiction.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { buildApp } from "../routes/ingest/compile-verdict-refusal-fixtures.js";
@@ -122,15 +122,17 @@ function triplet(
 /**
  * The answer whose diff holds BOTH kinds of candidate.
  *
- * `norma` is deliberately absent from the Stack's catalog, so no `node-ontology` pair forms here and
- * the node pass bills only the `node-node` pair the two object names collide in.
+ * The two `cita` edges leave one subject with one predicate, so the edge pass bills one pair. The
+ * first object's `policy` class IS declared by the Stack's catalog, so the node pass bills one
+ * `node-ontology` pair against its class; the second object's `norma` class is undeclared and the
+ * `node-node` family no longer exists (`odd/tasks/node-pass-cull.md` S1), so it bills nothing.
  *
  * @returns The extraction answer, with both edges in a fixed order.
  */
 function collidingAnswer(): FixtureExtraction {
   return {
     triplets: [
-      triplet("servicio", "manual", "cita", "norma", "política de retención"),
+      triplet("servicio", "manual", "cita", "policy", "política de retención"),
       triplet("servicio", "manual", "cita", "norma", "política de borrado"),
     ],
     entities: [],
@@ -245,7 +247,7 @@ describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () =>
     const nodes = (await rowsOverMcp(stackId)).filter((row) => row["class"] === "entity");
     expect(nodes).toHaveLength(1);
     const node = requiredRow(nodes, () => true);
-    expect(node["rule"]).toBe(KG_SEMANTIC_NODE_CONFLICT_RULE);
+    expect(node["rule"]).toBe(KG_SEMANTIC_TYPE_MISMATCH_RULE);
     expect(node["threat"]).toBe("HIGH");
     expect(String(node["subject"])).toContain("política de retención");
   });

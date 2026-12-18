@@ -59,8 +59,9 @@ export interface CompiledStack {
 /**
  * The answer whose diff holds the edge pair: one subject asserting one predicate of two objects.
  *
- * `norma` is deliberately absent from the Stack's catalog, so no `node-ontology` pair forms and the
- * pass bills only the `node-node` pair the two object names collide in.
+ * `servicio` and `norma` are deliberately absent from the Stack's catalog, so no `node-ontology`
+ * pair forms, and the `node-node` family was removed (`odd/tasks/node-pass-cull.md` S1), so the
+ * pass bills only the edge pair.
  *
  * @returns The extraction answer, with both edges in a fixed order.
  */

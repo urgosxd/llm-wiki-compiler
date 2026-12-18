@@ -73,10 +73,7 @@ import {
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
 import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
-import {
-  KG_SEMANTIC_NODE_CONFLICT_RULE,
-  KG_SEMANTIC_TYPE_MISMATCH_RULE,
-} from "../core/lint/semantic-contradiction.js";
+import { KG_SEMANTIC_TYPE_MISMATCH_RULE } from "../core/lint/semantic-contradiction.js";
 import type { RuleId } from "./accept-finding.js";
 
 /** A rule an axis MEASURES: the finding this rule fires is the axis record's numerator. */
@@ -145,13 +142,12 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * of two stored assertions (`core/contradiction/candidates.ts:142`, used at `:168`), which no
  * single relationship row carries either.
  *
- * `kg.semantic-node-conflict` and `kg.semantic-type-mismatch` are the two node rules
- * (`core/lint/semantic-contradiction.ts`), judged by the same `provider-judgement` assessment on
- * the same committed diff, so the same reasoning applies unchanged: no axis is composed after a
- * billed judgement exists. The first names a PAIR of entities, which no single entity row carries;
- * the second names one entity, but the disagreement is with the catalog's definition of its class,
- * so the row it names is the thing to RECLASSIFY rather than a population an axis counts beside a
- * declaration.
+ * `kg.semantic-type-mismatch` is the node rule (`core/lint/semantic-contradiction.ts`), judged by
+ * the same `provider-judgement` assessment on the same committed diff, so the same reasoning
+ * applies unchanged: no axis is composed after a billed judgement exists. It names one entity, but
+ * the disagreement is with the catalog's definition of its class, so the row it names is the thing
+ * to RECLASSIFY rather than a population an axis counts beside a declaration. (The node-pair rule
+ * `kg.semantic-node-conflict` was removed by `odd/tasks/node-pass-cull.md` S1.)
  *
  * `kg.orphan-entity-rejected-only` is emitted by the SAME detector as `kg.orphan-entity`
  * (`core/lint/orphan-entity.ts`) and is deliberately NOT counted into `A5-orphan-entity`: that
@@ -228,15 +224,6 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
       "measured before a judgement about those rows exists; its subject is the PAIR key of two " +
       "stored assertions (core/contradiction/candidates.ts:142, used at :168), so no single row " +
       "carries it",
-  },
-  [KG_SEMANTIC_NODE_CONFLICT_RULE]: {
-    kind: "absence",
-    reason:
-      "it is the node-pair arm of the same `provider-judgement` assessment " +
-      "(core/lint/semantic-contradiction.ts), judged on the same committed diff after the ingest's " +
-      "first transaction closes (routes/ingest/compile-chunks.ts:393-397), so no axis exists after " +
-      "the judgement it would count; its subject names TWO entities " +
-      "(core/contradiction/node-candidates.ts), which no single entity row carries",
   },
   [KG_SEMANTIC_TYPE_MISMATCH_RULE]: {
     kind: "absence",

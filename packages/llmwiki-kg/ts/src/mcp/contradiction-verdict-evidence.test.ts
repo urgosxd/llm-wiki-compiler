@@ -447,7 +447,7 @@ describe.skipIf(skipReason !== false)("the HTTP twin serves the same evidence", 
 describe.skipIf(skipReason !== false)("a node verdict gains no evidence, because it has no claim", () => {
   it("keeps a node-kind verdict's claims null and the verdict itself without an evidence key", async () => {
     const { stackId } = await worldWith(["manual-uno.md"], citaPair());
-    const node = (await rowsOf(stackId)).find((row) => row["kind"] === "node-node");
+    const node = (await rowsOf(stackId)).find((row) => row["kind"] === "node-ontology");
 
     expect(node).toBeDefined();
     expect(node?.["claimAnchor"]).toBe("not-a-claim");

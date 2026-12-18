@@ -22,8 +22,9 @@
  * `persistContradictionVerdicts` is the production write path, so the population under test is the
  * shape the product stores rather than a hand-built INSERT. Two of the five rows are shapes only an
  * older writer produces — an `edge-pair` verdict with no anchor (every row that predates the
- * anchor) and the two node kinds, which are anchorless by design — and the writer's own input type
- * is what states they are storable.
+ * anchor) and the HISTORICAL `node-node` kind, which is anchorless by design and stays readable
+ * after `odd/tasks/node-pass-cull.md` S1 removed its family — and the writer's own input type is
+ * what states they are storable.
  *
  * ## Why nothing is asserted about a confidence
  *
@@ -38,9 +39,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // FIRST import, and it must stay first: the provider layer reads `process.env` once.
 import "../core/extraction-provider-env.js";
 
-import type { BilledEvaluationKind } from "../core/contradiction/evaluate.js";
 import { persistContradictionVerdicts } from "../core/lint/contradiction-verdict-store.js";
-import type { ContradictionVerdictInput } from "../core/lint/contradiction-verdict-store.js";
+import type {
+  ContradictionVerdictInput,
+  StoredVerdictKind,
+} from "../core/lint/contradiction-verdict-store.js";
 import { callTool } from "./dispatch.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import {
@@ -95,7 +98,7 @@ type ServedVerdict = Record<string, unknown>;
  */
 function row(
   candidateKey: string,
-  kind: BilledEvaluationKind,
+  kind: StoredVerdictKind,
   overrides: Partial<ContradictionVerdictInput>,
 ): ContradictionVerdictInput {
   return {
@@ -131,6 +134,8 @@ const POPULATION: readonly ContradictionVerdictInput[] = [
     severityBand: "low",
   }),
   row("k3", "edge-pair", { severityBand: "moderate" }),
+  // HISTORICAL kind: no current pass produces it since `odd/tasks/node-pass-cull.md` S1, and the
+  // view must keep counting stored rows that already carry it and its rule verbatim.
   row("k4", "node-node", {
     rule: "kg.semantic-node-conflict",
     classification: "partial_conflict",

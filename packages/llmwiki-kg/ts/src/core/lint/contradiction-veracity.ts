@@ -71,15 +71,16 @@ export interface VerdictPopulation {
  *
  * `A NULL anchor has two incompatible meanings` (`contradiction-verdict-store.ts`), and this triple
  * keeps them countable: `recordedPair` is the part the claim evidence covers (an `edge-pair`
- * verdict with BOTH anchors stored), `notEdgePair` is the anchorless-by-design part (the two node
- * passes, which judge entities and a `class:<Name>` literal and so have no claim to name), and
- * `nullAnchor` is every row without a recorded pair — so `nullAnchor - notEdgePair` is exactly the
- * part whose anchor was never recorded. `nullAnchor + recordedPair` is the population.
+ * verdict with BOTH anchors stored), `notEdgePair` is the anchorless-by-design part (the node pass
+ * and the historical `node-node` rows, which judge entities and a `class:<Name>` literal and so
+ * have no claim to name), and `nullAnchor` is every row without a recorded pair — so
+ * `nullAnchor - notEdgePair` is exactly the part whose anchor was never recorded.
+ * `nullAnchor + recordedPair` is the population.
  */
 export interface VerdictAnchorCounts {
   /** Rows carrying no recorded claim pair: the anchor columns are NULL, or the kind has no claim. */
   readonly nullAnchor: number;
-  /** Of those, the rows whose `kind` is not `edge-pair`: anchorless BY DESIGN. */
+  /** Of those, the node kind and historical `node-node` rows: anchorless BY DESIGN. */
   readonly notEdgePair: number;
   /** Rows whose two anchors are both recorded: the part the claim evidence reaches. */
   readonly recordedPair: number;

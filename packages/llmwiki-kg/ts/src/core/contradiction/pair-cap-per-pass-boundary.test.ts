@@ -10,14 +10,15 @@
  * the readings apart, and it is not this file that rescues it. What one cap value cannot
  * rule out is a regression that multiplies per pass at some other value, or one that hides
  * because the node corpus is too small for the ceiling to bite: that sibling case holds one
- * edge pair and six node candidates. The corpus here holds SIX edge candidates and 210 node
- * candidates, and the cross-pass case sets the cap at `3`, so the per-pass reading bills `6`
+ * edge pair and three node candidates. The corpus here holds SIX edge candidates and 20 node
+ * candidates (the class carries a real definition; a bare name yields zero since
+ * `odd/tasks/node-pass-cull.md` S2), and the cross-pass case sets the cap at `3`, so the per-pass reading bills `6`
  * (3 edge + 3 node) where a total reading bills `3`, and both passes really are truncated.
  * The assertion is therefore about the SHAPE of the bound, at a second cap, not about a
  * number.
  *
  * The other two cases bound the same claim from the other side: a cap above the whole diff
- * bills everything and drops nothing (`216`), and an unset variable resolves to the single
+ * bills everything and drops nothing (`26`), and an unset variable resolves to the single
  * house default in BOTH places THIS FILE reads it — the engine's report and an optionless
  * `selectNodeCandidates` call — which is the one home L12 established.
  *
@@ -39,19 +40,25 @@ import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
 import { selectNodeCandidates } from "./node-candidates.js";
-import { validateOntology } from "../ontology.js";
+import type { NodeClassVocabulary } from "./node-candidates.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 
-/** One declared class, so every pair of the twenty entities is comparable with each other and with it. */
-const ONTOLOGY = validateOntology({ entityTypes: ["Policy"], relationshipTypes: ["cites"] });
+/**
+ * One declared class WITH a real definition, so every entity yields a candidate; a bare
+ * name yields zero since `odd/tasks/node-pass-cull.md` S2.
+ */
+const ONTOLOGY: NodeClassVocabulary = {
+  entityTypes: [{ name: "Policy", definition: "a binding rule that mandates or forbids behaviour" }],
+  version: "test-1.0.0",
+};
 
-/** Twenty touched entities of that class: `C(20,2) = 190` node-node pairs plus `20` node-ontology pairs. */
+/** Twenty touched entities of that class: `20` node-ontology pairs (the node-node family is removed). */
 const TWENTY_POLICIES = Array.from({ length: 20 }, (_, index) =>
   fixtureNode(`ent-policy-${String(index).padStart(2, "0")}`, `policy ${String(index)}`, "Policy"),
 );
 
 /** The pre-cap node total for twenty same-class nodes. */
-const NODE_CANDIDATES = 210;
+const NODE_CANDIDATES = 20;
 
 /** Four `uses` rows from one subject: `C(4,2) = 6` edge candidates pre-cap. */
 const EDGE_CANDIDATES = 6;

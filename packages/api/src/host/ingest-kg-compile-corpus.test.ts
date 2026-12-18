@@ -84,10 +84,10 @@ const OBJECT_CLASS = "componente";
 /**
  * The SECOND object's class, DIFFERENT from the first on purpose.
  *
- * The node pass groups entities by their stored CLASS, so two objects sharing one class are a
- * node-node candidate -- a second billed call this corpus does not need. Distinct classes are two
- * singleton groups, and neither is declared by the default catalog, so no node-ontology candidate is
- * built either: the ONLY pair left is the edge pair, which is the one this test is about.
+ * The `node-node` family was removed (`odd/tasks/node-pass-cull.md` S1), so two objects cannot form
+ * a node candidate by sharing a class. Neither of these distinct classes is declared by the default
+ * catalog, so no `node-ontology` candidate is built either: the ONLY pair left is the edge pair,
+ * which is the one this test is about.
  */
 const SECOND_OBJECT_CLASS = "insumo";
 

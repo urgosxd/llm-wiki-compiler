@@ -147,7 +147,7 @@ it draws a lie.
 | Does it have a verdict field on its result type? | **No.** `LintSummary` has no verdict (`packages/wiki/src/linter/types.ts:37`). | **Yes.** `KgLintResult.verdict` (`lint-stack.ts:140`). |
 | Are its findings persisted per finding? | **No.** Computed, counted, discarded (§5). | **No.** Recomputed on every lint from stored rows; nothing per finding is written. Not persisted on the wiki ingest path either — only `wiki.ingest_job.payload.lint` aggregates survive (§5). The one KG table that holds a finding row is the billed contradiction judgement (`kg_contradiction_findings`, `packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts:363`), written by the assessment, not by `lintKgStack`. |
 | Result type | `LintSummary` + `LintResult[]` (`linter/types.ts:8`, `:37`) | `KgLintResult` + `KgIdentifiedFinding[]` (`lint-stack.ts:83`, `findings.ts:294`) |
-| Rule identifiers | 26 distinct emitted `rule` strings, not enumerable from the registry (§2) | 10 ids in the census (`rule-tier-census.test.ts`), 12 exported `kg.*` string constants (§2) |
+| Rule identifiers | 26 distinct emitted `rule` strings, not enumerable from the registry (§2) | 12 ids in the census (`rule-tier-census.test.ts`), 13 exported `kg.*` string constants (§2) |
 | Location field | `file: string` (required) + `line?: number` (optional) (`types.ts:8-16`) | `class` (`findings.ts:217`) + `subject` (`findings.ts:219`), both required; **no file, no line** |
 
 ---
@@ -506,8 +506,7 @@ selection, reached from `:599`.
 | `"kg.relationship-cycle"` | `core/rdf/rules.ts:145` |
 | `"kg.relationship-required-missing"` | `core/rdf/rules.ts:178` |
 | `"kg.relationship-max-count-exceeded"` | `core/rdf/rules.ts:225` |
-| `"kg.semantic-contradiction"` | `core/lint/semantic-contradiction.ts:82` |
-| `"kg.semantic-node-conflict"` | `core/lint/semantic-contradiction.ts:85` (alternate emitted id) |
+| `"kg.semantic-contradiction"` | `core/lint/semantic-contradiction.ts:85` |
 | `"kg.semantic-type-mismatch"` | `core/lint/semantic-contradiction.ts:88` (alternate emitted id) |
 
 ### Verification note — counts, and how each was obtained
@@ -540,18 +539,20 @@ Obtained from source in this worktree, reproduced commands included:
   plus seven `"event-store-*"`; `checkOrphanedPages`
   emits `"orphaned-page"` from two sites). A UI that groups by rule id groups by the **26**, not the
   17; a UI that wants "which rule ran" has the 17 function names from `declaredRuleTiers()`.
-- **12 kg rule ids in the census, 14 exported `kg.*` constants.**
+- **12 kg rule ids in the census, 13 exported `kg.*` constants.**
   ```
   $ grep -rho 'export const KG_[A-Z_]*RULE = "[^"]*"' packages/llmwiki-kg/ts/src/core/lint/*.ts packages/llmwiki-kg/ts/src/core/rdf/rules.ts | wc -l
-  14
+  13
   $ sed -n '135,146p' packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts | grep -c '^  KG_'
   12
   ```
   The census list is `packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts:134-147`
   (`/** The twelve rules the census covers, each id named by the constant its own module exports. */`),
   and the `sed` above prints exactly that array so the second count is the array's own length. The
-  two extra exported constants are the semantic alternates
-  (`semantic-contradiction.ts:85`, `:88`), which the census reaches through the primary id.
+  one extra exported constant is the semantic alternate (`kg.semantic-type-mismatch`,
+  `semantic-contradiction.ts:88`), which the census reaches through the primary id;
+  `kg.semantic-node-conflict` was removed by `odd/tasks/node-pass-cull.md` S1, so the pair moved from
+  14 to 13.
   **Both numbers moved in this slice, by one, deliberately:** `kg.relationship-max-count-exceeded`
   split the cardinality adapter's single rule into two. Each count also read one LOWER in the note
   as first written, because `kg.orphan-entity-rejected-only` landed after it and nobody re-derived
@@ -741,8 +742,8 @@ The criterion, applied identically on both sides:
 | `event-chain-broken` | `MEDIUM` | the same, over the event store's nine integrity states |
 | `orphaned-page`, `missing-summary`, `duplicate-concept`, `empty-page`, `orphan-concept`, `missing-link`, `malformed-claim-citation` | `LOW` | observations about the corpus or the model |
 
-The KG semantic rules (`kg.semantic-contradiction`, `kg.semantic-node-conflict`,
-`kg.semantic-type-mismatch`) declare **no default and are absent from the map**: their tier is the
+The KG semantic rules (`kg.semantic-contradiction`, `kg.semantic-type-mismatch`) declare **no
+default and are absent from the map**: their tier is the
 engine's per-finding judgement. The wiki `provider-judgement` and `derived-view` entries declare
 none either — a model's verdict belongs to the model, and a lagging derived view has no gravity to
 state — so their findings stay untiered and are counted in `untieredCount`. For the same reason a

@@ -31,8 +31,9 @@
  *
  * The node pass runs only when the caller projects the change set's entity rows. A
  * caller that supplies none gets edge evaluation exactly as before, and the
- * node-ontology pairs additionally need the Stack's declared classes, so a caller
- * with no vocabulary gets `node-node` pairs only.
+ * node-ontology pairs additionally need the Stack's declared classes with a real
+ * definition (a bare name or generated placeholder is skipped), so a caller with no
+ * vocabulary gets no node candidate at all.
  *
  * ## Nothing bills without a caller (S8)
  *
@@ -167,9 +168,11 @@ export interface NodeCandidateAssessment {
 /**
  * Which pass a billed evaluation came from (S3).
  *
- * The three are closed because a verdict row names one of them: `edge-pair` is the relationship
- * pass, and the two node kinds are the node projection's own, so a stored verdict's `kind` column
- * reads as the same vocabulary this engine uses rather than a second one invented at the store.
+ * The two are closed because a verdict row names one of them: `edge-pair` is the relationship
+ * pass, and `node-ontology` is the node projection's own, so a stored verdict's `kind` column reads
+ * as the same vocabulary this engine uses rather than a second one invented at the store. The
+ * historical `node-node` member lives only in the store's own vocabulary
+ * (`contradiction-verdict-store.ts`, `StoredVerdictKind`), never as a current pass.
  */
 export type BilledEvaluationKind = "edge-pair" | NodeCandidate["kind"];
 
@@ -196,7 +199,7 @@ export type BilledEvaluation = {
   /** Whether the severity gate kept it as a finding. */
   readonly reported: boolean;
 } | {
-  /** One of the two node passes. */
+  /** The node pass. */
   readonly kind: NodeCandidate["kind"];
   /** The pair as the node projection produced it. */
   readonly candidate: NodeCandidate;
@@ -741,8 +744,8 @@ function truncationOf(selection: {
     totalCandidates: selection.totalCandidates,
     keptCandidates: selection.candidates.length,
     droppedCandidates: dropped,
-    // The NODE pass has no decidable class — a node pair is a class declaration against a class
-    // declaration, and no declaration on a row settles it — so its drop is undecidable by
+    // The NODE pass has no decidable class — a node-ontology pair compares a node against its
+    // class declaration, and no declaration on a row settles it — so its drop is undecidable by
     // construction rather than by a default that hides a fact. The edge pass always answers.
     droppedByClass: selection.droppedByClass ?? { decidable: 0, undecidable: dropped },
   };

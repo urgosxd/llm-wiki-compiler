@@ -57,7 +57,7 @@ export const CONTRADICTION_SURFACE =
   " (packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-filter.ts); justifying it serves" +
   " them again, and rejecting it keeps them hidden." +
   " Both shapes come from the same table: kg.semantic-contradiction writes a relationship pair and" +
-  " kg.semantic-node-conflict / kg.semantic-type-mismatch write an entity. A Stack whose assessment" +
+  " kg.semantic-type-mismatch writes an entity. A Stack whose assessment" +
   " has stored nothing answers an empty array, and nothing is re-judged on the read path.";
 
 /**
