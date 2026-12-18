@@ -55,8 +55,8 @@ Follow the repository constraints: files under 400 lines, functions under 40 lin
 
 | ID | S# | Task | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2, S3, S4 | Pin identity_key re-apply idempotence with a failing test; move the polarity/modality add-column above the backfill; add ", polarity, modality" to the PARTITION BY; correct the false comment; mirror the partition fix in migration_open_kg_classification.sql | worker | Commit: pending close-out |
-| T2 | S5, S6 | Independent verification: live double-apply over an ephemeral postgres, relevant suites, typecheck; evidence only | verify | Commit: pending |
+| T1 | S2, S3, S4 | Pin identity_key re-apply idempotence with a failing test; move the polarity/modality add-column above the backfill; add ", polarity, modality" to the PARTITION BY; correct the false comment; mirror the partition fix in migration_open_kg_classification.sql | worker | Status: done; Commit: 39eafca1fe6793e58977e755788f57c42065d9f3; probe commit: d5a0cd41ed7f2c36a10dc51abfed0bd9cef55abd |
+| T2 | S5, S6 | Independent verification: live double-apply over an ephemeral postgres, relevant suites, typecheck; evidence only | verify | Verification-only; verdict: met S1-S6; verified head: d5a0cd41ed7f2c36a10dc51abfed0bd9cef55abd |
 
 ## Log
 
@@ -259,3 +259,48 @@ Results: `vitest run test/schema/kg-schema-idempotence.test.ts` — 1 file passe
 `pass` with `duplication_introduced: 0` and `duplication_clone_groups: 0` (the same numbers the
 refusing hook reported, now zero). `pnpm run lint` — exit 1, the same 10 pre-existing violation
 lines outside this work unit, zero mentions of this test file. `tsc --noEmit` exit 0.
+
+**L6 — T2 closure: independent verification, final checks, and feature close-out (document writer).**
+
+T2 closed (S5, S6) as verification-only; `skill_resolution: none`. Only this document changed.
+
+Independent verification verdicts: close-verify at `39eafca1fe6793e58977e755788f57c42065d9f3` —
+S1..S6 met, no blocker; final-verify at `d5a0cd41ed7f2c36a10dc51abfed0bd9cef55abd` — S1..S6 met,
+no blocker.
+
+Live double-apply evidence (T2): an ephemeral pgvector container under its own project name,
+removed afterwards; no `testenv-*` volume was touched. `PSQL="docker exec -i <container> psql -U
+postgres -d ikbi" bash scripts/apply-schemas.sh` — apply #1 exit 0; inserted the opposite-polarity
+pair (both `identity_key` `requires`, polarity `positive`/`negative`, modality asserted, type
+`requires`); apply #2 exit 0; both keys byte-identical; the guard UPDATE was rejected with
+"refusing to change identity_key on ontology_relationships … stays requires and does not become
+other" and the stored value was unchanged; genuine-collision probe (constraint and trigger
+dropped, same-predicate/different-type pair) — apply #3 exit 0, exactly one row suffixed to
+`requires#<id>`, constraint and trigger restored; apply #4 exit 0 with keys stable.
+
+Final checks at `d5a0cd41ed7f2c36a10dc51abfed0bd9cef55abd`: `vitest
+test/schema/kg-schema-idempotence.test.ts` — 1 file / 3 tests passed, exit 0; the 3-suite
+regression (`db-parity-migration`, `schema-parity-check`, `merge-union-registry`) — 3 files / 43
+tests passed, exit 0; the 36 schema-open-classification suites — 36 files / 263 tests passed, exit
+0; `tsc --noEmit` exit 0; `fallow audit --gate new-only --changed-since 917d5ff7` — "No issues in 5
+changed files", exit 0.
+
+FAILED: none in scope.
+PRE-EXISTING / NOT ABSORBED: `pnpm run lint` exit 1 with 10 violations, all on untouched files
+(10 pre-existing violations outside the change; none names any changed path); `pnpm run
+typecheck:tests` exit 1 with diagnostics on untouched files (`web-error-redaction.test.ts`,
+`viewer-graph.test.ts`); `eslint-baseline.json` and `test-typecheck-baseline.json` untouched.
+SKIPPED/UNPROVEN: the baseline RED was not independently re-run against the final head
+(writer-recorded verbatim in L2, statically consistent with the baseline `schema.sql`); the mirror
+`migration_open_kg_classification.sql` partition is not applied by `SCHEMA_FILES` and has no
+isolated committed regression (exercised through the open-classification suites).
+
+Known gaps/nits: `applySchema` reports failed statements only through `console.warn` (the
+harness's only failure channel — the test pins it); L4's "237 lines" is stale — the test file is
+248 lines at `d5a0cd41ed7f2c36a10dc51abfed0bd9cef55abd`.
+
+Primary checkout `/home/urgosxd/Desktop/ofk/llm-wiki-compiler`: clean at
+`917d5ff7688c8f1cee8cd7ddb1d632348ffcb903`, never written to; no push, no merge, no rebase, no
+force, no `--no-verify`.
+
+Close-out: this docs-only commit is recorded as "Commit: this commit".
