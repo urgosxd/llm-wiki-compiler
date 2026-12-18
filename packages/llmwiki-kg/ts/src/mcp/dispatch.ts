@@ -20,6 +20,7 @@ import { lintKg } from "./lint-kg.js";
 import { listLinkCandidates } from "./link-candidates.js";
 import { listFindings } from "./list-findings.js";
 import { retireRelationshipTool } from "./retire-relationship.js";
+import { supersedeRelationshipTool } from "./supersede-relationship.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
   asArguments,
@@ -91,6 +92,10 @@ export async function callTool(
       // The override path: appends one `EdgeRetired` event and lets the single projector write the
       // mark, through the caller's own handle like the other row-writing tools.
       return retireRelationshipTool(args, dependencies);
+    case "supersede_relationship":
+      // The supersession act: appends one `EdgeSuperseded` event and lets the single projector mark
+      // the row replaced, through the caller's own handle like the other row-writing tools.
+      return supersedeRelationshipTool(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

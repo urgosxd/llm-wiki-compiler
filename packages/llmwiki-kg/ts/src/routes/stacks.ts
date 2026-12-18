@@ -38,6 +38,7 @@ import {
 import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
 import { getStackContradictionVeracity } from "./stacks-contradiction-veracity.js";
 import { retireStackRelationship } from "./stacks-relationship-retirement.js";
+import { supersedeStackRelationship } from "./stacks-relationship-supersession.js";
 import { toolPayload } from "./tool-payload.js";
 
 /**
@@ -711,6 +712,12 @@ export function createStacksRouter(
   router.post(
     "/:stackId/relationships/:relationshipId/retire",
     deps.wrap(retireStackRelationship),
+  );
+  // The HTTP twin of `supersede_relationship`: marks one live relationship replaced by event,
+  // through the same narrow supersession path the MCP tool takes.
+  router.post(
+    "/:stackId/relationships/:relationshipId/supersede",
+    deps.wrap(supersedeStackRelationship),
   );
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for

@@ -116,6 +116,13 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
       " single projector (packages/llmwiki-kg/ts/src/mcp/retire-relationship.ts): a narrow override" +
       " of an extraction, not a step of the ingest-to-findings flow and never a delete.",
   },
+  {
+    tool: "supersede_relationship",
+    reason:
+      "Marks one live relationship row replaced by APPENDING ONE EdgeSuperseded event through the log" +
+      " and the single projector (packages/llmwiki-kg/ts/src/mcp/supersede-relationship.ts): a narrow" +
+      " override of an extraction, not a step of the ingest-to-findings flow and never a delete.",
+  },
 ];
 
 /**
@@ -142,5 +149,15 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " (packages/llmwiki-kg/ts/src/routes/stacks-relationship-retirement.ts): retires one" +
       " relationship row by event, an override of an extraction and not a step of the flow — its MCP" +
       " twin retire_relationship is declared out of flow for the same reason.",
+  },
+  {
+    routes: [
+      { method: "POST", path: "/stacks/:stackId/relationships/:relationshipId/supersede" },
+    ],
+    reason:
+      "The HTTP twin of supersede_relationship" +
+      " (packages/llmwiki-kg/ts/src/routes/stacks-relationship-supersession.ts): marks one" +
+      " relationship row replaced by event, an override of an extraction and not a step of the flow —" +
+      " its MCP twin supersede_relationship is declared out of flow for the same reason.",
   },
 ] as const;

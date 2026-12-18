@@ -16,8 +16,8 @@
 
 /**
  * The union the one image must advertise, sorted: the 17 wiki tools this server registers plus the
- * seventeen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 33 names and not 34. The three KG
+ * eighteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 34 names and not 35. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
  * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
  * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
@@ -26,6 +26,8 @@
  * `contradiction_veracity` is the derived view over the rows the verdict reader serves, and it is
  * here for that reason too. `retire_relationship` is the override path over extraction: it appends
  * one `EdgeRetired` event for a live relationship row and lets the projector write the mark.
+ * `supersede_relationship` is the supersession act beside it: it appends one `EdgeSuperseded` event
+ * and lets the same single projector mark the row replaced.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
  * first, then this package's registry order, which puts `lint_kg` before `accept_finding` and both
@@ -87,6 +89,9 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "retire_relationship",
   "run_eval",
   "search_pages",
+  // The supersession act: replaces one live `ontology_relationships` row by appending ONE
+  // `EdgeSuperseded` event and projecting the mark (`mcp/supersede-relationship.ts`).
+  "supersede_relationship",
   "traverse_stack",
   "wiki_status",
 ];

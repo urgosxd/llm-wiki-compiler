@@ -137,7 +137,14 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * projection, its fixture and its inventory row; `core/kg-events/live-rows.ts` is the row builder
  * whose object literal the projector writes — the one real writer here; `core/rdf/projection.ts`
  * READS `superseded_at` and publishes the marker; and the two cycle-detection modules
- * (`core/rdf/cycle-detection.ts`, `core/lint/graph-cycles.ts`) skip an edge carrying it.
+ * (`core/rdf/cycle-detection.ts`, `core/lint/graph-cycles.ts`) skip an edge carrying it. The
+ * supersession act's own invocation surface (T9, S11 part 3) adds three more: `mcp/override-tools.ts`
+ * DECLARES the `supersededBy`, `reason` and `actor` input schema of `supersede_relationship` and
+ * describes the mark the event carries; `mcp/supersede-relationship.ts` is the tool handler, which
+ * READS `superseded_at` in its row lock and echoes the caller's `supersededBy` and the folded
+ * `supersededAt` in its answer; and `routes/stacks-relationship-supersession.ts` DESCRIBES the three
+ * body fields of its HTTP twin. None of the three is a writer: they hold no `insert`, `update` or
+ * `delete` over the designation, and `projectStack` stays the only writer.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/health/report.ts",
@@ -155,6 +162,9 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/lint/graph-cycles.ts",
   "core/rdf/cycle-detection.ts",
   "core/rdf/projection.ts",
+  "mcp/override-tools.ts",
+  "mcp/supersede-relationship.ts",
+  "routes/stacks-relationship-supersession.ts",
   "schema-kg-ontology.ts",
   "schema.ts",
 ].sort();

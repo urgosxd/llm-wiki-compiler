@@ -493,7 +493,14 @@ pins): they now state that a relationship row's supersession has a writer — an
 event states it and the single projector writes `superseded_at` and `superseded_by` on
 `ontology_relationships`, while `superseded_reason` is never written — and that no statement in this
 codebase marks a document row superseded, so every version of a document stays designated current.
-No production caller appends `EdgeSuperseded` yet; the invocation surface is S11 part 3 (T9).
+The decision path that appends it is the narrow MCP tool `supersede_relationship`
+(`mcp/supersede-relationship.ts`) and its HTTP twin
+`POST /stacks/:stackId/relationships/:relationshipId/supersede`
+(`routes/stacks-relationship-supersession.ts`): it locks and READS the live `ontology_relationships`
+row, refuses `already_retired` for an edge that was FALSE and `already_superseded` for one already
+marked, appends ONE `EdgeSuperseded` event through `createKgEmitter` on one clock instant, folds it
+through the projector's own `supersedeEdge` arm and calls `projectStack`; the row still exists
+afterwards, and no statement of that path writes `ontology_relationships`.
 `core/health/served-prose-citations.test.ts` accounts for every production source that names the
 designation and extends its write-dialect rules with the row-builder key form `superseded_at:` /
 `superseded_by:`, asserting the exact writer population that scan produces.
