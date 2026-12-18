@@ -149,7 +149,9 @@ describe("S35f: the classes the boundary leaves to the certificate", () => {
     // `event-clock` is the certificate's `clock-rule` (`auditClocks` folds the capture's own log and
     // compares each instant against the fact that dates it), and `ceases-to-be-stored` is the
     // certificate's NULL expectation. Neither is on the boundary, and the population is derived:
-    // every declared clock names a dating fact, and no supersession column is compared anywhere.
+    // every declared clock names a dating fact, and the one column left to the certificate as
+    // `ceases-to-be-stored` is the log-only reason. `superseded_at` and `superseded_by` moved to
+    // `folded-state` when `EdgeSuperseded` gave them a writer; they stay off every compared surface.
     const clocks = COLUMN_POLICY.flatMap((entry) =>
       entry.columns.filter((column) => column.label === "event-clock"),
     );
@@ -161,11 +163,7 @@ describe("S35f: the classes the boundary leaves to the certificate", () => {
         .filter((column) => column.label === "ceases-to-be-stored")
         .map((column) => `${entry.table}.${column.column}`),
     );
-    expect(superseded).toEqual([
-      "ontology_relationships.superseded_at",
-      "ontology_relationships.superseded_by",
-      "ontology_relationships.superseded_reason",
-    ]);
+    expect(superseded).toEqual(["ontology_relationships.superseded_reason"]);
     const compared = new Set(
       CELLS.filter((cell) => cell.label !== undefined).map((cell) => `${cell.table}.${cell.liveColumn}`),
     );

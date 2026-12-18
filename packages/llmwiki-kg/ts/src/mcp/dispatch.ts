@@ -20,6 +20,8 @@ import { lintKg } from "./lint-kg.js";
 import { listLinkCandidates } from "./link-candidates.js";
 import { listFindings } from "./list-findings.js";
 import { retireRelationshipTool } from "./retire-relationship.js";
+import { supersedeDocumentTool } from "./supersede-document.js";
+import { supersedeRelationshipTool } from "./supersede-relationship.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
   asArguments,
@@ -54,6 +56,10 @@ export async function callTool(
   // switch long enough that adding them here would put this one over the size the house rule allows.
   const contradiction = contradictionTool(name, args, dependencies);
   if (contradiction !== undefined) return contradiction;
+  // The override acts are routed the same way, for the same reason: they all write through the
+  // caller's own handle and none of them sends a request.
+  const override = overrideTool(name, args, dependencies);
+  if (override !== undefined) return override;
 
   switch (name) {
     case "query_stack":
@@ -87,12 +93,44 @@ export async function callTool(
       // The route's own detect function, read through the caller's handle for the same reason
       // `lint_kg` is — it answers from stored rows rather than from a request. Nothing is written.
       return listLinkCandidates(args, dependencies);
+    default:
+      return textResult(`Unknown tool: ${name}`);
+  }
+}
+
+/**
+ * The three override acts, routed by name, or `undefined` for a call none of them serves.
+ *
+ * They are together because they are one kind of act at three grains: a retirement of a claim, a
+ * supersession of a claim, and a supersession of a document. All three take the RAW dependencies
+ * rather than the resolved ones — they write stored rows through the caller's own handle instead
+ * of sending a request — which is the one thing every arm here shares.
+ *
+ * @param name - The tool name the call carried.
+ * @param args - The arguments, already normalised.
+ * @param dependencies - The caller's handle, unresolved on purpose.
+ * @returns The tool's answer, or `undefined` when the name is not one of the three.
+ */
+function overrideTool(
+  name: string,
+  args: Record<string, unknown>,
+  dependencies: McpDependencies,
+): Promise<CallToolResult> | undefined {
+  switch (name) {
     case "retire_relationship":
       // The override path: appends one `EdgeRetired` event and lets the single projector write the
       // mark, through the caller's own handle like the other row-writing tools.
       return retireRelationshipTool(args, dependencies);
+    case "supersede_relationship":
+      // The supersession act: appends one `EdgeSuperseded` event and lets the single projector mark
+      // the row replaced, through the caller's own handle like the other row-writing tools.
+      return supersedeRelationshipTool(args, dependencies);
+    case "supersede_document":
+      // The document axis of the same act: appends one `DocumentSuperseded` event and marks the
+      // `stack_documents` row in the same transaction, through the caller's own handle.
+      return supersedeDocumentTool(args, dependencies);
     default:
-      return textResult(`Unknown tool: ${name}`);
+      return undefined;
   }
 }
 

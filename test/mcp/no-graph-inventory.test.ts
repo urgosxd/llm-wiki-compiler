@@ -42,7 +42,7 @@
  *
  * ## Why the expectation is derived from the union instead of written out
  *
- * The rule under test is "the union, minus the tools only the graph declares", not "these 16
+ * The rule under test is "the union, minus the tools only the graph declares", not "these 17
  * strings". Derived, the case keeps expressing that rule when a wiki tool is added; the count and
  * the explicit absence assertions below keep it from passing by accident. `list_stacks` stays,
  * because the union answers it from the wiki (see `UNION_YIELDS_TO_WIKI`).
@@ -55,7 +55,7 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The sixteen tools whose only implementation is the graph MCP surface. */
+/** The eighteen tools whose only implementation is the graph MCP surface. */
 const GRAPH_ONLY_TOOLS: readonly string[] = [
   "accept_finding",
   "contradiction_veracity",
@@ -76,6 +76,12 @@ const GRAPH_ONLY_TOOLS: readonly string[] = [
   // The override path over extraction: appends one `EdgeRetired` event through the graph
   // package's own handle, so a graph-free deployment withholds it as it withholds the rest.
   "retire_relationship",
+  // The document axis of the supersession act: appends one `DocumentSuperseded` event through the
+  // same handle, so a graph-free deployment withholds it exactly as it withholds the rest.
+  "supersede_document",
+  // The supersession act beside it: appends one `EdgeSuperseded` event through the same handle,
+  // so a graph-free deployment withholds it exactly as it withholds the rest.
+  "supersede_relationship",
   "traverse_stack",
 ];
 
@@ -127,7 +133,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the sixteen graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the eighteen graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);

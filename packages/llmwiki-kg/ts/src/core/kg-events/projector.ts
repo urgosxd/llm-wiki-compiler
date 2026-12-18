@@ -53,6 +53,8 @@ import {
   renameNode,
   retireEdge,
   retireNode,
+  supersedeDocument,
+  supersedeEdge,
 } from "./folds.js";
 import {
   approveNode,
@@ -172,13 +174,26 @@ type NodePayload = Extract<
 /** The edge events, as one union. */
 type EdgePayload = Extract<
   KgEventPayload,
-  { eventType: "EdgeDeclared" | "EdgeCorroborated" | "EdgeRetired" | "EdgeClassificationRecorded" }
+  {
+    eventType:
+      | "EdgeDeclared"
+      | "EdgeCorroborated"
+      | "EdgeRetired"
+      | "EdgeSuperseded"
+      | "EdgeClassificationRecorded";
+  }
 >;
 
 /** The document-level events, as one union. */
 type DocumentPayload = Extract<
   KgEventPayload,
-  { eventType: "DocumentAttached" | "DocumentDetached" | "DocumentForgotten" }
+  {
+    eventType:
+      | "DocumentAttached"
+      | "DocumentDetached"
+      | "DocumentForgotten"
+      | "DocumentSuperseded";
+  }
 >;
 
 /** The resolution event, as one union. */
@@ -207,10 +222,12 @@ const FAMILY_OF: Readonly<
   EdgeDeclared: "edge",
   EdgeCorroborated: "edge",
   EdgeRetired: "edge",
+  EdgeSuperseded: "edge",
   EdgeClassificationRecorded: "edge",
   DocumentAttached: "document",
   DocumentDetached: "document",
   DocumentForgotten: "document",
+  DocumentSuperseded: "document",
   ResolutionRecorded: "resolution",
 };
 
@@ -219,7 +236,7 @@ const FAMILY_OF: Readonly<
  *
  * @param state - The projection so far.
  * @param payload - The event body.
- * @param occurredAt - The fact's own instant, used only by the resolution arm to date its record.
+ * @param occurredAt - The fact's own instant, used by the two arms that date their own record.
  * @returns The next projection.
  */
 function foldPayload(
@@ -233,7 +250,7 @@ function foldPayload(
     case "edge":
       return foldEdge(state, payload as EdgePayload);
     case "document":
-      return foldDocument(state, payload as DocumentPayload);
+      return foldDocument(state, payload as DocumentPayload, occurredAt);
     case "resolution":
       return recordResolution(state, payload as ResolutionPayload, occurredAt);
   }
@@ -369,6 +386,8 @@ function foldEdge(state: KgGraphState, payload: EdgePayload): KgGraphState {
       return corroborateEdge(state, payload);
     case "EdgeRetired":
       return retireEdge(state, payload);
+    case "EdgeSuperseded":
+      return supersedeEdge(state, payload);
     case "EdgeClassificationRecorded":
       return recordEdgeClassification(state, payload);
   }
@@ -379,9 +398,14 @@ function foldEdge(state: KgGraphState, payload: EdgePayload): KgGraphState {
  *
  * @param state - The projection so far.
  * @param payload - A document event.
+ * @param occurredAt - The fact's own instant: the supersession arm dates its record with it.
  * @returns The next projection.
  */
-function foldDocument(state: KgGraphState, payload: DocumentPayload): KgGraphState {
+function foldDocument(
+  state: KgGraphState,
+  payload: DocumentPayload,
+  occurredAt: Date,
+): KgGraphState {
   switch (payload.eventType) {
     case "DocumentAttached":
       return attachDocument(state, payload);
@@ -389,6 +413,8 @@ function foldDocument(state: KgGraphState, payload: DocumentPayload): KgGraphSta
       return detachDocument(state, payload);
     case "DocumentForgotten":
       return forgetDocument(state, payload);
+    case "DocumentSuperseded":
+      return supersedeDocument(state, payload, occurredAt);
   }
 }
 

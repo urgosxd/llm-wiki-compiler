@@ -124,6 +124,14 @@ export const WRITER_INVENTORY: readonly WriterInventoryRow[] = [
         why: "the same closure about one edge slot; the row and its attribution stay.",
       },
       {
+        kind: "EdgeSuperseded",
+        source: "minted",
+        why:
+          "the edge was TRUE and is REPLACED (Q5, S11): `superseded_at` and `superseded_by` are " +
+          "projected from this fact, and `superseded_reason` is never written because the why lives " +
+          "in the log.",
+      },
+      {
         kind: "NodeDescriptionSynthesized",
         source: "minted",
         why:
@@ -150,6 +158,17 @@ export const WRITER_INVENTORY: readonly WriterInventoryRow[] = [
         why:
           "the document row's own validity. The mark itself is `stack_documents`, which is not one of " +
           "the four projection tables; the fact is listed because the boundary compares it.",
+      },
+      {
+        kind: "DocumentSuperseded",
+        source: "minted",
+        why:
+          "the document row was REPLACED (S12, Q5's act one grain up). The mark itself is " +
+          "`stack_documents`, which is not one of the four projection tables, so the command that " +
+          "appends this fact writes `superseded_at` and `superseded_by` in the same transaction from " +
+          "the event's instant; the fact is listed because the projection carries the decided record " +
+          "so a replay reproduces it, and `superseded_reason` is never written because the why lives " +
+          "in the log.",
       },
     ],
   },

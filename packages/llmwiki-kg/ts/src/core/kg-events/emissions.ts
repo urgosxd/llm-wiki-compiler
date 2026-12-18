@@ -25,11 +25,13 @@
  *    would record a fact the transaction then rolls back. The projection write is left to refuse it,
  *    which is the fail-closed behaviour S8 asks for.
  *
- * ## The consolidation path states no rename and no retirement
+ * ## The consolidation path states no rename and no supersession
  *
- * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`: the CONSOLIDATION write path never renames
- * and never retires. The decision path now does — `edgeRetirement` below builds the `EdgeRetired`
- * payload the source-forget path and the override path state — because a mark nobody states is a
+ * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`, no `EdgeSuperseded`, no
+ * `DocumentSuperseded`: the CONSOLIDATION write path never renames, retires or supersedes. The
+ * decision path now does — `edgeRetirement` builds the `EdgeRetired` payload the source-forget path
+ * and the override path state, `edgeSupersession` builds the `EdgeSuperseded` payload, and
+ * `documentSupersession` builds the `DocumentSuperseded` payload — because a mark nobody states is a
  * projection change no replay can see.
  */
 import { claimForceOf } from "../claim-force.js";
@@ -39,10 +41,12 @@ import { ACCEPTED_CLASS } from "./vocabulary.js";
 import type {
   DeclarationFacts,
   DocumentAttachedPayload,
+  DocumentSupersededPayload,
   EdgeClaim,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
+  EdgeSupersededPayload,
   JsonValue,
   KgClass,
   NodeCorroboratedPayload,
@@ -248,12 +252,17 @@ export function edgeCorroboration(
  *
  * @param value - The part the caller stated.
  * @param part - Its name, as the refusal spells it.
+ * @param eventType - The event whose rule names the refusal.
  * @returns The non-blank value.
  * @throws {Error} Naming the missing part.
  */
-function requireClaimPart(value: string | null | undefined, part: string): string {
+function requireClaimPart(
+  value: string | null | undefined,
+  part: string,
+  eventType: "EdgeRetired" | "EdgeSuperseded",
+): string {
   if (value === null || value === undefined || isBlank(value)) {
-    throw new Error(`EdgeRetired requires a ${part}`);
+    throw new Error(`${eventType} requires a ${part}`);
   }
   return value;
 }
@@ -271,9 +280,9 @@ function requireClaimPart(value: string | null | undefined, part: string): strin
  * @throws {UnadmittedForceError} When the force has one half stated or a value outside the vocabulary.
  */
 export function edgeRetirement(claim: EdgeClaim): EdgeRetiredPayload {
-  const from = requireClaimPart(claim.from, "from");
-  const to = requireClaimPart(claim.to, "to");
-  const type = requireClaimPart(claim.type, "type");
+  const from = requireClaimPart(claim.from, "from", "EdgeRetired");
+  const to = requireClaimPart(claim.to, "to", "EdgeRetired");
+  const type = requireClaimPart(claim.type, "type", "EdgeRetired");
   claimForceOf(claim.polarity, claim.modality);
   return {
     eventType: "EdgeRetired",
@@ -282,6 +291,109 @@ export function edgeRetirement(claim: EdgeClaim): EdgeRetiredPayload {
     type,
     polarity: claim.polarity,
     modality: claim.modality,
+  };
+}
+
+/** What supersedes one edge: the opaque reference, the reason and the caller-supplied actor. */
+export interface EdgeSupersessionGround {
+  readonly supersededBy: string;
+  readonly reason: string;
+  readonly actor: string;
+}
+
+/**
+ * One required supersession part, refusing a blank or absent value by name.
+ *
+ * @param value - The part the caller stated.
+ * @param part - Its name, as the refusal spells it.
+ * @param eventType - The event whose rule names the refusal.
+ * @param article - The indefinite article the refusal spells before the part.
+ * @returns The stated value, verbatim (no trimming).
+ * @throws {Error} Naming the missing part.
+ */
+function requireGroundPart(
+  value: string | null | undefined,
+  part: string,
+  eventType: "EdgeSuperseded" | "DocumentSuperseded",
+  article: "a" | "an" = "a",
+): string {
+  if (value === null || value === undefined || isBlank(value)) {
+    throw new Error(`${eventType} requires ${article} ${part}`);
+  }
+  return value;
+}
+
+/**
+ * `EdgeSuperseded` for one live edge slot (S11, Q5).
+ *
+ * Pure: no database handle and no clock live here; the instant rides the envelope's `occurredAt`. The
+ * claim is the five-part identity the live row carries and its force is admitted through
+ * `claimForceOf`, exactly as `edgeRetirement` states it. `reason` and `actor` are stored VERBATIM —
+ * the actor is caller-supplied and PROVIDED, NOT VERIFIED (Q1).
+ *
+ * @param claim - The five components that identify the edge.
+ * @param ground - The opaque reference naming the replacement, the reason and the actor.
+ * @returns The supersession event body.
+ * @throws {Error} Naming the missing part when `from`, `to`, `type`, `supersededBy`, `reason` or
+ *   `actor` is blank or absent.
+ * @throws {UnadmittedForceError} When the force has one half stated or a value outside the vocabulary.
+ */
+export function edgeSupersession(
+  claim: EdgeClaim,
+  ground: EdgeSupersessionGround,
+): EdgeSupersededPayload {
+  const from = requireClaimPart(claim.from, "from", "EdgeSuperseded");
+  const to = requireClaimPart(claim.to, "to", "EdgeSuperseded");
+  const type = requireClaimPart(claim.type, "type", "EdgeSuperseded");
+  claimForceOf(claim.polarity, claim.modality);
+  const supersededBy = requireGroundPart(ground.supersededBy, "supersededBy", "EdgeSuperseded");
+  const reason = requireGroundPart(ground.reason, "reason", "EdgeSuperseded");
+  const actor = requireGroundPart(ground.actor, "actor", "EdgeSuperseded", "an");
+  return {
+    eventType: "EdgeSuperseded",
+    from,
+    to,
+    type,
+    polarity: claim.polarity,
+    modality: claim.modality,
+    supersededBy,
+    reason,
+    actor,
+  };
+}
+
+/** The parts a document supersession states; the time rides the envelope's `occurredAt`. */
+export interface DocumentSupersessionInput {
+  readonly documentId: string;
+  readonly supersededBy: string;
+  readonly reason: string;
+  readonly actor: string;
+}
+
+/**
+ * `DocumentSuperseded` for one live document row (S12, T10).
+ *
+ * Pure: no database handle and no clock live here; the instant rides the envelope's `occurredAt`, and
+ * the command that appends the fact writes the row's mark from that same instant. `reason` and
+ * `actor` are stored VERBATIM — the actor is caller-supplied and PROVIDED, NOT VERIFIED (Q1), and
+ * the why is never a live column.
+ *
+ * @param input - The document, the opaque reference naming its replacement, the reason and the actor.
+ * @returns The supersession event body.
+ * @throws {Error} Naming the missing part when `documentId`, `supersededBy`, `reason` or `actor` is
+ *   blank or absent.
+ */
+export function documentSupersession(input: DocumentSupersessionInput): DocumentSupersededPayload {
+  const documentId = requireGroundPart(input.documentId, "documentId", "DocumentSuperseded");
+  const supersededBy = requireGroundPart(input.supersededBy, "supersededBy", "DocumentSuperseded");
+  const reason = requireGroundPart(input.reason, "reason", "DocumentSuperseded");
+  const actor = requireGroundPart(input.actor, "actor", "DocumentSuperseded", "an");
+  return {
+    eventType: "DocumentSuperseded",
+    documentId,
+    supersededBy,
+    reason,
+    actor,
   };
 }
 

@@ -171,12 +171,15 @@ export function streamOf(payload: KgEventPayload): KgStream {
     case "EdgeDeclared":
     case "EdgeCorroborated":
     case "EdgeRetired":
+    case "EdgeSuperseded":
     case "EdgeClassificationRecorded":
       return { streamKind: "edge", streamKey: edgeKeyOf(payload) };
     case "DocumentAttached":
     case "DocumentDetached":
       return streamOfSubject(payload.subject);
     case "DocumentForgotten":
+      return documentStreamOf(payload.documentId);
+    case "DocumentSuperseded":
       return documentStreamOf(payload.documentId);
     case "ResolutionRecorded":
       return resolutionStreamOf(payload.findingId);

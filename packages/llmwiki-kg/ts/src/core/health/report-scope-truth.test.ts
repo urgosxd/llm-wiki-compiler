@@ -13,11 +13,13 @@
  * (`routes/ingest/persist-classification.ts:96-118`). So the document and chunk a RELATIONSHIP
  * candidate came from are recorded.
  *
- * What is genuinely absent is narrower and different: nothing WRITES the designation that would
+ * What is genuinely absent is narrower and different: nothing DERIVES the designation that would
  * say which document row for a given `storage_path` is CURRENT. The designation's columns are
  * declared on both tables (`superseded_at`, `superseded_by`, `superseded_reason`,
- * `db/schema.sql:773-778`) and a null `superseded_at` is what current means, but no statement
- * marks a row superseded, so every version of a document is still designated current. Document
+ * `db/schema.sql:773-778`) and a null `superseded_at` is what current means; a relationship row's
+ * supersession has a writer (the single projector, from an `EdgeSuperseded` event) and so does a
+ * document row's (the command that appends a `DocumentSuperseded` event, in the same transaction),
+ * but a mark is written only when a caller states one. Document
  * identity is content-addressed (`unique_hash_per_stack` on `(stack_id, source_hash)`,
  * `db/schema.sql:75`), `storage_path` carries no unique constraint, and the current-row indexes
  * are partial and non-unique (`db/schema.sql:783-784`), so "this evidence was produced before the
@@ -170,11 +172,17 @@ const FALSE_LAST_LOOKED_CLAIM = "cannot even say when it last looked";
 /**
  * The absence the reason names, which a reader can check by opening the sources.
  *
- * It is a statement about WRITES, not about columns: the designation columns are declared and
- * cited, and what decides whether the comparison is expressible is whether anything ever marks a
- * row superseded. `served-prose-citations.test.ts` measures that absence against the sources.
+ * It is a statement about DERIVATION, not about columns and no longer about a missing writer: the
+ * designation columns are declared and cited, a relationship row's supersession has a writer (an
+ * `EdgeSuperseded` event states it and the projector writes `superseded_at` and `superseded_by` on
+ * `ontology_relationships`) and a document row's has one too (a `DocumentSuperseded` event states
+ * it and the command that appends it writes the mark in the same transaction), while a mark is
+ * written ONLY when a caller states one — nothing derives it, and the axis reads no designation.
+ * Renamed from `UNWRITTEN_DESIGNATION` by T10 (S12), whose writer falsified the old pin; the
+ * assertion is kept, not deleted. `served-prose-citations.test.ts` measures the writer accounting
+ * against the sources.
  */
-const UNWRITTEN_DESIGNATION = "no statement in this codebase marks a row superseded";
+const STATED_DESIGNATION = "written only when a caller states it";
 
 describe("S21 — the reason keeps the measured instant and stops overstating it", () => {
   it("says a re-extraction does not move the instant it keeps", () => {
@@ -209,8 +217,8 @@ describe("S1, S2 and S3 — the reason moved the absence to the column that is r
     expect(STALENESS_REASON).not.toContain(FALSE_NO_RELATIONSHIP_STAMP);
   });
 
-  it("names the unwritten designation as the comparison that cannot be written", () => {
-    expect(STALENESS_REASON).toContain(UNWRITTEN_DESIGNATION);
+  it("names the stated, underived designation as the comparison that cannot be written", () => {
+    expect(STALENESS_REASON).toContain(STATED_DESIGNATION);
     expect(STALENESS_REASON).toContain("unique_hash_per_stack");
     expect(STALENESS_REASON).toContain("current version");
   });
@@ -257,11 +265,14 @@ describe("S4 — neither served string denies a designation the schema now decla
     }
   });
 
-  it("names the absence as a writer, and asserts no writer exists", () => {
+  it("names the stated, underived designation, and each supersession's writer as present", () => {
     for (const [name, text] of Object.entries({ STALENESS_REASON, HEALTH_SCOPE_STATEMENT })) {
-      expect(text, name).toContain(UNWRITTEN_DESIGNATION);
-      // The consequence, so the gap reads as a missing WRITE and not as a missing column.
+      expect(text, name).toContain(STATED_DESIGNATION);
+      // The consequence, so the gap reads as a missing DERIVATION and not as a missing column.
       expect(text, name).toContain("designated current");
+      // And what is TRUE now: both marks have a writer through the log.
+      expect(text, name).toContain("EdgeSuperseded");
+      expect(text, name).toContain("DocumentSuperseded");
     }
   });
 
@@ -297,8 +308,8 @@ describe("S6 with S1, S2 and S3 — the scope statement stops claiming either re
     expect(STALENESS_REASON).toContain(ENTITY_EXTRACTED_AT_CITATION);
   });
 
-  it("names the unwritten designation as the comparison that cannot be written", () => {
-    expect(HEALTH_SCOPE_STATEMENT).toContain(UNWRITTEN_DESIGNATION);
+  it("names the stated, underived designation as the comparison that cannot be written", () => {
+    expect(HEALTH_SCOPE_STATEMENT).toContain(STATED_DESIGNATION);
     expect(HEALTH_SCOPE_STATEMENT).toContain("unique_hash_per_stack");
     expect(HEALTH_SCOPE_STATEMENT).toContain("(db/schema.sql:75)");
     expect(HEALTH_SCOPE_STATEMENT).toContain("current version");

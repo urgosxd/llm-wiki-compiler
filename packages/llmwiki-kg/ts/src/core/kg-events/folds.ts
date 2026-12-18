@@ -45,9 +45,11 @@ import type {
   DocumentAttachedPayload,
   DocumentDetachedPayload,
   DocumentForgottenPayload,
+  DocumentSupersededPayload,
   EdgeCorroboratedPayload,
   EdgeDeclaredPayload,
   EdgeRetiredPayload,
+  EdgeSupersededPayload,
   KgClass,
   KgClassification,
   KgEdgeClassification,
@@ -363,6 +365,8 @@ export function declareEdge(state: KgGraphState, payload: EdgeDeclaredPayload): 
     // S25: birth-only, exactly as the node declaration states it.
     extractedByModel: payload.extractedByModel ?? null,
     retired: false,
+    superseded: false,
+    supersededBy: null,
   };
   return withEdge(state, edge);
 }
@@ -412,6 +416,27 @@ export function retireEdge(state: KgGraphState, payload: EdgeRetiredPayload): Kg
   const edge = state.edges.get(edgeKeyOf(payload));
   if (edge === undefined) return state;
   return withEdge(state, { ...edge, retired: true });
+}
+
+/**
+ * `EdgeSuperseded` — the edge was TRUE and is REPLACED (S11, Q5).
+ *
+ * ONE-WAY, mirroring `recordResolution`: a supersession of an edge the state already marked is
+ * IGNORED rather than overwritten, and a supersession of an edge the state does not hold changes
+ * nothing. The mark is `superseded` plus the opaque reference; the instant is `supersededAt`, which
+ * `clock-projection.ts` dates from this event's `occurredAt` exactly as it dates `retired_at`.
+ *
+ * @param state - The projection so far.
+ * @param payload - The edge superseded and the reference naming its replacement.
+ * @returns The projection with the edge marked superseded, or the state unchanged.
+ */
+export function supersedeEdge(
+  state: KgGraphState,
+  payload: EdgeSupersededPayload,
+): KgGraphState {
+  const edge = state.edges.get(edgeKeyOf(payload));
+  if (edge === undefined || edge.superseded) return state;
+  return withEdge(state, { ...edge, superseded: true, supersededBy: payload.supersededBy });
 }
 
 /**
@@ -524,6 +549,37 @@ export function forgetDocument(
     ...state,
     forgottenDocuments: withMember(state.forgottenDocuments, payload.documentId),
   };
+}
+
+/**
+ * `DocumentSuperseded` — the document row was REPLACED (S12, T10).
+ *
+ * ONE-WAY, mirroring `supersedeEdge` and `recordResolution`: a supersession of a document the state
+ * already marked is IGNORED rather than overwritten. The derived record is the reference and the
+ * instant, dated by this event's `occurredAt` exactly as `recordResolution` dates its own — a
+ * document has no clock record and `clock-projection.ts` short-circuits for one, so the dating
+ * happens here. The reason and the actor are deliberately NOT kept: the why and the who live in the
+ * log.
+ *
+ * It writes nothing into `state.touched` on purpose: no node or edge record is written, so the S32
+ * cross-check reads "no record" and stays satisfied.
+ *
+ * @param state - The projection so far.
+ * @param payload - The document superseded and the reference naming its replacement.
+ * @param occurredAt - The instant the fact became true, from the event envelope.
+ * @returns The projection holding the decided record, or the state unchanged when one was recorded.
+ */
+export function supersedeDocument(
+  state: KgGraphState,
+  payload: DocumentSupersededPayload,
+  occurredAt: Date,
+): KgGraphState {
+  if (state.supersededDocuments.has(payload.documentId)) return state;
+  state.supersededDocuments.set(payload.documentId, {
+    supersededBy: payload.supersededBy,
+    supersededAt: occurredAt.toISOString(),
+  });
+  return { ...state };
 }
 
 /**

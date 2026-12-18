@@ -54,39 +54,47 @@ const HEALTH_BASE = "/domain/kg/stacks";
  * the module's constant, because a pin that read the constant would agree with any edit to it.
  * Its absence clause names the stamps that DO exist — the entity's last_seen_at, the edge's
  * classification_updated_at — and the designation that DOES exist (the supersession columns,
- * cited where they are declared) before the one thing that does not: the WRITE that would mark a
- * row superseded and so say which document row for a path is CURRENT.
+ * cited where they are declared, with a writer on each table) before what does not: a DERIVATION.
+ * A mark is written only when a caller states it, nothing derives one, and the axis reads no
+ * designation — so which of two never-superseded rows for a path is CURRENT stays undecided.
  */
 const PINNED_SCOPE_STATEMENT =
-  "These axes measure one Stack's graph and nothing outside it: every count is taken over that " +
-  "Stack's own ontology entities and relationships. They measure the WIDE graph — accepted and " +
-  "rejected rows are both counted, as GET /domain/kg/stacks/{stackId}/graph defaults to and NOT " +
-  "as GET /aks/v1/export defaults to (accepted_only=true) — so every figure here is the graph " +
-  "before any verdict filter, and the split between the two classes is stated by the " +
-  "class-composition axes rather than applied by this report. One axis is unmeasurable: " +
-  "staleness is no-verificado, because what fed an extraction IS recorded — kg_evidence keeps " +
-  "the document and chunk each candidate came from, entity and relationship alike " +
-  "(db/schema.sql:689-710), and its document_id reaches the document version's " +
-  "stack_documents.source_hash (db/schema.sql:61) — while nothing writes the designation that " +
-  "would say which document row for a given storage_path is current: the columns exist — " +
-  "superseded_at, superseded_by, superseded_reason on stack_documents and on " +
-  "ontology_relationships (db/schema.sql:773-778) — and superseded_at null means current, but " +
-  "no statement in this codebase marks a row superseded, so every version of a document stays " +
-  "designated current; identity is content-addressed by unique_hash_per_stack " +
-  "(db/schema.sql:75), storage_path is not unique and the current-row indexes are partial and " +
-  "non-unique (db/schema.sql:783-784), so a predicate saying this evidence was produced before " +
-  "the document's current version cannot be written. No entity-side instant settles it either: " +
-  "an entity row does carry last_seen_at (db/schema.sql:159), while a relationship row carries " +
-  "neither last_seen_at nor updated_at (db/schema.sql:181-204) and its later stamps are the " +
-  "classification pass's — jev_classified_at (db/schema.sql:417) and classification_updated_at " +
-  "(db/schema.sql:420) — which record the verdict being re-judged, not the edge being " +
-  "re-extracted. Attribution is stated in three directions, none of them ownership: the " +
-  "structural zero counts rows that have no document column at all, the coverage ratio counts " +
-  "rows whose endpoints are each backed by a document SET, and the evidence-presence count " +
-  "counts the relationship rows no kg_evidence row resolved to at all, so a zero there says " +
-  "every row is evidenced — presence only, never ownership, because evidence is recorded per " +
-  "candidate and one row may be merged from many candidates, so a row with evidence came from a " +
-  "set of documents and never from exactly one owning document.";
+  "These axes measure one Stack's graph and nothing outside it: every count is taken over " +
+  "that Stack's own ontology entities and relationships. They measure the WIDE graph — " +
+  "accepted and rejected rows are both counted, as GET /domain/kg/stacks/{stackId}/graph " +
+  "defaults to and NOT as GET /aks/v1/export defaults to (accepted_only=true) — so every " +
+  "figure here is the graph before any verdict filter, and the split between the two classes " +
+  "is stated by the class-composition axes rather than applied by this report. One axis is " +
+  "unmeasurable: staleness is no-verificado, because what fed an extraction IS recorded — " +
+  "kg_evidence keeps the document and chunk each candidate came from, entity and " +
+  "relationship alike (db/schema.sql:689-710), and its document_id reaches the document " +
+  "version's stack_documents.source_hash (db/schema.sql:61) — while the designation that " +
+  "would say which document row for a given storage_path is current is written only when a " +
+  "caller states it and nothing derives it: the columns exist — superseded_at, " +
+  "superseded_by, superseded_reason on stack_documents and on ontology_relationships " +
+  "(db/schema.sql:773-778) — and superseded_at null means current; a relationship row's " +
+  "supersession does have a writer, since an EdgeSuperseded event states it and the single " +
+  "projector writes superseded_at and superseded_by on ontology_relationships, and a " +
+  "document row's does too, since a DocumentSuperseded event states it and the command that " +
+  "appends it writes superseded_at and superseded_by on stack_documents in the same " +
+  "transaction from that event's instant, while superseded_reason is never written on either " +
+  "table because the why lives in the log, and this axis reads no designation at all; " +
+  "identity is content-addressed by unique_hash_per_stack (db/schema.sql:75), storage_path " +
+  "is not unique, nothing forbids two never-superseded rows being designated current at " +
+  "once, and the current-row indexes are partial and non-unique (db/schema.sql:783-784), so " +
+  "a predicate saying this evidence was produced before the document's current version " +
+  "cannot be written. No entity-side instant settles it either: an entity row does carry " +
+  "last_seen_at (db/schema.sql:159), while a relationship row carries neither last_seen_at " +
+  "nor updated_at (db/schema.sql:181-204) and its later stamps are the classification pass's " +
+  "— jev_classified_at (db/schema.sql:417) and classification_updated_at (db/schema.sql:420) " +
+  "— which record the verdict being re-judged, not the edge being re-extracted. Attribution " +
+  "is stated in three directions, none of them ownership: the structural zero counts rows " +
+  "that have no document column at all, the coverage ratio counts rows whose endpoints are " +
+  "each backed by a document SET, and the evidence-presence count counts the relationship " +
+  "rows no kg_evidence row resolved to at all, so a zero there says every row is evidenced — " +
+  "presence only, never ownership, because evidence is recorded per candidate and one row " +
+  "may be merged from many candidates, so a row with evidence came from a set of documents " +
+  "and never from exactly one owning document.";
 
 /** The sixteen axis ids, in the order a report must carry them. */
 const AXIS_ORDER = [

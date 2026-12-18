@@ -519,3 +519,51 @@ reason, message }` is a domain answer with `isError` unset, and its three `reaso
 `retiredAt` is the appended `EdgeRetired` event's `occurredAt` as the fold derived it; the live
 `ontology_relationships.retired_at` is projected from that value by `projectStack`, never read off a
 clock at request time.
+
+## A superseded relationship's mark is the event's instant, and the reference is opaque
+
+`supersede_relationship` and its HTTP twin
+`POST /stacks/:stackId/relationships/:relationshipId/supersede` serve
+`{ outcome: "superseded", relationshipId, supersededBy, supersededAt, message }`. The payload is
+deliberately NARROWER than the retirement payload: it echoes the reference the caller stated
+(`supersededBy`) and the instant the fold derived, and it does NOT echo the row's five-part identity
+or its force — the identity the event carries is the one the server read from the live row, and the
+force keys are not part of this answer.
+
+Do not "helpfully" add `from`/`to`/`type`/`polarity`/`modality` to it, and do not default an absent
+force while doing so: a supersession states that the claim was TRUE and is REPLACED, and the
+replacement it names is an opaque reference, deliberately not a foreign key
+(`supersededBy` is recorded verbatim in the log). `supersededAt` is the appended `EdgeSuperseded`
+event's `occurredAt` as the fold derived it; the live `ontology_relationships.superseded_at` is
+projected from that value by `projectStack`, never read off a clock at request time, and
+`superseded_by` is projected from the same fold. `superseded_reason` stays NULL in every case: the
+`reason` the caller stated lives in the log only.
+
+A refusal payload is `{ outcome: "refused", relationshipId, reason, message }` — a domain answer with
+`isError` unset — and its four `reason` codes (`stack_not_found`, `edge_not_found`,
+`already_superseded`, `already_retired`) are the only ones the tool answers. `already_retired` is
+the second act's rule, not a second spelling of `already_superseded`: a retired edge was FALSE, and a
+false claim is retracted, never superseded.
+
+## A superseded document's mark carries the event's instant and a five-key payload
+
+`supersede_document` and its HTTP twin `POST /stacks/:stackId/documents/:documentId/supersede`
+serve `{ outcome: "superseded", documentId, supersededBy, supersededAt, message }`. The success
+payload has exactly those five keys and no more: it names the document the caller asked about, the
+reference the caller stated (`supersededBy`), and the instant the appended `DocumentSuperseded`
+event carries as its `occurredAt`. Do not add the document's `filename`, `storage_path` or
+`source_hash` to it, and do not add a `reason` key: the `reason` the caller stated lives in the log
+only, and `stack_documents.superseded_reason` stays NULL in every case.
+
+`supersededAt` is the ONE instant the command minted for both sides — the event's `occurredAt` and
+the row's `superseded_at` — never a second clock read and never the database's `now()`
+(`column-policy.ts`'s event-clock rule; the document mark is written by the command that appends the
+fact, in the same transaction, because `stack_documents` is not one of the four tables `projectStack`
+projects). `superseded_by` is the caller's reference verbatim, an opaque reference deliberately not
+a foreign key.
+
+A refusal payload is `{ outcome: "refused", documentId, reason, message }` — a domain answer with
+`isError` unset — and its three `reason` codes (`stack_not_found`, `document_not_found`,
+`already_superseded`) are the only ones the tool answers. `document_not_found` covers an absent row,
+a forgotten row (`forgotten_at is not null`) and a `documentId` that is not a uuid, which is
+answered before any query so raw SQL never leaks as an internal error.

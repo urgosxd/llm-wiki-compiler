@@ -94,13 +94,17 @@ export async function graphHealthAxes(
  * 3. **What could not be measured, and what could.** Staleness is `no-verificado`, and the
  *    clause says why in the same breath — naming the records that DO exist (`kg_evidence`; the
  *    document version's `source_hash` its `document_id` reaches; the `last_seen_at` an entity
- *    row carries; the classification stamps a relationship row carries) before the one thing
- *    that is still missing (the WRITE that would mark a row superseded, which is what leaves
- *    every version of a document designated current) — so the refusal cannot be read as a clean
+ *    row carries; the classification stamps a relationship row carries) before what is still
+ *    missing (nothing DERIVES the designation: a mark is written only when a caller states a
+ *    supersession — a `DocumentSuperseded` event states a document row's and the command that
+ *    appends it writes `superseded_at` and `superseded_by` on `stack_documents` in the same
+ *    transaction, while a relationship row's `EdgeSuperseded` is written by the single projector
+ *    `projectStack`, and `superseded_reason` stays unwritten on both because the why lives in the
+ *    log — and this axis reads no designation at all) — so the refusal cannot be read as a clean
  *    zero, and cannot be read as an empty schema either. That distinction is the point of the
  *    clause: "nothing records X" is a claim about the world that earlier wordings of this
- *    sentence got wrong, while "the designation columns exist and nothing writes them" is a
- *    claim about the schema and the sources a reader can check.
+ *    sentence got wrong, while "the designation columns exist and the mark is written only when a
+ *    caller states it" is a claim about the schema and the sources a reader can check.
  * 4. **What attribution coverage means.** Coverage of a SET of documents, never ownership
  *    by one document — and, for the evidence-presence direction, the rows with NO evidence
  *    row, which is presence of provenance, never ownership by one document either.
@@ -118,13 +122,20 @@ export const HEALTH_SCOPE_STATEMENT =
   "unmeasurable: staleness is no-verificado, because what fed an extraction IS recorded — " +
   "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
   "alike (db/schema.sql:689-710), and its document_id reaches the document version's " +
-  "stack_documents.source_hash (db/schema.sql:61) — while nothing writes the designation that " +
-  "would say which document row for a given storage_path is current: the columns exist — " +
+  "stack_documents.source_hash (db/schema.sql:61) — while the designation that would say which " +
+  "document row for a given storage_path is current is written only when a caller states it and " +
+  "nothing derives it: the columns exist — " +
   "superseded_at, superseded_by, superseded_reason on stack_documents and on " +
-  "ontology_relationships (db/schema.sql:773-778) — and superseded_at null means current, but " +
-  "no statement in this codebase marks a row superseded, so every version of a document stays " +
-  "designated current; identity is content-addressed by unique_hash_per_stack " +
-  "(db/schema.sql:75), storage_path is not unique and the current-row indexes are partial and " +
+  "ontology_relationships (db/schema.sql:773-778) — and superseded_at null means current; a " +
+  "relationship row's supersession does have a writer, since an EdgeSuperseded event states " +
+  "it and the single projector writes superseded_at and superseded_by on ontology_relationships, " +
+  "and a document row's does too, since a DocumentSuperseded event states it and the command " +
+  "that appends it writes superseded_at and superseded_by on stack_documents in the same " +
+  "transaction from that event's instant, while superseded_reason is never written on either " +
+  "table because the why lives in the log, and this axis reads no designation at all; identity " +
+  "is content-addressed by unique_hash_per_stack " +
+  "(db/schema.sql:75), storage_path is not unique, nothing forbids two never-superseded rows " +
+  "being designated current at once, and the current-row indexes are partial and " +
   "non-unique (db/schema.sql:783-784), so a predicate saying this evidence was produced before " +
   "the document's current version cannot be written. No entity-side instant settles it either: " +
   "an entity row does carry last_seen_at (db/schema.sql:159), while a relationship row carries " +

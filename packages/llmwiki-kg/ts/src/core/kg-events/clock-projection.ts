@@ -31,7 +31,7 @@ import type { StatedFact } from "./projector.js";
 import { edgeKeyOf } from "./streams.js";
 import { touchedIdentity, withEdge, withNode } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState, RecordClocks } from "./state.js";
-import type { KgEventPayload } from "./vocabulary.js";
+import type { AttachmentSubject, KgEventPayload } from "./vocabulary.js";
 
 /** One live clock column and the value the projection holds for one row. */
 export interface ClockValue {
@@ -120,6 +120,7 @@ function withoutClocks(record: KgNodeState | KgEdgeState): string {
   delete held["contributedAt"];
   delete held["detachedAt"];
   delete held["retiredAt"];
+  delete held["supersededAt"];
   return stable(held);
 }
 
@@ -284,20 +285,35 @@ export function changedSubjectOf(payload: KgEventPayload): ChangedSubject {
     case "EdgeDeclared":
     case "EdgeCorroborated":
     case "EdgeRetired":
+    case "EdgeSuperseded":
     case "EdgeClassificationRecorded":
       return { kind: "edge", key: edgeKeyOf(payload) };
     case "DocumentAttached":
     case "DocumentDetached":
-      return payload.subject.kind === "node"
-        ? { kind: "node", key: payload.subject.identityKey }
-        : { kind: "edge", key: edgeKeyOf(payload.subject.identity) };
+      return subjectRecordOf(payload.subject);
     case "DocumentForgotten":
+      return { kind: "document" };
+    case "DocumentSuperseded":
       return { kind: "document" };
     case "ResolutionRecorded":
       return { kind: "resolution" };
     default:
       return assertNever(payload);
   }
+}
+
+/**
+ * The record an attachment subject lives in: a node by its identity key, an edge by its stream key.
+ *
+ * Extracted from {@link changedSubjectOf} so that switch stays inside the complexity budget: the
+ * ternary alone is one branch, and the one-comparison case is the whole of it.
+ *
+ * @param subject - The node or edge the document was attached to.
+ * @returns Where that subject's record lives.
+ */
+function subjectRecordOf(subject: AttachmentSubject): ChangedSubject {
+  if (subject.kind === "node") return { kind: "node", key: subject.identityKey };
+  return { kind: "edge", key: edgeKeyOf(subject.identity) };
 }
 
 /**
@@ -427,8 +443,41 @@ export function stampClocks(
     ...edge,
     ...stamped(previous.record, occurredAt, event.payload, true),
     ...retiredField(previous.record?.retiredAt, edge, event.payload, occurredAt),
+    ...supersededField(previousSupersededAt(previous.record), edge, event.payload, occurredAt),
   });
   return state;
+}
+
+/**
+ * The `supersededAt` member as a spreadable field, mirroring {@link retiredField}.
+ *
+ * @param previous - The instant the record held before this event.
+ * @param edge - The edge after the arm.
+ * @param payload - The event body.
+ * @param occurredAt - The instant it became true.
+ * @returns `{ supersededAt }` or an empty object while the edge is not superseded.
+ */
+function supersededField(
+  previous: string | undefined,
+  edge: KgEdgeState,
+  payload: KgEventPayload,
+  occurredAt: string,
+): { readonly supersededAt?: string } {
+  if (!edge.superseded) return {};
+  if (payload.eventType === "EdgeSuperseded") return { supersededAt: occurredAt };
+  return { supersededAt: previous ?? occurredAt };
+}
+
+/**
+ * The supersession instant the record held before this event, read off an edge record only.
+ *
+ * @param record - The record the event can change, if it existed.
+ * @returns The instant, or `undefined` when the record is absent or not an edge.
+ */
+function previousSupersededAt(
+  record: KgNodeState | KgEdgeState | undefined,
+): string | undefined {
+  return record !== undefined && "supersededAt" in record ? record.supersededAt : undefined;
 }
 
 /**
