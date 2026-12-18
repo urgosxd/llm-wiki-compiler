@@ -22,7 +22,9 @@
  * The figures, from the formulas rather than from a snapshot: three touched entities
  * of ONE declared class yield `N = 3` `node-ontology` pairs, so `totalCandidates` is `3`
  * before any cap. (The `node-node` family, which added `N(N-1)/2 = 3` pairs, was removed by
- * `odd/tasks/node-pass-cull.md` S1.)
+ * `odd/tasks/node-pass-cull.md` S1.) The class carries a real definition: since
+ * `odd/tasks/node-pass-cull.md` S2 a bare type name yields zero `node-ontology`
+ * candidates, which would make these cap cases vacuous.
  *
  * Every request goes to `ScriptedJevClient`, so nothing here reaches a vendor, and the
  * request list is the billed-attempt count rather than an inference from a result.
@@ -45,11 +47,17 @@ import {
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
-import { validateOntology } from "../ontology.js";
+import type { NodeClassVocabulary } from "./node-candidates.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 
-/** One declared class, so all three entities are comparable with each other AND with it. */
-const ONTOLOGY = validateOntology({ entityTypes: ["Policy"], relationshipTypes: ["cites"] });
+/**
+ * One declared class WITH a real definition, so the corpus yields node candidates; a bare
+ * name yields zero since `odd/tasks/node-pass-cull.md` S2.
+ */
+const ONTOLOGY: NodeClassVocabulary = {
+  entityTypes: [{ name: "Policy", definition: "a binding rule that mandates or forbids behaviour" }],
+  version: "test-1.0.0",
+};
 
 /** Three touched entities of that one class: the corpus that yields three node candidates. */
 const THREE_POLICIES = [

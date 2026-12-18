@@ -18,10 +18,14 @@
  *
  * - `node-ontology`: one touched entity against the declared meaning of its own class. The class
  *   side is prose, and prose exists in exactly one place in this package: the type catalog's
- *   `EntityTypeDef.definition` (`core/catalog/types.ts`). `Ontology` (`core/ontology.ts:76`)
- *   carries `entityTypes: readonly string[]` and NO prose, so it can never be that side; it can
- *   still satisfy {@link NodeClassVocabulary}, where a declaration without a definition compares
- *   against its own name and nothing else. That is a weaker question and it says so.
+ *   `EntityTypeDef.definition` (`core/catalog/types.ts`). Selection pairs a node ONLY when its
+ *   class is declared AND carries a real definition: a definition that is `undefined`, one blank
+ *   after `trim()`, and the generated placeholder `UNDEFINED_TYPE_MARKER` are all skipped before
+ *   any request, because each would ask a classifier to judge a tautology
+ *   (`odd/tasks/node-pass-cull.md` S2). `Ontology` (`core/ontology.ts:76`) carries
+ *   `entityTypes: readonly string[]` and NO prose, so it can never be that side: it still
+ *   satisfies {@link NodeClassVocabulary} structurally, but every bare name it declares has no
+ *   definition and yields no candidate. Without a vocabulary there are zero node candidates.
  *
  * There is no `node-node` kind. Two nodes of one stored `type` produced two claims with the SAME
  * predicate, both positive/asserted and no `objectId`, which the guards leave open for the model to
@@ -68,6 +72,7 @@
  * keeps a stored contradiction from re-reporting as a new one.
  */
 
+import { UNDEFINED_TYPE_MARKER } from "../catalog/types.js";
 import { normalizeType } from "../ontology.js";
 import type { SemanticClaim } from "../semantic/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
@@ -92,7 +97,8 @@ export interface GraphNode {
  * One declared class, as the ontology side of a node candidate.
  *
  * Satisfied structurally by `EntityTypeDef` (`core/catalog/types.ts:49`), which is where a class's
- * meaning actually lives, and by a bare type name from an `Ontology` declaration, which has none.
+ * meaning actually lives, and by a bare type name from an `Ontology` declaration, which has none;
+ * selection skips a declaration without a real definition (`nodeOntologyCandidates`).
  */
 export interface ClassDeclaration {
   /** The canonical spelling of the class. */
@@ -190,9 +196,11 @@ function classProvenance(
  * Projects one declared class into a claim a node can be compared against (S3).
  *
  * The statement carries the definition verbatim when the vocabulary has one, because that prose is
- * the whole reason the comparison is worth paying for. A declaration that only names the class
- * produces a statement that says exactly that and no more: an invented meaning would be a meaning
- * no Stack declared, and a model judging against it would be judging a fiction.
+ * the whole reason the comparison is worth paying for. A declaration whose definition is missing
+ * or blank still projects a statement naming only the class, so a caller building a claim directly
+ * gets an honest projection; {@link selectNodeCandidates} NEVER produces a `node-ontology`
+ * candidate for such a declaration (nor for a generated placeholder), so that fallback is not a
+ * compared pair.
  *
  * @param declaration - The declared class.
  * @param stackId - The stack whose vocabulary it is; the claim's only known context.
@@ -271,10 +279,29 @@ function compareCodeUnits(left: string, right: string): number {
 }
 
 /**
- * The `node-ontology` candidates of a change set: one per touched node whose class is declared.
+ * Whether a declared class carries a real definition, not a missing or generated placeholder.
  *
- * A class the vocabulary does not declare produces NO candidate, which is the pre-spend skip: there
- * is nothing to compare the node against, so the question cannot be asked and is not paid for.
+ * A declaration without prose would compare its node against its own name (or against the fixed
+ * sentence `catalogFromOntology` generates), which is a tautology no classifier can turn into a
+ * type mismatch; skipping it before the request is cheaper and reverses L7 of
+ * `odd/tasks/node-contradiction-engine.md` (`odd/tasks/node-pass-cull.md` S2).
+ *
+ * @param declaration - The declared class.
+ * @returns `true` when the definition is non-blank and not the generated placeholder.
+ */
+function hasDeclaredDefinition(declaration: ClassDeclaration): boolean {
+  const definition = declaration.definition?.trim();
+  if (definition === undefined || definition === "") return false;
+  return !definition.startsWith(UNDEFINED_TYPE_MARKER);
+}
+
+/**
+ * The `node-ontology` candidates of a change set: one per touched node whose class is declared
+ * WITH a real definition.
+ *
+ * A class the vocabulary does not declare, or declares without a real definition (missing, blank
+ * after trim, or the generated placeholder), produces NO candidate, which is the pre-spend skip:
+ * there is nothing to compare the node against, so the question cannot be asked and is not paid for.
  *
  * @param nodes - The touched nodes, already ordered by id.
  * @param change - The compile's change set.
@@ -290,7 +317,7 @@ function nodeOntologyCandidates(
   const candidates: NodeCandidate[] = [];
   for (const node of nodes) {
     const declaration = declared.get(normalizeType(node.type));
-    if (declaration === undefined) continue;
+    if (declaration === undefined || !hasDeclaredDefinition(declaration)) continue;
     candidates.push({
       kind: "node-ontology",
       left: nodeClaimOf(node),
@@ -307,7 +334,8 @@ function nodeOntologyCandidates(
  *
  * @param nodes - The entity rows of the change set, projected by the caller.
  * @param change - The compile's change set, which scopes retrieval to its stack and its diff.
- * @param vocabulary - The Stack's declared classes; without one, no candidate can be formed.
+ * @param vocabulary - The Stack's declared classes; without one, or without a real definition for
+ * the node's class, no candidate can be formed.
  * @param options - `maxPairs` bounds the output after sorting; defaults to
  * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
  * @returns The kept candidates in key order, the pre-cap total, and the cap.

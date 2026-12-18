@@ -159,3 +159,13 @@ export class TypeCatalogError extends Error {
  * reason this constant lives here instead of inside a catalog.
  */
 export const UNCLASSIFIED_ENTITY_TYPE = "Unclassified";
+
+/**
+ * Fixed opening of every definition the catalog derivation generates for a legacy
+ * ontology type (`core/catalog/stack-catalog.ts`, `generatedDefinition`).
+ *
+ * Presence of this prefix in a stored catalog's definition means "the Stack declared
+ * the type but never described it", which is a different fact from "the Stack
+ * described it and the description is short".
+ */
+export const UNDEFINED_TYPE_MARKER = "Declared by the Stack ontology with no definition";

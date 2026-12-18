@@ -50,14 +50,14 @@
  * so `maxPairs` here is the runtime's ceiling, whose unset value is `DEFAULT_MAX_CANDIDATE_PAIRS`
  * (200, `contradiction/candidates.ts:84`); the node
  * candidates come from `nodeOntologyCandidates` (`node-candidates.ts`), which asks whether a stored
- * class is DECLARED. There is no `node-node` family any more (`odd/tasks/node-pass-cull.md` S1),
+ * class is DECLARED with a real definition. There is no `node-node` family any more (`odd/tasks/node-pass-cull.md` S1),
  * so three distinct classes cannot pair with each other; and the Stack's catalog resolves to the
  * default one,
  * which declares `Role`, `Process`, `Document`, `Policy` and `System` — `normalizeType` upper-cases
  * (`core/ontology-declaration.ts:50`), so `SERVICE`, `QUEUE` and `BUCKET` match none of them and no
  * node-ontology candidate is built. Zero node candidates, therefore zero node spend. The zero is
- * not vacuous because the pair probe measured the SAME code producing six node candidates for
- * declared, shared classes (`contradiction/engine-graph-pair-probe.test.ts`), and because the edge
+ * not vacuous because the pair probe measured the SAME code producing three node candidates for
+ * defined, shared classes (`contradiction/engine-graph-pair-probe.test.ts`), and because the edge
  * side of this very corpus is asserted to carry one pairable pair: the shape that produces pairs is
  * present, it simply has no node pair to produce.
  *

@@ -186,9 +186,10 @@ export function citaPair(): FixtureExtraction {
  * One edge and no colliding pair, over classes the catalog does not declare.
  *
  * The classes matter: the compile projects the change set's entity ROWS into the engine, so a
- * touched entity of a DECLARED class is a billed `node-ontology` candidate, and a case whose claim
- * is "one edge, no collision, nothing bought" needs a diff whose nodes have no declared class. That
- * is the whole difference between this answer and one over `document`/`policy`: one billed request.
+ * touched entity of a DECLARED class WITH a real definition is a billed `node-ontology` candidate,
+ * and a case whose claim is "one edge, no collision, nothing bought" needs a diff whose nodes have
+ * no declared class. That is the whole difference between this answer and one over
+ * `document`/`policy`: one billed request.
  *
  * @returns The answer carrying the single `cita` edge over undeclared classes.
  */

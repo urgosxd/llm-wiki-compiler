@@ -881,10 +881,11 @@ trail they could not give: `becameFinding` and `findingId` are what separate a r
 from a confirmed contradiction.
 
 **What is deliberately ABSENT: a candidate that was never asked about.** The heuristics that run
-before a request — an undeclared class, a multi-valued predicate, an empty change set, the pair
-ceilings — bill nothing, so no model judged those candidates and none of them has a row here. "We
-paid and this is what came back" and "we never asked" are different facts, and a reader that
-conflated them would read a never-billed skip as a judgement.
+before a request — an undeclared class, a class with no real definition (missing, blank or the
+generated placeholder), a multi-valued predicate, an empty change set, the pair ceilings — bill
+nothing, so no model judged those candidates and none of them has a row here. "We paid and this is
+what came back" and "we never asked" are different facts, and a reader that conflated them would
+read a never-billed skip as a judgement.
 
 **Every column the row holds is served**, in the store's own order, and the two claims it names are
 resolved beside it: `stackId`, `candidateKey`, `kind`, `claimAnchor`, `claimAId`, `claimBId`,

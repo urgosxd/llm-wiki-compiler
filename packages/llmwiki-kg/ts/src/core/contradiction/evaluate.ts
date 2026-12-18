@@ -31,8 +31,9 @@
  *
  * The node pass runs only when the caller projects the change set's entity rows. A
  * caller that supplies none gets edge evaluation exactly as before, and the
- * node-ontology pairs additionally need the Stack's declared classes, so a caller
- * with no vocabulary gets no node candidate at all.
+ * node-ontology pairs additionally need the Stack's declared classes with a real
+ * definition (a bare name or generated placeholder is skipped), so a caller with no
+ * vocabulary gets no node candidate at all.
  *
  * ## Nothing bills without a caller (S8)
  *

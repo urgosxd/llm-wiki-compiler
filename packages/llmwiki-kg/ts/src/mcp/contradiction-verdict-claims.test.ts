@@ -239,7 +239,7 @@ async function writeVerdictRow(
       insert into kg_contradiction_verdicts
         (stack_id, candidate_key, kind, rule, classification, severity_band, confidence,
          sufficiency, explanation, became_finding, claim_a_id, claim_b_id)
-      values (${stackId}, ${row.candidateKey}, ${row.kind}, 'kg.semantic-contradiction',
+      values (${stackId}, ${row.candidateKey}, ${row.kind}, ${row.kind === "node-node" ? "kg.semantic-node-conflict" : row.kind === "node-ontology" ? "kg.semantic-type-mismatch" : "kg.semantic-contradiction"},
               'direct_contradiction', 'moderate', 0.9, 0.9, 'the two assertions cannot both hold',
               false, ${row.claimAId ?? null}, ${row.claimBId ?? null})
     `);

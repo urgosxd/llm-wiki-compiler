@@ -25,8 +25,8 @@
  *   becomes exactly ONE stored `kg.semantic-type-mismatch` row naming that entity.
  * - the response's `contradiction_findings` equals the rows the table holds: a count that omitted
  *   the node finding would tell a client "one" about a graph that stored two.
- * - a diff whose nodes all carry DIFFERENT classes produces no node candidate and bills exactly the
- *   one edge pair, so the edge pass is untouched by the projection.
+ * - a diff whose nodes all carry classes the catalog does not declare produces no node candidate and
+ *   bills exactly the one edge pair, so the edge pass is untouched by the projection.
  * - a node whose class the Stack's catalog does not declare produces no candidate and no call, and
  *   the declared node beside it still does: the skip is structural, and it is observed as the
  *   difference between one call and two.
@@ -219,7 +219,7 @@ describe.skipIf(skipReason !== false)("the compile judges the entity rows of its
 });
 
 describe.skipIf(skipReason !== false)("a node no pair can judge costs nothing", () => {
-  it("bills no node call when no two nodes share a class, and keeps the edge finding", async () => {
+  it("bills no node call when the classes are undeclared, and keeps the edge finding", async () => {
     const app = buildApp();
     const world = await ingested(app, citaPairNoNodeCandidates());
     const { body, urls } = await compiled(app, world, citaPairNoNodeCandidates(), mildAnswer);

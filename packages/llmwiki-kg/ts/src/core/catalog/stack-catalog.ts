@@ -52,16 +52,9 @@ import { bindCallerStack } from "../stack_resolver.js";
 import { validateOntology, type Ontology } from "../ontology.js";
 import { defaultTypeCatalog } from "./default_catalog.js";
 import { parseTypeCatalog } from "./parse.js";
-import type { RelationConstraint, TypeCatalog } from "./types.js";
+import { UNDEFINED_TYPE_MARKER, type RelationConstraint, type TypeCatalog } from "./types.js";
 
-/**
- * Fixed opening of every definition this module generates.
- *
- * Presence of this prefix in a stored catalog's definition means "the Stack declared
- * the type but never described it", which is a different fact from "the Stack
- * described it and the description is short".
- */
-export const UNDEFINED_TYPE_MARKER = "Declared by the Stack ontology with no definition";
+export { UNDEFINED_TYPE_MARKER } from "./types.js";
 
 /** Prefix of every version string a derivation produces. */
 const DERIVED_VERSION_PREFIX = "ontology-derived:";

@@ -11,7 +11,8 @@
  * rule out is a regression that multiplies per pass at some other value, or one that hides
  * because the node corpus is too small for the ceiling to bite: that sibling case holds one
  * edge pair and three node candidates. The corpus here holds SIX edge candidates and 20 node
- * candidates, and the cross-pass case sets the cap at `3`, so the per-pass reading bills `6`
+ * candidates (the class carries a real definition; a bare name yields zero since
+ * `odd/tasks/node-pass-cull.md` S2), and the cross-pass case sets the cap at `3`, so the per-pass reading bills `6`
  * (3 edge + 3 node) where a total reading bills `3`, and both passes really are truncated.
  * The assertion is therefore about the SHAPE of the bound, at a second cap, not about a
  * number.
@@ -39,11 +40,17 @@ import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
 import { selectNodeCandidates } from "./node-candidates.js";
-import { validateOntology } from "../ontology.js";
+import type { NodeClassVocabulary } from "./node-candidates.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 
-/** One declared class, so every pair of the twenty entities is comparable with each other and with it. */
-const ONTOLOGY = validateOntology({ entityTypes: ["Policy"], relationshipTypes: ["cites"] });
+/**
+ * One declared class WITH a real definition, so every entity yields a candidate; a bare
+ * name yields zero since `odd/tasks/node-pass-cull.md` S2.
+ */
+const ONTOLOGY: NodeClassVocabulary = {
+  entityTypes: [{ name: "Policy", definition: "a binding rule that mandates or forbids behaviour" }],
+  version: "test-1.0.0",
+};
 
 /** Twenty touched entities of that class: `20` node-ontology pairs (the node-node family is removed). */
 const TWENTY_POLICIES = Array.from({ length: 20 }, (_, index) =>
