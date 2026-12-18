@@ -79,7 +79,7 @@ import type {
   KgEdgeClassification,
   KgProvenance,
   ResolutionDecision,
-  ResolutionSide,
+  ResolutionSides,
 } from "./vocabulary.js";
 
 /**
@@ -208,8 +208,8 @@ export interface KgEdgeState {
 
 /** One decided resolution as the log derives it (S2). */
 export interface KgResolutionState {
-  /** The pair, exactly two sides. */
-  readonly sides: readonly [ResolutionSide, ResolutionSide];
+  /** The pair, one side or two. */
+  readonly sides: ResolutionSides;
   readonly decision: ResolutionDecision;
   /** The reason, free text: log only, never a live column. */
   readonly reason: string;

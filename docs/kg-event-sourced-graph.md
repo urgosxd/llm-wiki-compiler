@@ -376,24 +376,31 @@ also adds a strict check so the class cannot recur. This branch therefore expect
 once that fix lands, and until then the gate must be read as a diagnostic LIST — green means "exactly
 those two branch-local diagnostics, and zero from this feature's files" — never as an exit code.
 
-## The resolution event: declared, folded, and unproduced (T2)
+## The resolution event: declared, folded, and produced (T2, T5)
 
 The resolution half's first piece is a seventeenth member of `KgEventPayload`,
 `ResolutionRecorded`, declared in `core/kg-events/vocabulary.ts` and minted rather than reused: S20d's
 reuse test fails because `EdgeRetired` states that a claim was FALSE, while a resolution states a
 DECISION about a pair with its reason, its time and its actor (S2). Its fields are the finding that
-reported the pair, the PAIR as exactly two sides (`rowKind` of `entity` or `relationship` plus a
+reported the pair, the PAIR as one or two sides (`rowKind` of `entity` or `relationship` plus a
 `rowId`), the decision (`justified` or `rejected`, the existing block-answer vocabulary of
 `BLOCK_RESOLUTIONS` — Q4 makes the resolution event the block answer, one act one record), the
 free-text reason, and the caller-supplied actor. The time is the envelope's `occurredAt`, supplied by
 the caller; no time field was added to the payload and `SCHEMA_VERSION` did not move.
 
+**The pair is ONE or TWO sides (T5).** A production HIGH finding names one stored row (a node's
+entity row, `affectedRowsOfNodePair`) or two distinct relationship rows (an edge pair,
+`affectedRowsOfPair`, folded to one when identical). An exactly-two rule would have left every
+entity block unanswerable — the deadlock S5 forbids — so `ResolutionSides` is a one-side or two-side
+tuple and the builder refuses zero and three-or-more, naming the count it expects, rather than
+padding or truncating a pair nobody decided.
+
 **The actor is PROVIDED, NOT VERIFIED, and both the reason and the actor are log-only.** Q1 fixes the
 actor as a caller-supplied label: no transport carries an authenticated identity, so the log records
 who SAID they acted and cannot prove it. `docs/kg-mcp.md` (§"No `resolved_by`, and the absence is a
 decision") and `db/schema.sql:1108-1110` still record the absence of an authenticated actor; that
-record is unchanged, because T2 adds no column. The reason and the actor stay out of every live table
-for the same reason the policy gives for `superseded_reason`: free text is refused as a column
+record is unchanged, because no column was added. The reason and the actor stay out of every live
+table for the same reason the policy gives for `superseded_reason`: free text is refused as a column
 (`column-policy.ts`). There is no `schema.sql` edit, no migration and no `resolved_by` column.
 
 **The projection derives the decided record, and no live row is written.** `core/kg-events/folds.ts`
@@ -408,21 +415,34 @@ null for it, and `previousRecordOf` and `stampClocks` handle it without dating a
 serialises, so the replay-twice byte-determinism claim covers it; it is off every compared surface
 because no live column exists to compare against.
 
-**Wiring, and why the kind has no producer yet.** `streamOf` files a resolution on a prefixed identity
-on the node axis (`resolution:` plus the finding id), with the same namespace-convention caveat the
-`document:` prefix carries: the shared contract declares only `node` and `edge`. `pass-outcome.ts`
-answers `none` on `AXIS_OF` (a resolution names no ontology class), `projector.ts` dispatches it
-through its own `resolution` family, and `fixtures.ts` covers it with a sample built by the public
-builder `resolutionRecorded` (`core/kg-events/emissions.ts`). That builder is pure and refuses a blank
-finding id, reason, actor or side row id, or a pair that is not exactly two sides, naming the missing
-part.
+**Wiring, and the producer the block answer became.** `streamOf` files a resolution on a prefixed
+identity on the node axis (`resolution:` plus the finding id), with the same namespace-convention
+caveat the `document:` prefix carries: the shared contract declares only `node` and `edge`.
+`pass-outcome.ts` answers `none` on `AXIS_OF` (a resolution names no ontology class), `projector.ts`
+dispatches it through its own `resolution` family, and `fixtures.ts` covers it with a sample built by
+the public builder `resolutionRecorded` (`core/kg-events/emissions.ts`). That builder is pure and
+refuses a blank finding id, reason, actor or side row id, or a side count other than one or two,
+naming the missing part.
 
-T2 adds NO MCP tool, NO block or quarantine wiring, and NO graph-mutation operation. Because nothing
-calls the builder yet, the kind is declared and unproduced: `writer-inventory.ts` records it in
-`UNPRODUCED_KINDS`, naming T5 (the block answer) and T4 (the override invocation surface) as the
-works that will produce it. `fixtures.ts` and the inventory keep the completeness check honest while
-the caller is absent, and the `## Writer inventory` table in `odd/tasks/kg-event-sourced-graph.md` is
-left as it stands: it asserts inventoried kinds, not the unproduced list.
+**The block answer is the producer (T5).** `resolveContradictionBlock`
+(`core/lint/contradiction-quarantine-store.ts`) appends one `ResolutionRecorded` event through
+`createKgEmitter` — the sides derived from `kg_contradiction_affected_rows` for the block's finding,
+the decision, the reason, the actor and the envelope's `occurredAt` — folds it through the
+projector's own `recordResolution` arm, and projects the folded resolution onto
+`kg_contradiction_blocks`: `status` is the recorded decision and `resolved_at` is the recorded
+instant, one-way where the block is still `open`. So `justified` lifts the quarantine through the
+unchanged predicate and `rejected` keeps the hold, with no second decision mechanism. The reason and
+the actor stay in the log only: `note` is never written, `graph_events` is append-only, and no row of
+`ontology_entities` or `ontology_relationships` is touched. The block answer adds NO MCP tool, NO
+graph-mutation operation, and no `schema.sql` edit: there is still no `resolved_by` column.
+
+Because it is produced, `ResolutionRecorded` left `UNPRODUCED_KINDS` (`writer-inventory.ts`). It is
+NOT a row of `WRITER_INVENTORY`: that inventory measures writers of the four projection tables and
+`projectStack` stays the only one, so the block store is named in
+`PRODUCED_OUTSIDE_WRITERS` instead — produced, with its producer named, and the accounting of every
+vocabulary kind still closed. `fixtures.ts` and the `## Writer inventory` table in
+`odd/tasks/kg-event-sourced-graph.md` are left as they stand: that table asserts inventoried kinds,
+not the produced-outside or unproduced lists.
 
 ## An index re-exports only what a consumer imports through it
 

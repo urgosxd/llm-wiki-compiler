@@ -180,7 +180,14 @@ async function holdRows(
 /** Answer one block, which is the only thing that changes what the route serves. */
 async function justify(fixture: Fixture, token: string): Promise<void> {
   await withFixtureTenant(database(), { stackId: fixture.stackId }, async (tx) => {
-    const outcome = await resolveContradictionBlock(tx, fixture.stackId, token, "justified");
+    const outcome = await resolveContradictionBlock(
+      tx,
+      fixture.stackId,
+      token,
+      "justified",
+      "the fixture justified this block to test what it unblocks",
+      "fixture@example.test",
+    );
     if (outcome.kind !== "resolved") throw new Error(`block not resolved: ${outcome.kind}`);
   });
 }

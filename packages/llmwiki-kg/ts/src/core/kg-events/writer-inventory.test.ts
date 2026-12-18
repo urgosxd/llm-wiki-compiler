@@ -38,6 +38,7 @@ import {
   FORMER_WRITERS,
   INVENTORIED_KINDS,
   MINTED_KINDS,
+  PRODUCED_OUTSIDE_WRITERS,
   UNPRODUCED_KINDS,
   WRITER_INVENTORY,
 } from "./writer-inventory.js";
@@ -102,9 +103,22 @@ describe("S20d — the mapping and the vocabulary agree", () => {
     }
   });
 
-  it("every kind the vocabulary declares is either inventoried or pinned as unproduced", () => {
-    const accounted = [...INVENTORIED_KINDS.map((entry) => entry.kind), ...UNPRODUCED_KINDS.map((entry) => entry.kind)];
+  it("every kind the vocabulary declares is inventoried, produced outside the writers, or pinned as unproduced", () => {
+    const accounted = [
+      ...INVENTORIED_KINDS.map((entry) => entry.kind),
+      ...PRODUCED_OUTSIDE_WRITERS.map((entry) => entry.kind),
+      ...UNPRODUCED_KINDS.map((entry) => entry.kind),
+    ];
     expect([...accounted].sort()).toEqual([...VOCABULARY_KINDS].sort());
+  });
+
+  it("names the producer of the resolution event, and it is a production file", () => {
+    const produced = PRODUCED_OUTSIDE_WRITERS.find(
+      (entry) => entry.kind === "ResolutionRecorded",
+    );
+    expect(produced?.producer).toBe("core/lint/contradiction-quarantine-store.ts");
+    expect(productionFiles()).toContain(String(produced?.producer));
+    expect(UNPRODUCED_KINDS.some((entry) => entry.kind === "ResolutionRecorded")).toBe(false);
   });
 
   it("the minted kinds are exactly the ones this task declared, each with its own reason", () => {

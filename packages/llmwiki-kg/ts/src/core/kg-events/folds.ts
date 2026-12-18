@@ -58,6 +58,7 @@ import type {
   NodeTypeClassifiedPayload,
   NodeTypeRejectedPayload,
   ResolutionRecordedPayload,
+  ResolutionSides,
 } from "./vocabulary.js";
 
 /** The three class columns of a record, spread into whichever record is being built. */
@@ -548,11 +549,21 @@ export function recordResolution(
 ): KgGraphState {
   if (state.resolutions.has(payload.findingId)) return state;
   state.resolutions.set(payload.findingId, {
-    sides: [payload.sides[0], payload.sides[1]],
+    sides: copiedSides(payload.sides),
     decision: payload.decision,
     reason: payload.reason,
     actor: payload.actor,
     occurredAt: occurredAt.toISOString(),
   });
   return { ...state };
+}
+
+/**
+ * Copy a recorded pair into a tuple of its own, so a later move of the payload cannot move it.
+ *
+ * @param sides - The pair the event carried: one side or two.
+ * @returns The same sides in a new tuple.
+ */
+function copiedSides(sides: ResolutionSides): ResolutionSides {
+  return sides.length === 1 ? [sides[0]] : [sides[0], sides[1]];
 }

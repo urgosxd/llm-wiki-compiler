@@ -17,7 +17,8 @@
  * unset: a refusal is a real answer, not a failed call. But a caller writing a verdict over HTTP
  * needs to tell "recorded" from "someone already answered this" from "no such block" without
  * parsing prose, so this route maps the payload's `reason` onto a status — **200** recorded, **404**
- * no such Stack or block, **409** a verdict already stands. The BODY is the payload in every case
+ * no such Stack or block, **409** a verdict already stands or the block's finding states no
+ * answerable pair. The BODY is the payload in every case
  * except the refusals, which answer this router's own `{detail}` envelope carrying the tool's own
  * sentence, so the two transports state the same fact in the same words.
  *
@@ -69,15 +70,21 @@ function stackNotFound(stackId: string): string {
 const BlockListQuery = z.object({ status: z.enum(BLOCK_STATUSES).optional() });
 
 /**
- * The resolve route's body: the verdict, and the words a resolver attached to it.
+ * The resolve route's body: the verdict, the reason it was reached and the actor who stated it.
  *
  * `resolution` is the closed union, so `maybe` is refused as Pydantic's `literal_error` naming the
- * two values it expected; `note` is optional because a verdict with no explanation is still a
- * verdict, and the row records the absence as `null`.
+ * two values it expected; `reason` and `actor` are required and must not be blank, because a
+ * resolution records the four parts S2 names and the log is the only place they live.
  */
+const nonBlankText = (field: string) =>
+  z
+    .string()
+    .refine((value) => value.trim() !== "", { message: `${field} must not be blank` });
+
 const BlockResolutionBody = z.object({
   resolution: z.enum(BLOCK_RESOLUTIONS),
-  note: z.string().optional(),
+  reason: nonBlankText("reason"),
+  actor: nonBlankText("actor"),
 });
 
 /** The one fact the route reads out of a resolver payload: what happened, and in which words. */
@@ -102,6 +109,7 @@ function refusalStatus(reason: string): number | undefined {
     case "block_not_found":
       return 404;
     case "already_resolved":
+    case "unanswerable":
       return 409;
     default:
       return undefined;
@@ -148,7 +156,7 @@ export async function listStackContradictionBlocks(
  * path ids and the body validate (422 on the axis that failed), then the Stack has to exist (404),
  * then the tool answers and its `reason` decides between a recorded verdict and its two refusals.
  *
- * @param req - The request: `:stackId`, `:token` and the `{resolution, note?}` body.
+ * @param req - The request: `:stackId`, `:token` and the `{resolution, reason, actor}` body.
  * @param res - The response to write the payload or the refusal to.
  * @param tx - The transaction the request runs in; the write rides it.
  */
@@ -179,7 +187,8 @@ export async function resolveStackContradictionBlock(
     stackId,
     token: token.value,
     resolution: body.data.resolution,
-    ...(body.data.note === undefined ? {} : { note: body.data.note }),
+    reason: body.data.reason,
+    actor: body.data.actor,
   };
   const answer = toolPayload(await resolveContradictionBlockTool(args, { database: tx })) as ResolutionAnswer;
   const status = refusalStatus(answer.reason);

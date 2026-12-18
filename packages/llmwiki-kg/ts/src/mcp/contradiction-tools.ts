@@ -107,21 +107,27 @@ const LIST_CONTRADICTION_BLOCKS_DESCRIPTION =
 /**
  * The `resolve_contradiction_block` description: one transition, two verdicts, and the refusal.
  *
- * The one-way rule and the note's two verdicts are what a client must read before calling, and the
- * last sentences say the three things it would otherwise assume the other way: only an open block
- * may be answered, a second answer is refused rather than applied, and no graph row changes.
+ * The one-way rule and the four parts a resolution records are what a client must read before
+ * calling, and the last sentences say the things it would otherwise assume the other way: only an
+ * open block may be answered, a second answer is refused rather than applied, the answer IS a
+ * `ResolutionRecorded` event with the reason and the actor (log-only, the actor provided and not
+ * verified), and no graph row changes.
  */
 const RESOLVE_CONTRADICTION_BLOCK_DESCRIPTION =
   "Record a human's answer to one open contradiction quarantine block: resolution is " +
   BLOCK_RESOLUTIONS.join(", ") +
-  ", with an optional note recording why." +
+  ", with a required non-blank reason and a required non-blank actor." +
   " justified records that both claims stand; rejected records that the pair is a real conflict." +
-  " It writes the status, the note and the instant it was recorded, and it changes nothing about" +
-  " the graph: no entity, no relationship and no finding status is touched." +
+  " The answer IS a ResolutionRecorded event appended to the log, carrying the finding's pair," +
+  " the decision, the reason, the time it was recorded and the caller-supplied actor (provided," +
+  " not verified); the block's status and resolvedAt are derived from that event, and the reason" +
+  " and actor live in the log only." +
+  " It changes nothing about the graph: no entity, no relationship and no finding status is touched." +
   " Only an OPEN block may be answered. A second resolution of the same token is refused with" +
-  " already_resolved and the first verdict survives; a token no block of the Stack carries is" +
-  " refused with block_not_found. Both answers carry the row's own status, note and resolvedAt," +
-  " so a client reads what the table holds rather than what it asked for." +
+  " already_resolved and the first verdict survives, appending no second event; a token no block" +
+  " of the Stack carries is refused with block_not_found, and a block whose finding names no row" +
+  " or more than two is refused with unanswerable. Both answers carry the row's own status, note" +
+  " and resolvedAt, so a client reads what the table holds rather than what it asked for." +
   " No LLM call is made. " +
   REQUIRED_STACK_DESCRIPTION;
 
@@ -211,14 +217,20 @@ export const CONTRADICTION_TOOLS: readonly Tool[] = [
           description: `The verdict to record. One of ${BLOCK_RESOLUTIONS.join(", ")}.`,
           enum: [...BLOCK_RESOLUTIONS],
         },
-        note: {
+        reason: {
           type: "string",
           description:
-            "Optional words recording why this verdict was reached. Written beside the status" +
-            " and kept as the only explanation the block will ever carry.",
+            "Required, non-blank: WHY this verdict was reached. Appended with the resolution event" +
+            " and kept in the log only, never in a column.",
+        },
+        actor: {
+          type: "string",
+          description:
+            "Required, non-blank: WHO supplied this verdict, as you state it. Recorded as provided" +
+            " and NOT verified (no transport authenticates an actor), and kept in the log only.",
         },
       },
-      required: ["stackId", "token", "resolution"],
+      required: ["stackId", "token", "resolution", "reason", "actor"],
     },
   },
 ];

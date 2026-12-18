@@ -65,9 +65,20 @@
  * nobody can reconstruct, and the row keeps no history of what it used to hold. A human who changes
  * their mind is a different operation, and this module does not ship one.
  *
- * The `note` is the resolver's own words and is written on BOTH verdicts — a justification and a
- * rejection are equally answerable, and a rejection with no reason is the one a later reader
- * cannot weigh.
+ * ## Why the answer IS the resolution event (S5, Q4)
+ *
+ * One act, one record. Answering a block appends ONE `ResolutionRecorded` event through the
+ * event log — the pair the finding named, the decision, the reason, the actor and the instant the
+ * fact became true — and the block row is then DERIVED from the fold of that event: its `status`
+ * is the recorded decision and its `resolved_at` is the recorded instant. So the quarantine
+ * predicate (`status <> 'justified'`) stays truthful without a second decision mechanism, and the
+ * log is what says what the system believes and why.
+ *
+ * The REASON and the ACTOR live in the log only. `note` is never written: a free-text column is
+ * refused by `column-policy.ts`, and the actor is caller-supplied — PROVIDED, NOT VERIFIED (Q1).
+ * The sides are read off `kg_contradiction_affected_rows` for the block's finding: one side for a
+ * finding that names one row, two for a pair, and a finding that names none or more than two is
+ * refused without appending anything rather than answered over a fabricated side (S5).
  *
  * ## Why a block that does not exist is a refusal and not a no-op
  *
@@ -89,6 +100,11 @@ import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import type { AffectedRowInput, AffectedRowKind } from "../contradiction/affected-rows.js";
+import { resolutionRecorded } from "../kg-events/emissions.js";
+import { createKgEmitter } from "../kg-events/emitter.js";
+import { initialKgState } from "../kg-events/state.js";
+import type { KgResolutionState } from "../kg-events/state.js";
+import type { ResolutionSide } from "../kg-events/vocabulary.js";
 import { bindTenant } from "../stack_resolver.js";
 import { compareText } from "./findings.js";
 
@@ -135,11 +151,11 @@ const ROW_KINDS: readonly AffectedRowKind[] = ["entity", "relationship"];
  * @returns The kind, narrowed.
  * @throws {Error} When the value is not one the table may hold.
  */
-function storedKind(kind: AffectedRowKind): AffectedRowKind {
-  if (!ROW_KINDS.includes(kind)) {
-    throw new Error(`kg_contradiction_affected_rows.row_kind cannot hold "${String(kind)}"`);
+function storedKind(kind: string): AffectedRowKind {
+  if (!(ROW_KINDS as readonly string[]).includes(kind)) {
+    throw new Error(`kg_contradiction_affected_rows.row_kind cannot hold "${kind}"`);
   }
-  return kind;
+  return kind as AffectedRowKind;
 }
 
 /**
@@ -258,7 +274,7 @@ export interface StoredContradictionBlock {
   readonly findingId: string;
   /** Its lifecycle state: `open` until a human answers it. */
   readonly status: ContradictionBlockStatus;
-  /** What the resolver attached to its decision, or `null` while nobody has. */
+  /** The block's legacy free-text column, read back as stored: this module never writes it. */
   readonly note: string | null;
   /** When the judgement opened the block. */
   readonly createdAt: string;
@@ -338,56 +354,166 @@ export async function readContradictionBlocks(
 /**
  * What one resolution attempt did to the block it named.
  *
- * A tagged union instead of `StoredContradictionBlock | undefined`, because the two refusals are
+ * A tagged union instead of `StoredContradictionBlock | undefined`, because the refusals are
  * DIFFERENT answers and only one of them still has a row to report — the same reason
- * `contradiction-store.ts` splits its own outcome.
+ * `contradiction-store.ts` splits its own outcome. `unanswerable` is the block whose finding names
+ * no row or more than two: the sides would have to be fabricated, and a fabricated pair is not
+ * what the human decided, so nothing is appended and nothing moves (S5).
  */
 export type BlockResolutionOutcome =
   | { readonly kind: "resolved"; readonly block: StoredContradictionBlock }
   | { readonly kind: "already_resolved"; readonly block: StoredContradictionBlock }
+  | {
+      readonly kind: "unanswerable";
+      readonly block: StoredContradictionBlock;
+      readonly detail: string;
+    }
   | { readonly kind: "absent" };
 
 /**
- * Record one human verdict about one open block, and stamp the instant it was reached.
+ * One block as it stands, locked for the length of this answer.
  *
- * `and status = 'open'` in the predicate is the whole transition rule, enforced in ONE statement so
- * two concurrent resolutions cannot both win: the loser updates no row and falls through to the
- * read below, which reports the verdict that got there first.
+ * The row lock is what keeps a CONCURRENT second answer from appending a second event: the loser
+ * waits here, then reads the verdict the winner committed instead of racing it to the log.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack the block belongs to.
+ * @param token - The `res_` token the caller named.
+ * @returns The block, or `undefined` when no row of this Stack carries the token.
+ */
+async function lockedBlock(
+  tx: Database,
+  stackId: string,
+  token: string,
+): Promise<StoredContradictionBlock | undefined> {
+  const rows = await tx.execute<StoredBlockRow>(sql`
+    select ${BLOCK_COLUMNS} from kg_contradiction_blocks
+    where stack_id = ${stackId} and block_id = ${token}
+    for update
+  `);
+  const [row] = rows;
+  return row === undefined ? undefined : asStoredBlock(row);
+}
+
+/**
+ * The sides of one resolution: the stored rows the block's finding named, in a stable order.
+ *
+ * Ordered by kind then row id in code units after the read, so one stored pair states its sides in
+ * the same order on every host — the same rule the block listing follows for its own rows.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack the finding belongs to.
+ * @param findingId - The `kgf:` id of the finding the block holds.
+ * @returns Every affected row as a side, sorted; one for a node finding, two for a pair.
+ */
+async function blockSides(
+  tx: Database,
+  stackId: string,
+  findingId: string,
+): Promise<readonly ResolutionSide[]> {
+  const rows = await tx.execute<{ row_kind: string; row_id: string }>(sql`
+    select row_kind, row_id from kg_contradiction_affected_rows
+    where stack_id = ${stackId} and finding_id = ${findingId}
+  `);
+  return rows
+    .map((row) => ({ rowKind: storedKind(row.row_kind), rowId: row.row_id }))
+    .sort((left, right) => compareText(sideKey(left), sideKey(right)));
+}
+
+/** One side's sort key: its table and its row id, in one comparable string. */
+function sideKey(side: ResolutionSide): string {
+  return `${side.rowKind}\u0000${side.rowId}`;
+}
+
+/**
+ * State the folded resolution as the block row it is: `status` and `resolved_at`, one-way.
+ *
+ * Both values are READ OFF the fold and nothing else is written — no `note` (reason and actor live
+ * in the log), no clock read (`resolved_at` is the fact's own instant).
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack the block belongs to.
+ * @param token - The `res_` token the caller named.
+ * @param folded - The resolution the fold of the appended event derived.
+ * @returns The block as the projection left it.
+ * @throws {Error} When the row is no longer open, which the lock makes unreachable in practice.
+ */
+async function projectResolution(
+  tx: Database,
+  stackId: string,
+  token: string,
+  folded: KgResolutionState,
+): Promise<StoredContradictionBlock> {
+  const updated = await tx.execute<StoredBlockRow>(sql`
+    update kg_contradiction_blocks
+    set status = ${folded.decision}, resolved_at = ${folded.occurredAt}
+    where stack_id = ${stackId} and block_id = ${token} and status = ${OPEN_STATUS}
+    returning ${BLOCK_COLUMNS}
+  `);
+  const [written] = updated;
+  if (written === undefined) {
+    throw new Error(`contradiction block '${token}' was not open when its resolution landed`);
+  }
+  return asStoredBlock(written);
+}
+
+/**
+ * Answer one open block: append the resolution event, fold it, and derive the block row from it.
+ *
+ * One act, one record (Q4). The block is READ first and locked, so an absent token appends nothing
+ * and a block somebody already answered appends no second event; the sides come from the finding's
+ * affected rows; and only then is the `ResolutionRecorded` event appended through the event log
+ * and folded by the projector's own `recordResolution` arm. The `status` and `resolved_at` written
+ * to the block are those of the folded resolution, so the quarantine predicate stays truthful
+ * without a second decision mechanism (S5).
  *
  * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
  * @param stackId - The Stack the block belongs to.
  * @param token - The `res_` token the caller named.
  * @param resolution - The verdict, already narrowed to the closed vocabulary at the boundary.
- * @param note - The resolver's own words, when it attached any.
- * @returns The block as the resolution left it, the block that was already answered, or `absent`.
+ * @param reason - Why the verdict was reached; log only, never a column.
+ * @param actor - Who supplied the verdict, as provided and NOT verified (Q1); log only.
+ * @returns The block as the fold left it, the block already answered, the block that cannot be
+ *   answered, or `absent`.
  */
 export async function resolveContradictionBlock(
   tx: Database,
   stackId: string,
   token: string,
   resolution: ContradictionBlockResolution,
-  note?: string,
+  reason: string,
+  actor: string,
 ): Promise<BlockResolutionOutcome> {
   await bindTenant(tx, stackId, null);
-  const updated = await tx.execute<StoredBlockRow>(sql`
-    update kg_contradiction_blocks
-    set status = ${resolution}, note = ${note ?? null}, resolved_at = now()
-    where stack_id = ${stackId} and block_id = ${token} and status = ${OPEN_STATUS}
-    returning ${BLOCK_COLUMNS}
-  `);
-  const [written] = updated;
-  if (written !== undefined) return { kind: "resolved", block: asStoredBlock(written) };
+  const block = await lockedBlock(tx, stackId, token);
+  if (block === undefined) return { kind: "absent" };
+  if (block.status !== OPEN_STATUS) return { kind: "already_resolved", block };
 
-  // Nothing moved: either no row carries the token or a human already answered it. Asked instead of
-  // guessed, because the two refusals are different answers and only one of them has a row.
-  const existing = await tx.execute<StoredBlockRow>(sql`
-    select ${BLOCK_COLUMNS} from kg_contradiction_blocks
-    where stack_id = ${stackId} and block_id = ${token}
-  `);
-  const [found] = existing;
-  return found === undefined
-    ? { kind: "absent" }
-    : { kind: "already_resolved", block: asStoredBlock(found) };
+  const sides = await blockSides(tx, stackId, block.findingId);
+  if (sides.length < 1 || sides.length > 2) {
+    return {
+      kind: "unanswerable",
+      block,
+      detail:
+        `Contradiction block '${token}' cannot be answered: its finding names ` +
+        `${String(sides.length)} affected rows, and a resolution records one or two sides.`,
+    };
+  }
+  const payload = resolutionRecorded({
+    findingId: block.findingId,
+    sides,
+    decision: resolution,
+    reason,
+    actor,
+  });
+  const instant = new Date();
+  const emitter = createKgEmitter(tx, stackId, { clock: () => instant });
+  const state = await emitter.emitAndApply(initialKgState(), payload);
+  const folded = state.resolutions.get(block.findingId);
+  if (folded === undefined) {
+    throw new Error(`the resolution of block '${token}' folded to no record`);
+  }
+  return { kind: "resolved", block: await projectResolution(tx, stackId, token, folded) };
 }
 
 /**

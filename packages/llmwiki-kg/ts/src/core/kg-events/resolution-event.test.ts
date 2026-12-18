@@ -30,7 +30,7 @@ import type {
   ResolutionDecision,
   ResolutionRecordedPayload,
 } from "./vocabulary.js";
-import { UNPRODUCED_KINDS } from "./writer-inventory.js";
+import { PRODUCED_OUTSIDE_WRITERS, UNPRODUCED_KINDS } from "./writer-inventory.js";
 
 const STACK_ID = "00000000-0000-4000-8000-000000000000";
 const OCCURRED_AT = new Date("2024-02-02T03:04:05.000Z");
@@ -102,9 +102,15 @@ describe("the builder refuses an incomplete record and changes nothing", () => {
     ["a blank reason", { reason: "  " }, "ResolutionRecorded requires a reason"],
     ["a blank actor", { actor: "  " }, "ResolutionRecorded requires an actor"],
     [
-      "not exactly two sides",
-      { sides: [{ rowKind: "entity", rowId: "entity-1" }] },
-      "ResolutionRecorded requires exactly two sides",
+      "more than two sides",
+      {
+        sides: [
+          { rowKind: "entity", rowId: "entity-1" },
+          { rowKind: "relationship", rowId: "relationship-1" },
+          { rowKind: "relationship", rowId: "relationship-2" },
+        ],
+      },
+      "ResolutionRecorded requires one or two sides",
     ],
     [
       "a side with a blank rowId",
@@ -144,10 +150,10 @@ describe("S2 — the actor is stored verbatim and each fact keeps its own instan
 describe("the builder refuses zero or three sides and empty required text", () => {
   it("names the missing part and leaves the input bytes unchanged", () => {
     const cases: readonly (readonly [unknown, string])[] = [
-      [{ ...completeInput(), sides: [] }, "ResolutionRecorded requires exactly two sides"],
+      [{ ...completeInput(), sides: [] }, "ResolutionRecorded requires one or two sides"],
       [
         { ...completeInput(), sides: [...completeInput().sides, completeInput().sides[0]] },
-        "ResolutionRecorded requires exactly two sides",
+        "ResolutionRecorded requires one or two sides",
       ],
       [{ ...completeInput(), reason: "" }, "ResolutionRecorded requires a reason"],
       [{ ...completeInput(), actor: " " }, "ResolutionRecorded requires an actor"],
@@ -158,6 +164,16 @@ describe("the builder refuses zero or three sides and empty required text", () =
       expect(() => resolutionRecorded(bad as never)).toThrow(message);
       expect(JSON.stringify(bad)).toBe(before);
     }
+  });
+});
+
+describe("S5 — a finding that names ONE stored row resolves with one side", () => {
+  it("accepts one side and folds it as the whole pair", () => {
+    const sides = [{ rowKind: "entity" as const, rowId: "entity-1" }];
+    const payload = resolutionRecorded({ ...completeInput(), sides });
+    const state = fold([storedAt(payload, OCCURRED_AT)]);
+    expect(payload.sides).toEqual(sides);
+    expect(state.resolutions.get("finding-1")?.sides).toEqual(sides);
   });
 });
 
@@ -236,9 +252,13 @@ describe("the new kind's wiring: stream, changed subject, class axis and invento
     expect(outcome).toEqual({ rejectedRows: 0, disagreements: 0 });
   });
 
-  it("is declared and pinned as unproduced, naming the works that will produce it", () => {
-    const entry = UNPRODUCED_KINDS.find((candidate) => candidate.kind === "ResolutionRecorded");
-    expect(entry?.why).toContain("T4");
-    expect(entry?.why).toContain("T5");
+  it("is produced now: out of UNPRODUCED_KINDS and named with the file that appends it", () => {
+    expect(UNPRODUCED_KINDS.some((candidate) => candidate.kind === "ResolutionRecorded")).toBe(
+      false,
+    );
+    const produced = PRODUCED_OUTSIDE_WRITERS.find(
+      (candidate) => candidate.kind === "ResolutionRecorded",
+    );
+    expect(produced?.producer).toBe("core/lint/contradiction-quarantine-store.ts");
   });
 });

@@ -544,6 +544,18 @@ export interface ResolutionSide {
 }
 
 /**
+ * The PAIR: one side or two, and never three (S2, S5).
+ *
+ * A production HIGH finding names ONE stored row (a node's entity row) or TWO distinct relationship
+ * rows (an edge pair whose two elements folded to one row when identical). An exactly-two rule
+ * would leave every entity block unanswerable, which is the deadlock S5 forbids; a zero-side any
+ * block would answer a pair the finding never named.
+ */
+export type ResolutionSides =
+  | readonly [ResolutionSide]
+  | readonly [ResolutionSide, ResolutionSide];
+
+/**
  * `ResolutionRecorded` — this pair was resolved this way, for this reason, at this moment, by this
  * actor (S2, Q3).
  *
@@ -558,8 +570,8 @@ export interface ResolutionRecordedPayload {
   readonly eventType: "ResolutionRecorded";
   /** The finding that reported the pair (`kg_contradiction_findings.finding_id`). */
   readonly findingId: string;
-  /** The PAIR, exactly two sides (`kg_contradiction_affected_rows.row_kind`/`row_id`). */
-  readonly sides: readonly [ResolutionSide, ResolutionSide];
+  /** The PAIR, one or two sides (`kg_contradiction_affected_rows.row_kind`/`row_id`). */
+  readonly sides: ResolutionSides;
   /** The decision (`"justified" | "rejected"`), the existing block-answer vocabulary. */
   readonly decision: ResolutionDecision;
   /** The REASON, free text, log only. */

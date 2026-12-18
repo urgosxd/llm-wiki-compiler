@@ -144,7 +144,7 @@ the nine that do not say why.
 | `list_contradiction_verdicts` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the contradiction EVALUATIONS, not graph rows: one row per candidate the engine was billed for, a withheld one included, and `kg_contradiction_verdicts` carries no graph verdict to narrow |
 | `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
 | `list_contradiction_blocks` | absent (its whole schema is `stackId` and an optional `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the QUARANTINE rows, not graph rows: a block records that acting on a judgement was suspended, and `kg_contradiction_blocks` carries no graph verdict to narrow |
-| `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution` and an optional `note`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the quarantine rows, not graph rows: it records a verdict, a note and an instant on one `kg_contradiction_blocks` row and returns no rows to narrow |
+| `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | appends a `ResolutionRecorded` event and derives one `kg_contradiction_blocks` row from the fold, not a graph row: no `ontology_entities` or `ontology_relationships` row changes and there are no rows to narrow |
 | `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
@@ -1052,6 +1052,13 @@ no person, and MCP carries no caller identity at all. A `text` column filled fro
 hold whatever a client typed and would read later as evidence of who decided, which these surfaces
 cannot establish. The column arrives when actor identity does.
 
+The ANSWER still records an actor, and it records it as PROVIDED, NOT VERIFIED. Answering a block
+appends a `ResolutionRecorded` event carrying the pair the finding named, the decision, the reason,
+the instant and the caller-supplied `actor` (S2, Q4) — the actor is a label the caller states, kept
+in the append-only log and never in a column, and the log records who SAID they acted without
+being able to prove it. The stamp is unchanged: still no `resolved_by` column, still no
+authenticated identity on either transport.
+
 **The policy is not consulted here, and it never will be by itself.**
 `proposeResolution` (`packages/llmwiki-kg/ts/src/core/lint/contradiction-policy.ts`) is a pure,
 deterministic, non-LLM function that RECOMMENDS a status from the row's `runs`: three or more
@@ -1069,6 +1076,10 @@ not close a disagreement between people — which is also why nothing here is wi
 `GET /stacks/:stackId/contradiction-blocks`, and both go through ONE reader,
 `readContradictionBlocks`
 (`packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-store.ts`).
+
+**`note` is the legacy column**, read back as stored and never written by the answer: the reason and
+the actor of a resolution live in the log and in nothing else (`resolve_contradiction_block` below),
+so a block answered by this build carries `{"note": null}`.
 
 **A block is not a finding.** A finding says what the graph disagrees about; a block says that acting
 on that disagreement was suspended until a human answers, and its lifecycle is its own: it is opened
@@ -1150,8 +1161,8 @@ statement that ran. `0` means "read and found none" and cannot mean "not read".
 
 #### `resolve_contradiction_block`: the one-way transition that closes a block
 
-`resolve_contradiction_block` records a human's answer to ONE open block: a `resolution`, an optional
-`note` and the instant
+`resolve_contradiction_block` records a human's answer to ONE open block: a `resolution`, a REQUIRED
+non-blank `reason` and a REQUIRED non-blank `actor`
 (`packages/llmwiki-kg/ts/src/mcp/contradiction-blocks.ts` is the handler, the registry entry and the
 dispatch arm as above). Its HTTP twin is
 `POST /stacks/:stackId/contradiction-blocks/:token/resolve`
@@ -1165,21 +1176,38 @@ double the registry for no capability and would make a client choose a tool name
 the answer it reached. `open` is deliberately not a member: it is the state BEFORE an answer, so
 resolving a block back to it would be a reset dressed as a decision.
 
-**Only an OPEN block may be answered, and a second answer is refused.** The transition rule lives in
-the `UPDATE`'s own predicate (`and status = 'open'`), so two concurrent calls cannot both win; the
-loser updates no row and reads back the verdict that got there first, answering `already_resolved`
-with the standing status, note and instant. A token no block of the Stack carries answers
-`block_not_found`; both refusals are payloads with `isError` unset over MCP, and over HTTP they are
-`409` and `404` carrying the tool's own sentence in `detail`. A recorded verdict answers `200` with
-the payload itself.
+**The answer IS the resolution event.** One act, one record (Q4): the store reads the block, appends
+ONE `ResolutionRecorded` event through the event log — the pair the finding named
+(`kg_contradiction_affected_rows`), the decision, the reason, the instant the fact became true (the
+envelope's `occurredAt`) and the caller-supplied actor — and then folds that event through the
+projector's own `recordResolution` arm. The block's `status` and `resolvedAt` are DERIVED from the
+fold of that event, which is what keeps the quarantine predicate (`status <> 'justified'`) truthful
+without a second decision mechanism: a `justified` answer lifts the hold and serves the held rows
+again, and a `rejected` one keeps the hold.
 
-**The note survives on both verdicts.** A justification and a rejection are equally answerable, and
-the note is the only explanation the block will ever carry: the row has one `note` column, written by
-this transition and by nothing else.
+**The pair is one side or two, and never fabricated.** A finding that names one stored row (a node's
+entity row) resolves with one side; an edge pair resolves with its two distinct relationship rows.
+A block whose finding names zero or more than two affected rows is refused with `unanswerable` — no
+event is appended and the block stays open — because an answer over an invented side is not what the
+human decided.
+
+**The reason and the actor live in the log only.** Neither is written to a column: the free-text
+`note` is never written by this transition (a free-text column is refused by `column-policy.ts`),
+and the actor is PROVIDED, NOT VERIFIED (Q1; above, under "No `resolved_by`"). A missing, non-string
+or blank `reason` or `actor` is an argument error (`isError` over MCP, `422` on `["body", field]`
+over HTTP) refused before anything is written.
+
+**Only an OPEN block may be answered, and a second answer is refused.** The row is read and locked
+first, so two concurrent calls cannot both append: the loser answers `already_resolved` with the
+standing status and instant and appends NO second event. A token no block of the Stack carries
+answers `block_not_found`; both refusals are payloads with `isError` unset over MCP, and over HTTP
+they are `409` and `404` carrying the tool's own sentence in `detail`. A recorded verdict answers
+`200` with the payload itself.
 
 **It records a decision; it applies nothing.** No entity, no relationship and no finding status is
 touched: closing a block says a human has answered the question the judgement raised, and a client
-that read `rejected` as "delete the row" would believe the graph had been repaired.
+that read `rejected` as "delete the row" would believe the graph had been repaired. `docs/kg-event-sourced-graph.md`
+(§"The resolution event: declared, folded, and produced") carries the event's own contract.
 
 #### `graph_health`: the report the route serves, reachable over MCP
 
