@@ -31,7 +31,7 @@ import type { StatedFact } from "./projector.js";
 import { edgeKeyOf } from "./streams.js";
 import { touchedIdentity, withEdge, withNode } from "./state.js";
 import type { KgEdgeState, KgGraphState, KgNodeState, RecordClocks } from "./state.js";
-import type { KgEventPayload } from "./vocabulary.js";
+import type { AttachmentSubject, KgEventPayload } from "./vocabulary.js";
 
 /** One live clock column and the value the projection holds for one row. */
 export interface ClockValue {
@@ -290,16 +290,30 @@ export function changedSubjectOf(payload: KgEventPayload): ChangedSubject {
       return { kind: "edge", key: edgeKeyOf(payload) };
     case "DocumentAttached":
     case "DocumentDetached":
-      return payload.subject.kind === "node"
-        ? { kind: "node", key: payload.subject.identityKey }
-        : { kind: "edge", key: edgeKeyOf(payload.subject.identity) };
+      return subjectRecordOf(payload.subject);
     case "DocumentForgotten":
+      return { kind: "document" };
+    case "DocumentSuperseded":
       return { kind: "document" };
     case "ResolutionRecorded":
       return { kind: "resolution" };
     default:
       return assertNever(payload);
   }
+}
+
+/**
+ * The record an attachment subject lives in: a node by its identity key, an edge by its stream key.
+ *
+ * Extracted from {@link changedSubjectOf} so that switch stays inside the complexity budget: the
+ * ternary alone is one branch, and the one-comparison case is the whole of it.
+ *
+ * @param subject - The node or edge the document was attached to.
+ * @returns Where that subject's record lives.
+ */
+function subjectRecordOf(subject: AttachmentSubject): ChangedSubject {
+  if (subject.kind === "node") return { kind: "node", key: subject.identityKey };
+  return { kind: "edge", key: edgeKeyOf(subject.identity) };
 }
 
 /**

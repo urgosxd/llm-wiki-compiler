@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 34 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 35 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,29 +67,31 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 34 tools, and `list_stacks` answered by the wiki
+## The union: 35 tools, and `list_stacks` answered by the wiki
 
 The surface is the union of the wiki's 17 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's eighteen (`MCP_TOOLS`,
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's nineteen (`MCP_TOOLS`,
 `packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose five contradiction tools are declared in
 `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`, whose derived veracity view is declared in
-`packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts` and whose two override tools
-`retire_relationship` and `supersede_relationship` are declared in
+`packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts` and whose three override tools
+`retire_relationship`, `supersede_relationship` and `supersede_document` are declared in
 `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`), minus
-the name both declare: **34 names**, with `list_stacks` advertised **once**. Those two counts are
+the name both declare: **35 names**, with `list_stacks` advertised **once**. Those two counts are
 measured, not carried: 17 is the length of the `WIKI_MCP_TOOL_NAMES` array
-(`packages/wiki/src/mcp/tool-names.ts`) and 34 is the length of `EXPECTED_UNION_TOOLS`
+(`packages/wiki/src/mcp/tool-names.ts`) and 35 is the length of `EXPECTED_UNION_TOOLS`
 (`test/mcp/union-inventory.ts`), which `test/mcp/union-inventory-matches-registries.test.ts`
-derives from BOTH live registries with `UNION_YIELDS_TO_WIKI` applied — 17 + 18 − 1.
-Four of the eighteen graph tools are
-HTTP clients of the graph API; the other fourteen work on the Stack's stored rows instead — `lint_kg`,
+derives from BOTH live registries with `UNION_YIELDS_TO_WIKI` applied — 17 + 19 − 1.
+Four of the nineteen graph tools are
+HTTP clients of the graph API; the other fifteen work on the Stack's stored rows instead — `lint_kg`,
 `list_findings`, `list_contradictions` and `list_contradiction_verdicts` read them, `graph_health`
 measures them, `list_link_candidates` proposes from them, `accept_finding` records one decision in
 them, `resolve_contradiction` records one verdict in them, `list_contradiction_blocks` reads the
 quarantine their grave judgements opened, `resolve_contradiction_block` closes one of those blocks,
 `contradiction_veracity` counts the verdict rows the reader above serves, `retire_relationship`
 retires one live relationship by appending an `EdgeRetired` event, `supersede_relationship` marks
-one live relationship replaced by appending an `EdgeSuperseded` event, and `kg_maintenance` runs
+one live relationship replaced by appending an `EdgeSuperseded` event, `supersede_document` marks
+one live document row replaced by appending a `DocumentSuperseded` event and writing that row's
+mark in the same transaction, and `kg_maintenance` runs
 the three maintenance operations the HTTP routes own. The three
 flow-parity tools are
 [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
@@ -104,7 +106,8 @@ own pair ([below](#list_contradiction_blocks-the-queue-a-grave-judgement-opened)
 path over extraction has its own section
 ([below](#retire_relationship-the-override-path-over-extraction)), and the supersession act beside
 it has its own
-([below](#supersede_relationship-the-supersession-act)).
+([below](#supersede_relationship-the-supersession-act)), and the document axis of that act has its
+own ([below](#supersede_document-the-supersession-act-on-the-document-axis)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
@@ -114,7 +117,8 @@ so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`,
 `list_contradiction_verdicts`, `resolve_contradiction`, `list_contradiction_blocks`,
 `resolve_contradiction_block` and `contradiction_veracity` join the surface while the graph's
 `list_stacks` does not. `retire_relationship` joins it last, as the override path over extraction,
-and `supersede_relationship` beside it, as the supersession act.
+`supersede_relationship` beside it, as the supersession act, and `supersede_document` as that act's
+document axis.
 The **wiki** implementation answers, for three reasons:
 
 1. The existing tools must not change behaviour, and the client that already talks to
@@ -157,6 +161,7 @@ the nine that do not say why.
 | `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
 | `retire_relationship` | absent (its whole schema is `stackId` and `relationshipId`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeRetired` event that the single projector marks it with: it selects no rows by verdict and returns no rows to narrow |
 | `supersede_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeSuperseded` event that the single projector marks it replaced with: it selects no rows by verdict and returns no rows to narrow |
+| `supersede_document` | absent (its whole schema is `stackId`, `documentId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live document row and appends a `DocumentSuperseded` event that the same command marks it replaced with, in one transaction: it touches no ontology row and selects no rows by verdict |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -190,7 +195,7 @@ plus its own metadata. The verdicts live per row in `ontology_entities` and
 `ontology_relationships` (`packages/llmwiki-kg/db/schema.sql:403-404`, `:424-425`), so a
 Stack listing has no class to narrow. The argument is absent rather than accepted and
 ignored, and this is the same implementation the union yields
-([above](#the-union-34-tools-and-list_stacks-answered-by-the-wiki)).
+([above](#the-union-35-tools-and-list_stacks-answered-by-the-wiki)).
 
 Two graph surfaces are not MCP tools and keep their own positions, both stated at their
 own declaration rather than inherited: `GET /domain/kg/stacks/{stackId}/graph` defaults to
@@ -1303,6 +1308,55 @@ or `Error: '<field>' must not be blank.` Over HTTP, `200` is the unwrapped paylo
 unknown Stack and `edge_not_found`, and `409` covers `already_superseded` and `already_retired`, each
 carrying the tool's own sentence in `detail`.
 
+#### `supersede_document`: the supersession act on the document axis
+
+`supersede_document` is the narrow MCP mutation tool that marks ONE live `stack_documents` row
+REPLACED by EVENT: it takes five required non-blank arguments — `stackId`, `documentId` (the id of
+the live `stack_documents` row in this Stack), the opaque reference `supersededBy` naming what
+replaces it, the `reason` the decision was reached and the `actor` who states it
+(`packages/llmwiki-kg/ts/src/mcp/override-tools.ts` is its registry entry,
+`packages/llmwiki-kg/ts/src/mcp/supersede-document.ts` its handler, and
+`packages/llmwiki-kg/ts/src/mcp/dispatch.ts` its dispatch arm). Its HTTP twin is
+`POST /stacks/:stackId/documents/:documentId/supersede`
+(`packages/llmwiki-kg/ts/src/routes/stacks-document-supersession.ts`), where the three extra inputs
+arrive in a JSON body validated as required non-blank strings.
+
+**It is the same act as `supersede_relationship`, one grain up.** The owner's scenario is a
+document: re-ingesting a corrected version adds claims and picks no winner, so the original would
+stay live beside it. The mark is a mark and never a delete, and it touches that document row only —
+the claims the document supported keep their marks, because both versions' claims coexist.
+
+**It marks the row by EVENT, in ONE transaction.** In one transaction it reads and locks the live
+row (`for update`), builds the payload with the pure builder `documentSupersession`
+(`packages/llmwiki-kg/ts/src/core/kg-events/emissions.ts`), appends ONE `DocumentSuperseded` event
+through `createKgEmitter` on one minted instant, and writes `superseded_at` (that same instant,
+never `now()`) and `superseded_by` (the caller's reference) on that `stack_documents` row. The
+projector `projectStack` writes none of it: `stack_documents` is not one of the four tables it
+projects, so the command that appends the fact writes the row's mark, and a mark that unexpectedly
+touches no row throws so the transaction — event included — rolls back. `superseded_reason` stays
+unwritten: the why lives in the log. The row still exists afterwards, and `graph_events` is
+append-only.
+
+**`actor` is caller-supplied and recorded as PROVIDED, NOT VERIFIED.** No transport carries an
+authenticated identity (above, under "No `resolved_by`"), so the log records who *said* they acted;
+it cannot prove it. That is a LIMIT of the record, not a defect of this tool.
+
+**A success payload is `{ outcome: "superseded", documentId, supersededBy, supersededAt, message }`.**
+`supersededAt` is the minted instant the appended `DocumentSuperseded` event carries as its
+`occurredAt`, and `message` is `Document '<id>' superseded`.
+
+**Three domain refusals are JSON payloads with `isError` unset, and each message names the document
+id.** `stack_not_found` (`Document '<id>' was not superseded: Stack '<stackId>' not found`),
+`document_not_found` (`Document '<id>' not found` — an absent row and a forgotten one alike) and
+`already_superseded` (`Document '<id>' is already superseded`). A `documentId` that is not a uuid
+answers `document_not_found` before any query. A missing, non-string or blank `documentId`,
+`supersededBy`, `reason` or `actor` is an argument error (`isError` over MCP, `422` on
+`["path", "documentId"]` or `["body", <field>]` over HTTP) refused before any write:
+`Error: '<field>' must be provided.`, `Error: '<field>' must be a string.` or
+`Error: '<field>' must not be blank.` Over HTTP, `200` is the unwrapped payload, `404` covers an
+unknown Stack and `document_not_found`, and `409` covers `already_superseded`, each carrying the
+tool's own sentence in `detail`.
+
 #### `graph_health`: the report the route serves, reachable over MCP
 
 `graph_health` serves exactly what `GET /domain/kg/stacks/{stackId}/graph/health` serves: the scope
@@ -1684,8 +1738,8 @@ not a zero-cost change and is a decision for whoever retires the recipe.
 The acceptance criterion has two parts, and the second one is the one that catches a
 wrong answer:
 
-1. `tools/list` on the **built artifact** enumerates the 34 names, with `list_stacks` once
-   — the count and the exact set, not "more than 34".
+1. `tools/list` on the **built artifact** enumerates the 35 names, with `list_stacks` once
+   — the count and the exact set, not "more than 35".
 2. One real `tools/call` succeeds end to end through the same transport a client uses.
 
 Enumeration alone is not evidence: a surface can advertise a tool whose every call dies at
@@ -1696,14 +1750,14 @@ self-served listener, its stderr announcement, and an `AKS_BASE_URL` that wins a
 nothing) and `test/mcp/mcp-auth-policy.test.ts` (the six request outcomes above). The
 container-level gate is `.github/scripts/docker-images-check.sh`: it runs the built root
 image in `host` mode against the viewer's origin gate and in `serve` mode over one stdio
-MCP session, asserting `initialize` and then that `tools/list` advertises all 34 names with
+MCP session, asserting `initialize` and then that `tools/list` advertises all 35 names with
 `list_stacks` exactly once.
 
 **Both gates carry this inventory now, and saying how each one checks is what makes the
 agreement mean something.** `test/mcp/union-inventory.ts` (`EXPECTED_UNION_TOOLS`) is a
-34-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
+35-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
 compare with `toEqual`, so a missing name, an extra name and a changed order each fail
-there; `.github/scripts/docker-images-check.sh` (`UNION_TOOL_NAMES`) carries the same 34
+there; `.github/scripts/docker-images-check.sh` (`UNION_TOOL_NAMES`) carries the same 35
 names and compares the container's `tools/list` against them in both directions, so a name
 recorded but served nowhere and a name served but unrecorded each fail the image gate.
 The suite is the exactness gate; the container script is the reachability gate, and

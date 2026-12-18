@@ -179,6 +179,8 @@ export function streamOf(payload: KgEventPayload): KgStream {
       return streamOfSubject(payload.subject);
     case "DocumentForgotten":
       return documentStreamOf(payload.documentId);
+    case "DocumentSuperseded":
+      return documentStreamOf(payload.documentId);
     case "ResolutionRecorded":
       return resolutionStreamOf(payload.findingId);
     default:

@@ -106,6 +106,7 @@ const AXIS_OF: Readonly<Record<KgEventType, Axis>> = {
   DocumentAttached: "none",
   DocumentDetached: "none",
   DocumentForgotten: "none",
+  DocumentSuperseded: "none",
   ResolutionRecorded: "none",
 };
 

@@ -112,6 +112,13 @@
  * opaque reference. The reference reaches the projected mark (`superseded_by`), while the reason and
  * the caller-supplied actor stay in the log only — the why is never a live column.
  *
+ * `DocumentSuperseded` is the nineteenth kind (T10, S12): the same act one grain up. The owner's
+ * scenario is a document — re-ingesting a corrected version leaves the original live — and S12
+ * names the row, while S11's kind names an edge, so S20d's reuse test fails and the kind is minted.
+ * The mark it states is `stack_documents.superseded_at`/`superseded_by`, written by the command that
+ * appends this event in the same transaction, and its reason and caller-supplied actor stay in the
+ * log only, exactly as the edge kind's do.
+ *
  * `DocumentForgotten` is the sixth, and S23 is its reason: the vocabulary was extended a SECOND
  * time because a compared column had no event that rebuilds it. `stack_documents.forgotten_at` is
  * that column, and S20d's reuse test fails in both directions again, measured rather than argued:
@@ -501,6 +508,36 @@ export interface DocumentForgottenPayload {
 }
 
 /**
+ * `DocumentSuperseded` — this document row was REPLACED (S12, T10).
+ *
+ * The document axis of the supersession act S11 gave a claim: the same act one grain up, minted
+ * because `EdgeSuperseded` names an edge and S12 names a `stack_documents` row. The mark is a mark
+ * and never a delete — the row stays, `superseded_at` is the envelope's `occurredAt` and
+ * `superseded_by` is the reference this payload states, one-way (a document already marked is
+ * ignored by the fold). The time is the envelope's `occurredAt`; the payload carries no time field
+ * of its own.
+ */
+export interface DocumentSupersededPayload {
+  readonly eventType: "DocumentSuperseded";
+  /** The `stack_documents` row that was replaced, by id. */
+  readonly documentId: string;
+  /**
+   * The opaque reference naming what supersedes this document — deliberately NOT a foreign key
+   * (`db/schema.sql:768-769`).
+   */
+  readonly supersededBy: string;
+  /** The REASON, free text, log only: the why is never a live column. */
+  readonly reason: string;
+  /**
+   * The ACTOR as the caller supplied it — PROVIDED, NOT VERIFIED (Q1).
+   *
+   * LIMIT: this is not an authenticated identity; no transport carries one (`schema.sql:1108-1110`).
+   * The log records who SAID they acted; it cannot prove it.
+   */
+  readonly actor: string;
+}
+
+/**
  * `NodeDescriptionSynthesized` — a compiled description REPLACED the stored one.
  *
  * Not a contribution and not a candidate: `routes/synthesize/description.ts` writes
@@ -634,6 +671,7 @@ export type KgEventPayload =
   | DocumentAttachedPayload
   | DocumentDetachedPayload
   | DocumentForgottenPayload
+  | DocumentSupersededPayload
   | ResolutionRecordedPayload;
 
 /**

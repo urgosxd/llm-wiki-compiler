@@ -36,6 +36,7 @@ import type {
   DocumentAttachedPayload,
   DocumentDetachedPayload,
   DocumentForgottenPayload,
+  DocumentSupersededPayload,
   EdgeClaim,
   EdgeClassificationRecordedPayload,
   EdgeCorroboratedPayload,
@@ -340,6 +341,19 @@ export function forgottenDocument(
   };
 }
 
+/** `DocumentSuperseded`, naming the document row and the opaque reference that supersedes it (S12). */
+function supersededDocument(
+  card: { readonly documentId?: string } = {},
+): DocumentSupersededPayload {
+  return {
+    eventType: "DocumentSuperseded",
+    documentId: card.documentId ?? FIRST_DOCUMENT,
+    supersededBy: "source:replacement-version",
+    reason: "the corrected source restates the paragraph",
+    actor: "reviewer@example.test",
+  };
+}
+
 /** `NodeApproved`, carrying the proposal's confidence, its candidate and the review markers. */
 export function approvedNode(card: ApprovalCard = {}): NodeApprovedPayload {
   return {
@@ -448,6 +462,7 @@ export const KG_EVENT_SAMPLES: {
   DocumentAttached: attachedNode({}),
   DocumentDetached: detachedNode({}),
   DocumentForgotten: forgottenDocument({}),
+  DocumentSuperseded: supersededDocument({}),
   ResolutionRecorded: resolutionRecorded({
     findingId: "finding-1",
     sides: [

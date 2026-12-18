@@ -544,3 +544,26 @@ A refusal payload is `{ outcome: "refused", relationshipId, reason, message }` �
 `already_superseded`, `already_retired`) are the only ones the tool answers. `already_retired` is
 the second act's rule, not a second spelling of `already_superseded`: a retired edge was FALSE, and a
 false claim is retracted, never superseded.
+
+## A superseded document's mark carries the event's instant and a five-key payload
+
+`supersede_document` and its HTTP twin `POST /stacks/:stackId/documents/:documentId/supersede`
+serve `{ outcome: "superseded", documentId, supersededBy, supersededAt, message }`. The success
+payload has exactly those five keys and no more: it names the document the caller asked about, the
+reference the caller stated (`supersededBy`), and the instant the appended `DocumentSuperseded`
+event carries as its `occurredAt`. Do not add the document's `filename`, `storage_path` or
+`source_hash` to it, and do not add a `reason` key: the `reason` the caller stated lives in the log
+only, and `stack_documents.superseded_reason` stays NULL in every case.
+
+`supersededAt` is the ONE instant the command minted for both sides — the event's `occurredAt` and
+the row's `superseded_at` — never a second clock read and never the database's `now()`
+(`column-policy.ts`'s event-clock rule; the document mark is written by the command that appends the
+fact, in the same transaction, because `stack_documents` is not one of the four tables `projectStack`
+projects). `superseded_by` is the caller's reference verbatim, an opaque reference deliberately not
+a foreign key.
+
+A refusal payload is `{ outcome: "refused", documentId, reason, message }` — a domain answer with
+`isError` unset — and its three `reason` codes (`stack_not_found`, `document_not_found`,
+`already_superseded`) are the only ones the tool answers. `document_not_found` covers an absent row,
+a forgotten row (`forgotten_at is not null`) and a `documentId` that is not a uuid, which is
+answered before any query so raw SQL never leaks as an internal error.

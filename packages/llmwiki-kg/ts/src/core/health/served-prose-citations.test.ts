@@ -144,7 +144,16 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * READS `superseded_at` in its row lock and echoes the caller's `supersededBy` and the folded
  * `supersededAt` in its answer; and `routes/stacks-relationship-supersession.ts` DESCRIBES the three
  * body fields of its HTTP twin. None of the three is a writer: they hold no `insert`, `update` or
- * `delete` over the designation, and `projectStack` stays the only writer.
+ * `delete` over the designation, and `projectStack` stays that table's single writer.
+ *
+ * The document axis (T10, S12) adds three more in the same three roles: `mcp/supersede-document.ts`
+ * is the command that appends the `DocumentSuperseded` event and WRITES `superseded_at`/`superseded_by`
+ * on `stack_documents` in the same transaction — the second real writer, because the document table
+ * is not one `projectStack` projects; `routes/stacks-document-supersession.ts` DESCRIBES the three
+ * body fields of the document route and maps the tool's refusal codes onto statuses; and
+ * `routes/stacks.ts` names the route it REGISTERS beside the two relationship overrides. None of
+ * the three holds a write against `ontology_relationships`, and `projectStack` stays that table's
+ * single writer.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/health/report.ts",
@@ -163,8 +172,11 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/rdf/cycle-detection.ts",
   "core/rdf/projection.ts",
   "mcp/override-tools.ts",
+  "mcp/supersede-document.ts",
   "mcp/supersede-relationship.ts",
+  "routes/stacks-document-supersession.ts",
   "routes/stacks-relationship-supersession.ts",
+  "routes/stacks.ts",
   "schema-kg-ontology.ts",
   "schema.ts",
 ].sort();
@@ -470,11 +482,19 @@ describe("S2 — the designation exists on both tables, and no bare version colu
  * The sources the row-builder/SQL dialect really matches in production, asserted EXACTLY.
  *
  * `core/kg-events/live-rows.ts` is the row builder whose `superseded_at:` / `superseded_by:` keys
- * with value expressions `projectStack` binds — the one real writer. A type-only field declaration
- * is not a writer, so `core/rdf/projection.ts`'s `readonly superseded_at: string | null;` row-shape
- * declaration does not match, and the population is exactly this one path.
+ * with value expressions `projectStack` bind — the writer of the CLAIM axis, and `projectStack`
+ * stays that table's single writer. `mcp/supersede-document.ts` is the command that writes the
+ * DOCUMENT axis: its SQL `update stack_documents ... set superseded_at = ...` matches the same rule,
+ * because `stack_documents` is not one of the four tables `projectStack` projects and the command
+ * that appends the `DocumentSuperseded` event writes that row's mark in the same transaction. It is
+ * the SECOND real writer, sorted after the first, and a type-only field declaration is still not a
+ * writer, so `core/rdf/projection.ts`'s `readonly superseded_at: string | null;` row-shape
+ * declaration does not match.
  */
-const EXPECTED_DESIGNATION_WRITERS: readonly string[] = ["core/kg-events/live-rows.ts"];
+const EXPECTED_DESIGNATION_WRITERS: readonly string[] = [
+  "core/kg-events/live-rows.ts",
+  "mcp/supersede-document.ts",
+];
 
 describe("S3 — the prose names its writers, and the accounting proves exactly which sources name the designation", () => {
   it("declares the designation across the classified sources and pins the exact writer population", () => {
@@ -484,7 +504,7 @@ describe("S3 — the prose names its writers, and the accounting proves exactly 
     // unclassified, and that arrival must reopen the sentence rather than quietly make it false.
     expect(namingSources(PRODUCTION_SOURCES)).toEqual(EXPECTED_NAMING_SOURCES);
     // The naming list is an index, not the claim: measured directly, the exact set the write rules
-    // match in production — non-empty, because the log now has a writer.
+    // match in production — non-empty, because each axis of the mark now has its writer.
     expect(designationWriters(PRODUCTION_SOURCES)).toEqual([...EXPECTED_DESIGNATION_WRITERS]);
   });
 

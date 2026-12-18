@@ -43,12 +43,21 @@
  * because no live table holds it — the reason and the actor are log-only (S2, `column-policy.ts`).
  * `superseded` and `supersededBy` follow `retired`'s own rule as the eighth: they are on the
  * canonical edge so the replay-twice claim covers the mark, and off {@link KeyedEdge} because B2's
- * compared surface does not carry them.
+ * compared surface does not carry them. `supersededDocuments` is the ninth and follows
+ * `forgottenDocuments`/`resolutions`: S12's document mark is `stack_documents`, which B2's keyed
+ * surface does not carry, so the decided record (the reference and its instant) is in the canonical
+ * form for the replay claim and off every compared surface.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import { deriveIdentityKey } from "../identity/key.js";
 import type { RejectionReason } from "../ontology.js";
-import type { KgEdgeState, KgGraphState, KgNodeState, KgResolutionState } from "./state.js";
+import type {
+  KgDocumentSupersessionState,
+  KgEdgeState,
+  KgGraphState,
+  KgNodeState,
+  KgResolutionState,
+} from "./state.js";
 import type { JsonValue, KgProvenance } from "./vocabulary.js";
 
 /** One node on B2's compared surface. No `id`, no clock, no tenant. */
@@ -371,6 +380,18 @@ function canonicalResolution(findingId: string, resolution: KgResolutionState) {
   };
 }
 
+/** One superseded document, in a fixed field order, keyed by the row it marks. */
+function canonicalSupersededDocument(
+  documentId: string,
+  record: KgDocumentSupersessionState,
+) {
+  return {
+    documentId,
+    supersededBy: record.supersededBy,
+    supersededAt: record.supersededAt,
+  };
+}
+
 /**
  * The projection as a canonical string: fixed field order, collections expanded and sorted.
  *
@@ -389,11 +410,15 @@ export function canonicalJson(state: KgGraphState): string {
   const resolutions = [...state.resolutions.entries()]
     .map(([findingId, resolution]) => canonicalResolution(findingId, resolution))
     .sort((left, right) => compare(left.findingId, right.findingId));
+  const supersededDocuments = [...state.supersededDocuments.entries()]
+    .map(([documentId, record]) => canonicalSupersededDocument(documentId, record))
+    .sort((left, right) => compare(left.documentId, right.documentId));
   return JSON.stringify({
     appliedVersions,
     edges,
     forgottenDocuments: sortedMembers(state.forgottenDocuments),
     nodes,
     resolutions,
+    supersededDocuments,
   });
 }

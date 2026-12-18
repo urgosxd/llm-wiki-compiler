@@ -38,6 +38,7 @@ import {
 import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
 import { getStackContradictionVeracity } from "./stacks-contradiction-veracity.js";
 import { retireStackRelationship } from "./stacks-relationship-retirement.js";
+import { supersedeStackDocument } from "./stacks-document-supersession.js";
 import { supersedeStackRelationship } from "./stacks-relationship-supersession.js";
 import { toolPayload } from "./tool-payload.js";
 
@@ -718,6 +719,12 @@ export function createStacksRouter(
   router.post(
     "/:stackId/relationships/:relationshipId/supersede",
     deps.wrap(supersedeStackRelationship),
+  );
+  // The HTTP twin of `supersede_document`: marks one live document row replaced by event, writing
+  // `stack_documents.superseded_at`/`superseded_by` in the same transaction from the event's instant.
+  router.post(
+    "/:stackId/documents/:documentId/supersede",
+    deps.wrap(supersedeStackDocument),
   );
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for

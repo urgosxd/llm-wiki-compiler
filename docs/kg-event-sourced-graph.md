@@ -505,6 +505,50 @@ afterwards, and no statement of that path writes `ontology_relationships`.
 designation and extends its write-dialect rules with the row-builder key form `superseded_at:` /
 `superseded_by:`, asserting the exact writer population that scan produces.
 
+**The document axis of the same act has a writer too (T10, S12).** `DocumentSuperseded` is the
+nineteenth member of `KgEventPayload` (`core/kg-events/vocabulary.ts`), minted for S20d's reason: S11
+marked a CLAIM and S12 marks a `stack_documents` row, so `EdgeSuperseded` cannot state it. Its payload
+names the `documentId`, the opaque reference `supersededBy` (deliberately not a foreign key), the
+caller-supplied `reason` and the caller-supplied `actor` — PROVIDED, NOT VERIFIED, stated as a LIMIT —
+and its time is the envelope's `occurredAt`, with no time field of its own and no `SCHEMA_VERSION`
+bump. The named pure builder `documentSupersession` (`core/kg-events/emissions.ts`) refuses a blank or
+absent `documentId`, `supersededBy`, `reason` or `actor` with `DocumentSuperseded requires a <part>`
+(`an actor` for the article) and stores the reason and actor verbatim.
+
+The fold arm `supersedeDocument` (`core/kg-events/folds.ts`) is ONE-WAY like `supersedeEdge`: it writes
+`supersededDocuments` in `KgGraphState` — the reference and the event's instant, dated from the
+envelope because a document has no clock record and `clock-projection.ts` short-circuits for one — and
+ignores a second mark for a document already marked. `canonical.ts` carries the collection so a replay
+reproduces the decided record, off every compared surface (mirroring `forgottenDocuments` and
+`resolutions`). The new kind answers every exhaustive site as its `DocumentForgotten` sibling does:
+`streamOf` files it on the document stream, `projector.ts` dispatches it through the document family,
+`pass-outcome.ts` answers `none` on `AXIS_OF`, `changedSubjectOf` names `{ kind: "document" }`,
+`fixtures.ts` covers it with `KG_EVENT_SAMPLES.DocumentSuperseded`, and `writer-inventory.ts` names it
+(minted) in `WRITER_INVENTORY`'s single writer row without adding a second row.
+
+`stack_documents` is NOT one of the four tables `column-policy.ts` polices and `projectStack` projects,
+so no projector arm writes the mark: the command that appends the fact writes it in the same
+transaction, mirroring `core/kg-events/attribution-detach.ts`'s `markDocumentsForgotten` — and NOT its
+`now()`: one instant is minted, the event's `occurredAt` and the row's `superseded_at` are that same
+instant, and `superseded_by` is the caller's reference. `superseded_reason` is never written: the why
+lives in the log. The command is the narrow MCP tool `supersede_document`
+(`mcp/supersede-document.ts`) and its HTTP twin
+`POST /stacks/:stackId/documents/:documentId/supersede`
+(`routes/stacks-document-supersession.ts`): it locks and READS the live row, refuses `document_not_found`
+for an absent or forgotten row and for a non-uuid id before any query, refuses `already_superseded`, and
+appends the event before the row mark so an update that unexpectedly touched nothing throws and rolls
+the append back with it. No cascade: the claims the document supported keep their marks, and the row
+still exists afterwards. `core/health/served-prose-citations.test.ts` accounts for the three production
+sources the document axis adds and asserts the writer population EXACTLY as two paths —
+`core/kg-events/live-rows.ts` for the claim axis and `mcp/supersede-document.ts` for the document axis.
+
+The two served health sentences are corrected again in this act: what was "no statement in this
+codebase marks a document row superseded, so every version of a document stays designated current" is
+now that the designation is written ONLY when a caller states a supersession and nothing derives it,
+that this axis reads no designation at all, and that nothing forbids two never-superseded rows being
+designated current at once — so a predicate saying this evidence was produced before the document's
+current version still cannot be written. The verdict stays `no-verificado`.
+
 ## An index re-exports only what a consumer imports through it
 
 The rule this feature's barrel broke, and the reason it is recorded as prose rather than as a check:

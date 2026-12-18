@@ -70,6 +70,15 @@
  * from `detached`: a document can close an attribution and stay, and it can leave with no attribution
  * to close. It is here rather than in `canonical.ts` alone because the shadow diff materializes it as
  * a compared COLUMN, which is the whole reason the kind exists.
+ *
+ * ## Why a superseded document is a RECORD and not a set (S12)
+ *
+ * `supersededDocuments` carries the reference AND the instant the event dated, because S12's mark is
+ * two columns (`superseded_at` and `superseded_by` on `stack_documents`) written by the command that
+ * appends the fact rather than by the projector: the projection holds both so a replay reproduces
+ * the decided record, and neither the reason nor the actor — those are log-only, as on the edge
+ * axis. It is in `canonicalJson` for that replay claim and off the keyed surface for the reason
+ * `resolutions` is.
  */
 import type { OntologyVerdict } from "../../schema.js";
 import type { RejectionReason } from "../ontology.js";
@@ -230,6 +239,14 @@ export interface KgResolutionState {
   readonly occurredAt: string;
 }
 
+/** One superseded DOCUMENT as the log derives it (S12): the reference and its instant, nothing else. */
+export interface KgDocumentSupersessionState {
+  /** The opaque reference naming what supersedes the document, as the event stated it. */
+  readonly supersededBy: string;
+  /** The dating instant of the fact: the envelope's `occurredAt`, never a clock reading. */
+  readonly supersededAt: string;
+}
+
 /** The whole projection: the graph, plus the per-stream watermark a resumed rebuild needs. */
 export interface KgGraphState {
   readonly nodes: Map<string, KgNodeState>;
@@ -251,6 +268,15 @@ export interface KgGraphState {
    * is in `canonicalJson` for replay determinism and has no compared surface.
    */
   readonly resolutions: Map<string, KgResolutionState>;
+  /**
+   * The superseded DOCUMENTS, by row id (S12).
+   *
+   * The decided record of the document axis, derived from `DocumentSuperseded` and projected into NO
+   * live table of the four the flip owns: the mark it states is `stack_documents`, written by the
+   * command that appends the fact, and the reason and actor are log-only. It is in `canonicalJson` so
+   * a replay reproduces the decided record, and it has no compared surface.
+   */
+  readonly supersededDocuments: Map<string, KgDocumentSupersessionState>;
   /** Stream key → the highest `streamVersion` this projection has consumed from it. */
   readonly appliedVersions: Map<string, number>;
   /**
@@ -285,6 +311,7 @@ export function initialKgState(): KgGraphState {
     edges: new Map(),
     forgottenDocuments: new Set<string>(),
     resolutions: new Map<string, KgResolutionState>(),
+    supersededDocuments: new Map<string, KgDocumentSupersessionState>(),
     appliedVersions: new Map(),
     touched: new Set<string>(),
   };
@@ -404,6 +431,7 @@ export function cloneKgState(state: KgGraphState): KgGraphState {
     edges,
     forgottenDocuments: new Set(state.forgottenDocuments),
     resolutions: new Map(state.resolutions),
+    supersededDocuments: new Map(state.supersededDocuments),
     appliedVersions: new Map(state.appliedVersions),
     // The witness is per-event telemetry: a clone starts a fresh one.
     touched: new Set<string>(),

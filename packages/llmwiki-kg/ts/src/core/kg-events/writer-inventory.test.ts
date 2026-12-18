@@ -123,6 +123,7 @@ describe("S20d — the mapping and the vocabulary agree", () => {
     expect([...MINTED_KINDS].sort()).toEqual([
       "DocumentDetached",
       "DocumentForgotten",
+      "DocumentSuperseded",
       "EdgeClassificationRecorded",
       "EdgeSuperseded",
       "NodeApproved",
