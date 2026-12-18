@@ -22,10 +22,12 @@
  *
  * ## Why "contradictory" is a named set holding exactly one member
  *
- * `direct_contradiction` alone. `partial_conflict` is deliberately NOT a member: an
- * overlap between two claims is not a contradiction, and admitting it would dilute the
- * word this gate exists to honour. The set is data rather than a branch so that adding
- * a classification to it reads as the product decision it is.
+ * `direct_contradiction` alone, UNCHANGED: the set is shared with the served `contested`
+ * derived mark and the `HIGH` tier, which stay direct_contradiction-only. `partial_conflict`
+ * is therefore NOT a member and is never equated to a direct contradiction; it is admitted
+ * through its OWN named path below (`PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE` and a band
+ * strictly below `severe`), so a divergence can report without diluting the word the set
+ * exists to honour.
  *
  * ## Why the default floor is the reported-confidence threshold, and not zero
  *
@@ -48,6 +50,8 @@
  * site; the default stays one reviewed number here.
  */
 
+import { SEVERITY_BANDS } from "../semantic/questions.js";
+import type { SemanticSeverityBand } from "../semantic/questions.js";
 import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
 
 /**
@@ -88,6 +92,24 @@ export const DEFAULT_REPORTED_CONFIDENCE_THRESHOLD = 0.7;
 export const DEFAULT_MIN_REPORTED_CONFIDENCE = DEFAULT_REPORTED_CONFIDENCE_THRESHOLD;
 
 /**
+ * The explicit confidence threshold a `partial_conflict` must reach to report (S1).
+ *
+ * Equal to the reported-confidence threshold on purpose: the divergence is admitted
+ * without lowering the confidence floor, and the measured C2 confidence of 0.48 does
+ * not reach it.
+ */
+export const PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE = 0.7;
+
+/**
+ * The highest severity band a `partial_conflict` may carry (S1).
+ *
+ * `moderate` is immediately below `severe`: `SEVERITY_OF_BAND` reads it as `warning`
+ * (`core/lint/semantic-judgement.ts`), so `judgedThreat` can never raise a
+ * partial_conflict to `HIGH`, which stays reserved for a confident direct_contradiction.
+ */
+export const PARTIAL_CONFLICT_SEVERITY_BAND: SemanticSeverityBand = "moderate";
+
+/**
  * What one application of the gate did, so a caller can report it (S17).
  *
  * `assessedFindings = keptFindings + droppedFindings` holds by construction: every
@@ -105,12 +127,27 @@ export interface SeverityGateRecord {
 }
 
 /**
- * Whether an assessment is severe enough to report (S17).
+ * Whether a band sits strictly below `severe` on the ordered scale (S1).
  *
- * Two tests, both required: the classification must be contradictory, and the
- * confidence must be AT or above the floor. Confidence alone cannot promote a
- * `compatible`, and a contradiction the classifier is unsure about is dropped — by the
- * default floor as much as by a caller's stricter one.
+ * Fail-closed for an undefined band: an assessment that states no band has not shown it
+ * is below the ceiling, so a partial_conflict carrying none is not reported.
+ *
+ * @param band - The band the assessment carries, when it states one.
+ * @returns `true` only when the band is defined and below `severe`.
+ */
+function isBandBelowSevere(band: SemanticSeverityBand | undefined): boolean {
+  if (band === undefined) return false;
+  return SEVERITY_BANDS.indexOf(band) < SEVERITY_BANDS.indexOf("severe");
+}
+
+/**
+ * Whether an assessment is severe enough to report (S17, S1).
+ *
+ * A contradiction is reported at or above the floor, unchanged. A `partial_conflict`
+ * is reported only through its own gate: at or above
+ * {@link PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE} AND with a band strictly below
+ * `severe`. Confidence alone cannot promote a `compatible`, and a divergence the
+ * classifier is unsure about is dropped.
  *
  * @param assessment - One assessment, already reconciled with the guards.
  * @param minConfidence - The floor a finding must reach; defaults to
@@ -121,7 +158,12 @@ export function keepsFinding(
   assessment: SemanticConflictAssessment,
   minConfidence: number = DEFAULT_MIN_REPORTED_CONFIDENCE,
 ): boolean {
+  if (CONTRADICTORY_CLASSIFICATIONS.includes(assessment.classification)) {
+    return assessment.confidence >= minConfidence;
+  }
+  if (assessment.classification !== "partial_conflict") return false;
   return (
-    CONTRADICTORY_CLASSIFICATIONS.includes(assessment.classification) && assessment.confidence >= minConfidence
+    assessment.confidence >= PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE &&
+    isBandBelowSevere(assessment.severityBand)
   );
 }

@@ -31,6 +31,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ScriptedJevClient, choiceAnswer, noulAnswer, vendorResponse } from "../jev/doubles.js";
+import { keepsFinding } from "../contradiction/severity.js";
 import type { JevAnswer, JevDecisionResponse } from "../jev/types.js";
 import { InventedEvidenceIdError } from "./evidence.js";
 import { SemanticAssessmentError, assessSemanticConflict } from "./assess.js";
@@ -113,6 +114,7 @@ interface CallOptions {
   readonly claims?: readonly [SemanticClaim, SemanticClaim];
   readonly evidenceIds?: readonly string[];
   readonly exclusivePredicates?: readonly string[];
+  readonly multiValuedPredicates?: readonly string[];
   readonly selectEvidence?: (providedEvidenceIds: readonly string[]) => readonly string[];
 }
 
@@ -134,6 +136,9 @@ async function assess(
     claimB,
     evidenceIds: options.evidenceIds ?? PROVIDED_EVIDENCE,
     ...(options.exclusivePredicates === undefined ? {} : { exclusivePredicates: options.exclusivePredicates }),
+    ...(options.multiValuedPredicates === undefined
+      ? {}
+      : { multiValuedPredicates: options.multiValuedPredicates }),
   };
   const deps: SemanticAssessmentDeps = {
     client,
@@ -234,6 +239,68 @@ describe("assessSemanticConflict: confidence is carried, never consulted (S10)",
     expect(doubtful.assessment.recommendation).toBe(certain.assessment.recommendation);
     expect(doubtful.assessment.recommendation).toBe("investigate");
     expect(doubtful.assessment.confidence).not.toBe(certain.assessment.confidence);
+  });
+});
+
+describe("assessSemanticConflict: the state declares predicate cardinality (S1)", () => {
+  const divergentPair: readonly [SemanticClaim, SemanticClaim] = [USES_REDIS, USES_POSTGRES];
+
+  /** Parses the one request state a call sent. */
+  function stateOf(client: ScriptedJevClient): Record<string, unknown> {
+    return JSON.parse(client.requests[0]?.state ?? "{}") as Record<string, unknown>;
+  }
+
+  it("declares single_valued for a declared exclusive predicate, identically in both orders", async () => {
+    const forward = await assess(respond(), { claims: divergentPair, exclusivePredicates: ["uses"] });
+    const reversed = await assess(respond(), { claims: [USES_POSTGRES, USES_REDIS], exclusivePredicates: ["uses"] });
+
+    expect(stateOf(forward.client)["predicateCardinality"]).toBe("single_valued");
+    expect(reversed.client.requests[0]?.state).toBe(forward.client.requests[0]?.state);
+  });
+
+  it("declares multi_valued when the caller declares the predicate multi-valued", async () => {
+    const { client } = await assess(respond(), { claims: divergentPair, multiValuedPredicates: ["uses"] });
+
+    expect(stateOf(client)["predicateCardinality"]).toBe("multi_valued");
+  });
+
+  it("declares unknown with a fixed key order when neither list names the predicate", async () => {
+    const forward = await assess(respond(), { claims: divergentPair });
+    const reversed = await assess(respond(), { claims: [USES_POSTGRES, USES_REDIS] });
+    const state = stateOf(forward.client);
+
+    expect(state["predicateCardinality"]).toBe("unknown");
+    expect(Object.keys(state)).toEqual(["untrustedDataNotice", "predicateCardinality", "claims", "evidenceIds"]);
+    expect(reversed.client.requests[0]?.state).toBe(forward.client.requests[0]?.state);
+  });
+});
+
+describe("assessSemanticConflict: a partial_conflict band is clamped to moderate (S1)", () => {
+  const divergence: CallOptions = { claims: [USES_REDIS, USES_POSTGRES], exclusivePredicates: ["uses"] };
+
+  it("clamps a severe or critical band to moderate and reports it at 0.8", async () => {
+    for (const band of ["severe", "critical"] as const) {
+      const response = respond({
+        classification: choiceAnswer("partial_conflict", { partial_conflict: 0.9 }, 0.8),
+        severity: choiceAnswer(band, { [band]: 0.9 }, 0.8),
+      });
+      const { assessment } = await assess(response, divergence);
+
+      expect(assessment.classification).toBe("partial_conflict");
+      expect(assessment.severityBand).toBe("moderate");
+      expect(keepsFinding(assessment)).toBe(true);
+    }
+  });
+
+  it("does not report a partial_conflict at 0.48 even when its band was clamped", async () => {
+    const response = respond({
+      classification: choiceAnswer("partial_conflict", { partial_conflict: 0.9 }, 0.48),
+      severity: choiceAnswer("severe", { severe: 0.9 }, 0.8),
+    });
+    const { assessment } = await assess(response, divergence);
+
+    expect(assessment.severityBand).toBe("moderate");
+    expect(keepsFinding(assessment)).toBe(false);
   });
 });
 

@@ -78,7 +78,7 @@ import { judgedThreat } from "./semantic-judgement.js";
 import { assessmentFailureCauseOf } from "./assessment-failure-cause.js";
 import type { ContradictionFailureCause } from "./assessment-failure-cause.js";
 import type { ContradictionVerdictInput } from "./contradiction-verdict-store.js";
-import type { SemanticConflictAssessment } from "../semantic/types.js";
+import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
 import type { SeverityGateRecord } from "../contradiction/severity.js";
 
 /** The rule id a consumer filters on. */
@@ -136,22 +136,39 @@ function subjectOf(candidate: ContradictionCandidate): string {
 }
 
 /**
+ * The relation phrase a finding's sentence names for the classification the gate kept.
+ *
+ * `direct_contradiction` keeps the exact wording existing ids and tests pin; a
+ * `partial_conflict` says what it is instead of overstating it as a contradiction (S1).
+ */
+const JUDGED_RELATION: Readonly<Record<SemanticClassification, string>> = Object.freeze({
+  compatible: "a compatible difference",
+  equivalent: "an equivalent statement",
+  direct_contradiction: "a direct contradiction",
+  temporal_change: "a temporal change",
+  context_mismatch: "a context mismatch",
+  partial_conflict: "a partial conflict",
+  insufficient_information: "an under-specified pair",
+});
+
+/**
  * The sentence one contradiction reports, built from the two STORED edges only.
  *
  * The two statements are sorted by code unit, so the sentence is a property of the pair rather than
  * of the order retrieval happened to return — which is what keeps the derived id stable (S6).
  *
- * @param candidate - The pair the classifier judged contradictory.
+ * @param candidate - The pair the classifier judged.
+ * @param classification - The classification the gate kept for it.
  * @returns The message.
  */
-function messageOf(candidate: ContradictionCandidate): string {
+function messageOf(candidate: ContradictionCandidate, classification: SemanticClassification): string {
   const statements = [statementOf(candidate.touchedEdge), statementOf(candidate.peerEdge)].sort(
     compareText,
   );
   return (
     `relationship type "${candidate.touchedEdge.type}" makes two assertions about ` +
-    `"${subjectOf(candidate)}" that the semantic classifier judged a direct contradiction: ` +
-    statements.join(STATEMENT_SEPARATOR)
+    `"${subjectOf(candidate)}" that the semantic classifier judged ` +
+    `${JUDGED_RELATION[classification]}: ${statements.join(STATEMENT_SEPARATOR)}`
   );
 }
 
@@ -183,7 +200,7 @@ export function findingOf(row: CandidateAssessment): JudgedFinding {
     class: "relationship",
     // The pair's own order-independent identity, so the id names the contradiction and not a row.
     subject: row.candidate.key,
-    message: messageOf(row.candidate),
+    message: messageOf(row.candidate, row.assessment.classification),
     engine: "semantic",
     // The finding states what two STORED assertions cannot both be; it claims nothing about a value
     // the graph did not store, so absence is not evidence for it.
@@ -225,17 +242,18 @@ function axesOf(judgement: SemanticConflictAssessment): Pick<
  * Sorted by code unit like the edge message, so the same pair states the same sentence on every
  * run: the finding's id is derived from this text, and a model's confidence never enters it.
  *
- * @param candidate - The pair the classifier judged contradictory.
+ * @param candidate - The pair the classifier judged.
+ * @param classification - The classification the gate kept for it.
  * @returns The message.
  */
-function nodeMessageOf(candidate: NodeCandidate): string {
+function nodeMessageOf(candidate: NodeCandidate, classification: SemanticClassification): string {
   const statements = [candidate.left.statement, candidate.right.statement].sort(compareText);
   const subject =
     `entity "${candidate.leftName}" is declared "${candidate.left.predicate}", which its class ` +
     `declaration contradicts`;
   return (
-    `${subject}: the semantic classifier judged these statements a direct contradiction: ` +
-    statements.join(STATEMENT_SEPARATOR)
+    `${subject}: the semantic classifier judged these statements ` +
+    `${JUDGED_RELATION[classification]}: ${statements.join(STATEMENT_SEPARATOR)}`
   );
 }
 
@@ -258,7 +276,7 @@ export function nodeFindingOf(row: NodeCandidateAssessment): JudgedFinding {
     tier: "provider-judgement",
     class: "entity",
     subject: candidate.leftName,
-    message: nodeMessageOf(candidate),
+    message: nodeMessageOf(candidate, row.assessment.classification),
     engine: "semantic",
     // A stored class is a declaration the graph made; nothing here reads an absent value as
     // evidence of anything, so the reading is open-world.

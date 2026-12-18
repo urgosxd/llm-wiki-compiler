@@ -71,6 +71,7 @@
  * the request state and any later registry use (S11, L5).
  */
 
+import { PARTIAL_CONFLICT_SEVERITY_BAND } from "../contradiction/severity.js";
 import { evaluateSemanticGuards } from "./guards.js";
 import type { GuardVerdict } from "./guards.js";
 import { selectAssessmentEvidence } from "./evidence.js";
@@ -78,7 +79,14 @@ import { recommendSemanticAction } from "./policy.js";
 import { SEMANTIC_CONFLICT_QUESTION_IDS, SEVERITY_BANDS, buildSemanticConflictRequest } from "./questions.js";
 import type { SemanticSeverityBand } from "./questions.js";
 import type { SemanticClaim, SemanticClassification, SemanticConflictAssessment } from "./types.js";
-import type { JevAnswer, JevChoiceAnswer, JevDecisionClient, JevDecisionResponse, JevNoulAnswer } from "../jev/types.js";
+import type {
+  JevAnswer,
+  JevChoiceAnswer,
+  JevDecisionClient,
+  JevDecisionRequest,
+  JevDecisionResponse,
+  JevNoulAnswer,
+} from "../jev/types.js";
 
 /** What one assessment needs from its caller. */
 export interface SemanticConflictAssessmentInput {
@@ -253,6 +261,53 @@ function guardVerdictOf(input: SemanticConflictAssessmentInput): GuardVerdict {
 }
 
 /**
+ * Builds the one request for the pair, forwarding the caller's cardinality declarations.
+ *
+ * @param input - The assessment input.
+ * @param evidenceIds - The validated evidence selection.
+ * @param model - The model id every Jev request carries.
+ * @returns The decision request.
+ */
+function requestFor(
+  input: SemanticConflictAssessmentInput,
+  evidenceIds: readonly string[],
+  model: string,
+): JevDecisionRequest {
+  return buildSemanticConflictRequest({
+    claimA: input.claimA,
+    claimB: input.claimB,
+    evidenceIds,
+    model,
+    ...(input.exclusivePredicates === undefined ? {} : { exclusivePredicates: input.exclusivePredicates }),
+    ...(input.multiValuedPredicates === undefined
+      ? {}
+      : { multiValuedPredicates: input.multiValuedPredicates }),
+  });
+}
+
+/**
+ * Caps a `partial_conflict`'s severity band at {@link PARTIAL_CONFLICT_SEVERITY_BAND} (S1).
+ *
+ * Applied where the assessment is composed, so the band, the explanation and the policy
+ * all read one value: a partial_conflict never reaches `severe`, which would let the
+ * policy escalate it to human_review and the threat composition read `error`. A
+ * direct_contradiction keeps the model's band unchanged.
+ *
+ * @param classification - The reconciled classification.
+ * @param band - The band the Score question answered.
+ * @returns The band the assessment carries.
+ */
+function clampBandFor(
+  classification: SemanticClassification,
+  band: SemanticSeverityBand,
+): SemanticSeverityBand {
+  if (classification !== "partial_conflict") return band;
+  return SEVERITY_BANDS.indexOf(band) > SEVERITY_BANDS.indexOf(PARTIAL_CONFLICT_SEVERITY_BAND)
+    ? PARTIAL_CONFLICT_SEVERITY_BAND
+    : band;
+}
+
+/**
  * Reconciles the guards with the judgement, so the decision never rests on one JEV
  * output (S8).
  *
@@ -342,18 +397,13 @@ export async function assessSemanticConflict(
   deps: SemanticAssessmentDeps,
 ): Promise<SemanticConflictAssessment> {
   const evidenceIds = selectedEvidence(input, deps);
-  const request = buildSemanticConflictRequest({
-    claimA: input.claimA,
-    claimB: input.claimB,
-    evidenceIds,
-    model: deps.model,
-  });
-  const response: JevDecisionResponse = await deps.client.decide(request);
+  const response: JevDecisionResponse = await deps.client.decide(requestFor(input, evidenceIds, deps.model));
   const classificationAnswer = choiceAnswerFor(response.answers, SEMANTIC_CONFLICT_QUESTION_IDS.classification);
   const sufficiency = noulAnswerFor(response.answers, SEMANTIC_CONFLICT_QUESTION_IDS.sufficiency).noul;
-  const severityBand = severityBandFrom(response.answers);
+  const answeredBand = severityBandFrom(response.answers);
   const guards = guardVerdictOf(input);
   const classification = reconcile(guards, modelClassification(classificationAnswer.choice));
+  const severityBand = clampBandFor(classification, answeredBand);
   return {
     claimAId: input.claimA.id,
     claimBId: input.claimB.id,

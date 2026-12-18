@@ -29,6 +29,7 @@ import { runContradictionEngine } from "./evaluate.js";
 import { DEFAULT_MIN_REPORTED_CONFIDENCE, DEFAULT_REPORTED_CONFIDENCE_THRESHOLD, keepsFinding } from "./severity.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
+import type { SemanticSeverityBand } from "../semantic/questions.js";
 import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
 
 /** The compile's change set for a single colliding pair. */
@@ -40,7 +41,6 @@ const NON_CONTRADICTORY: readonly SemanticClassification[] = [
   "equivalent",
   "temporal_change",
   "context_mismatch",
-  "partial_conflict",
   "insufficient_information",
 ];
 
@@ -54,12 +54,17 @@ const NON_CONTRADICTORY: readonly SemanticClassification[] = [
  * @param confidence - The confidence the gate reads.
  * @returns A complete assessment.
  */
-function assessment(classification: SemanticClassification, confidence: number): SemanticConflictAssessment {
+function assessment(
+  classification: SemanticClassification,
+  confidence: number,
+  severityBand?: SemanticSeverityBand,
+): SemanticConflictAssessment {
   return {
     claimAId: "claim-a",
     claimBId: "claim-b",
     classification,
     confidence,
+    ...(severityBand === undefined ? {} : { severityBand }),
     evidenceIds: [],
     recommendation: "investigate",
   };
@@ -99,10 +104,42 @@ describe("keepsFinding: the truth table (S17)", () => {
     expect(keepsFinding(assessment("direct_contradiction", 0.49), 0.5)).toBe(false);
   });
 
-  it("drops every non-contradictory classification whatever its confidence", () => {
+  it("keeps a direct_contradiction at the default floor and drops it below", () => {
+    expect(keepsFinding(assessment("direct_contradiction", 0.7))).toBe(true);
+    expect(keepsFinding(assessment("direct_contradiction", 0.69))).toBe(false);
+  });
+
+  it("drops every other classification whatever its confidence", () => {
     for (const classification of NON_CONTRADICTORY) {
       expect(keepsFinding(assessment(classification, 1), 0)).toBe(false);
     }
+  });
+});
+
+describe("keepsFinding: partial_conflict has its own lower gate (S1, S17)", () => {
+  it("keeps a partial_conflict at the explicit threshold with a band strictly below severe", () => {
+    expect(keepsFinding(assessment("partial_conflict", 0.7, "moderate"))).toBe(true);
+    expect(keepsFinding(assessment("partial_conflict", 0.9, "low"))).toBe(true);
+  });
+
+  it("drops a partial_conflict below the explicit threshold even with a tolerable band", () => {
+    expect(keepsFinding(assessment("partial_conflict", 0.69, "moderate"))).toBe(false);
+    expect(keepsFinding(assessment("partial_conflict", 0.48, "moderate"))).toBe(false);
+  });
+
+  it("drops a hand-built partial_conflict whose band reaches severe or critical", () => {
+    expect(keepsFinding(assessment("partial_conflict", 0.99, "severe"))).toBe(false);
+    expect(keepsFinding(assessment("partial_conflict", 0.99, "critical"))).toBe(false);
+  });
+
+  it("drops a partial_conflict with an undefined band, fail-closed", () => {
+    expect(keepsFinding(assessment("partial_conflict", 0.99))).toBe(false);
+  });
+
+  it("names the explicit partial_conflict threshold and the moderate ceiling", async () => {
+    const severity = (await import("./severity.js")) as Record<string, unknown>;
+    expect(severity["PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE"]).toBe(0.7);
+    expect(severity["PARTIAL_CONFLICT_SEVERITY_BAND"]).toBe("moderate");
   });
 });
 
@@ -131,11 +168,18 @@ describe("the floor is applied in the run result path and reported (S17)", () =>
     });
   });
 
-  it("drops a non-contradictory assessment at the default floor", async () => {
-    const result = await runOnce(classified("partial_conflict", 0.99));
+  it("drops a partial_conflict below its explicit threshold at the default floor", async () => {
+    const result = await runOnce(classified("partial_conflict", 0.48));
 
     expect(result.assessments).toEqual([]);
     expect(result.severity.droppedFindings).toBe(1);
+  });
+
+  it("keeps a partial_conflict at its explicit threshold with a band below severe", async () => {
+    const result = await runOnce(classified("partial_conflict", 0.8, "moderate"));
+
+    expect(result.assessments.map((row) => row.assessment.classification)).toEqual(["partial_conflict"]);
+    expect(result.severity.keptFindings).toBe(1);
   });
 });
 
