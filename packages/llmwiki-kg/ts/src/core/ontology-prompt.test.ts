@@ -49,6 +49,11 @@ describe("default rendering is unchanged", () => {
     // departure is registered in `odd/findings/aks-spec-conformance.md`.
     expect(buildExtractionPrompt("body", 0, "demo")).toBe(
       "Given the following text, extract the knowledge graph according to the provided schema. " +
+        "A relation or attribute the text does not assert must NOT be emitted: do not connect an " +
+        "entity to a type or property the text leaves unspecified. " +
+        'An explicitly stated denial is still a relation: emit it with polarity "negative". ' +
+        "When the text states no polarity or modality force, answer null for polarity and modality " +
+        "together instead of rounding to positive/asserted. " +
         "Try to limit to the output 20 extracted triplets\n" +
         "-------\n" +
         "chunk_index: 0\nstack_name: demo\n\nbody\n" +

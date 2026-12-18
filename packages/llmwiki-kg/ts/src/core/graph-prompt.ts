@@ -85,7 +85,11 @@ export type ToolSchema = Omit<typeof KG_TOOL, "parameters"> & {
         };
         readonly Relation: {
           readonly type: "object";
-          readonly properties: { readonly type: TypeField };
+          readonly properties: {
+            readonly type: TypeField;
+            readonly polarity: ForceField;
+            readonly modality: ForceField;
+          };
           readonly required: readonly string[];
           readonly additionalProperties: false;
         };
@@ -98,6 +102,22 @@ interface TypeField {
   readonly type: "string";
   readonly description: string;
   readonly enum?: readonly string[];
+}
+
+/**
+ * One half of a relation's stated FORCE: a nullable, enumerated, described string.
+ *
+ * The `null` member is load-bearing. A schema that admits only the admitted values
+ * leaves a model no honest answer for a relation the text does not force, so it
+ * rounds to `positive`/`asserted` and a property the text never mentioned is
+ * asserted anyway. `null` is exactly what `claimForceOf` reads as "nothing stated"
+ * (`core/claim-force.ts`), and the column it becomes persists NULL rather than an
+ * invented affirmation.
+ */
+interface ForceField {
+  readonly type: readonly ["string", "null"];
+  readonly description: string;
+  readonly enum: readonly (string | null)[];
 }
 
 export function buildToolSchema(ontology?: Ontology): ToolSchema {
@@ -244,7 +264,13 @@ export function buildOpenToolSchema(ontology?: Ontology): ToolSchema {
         },
         Relation: {
           ...KG_TOOL.parameters.$defs.Relation,
-          properties: { type: orientationTypeField(relationTypes, "relation") },
+          // The force fields travel with the relation in BOTH contracts: the open
+          // catalog widens what a `type` may say, never whether a force can be
+          // answered. Dropping them left `required` naming two absent properties.
+          properties: {
+            ...KG_TOOL.parameters.$defs.Relation.properties,
+            type: orientationTypeField(relationTypes, "relation"),
+          },
         },
       },
     },
@@ -337,18 +363,22 @@ export const KG_TOOL = {
           // `enum` so a strict provider cannot answer outside it. A non-strict provider can, which
           // is why the parser validates the value again rather than trusting the schema (S8).
           polarity: {
-            type: "string",
-            enum: ["positive", "negative"],
+            type: ["string", "null"],
+            enum: ["positive", "negative", null],
             description:
               "Whether the relation is affirmed (positive) or denied (negative) by this text. " +
-              "Use negative for 'does not require', 'must not use', 'is not part of'.",
+              "Use negative for 'does not require', 'must not use', 'is not part of'. " +
+              "Answer null for polarity AND modality together when the text states neither force, " +
+              "and never guess a force.",
           },
           modality: {
-            type: "string",
-            enum: ["asserted", "possible", "required", "prohibited"],
+            type: ["string", "null"],
+            enum: ["asserted", "possible", "required", "prohibited", null],
             description:
               "How the text states the relation: asserted (it is so), possible (it may be so), " +
-              "required (it must be so), prohibited (it must not be so).",
+              "required (it must be so), prohibited (it must not be so). " +
+              "Answer null for polarity AND modality together when the text states neither force, " +
+              "and never guess a force.",
           },
         },
         required: ["type", "polarity", "modality"],
@@ -388,8 +418,34 @@ export const KG_TOOL = {
  * `{max_triplets_per_chunk}` and `{text}` are filled by
  * {@link buildExtractionPrompt}.
  */
+/**
+ * The absence clause, carried byte for byte by BOTH extraction prompts.
+ *
+ * Measured on c5: "The retention period for those timelines is not specified." The
+ * model emitted `Written Timeline HAS Retention Period` — a PHANTOM claim the text
+ * never asserted — because the schema demanded a polarity and a modality and the
+ * only available shape read as an affirmation. Three sentences close that gap:
+ *
+ * - an unasserted relation or attribute is NOT knowledge, so silence is the answer;
+ * - a stated denial is still a relation, so `negative` is not silence;
+ * - when the text states no force, the honest answer is `null` for BOTH halves at
+ *   once, because a half-stated force is refused by the parser and would cost the
+ *   whole triplet.
+ *
+ * The departure this clause makes from the oracle's prompt is registered in
+ * `packages/llmwiki-kg/odd/findings/aks-spec-conformance.md` §2d, and recorded in
+ * `odd/tasks/divergence-and-absence.md` S7.
+ */
+const ABSENCE_CLAUSE =
+  "A relation or attribute the text does not assert must NOT be emitted: do not connect an " +
+  "entity to a type or property the text leaves unspecified. " +
+  'An explicitly stated denial is still a relation: emit it with polarity "negative". ' +
+  "When the text states no polarity or modality force, answer null for polarity and modality " +
+  "together instead of rounding to positive/asserted. ";
+
 const EXTRACTION_PROMPT =
   "Given the following text, extract the knowledge graph according to the provided schema. " +
+  ABSENCE_CLAUSE +
   "Try to limit to the output {max_triplets_per_chunk} extracted triplets\n" +
   "-------\n" +
   "{text}\n" +
@@ -568,6 +624,7 @@ const OPEN_EXTRACTION_PROMPT =
   "The type lists in the schema and in the catalog below are ORIENTATION and never an admission " +
   "filter: report every entity and every relation the text supports, and when no listed type or " +
   "predicate fits, propose your own wording instead of leaving the fact out.\n" +
+  ABSENCE_CLAUSE +
   "Report entities that take part in no relation in the entities array.\n" +
   "{catalog}" +
   "Try to limit to the output {max_triplets_per_chunk} extracted triplets\n" +
