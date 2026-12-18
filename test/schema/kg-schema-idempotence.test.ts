@@ -77,6 +77,7 @@ interface EdgeSpec {
   readonly from: string;
   readonly to: string;
   readonly polarity: Polarity;
+  readonly modality?: string;
   readonly type?: string;
   readonly predicate?: string;
 }
@@ -93,7 +94,7 @@ async function insertEdge(client: Sql, stackId: string, edge: EdgeSpec): Promise
     insert into ontology_relationships
       (stack_id, from_entity_id, to_entity_id, type, predicate, polarity, modality)
     values (${stackId}, ${edge.from}, ${edge.to}, ${edge.type ?? "requires"},
-      ${edge.predicate ?? null}, ${edge.polarity}, 'required')`;
+      ${edge.predicate ?? null}, ${edge.polarity}, ${edge.modality ?? "required"})`;
 }
 
 /**
@@ -160,24 +161,47 @@ async function expectGuarded(client: Sql, id: string): Promise<void> {
   expect(rows[0]?.identity_key).not.toBe("other");
 }
 
+/** The force fields of one edge, as the differing axis of a pair names them. */
+type Force = Pick<EdgeSpec, "polarity" | "modality">;
+
+/**
+ * Assert the whole no-op contract for one force-differing pair.
+ *
+ * Both edges share a triple and a predicate, so they share `identity_key` by design and only their
+ * force differs. A re-apply must leave both keys byte-identical, and the guard must still refuse a
+ * real key change.
+ *
+ * @param label - Suffix for the database and stack names, so a failure names its axis.
+ * @param forces - The two forces, inserted between the same endpoints in this order.
+ */
+async function expectForceDifferingPairIntact(
+  label: string,
+  [firstForce, secondForce]: readonly [Force, Force],
+): Promise<void> {
+  await withFreshDatabase(label, async (client) => {
+    const stackId = await newStack(client, `idempotence-${label}`);
+    const [from, to] = await twoEntities(client, stackId, ["Approver", "Identifier"]);
+    await insertEdge(client, stackId, { from, to, ...firstForce });
+    await insertEdge(client, stackId, { from, to, ...secondForce });
+
+    const before = await keysById(client, stackId);
+    expect(before.map((row) => row.identity_key)).toEqual(["requires", "requires"]);
+
+    expect(await replayFailures(client)).toEqual([]);
+    expect(await keysById(client, stackId)).toEqual(before);
+
+    const first = before[0];
+    if (first === undefined) throw new Error("the pair lost both rows");
+    await expectGuarded(client, first.id);
+  });
+}
+
 describe("re-applying the schema over a force-differing pair", () => {
   it("leaves both identity keys byte-identical and keeps the guard", async () => {
-    await withFreshDatabase("pair", async (client) => {
-      const stackId = await newStack(client, "idempotence-pair");
-      const [from, to] = await twoEntities(client, stackId, ["Approver", "Identifier"]);
-      await insertEdge(client, stackId, { from, to, polarity: "positive" });
-      await insertEdge(client, stackId, { from, to, polarity: "negative" });
-
-      const before = await keysById(client, stackId);
-      expect(before.map((row) => row.identity_key)).toEqual(["requires", "requires"]);
-
-      expect(await replayFailures(client)).toEqual([]);
-      expect(await keysById(client, stackId)).toEqual(before);
-
-      const first = before[0];
-      if (first === undefined) throw new Error("the pair lost both rows");
-      await expectGuarded(client, first.id);
-    });
+    await expectForceDifferingPairIntact("pair", [
+      { polarity: "positive" },
+      { polarity: "negative" },
+    ]);
   });
 });
 
@@ -211,5 +235,14 @@ describe("re-applying the schema over a genuine identity collision", () => {
       expect(await replayFailures(client)).toEqual([]);
       expect(await keysById(client, stackId)).toEqual(repaired);
     });
+  });
+});
+
+describe("re-applying the schema over a modality-differing pair", () => {
+  it("leaves both identity keys byte-identical and keeps the guard", async () => {
+    await expectForceDifferingPairIntact("modality", [
+      { polarity: "positive", modality: "asserted" },
+      { polarity: "positive", modality: "possible" },
+    ]);
   });
 });

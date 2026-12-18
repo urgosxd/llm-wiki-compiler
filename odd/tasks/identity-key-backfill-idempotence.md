@@ -192,3 +192,70 @@ NO violation line names `test/schema/kg-schema-idempotence.test.ts`,
 `test/schema/merge-union-registry.test.ts` were re-run — 3 files, 43 tests, 43 passed, exit 0.
 `tsc --noEmit` exit 0. The verifier's two scratch paths
 (`/tmp/herdr-ikbi-verify.M5ZaXh`, `/tmp/herdr-ikbi-scratch-path.txt`) are removed and confirmed gone.
+
+**L4 — T1 probe regression case added (same worker, resuming).**
+
+T1 remains the work unit this closes; the first commit of the unit is
+`39eafca1fe6793e58977e755788f57c42065d9f3` and this pass is a second commit in the same unit.
+`skill_resolution: none`. Only `test/schema/kg-schema-idempotence.test.ts` and this L4 entry
+changed; `schema.sql`, `migration_open_kg_classification.sql`, `test/fixtures/per-run-database.ts`
+and every baseline file were NOT touched again.
+
+The independent verifier returned one probe regression case for the SAME partition rule, on the
+MODALITY axis, and it is added here as a third `describe` block +
+`it` in the existing file (no new file): two edges of one triple with identical
+`(stack_id, from_entity_id, to_entity_id, type='requires', polarity='positive')` differing ONLY in
+`modality` (`asserted` vs `possible`), `identity_key` omitted so the trigger fills it; assert both
+keys are `requires`; snapshot `(id, identity_key)` ordered by `created_at, id`; re-apply every
+registered schema file through the file's `replayFailures` helper and assert it reported nothing;
+assert both rows are byte-identical to the snapshot; assert `identity_key_is_fixed` still refuses a
+real key change and the stored value is unchanged. It reuses `withFreshDatabase`, `newStack`,
+`twoEntities`, `insertEdge`, `keysById`, `replayFailures` and `expectGuarded`; the only helper change
+is an optional `modality` field on `EdgeSpec` (default `required`, so the two earlier cases are
+byte-identical in behavior). File is 237 lines; every function, including each describe callback,
+is under 40 lines; no `as` cast and no `any`.
+
+RED applicability: the probe pins the same rule whose RED was observed in L2; the pre-fix partition
+`(stack_id, from_entity_id, to_entity_id, identity_key)` omitted `modality` as well as `polarity`,
+so the same `refusing to change identity_key on ontology_relationships` refusal applied to this
+pair. The observation is reasoned from the pre-fix partition, not re-run after the commit.
+
+Results: `vitest run test/schema/kg-schema-idempotence.test.ts` — 1 file passed, 3 tests passed,
+3 total, exit 0. `pnpm run lint` — exit 1, the same 10 violation lines on files outside this work
+unit and ZERO mentions of `test/schema/kg-schema-idempotence.test.ts`; nothing baselined.
+`tsc --noEmit` exit 0. The close-verifier's scratch dir `/tmp/herdr-verify-ikbi.MxqOue` is removed
+and confirmed gone.
+
+**L5 — L4 probe de-duplicated after the pre-commit hook refused the commit (same worker).**
+
+T1 remains the work unit this closes. No commit SHA exists for this pass: the pre-commit hook
+REFUSED the probe commit at gate one (`fallow:ci`) and nothing was bypassed. The hook's verdict,
+verbatim:
+
+~~~~
+14 lines  2 instances
+test/schema/kg-schema-idempotence.test.ts:170-183
+test/schema/kg-schema-idempotence.test.ts:224-237
+Fallow CI: 0 dead-code, 0 complexity, 1 duplication introduced since 917d5ff7 (verdict warn)
+~~~~
+
+The duplication was real: the new modality case repeated the whole body of the opposite-polarity
+case. Resolved by extracting ONE local helper, `expectForceDifferingPairIntact(label, [firstForce,
+secondForce])`, which owns the whole no-op contract — fresh suite database, stack and two entities
+through the existing `newStack`/`twoEntities`, the two edges through `insertEdge` with the force
+fields passed in, the `requires`/`requires` assertion, the `(id, identity_key)` snapshot,
+`replayFailures` empty, byte-identical keys after the re-apply, and `expectGuarded`. Both
+describe blocks now call it, each naming only its own axis: the polarity case
+`[{ positive }, { negative }]` (both modalities default to `required`, exactly the SQL the case
+wrote before) and the modality case `[{ positive, asserted }, { positive, possible }]`. A
+`Force = Pick<EdgeSpec, "polarity" | "modality">` type carries the pair; no `as` cast, no `any`.
+The genuine-collision case and its assertions are untouched. `skill_resolution: none`. Only
+`test/schema/kg-schema-idempotence.test.ts` and this L5 entry changed; nothing was staged,
+unstaged or baselined, and the primary checkout stayed clean at `917d5ff7`.
+
+Results: `vitest run test/schema/kg-schema-idempotence.test.ts` — 1 file passed, 3 tests passed,
+3 total, exit 0. `./node_modules/.bin/fallow --root . audit --gate new-only --changed-since
+917d5ff7688c8f1cee8cd7ddb1d632348ffcb903` — exit 0, "No issues in 5 changed files", JSON verdict
+`pass` with `duplication_introduced: 0` and `duplication_clone_groups: 0` (the same numbers the
+refusing hook reported, now zero). `pnpm run lint` — exit 1, the same 10 pre-existing violation
+lines outside this work unit, zero mentions of this test file. `tsc --noEmit` exit 0.
