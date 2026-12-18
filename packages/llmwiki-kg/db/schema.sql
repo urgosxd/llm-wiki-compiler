@@ -425,6 +425,11 @@ alter table ontology_relationships add column if not exists ontology_verdict tex
 alter table ontology_relationships add column if not exists ontology_rejection_reason text;
 alter table ontology_relationships add column if not exists ontology_offending_type text;
 
+-- Claim force columns. They are declared HERE, above the identity backfill, because that
+-- backfill partitions by them; their constraints stay with the force block further down.
+alter table ontology_relationships add column if not exists polarity text;
+alter table ontology_relationships add column if not exists modality text;
+
 -- Backfill: state what is already true, invent nothing. Existing rows were accepted
 -- with a type label and no evidence judgement was ever made about them, so they are
 -- `classified` with `support_state = 'uncertain'` -- never `supported`, which would
@@ -435,8 +440,14 @@ alter table ontology_relationships add column if not exists ontology_offending_t
 -- the `identity_key_is_fixed` guard further down: the guard refuses every UPDATE that changes a
 -- key, and it is created after them on purpose, so the backfill of a database that predates the
 -- column is not refused by the rule the backfill itself established. On a database that already
--- has the column they match NO rows (`identity_key` is NOT NULL, and `unique_identity_per_stack`
--- leaves nothing for the collision pair to find), which is what keeps a second pass a no-op.
+-- has the column they match NO rows: each partition is exactly the column set of the unique
+-- constraint that governs it, so a row the constraint admits is ALONE in its partition and no
+-- `position > 1` row exists to rewrite — `(stack_id, identity_key)` for entities, and
+-- `unique_edge_identity_per_stack` `(stack_id, from_entity_id, to_entity_id, identity_key,
+-- polarity, modality)` for relationships. Note a force-differing pair (opposite polarity or
+-- modality) SHARES `identity_key` by design, because the key is predicate-only, so polarity and
+-- modality ARE part of the relationships partition: that is what keeps the pair from being read
+-- as a collision and rewritten.
 update ontology_entities set identity_key = lower(name) where identity_key is null;
 update ontology_relationships set predicate = type where predicate is null;
 update ontology_relationships set identity_key = lower(predicate) where identity_key is null;
@@ -452,7 +463,7 @@ where e.id = collided.id;
 
 update ontology_relationships as r set identity_key = r.identity_key || '#' || r.id::text
 from (select id from (select id, row_number() over (
-        partition by stack_id, from_entity_id, to_entity_id, identity_key
+        partition by stack_id, from_entity_id, to_entity_id, identity_key, polarity, modality
         order by created_at, id) as position
     from ontology_relationships) ranked where ranked.position > 1) collided
 where r.id = collided.id;
@@ -540,12 +551,11 @@ create index if not exists idx_entities_ontology_verdict
 create index if not exists idx_rels_ontology_verdict
     on ontology_relationships (stack_id, ontology_verdict);
 
--- `unique_edge_per_stack` is KEPT beside the identity-key constraint: two consolidators
--- infer their upsert target from `on conflict (stack_id, from_entity_id, to_entity_id, type)`,
--- and dropping the constraint backing those columns breaks every re-ingest.
-alter table ontology_relationships drop constraint if exists unique_edge_identity_per_stack;
-alter table ontology_relationships add constraint unique_edge_identity_per_stack
-    unique (stack_id, from_entity_id, to_entity_id, identity_key);
+-- `unique_edge_identity_per_stack` is NOT restated here in its pre-force four-column form:
+-- re-adding `unique (stack_id, from_entity_id, to_entity_id, identity_key)` fails on any database
+-- holding an opposite-polarity pair of one triple, which is a legal shape. Its one statement is
+-- the force-aware version at the end of the block below, whose window is the same six columns the
+-- identity backfill partitions by.
 
 -- Claim force: the polarity and modality one stored assertion states, so "requires X" and
 -- "does not require X" can both exist for the same object instead of being two positive
@@ -554,9 +564,8 @@ alter table ontology_relationships add constraint unique_edge_identity_per_stack
 -- fresh-volume copy and must stay identical in effect.
 --
 -- NULL is not an unknown value here, it is the absence of a stated force: a row that predates the
--- columns asserts exactly what it asserted before (`positive` / `asserted`).
-alter table ontology_relationships add column if not exists polarity text;
-alter table ontology_relationships add column if not exists modality text;
+-- columns asserts exactly what it asserted before (`positive` / `asserted`). The two columns
+-- themselves are added above, before the identity backfill that partitions by them.
 
 alter table ontology_relationships drop constraint if exists valid_relationship_polarity;
 alter table ontology_relationships add constraint valid_relationship_polarity
