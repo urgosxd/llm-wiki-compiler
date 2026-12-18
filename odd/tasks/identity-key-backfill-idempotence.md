@@ -1,0 +1,194 @@
+# Identity key backfill idempotence
+
+The fix makes schema re-apply a no-op over a DB holding a force-differing pair.
+Recon was read-only; the triage result below is quoted verbatim.
+
+## Specs
+
+**S1 — the authorization, verbatim.** "The owner ordered the fix. Implement it in `llm-wiki-compiler` on this linked worktree branch, base `main` = `917d5ff7688c8f1cee8cd7ddb1d632348ffcb903`. The triage is done and its result is below — build on it, do not re-derive it."
+
+**S2 — the defect, confirmed (verbatim).**
+
+> `packages/llmwiki-kg/db/schema.sql` — the comment at `:434-439` claims a re-apply over a DB that already has `identity_key` is a no-op. It is false twice: it names `unique_identity_per_stack` (which does not exist — the real one is `unique_edge_identity_per_stack`, `schema.sql:577-579`) and that constraint no longer forbids two rows sharing `identity_key`.
+> The collision backfill at `schema.sql:453-458` — `update ontology_relationships as r set identity_key = r.identity_key || '#' || r.id::text … partition by stack_id, from_entity_id, to_entity_id, identity_key … where ranked.position > 1` — partitions WITHOUT `polarity`/`modality`, so on a legitimate opposite-polarity pair of the same triple (C1: `RN-06 REQUIRES approver identifier` positive and negative, both `identity_key='requires'`) the second row gets `position = 2` and is UPDATEd. The trigger `kg_identity_key_is_fixed()` (`schema.sql:651-661`, installed at `:663-669`) raises at `:655` → `apply-schemas` exit 3 → `up` exit 1. A second `up` over a volume holding a contradictory pair is impossible.
+>
+> **The identity model is deliberate and stays:** `identity_key` is predicate-only (`kg_relationship_identity_key()`, `schema.sql:614-623`: `lower(btrim(predicate))`); force is distinguished by `unique_edge_identity_per_stack` (six columns) and by the edge stream key. **A force-differing pair SHARES `identity_key` by design. The row of that pair must NOT be rewritten.**
+
+**S3 — the fix to implement (verbatim).**
+
+1. Move the two `alter table ontology_relationships add column if not exists polarity text;` / `… modality text;` statements (currently `schema.sql:558-559`) ABOVE the backfill block (just above `:440`), so the columns exist when the partition runs on a fresh apply.
+2. Add `, polarity, modality` to the partition at `schema.sql:455` — the window then equals `unique_edge_identity_per_stack` (`schema.sql:577-579`). Note `PARTITION BY` groups NULLs together, matching `NULLS NOT DISTINCT`.
+3. Correct the false comment at `schema.sql:434-439`.
+4. Apply the same partition fix to the loose mirror `packages/llmwiki-kg/db/migration_open_kg_classification.sql:250` (its relationships partition is the same un-force-aware form; `:214` is the entities one). Confirm whether it needs the columns moved too, or that they already exist where it is applied.
+5. **Do NOT** relax `kg_identity_key_is_fixed()`, and **do NOT** put polarity/modality into `identity_key` — the triage rejected both with reasons (the guard is what stops a re-apply from changing a live key; the key format change would rewrite every existing row and contradicts `migration_relationship_polarity.sql:52-62`).
+
+**No new migration file is needed** — `schema.sql` is applied on every `up` (`scripts/apply-schemas.sh:78` lists it first). Still, check whether `scripts/apply-schemas.sh` or any file list needs attention and say what you found.
+
+Item 5's prohibitions are binding: "**Do NOT** relax `kg_identity_key_is_fixed()`, and **do NOT** put polarity/modality into `identity_key` — the triage rejected both with reasons (the guard is what stops a re-apply from changing a live key; the key format change would rewrite every existing row and contradicts `migration_relationship_polarity.sql:52-62`)."
+
+**S4 — test first (verbatim).**
+
+Write the pinning test before the fix and show it failing. Suggested: `test/schema/kg-schema-idempotence.test.ts` (or a case in `test/dimensions/db-parity-migration.test.ts` — choose by what the harness makes honest) that:
+1. creates a fresh suite DB and applies the real `SCHEMA_FILES` list;
+2. inserts one stack and two entities, then two `ontology_relationships` rows with identical `(stack_id, from_entity_id, to_entity_id, type='requires', modality)` and `polarity` `'positive'` vs `'negative'`, letting the BEFORE INSERT trigger fill `identity_key` — assert both are `'requires'`;
+3. snapshots both rows' `(id, identity_key)`;
+4. applies the schema files a SECOND time and asserts no error and both `identity_key` values byte-identical;
+5. asserts the guard still refuses a real `identity_key` change afterwards (the fix must not weaken it);
+6. a genuine-collision case (a pre-constraint same-force duplicate) is suffixed exactly once and stays stable on a third apply.
+
+Follow the repository constraints: files under 400 lines, functions under 40 lines, no `any`, tests under 40 lines each. No wall-clock assertions.
+
+**S5 — verification and cost rule (verbatim).**
+
+- **ZERO vendor calls.** Do not run any compile/ingest against a real provider.
+- **Live double-apply**: apply the schema twice over a database that ALREADY holds the contradictory pair, and show `apply-schemas.sh` (or the equivalent harness path) exit 0 on the second pass. Use an EPHEMERAL postgres you own (a throwaway container with your own project name, or the suite's per-run database) — **NEVER the volume `testenv-probe_corpus-12_*`, which is evidence; never any `testenv-*` project of another run.** If you would need the testenv venue, STOP and ask — the Orchestrator of the pair owns that environment.
+- Run the relevant suites and report the counts and the exit codes. `pnpm run lint` and `typecheck:tests` are red at base — pre-existing, never absorbed; do not touch `test-typecheck-baseline.json` or `eslint-baseline.json`.
+
+**S6 — hard rules (verbatim).**
+
+- **Do NOT touch the primary checkout of `llm-wiki-compiler`** — it must stay `dirty=no, untracked=0` (`917d5ff7`): the four CERTIFIED records of the pair pin its content and one loose byte kills them. Work only in this linked worktree.
+- No push, no merge to `main`, no commit to another branch. Do not touch the core `test-wiki-agent` (`5322f43`), `pairs/llmwiki-agentdoc`, or `AgentDocumentor`.
+- Conventional commit(s) in reviewable units. `Risk: item 1` (edits a schema backfill that rewrites stored `identity_key`). No `--no-verify`, no `HUSKY=0`, no rebase, no force.
+- If a measurement contradicts the triage, STOP and report it rather than improvising a different fix.
+
+## Tasks
+
+| ID | S# | Task | Route | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S2, S3, S4 | Pin identity_key re-apply idempotence with a failing test; move the polarity/modality add-column above the backfill; add ", polarity, modality" to the PARTITION BY; correct the false comment; mirror the partition fix in migration_open_kg_classification.sql | worker | Commit: pending close-out |
+| T2 | S5, S6 | Independent verification: live double-apply over an ephemeral postgres, relevant suites, typecheck; evidence only | verify | Commit: pending |
+
+## Log
+
+**L1 — the assignment, verbatim.**
+
+~~~~
+Project assignment for branch fix-identity-key-backfill-idempotence:
+
+The owner ordered the fix. Implement it in `llm-wiki-compiler` on this linked worktree branch, base `main` = `917d5ff7688c8f1cee8cd7ddb1d632348ffcb903`. The triage is done and its result is below — build on it, do not re-derive it.
+
+## The defect, confirmed
+
+`packages/llmwiki-kg/db/schema.sql` — the comment at `:434-439` claims a re-apply over a DB that already has `identity_key` is a no-op. It is false twice: it names `unique_identity_per_stack` (which does not exist — the real one is `unique_edge_identity_per_stack`, `schema.sql:577-579`) and that constraint no longer forbids two rows sharing `identity_key`.
+The collision backfill at `schema.sql:453-458` — `update ontology_relationships as r set identity_key = r.identity_key || '#' || r.id::text … partition by stack_id, from_entity_id, to_entity_id, identity_key … where ranked.position > 1` — partitions WITHOUT `polarity`/`modality`, so on a legitimate opposite-polarity pair of the same triple (C1: `RN-06 REQUIRES approver identifier` positive and negative, both `identity_key='requires'`) the second row gets `position = 2` and is UPDATEd. The trigger `kg_identity_key_is_fixed()` (`schema.sql:651-661`, installed at `:663-669`) raises at `:655` → `apply-schemas` exit 3 → `up` exit 1. A second `up` over a volume holding a contradictory pair is impossible.
+
+**The identity model is deliberate and stays:** `identity_key` is predicate-only (`kg_relationship_identity_key()`, `schema.sql:614-623`: `lower(btrim(predicate))`); force is distinguished by `unique_edge_identity_per_stack` (six columns) and by the edge stream key. **A force-differing pair SHARES `identity_key` by design. The row of that pair must NOT be rewritten.**
+
+## The fix (from the triage — implement this, adjust only if a measurement forces it and say so)
+
+1. Move the two `alter table ontology_relationships add column if not exists polarity text;` / `… modality text;` statements (currently `schema.sql:558-559`) ABOVE the backfill block (just above `:440`), so the columns exist when the partition runs on a fresh apply.
+2. Add `, polarity, modality` to the partition at `schema.sql:455` — the window then equals `unique_edge_identity_per_stack` (`schema.sql:577-579`). Note `PARTITION BY` groups NULLs together, matching `NULLS NOT DISTINCT`.
+3. Correct the false comment at `schema.sql:434-439`.
+4. Apply the same partition fix to the loose mirror `packages/llmwiki-kg/db/migration_open_kg_classification.sql:250` (its relationships partition is the same un-force-aware form; `:214` is the entities one). Confirm whether it needs the columns moved too, or that they already exist where it is applied.
+5. **Do NOT** relax `kg_identity_key_is_fixed()`, and **do NOT** put polarity/modality into `identity_key` — the triage rejected both with reasons (the guard is what stops a re-apply from changing a live key; the key format change would rewrite every existing row and contradicts `migration_relationship_polarity.sql:52-62`).
+
+**No new migration file is needed** — `schema.sql` is applied on every `up` (`scripts/apply-schemas.sh:78` lists it first). Still, check whether `scripts/apply-schemas.sh` or any file list needs attention and say what you found.
+
+## Test FIRST — observe RED, then GREEN
+
+Write the pinning test before the fix and show it failing. Suggested: `test/schema/kg-schema-idempotence.test.ts` (or a case in `test/dimensions/db-parity-migration.test.ts` — choose by what the harness makes honest) that:
+1. creates a fresh suite DB and applies the real `SCHEMA_FILES` list;
+2. inserts one stack and two entities, then two `ontology_relationships` rows with identical `(stack_id, from_entity_id, to_entity_id, type='requires', modality)` and `polarity` `'positive'` vs `'negative'`, letting the BEFORE INSERT trigger fill `identity_key` — assert both are `'requires'`;
+3. snapshots both rows' `(id, identity_key)`;
+4. applies the schema files a SECOND time and asserts no error and both `identity_key` values byte-identical;
+5. asserts the guard still refuses a real `identity_key` change afterwards (the fix must not weaken it);
+6. a genuine-collision case (a pre-constraint same-force duplicate) is suffixed exactly once and stays stable on a third apply.
+
+Follow the repository constraints: files under 400 lines, functions under 40 lines, no `any`, tests under 40 lines each. No wall-clock assertions.
+
+## Verification, and the cost rule
+
+- **ZERO vendor calls.** Do not run any compile/ingest against a real provider.
+- **Live double-apply**: apply the schema twice over a database that ALREADY holds the contradictory pair, and show `apply-schemas.sh` (or the equivalent harness path) exit 0 on the second pass. Use an EPHEMERAL postgres you own (a throwaway container with your own project name, or the suite's per-run database) — **NEVER the volume `testenv-probe_corpus-12_*`, which is evidence; never any `testenv-*` project of another run.** If you would need the testenv venue, STOP and ask — the Orchestrator of the pair owns that environment.
+- Run the relevant suites and report the counts and the exit codes. `pnpm run lint` and `typecheck:tests` are red at base — pre-existing, never absorbed; do not touch `test-typecheck-baseline.json` or `eslint-baseline.json`.
+
+## Hard rules
+
+- **Do NOT touch the primary checkout of `llm-wiki-compiler`** — it must stay `dirty=no, untracked=0` (`917d5ff7`): the four CERTIFIED records of the pair pin its content and one loose byte kills them. Work only in this linked worktree.
+- No push, no merge to `main`, no commit to another branch. Do not touch the core `test-wiki-agent` (`5322f43`), `pairs/llmwiki-agentdoc`, or `AgentDocumentor`.
+- Conventional commit(s) in reviewable units. `Risk: item 1` (edits a schema backfill that rewrites stored `identity_key`). No `--no-verify`, no `HUSKY=0`, no rebase, no force.
+- If a measurement contradicts the triage, STOP and report it rather than improvising a different fix.
+
+## Deliverable
+
+Root cause with `file:line`; the diff (`git diff --stat` and the actual hunks); the RED output of the new test before the fix and its GREEN after; the suites run with counts and exit codes; the live double-apply evidence (command, exit codes, what the rows look like after); `git status --short` of the primary checkout empty at `917d5ff7`; branch + head SHA; and FAILED / SKIPPED / UNPROVEN separated. `Risk: item N (reason)`.
+~~~~
+
+**L2 — T1 evidence and closure (worker).**
+
+T1 closed (S2, S3, S4) in the worktree `fix-identity-key-backfill-idempotence`; no commit made.
+`skill_resolution: none` (no skill paths injected).
+
+RED, `test/schema/kg-schema-idempotence.test.ts` before any fix (1 file, 2 tests failed, exit 1).
+Verbatim failing statement, `applySchema` second pass over a DB holding the opposite-polarity pair:
+
+~~~~
+update ontology_relationships as r set identity_key = r.identity_key || '#' || r.id::text => refusing to change identity_key on ontology_relationships: identity is fixed at declaration, so the key for row 3752e3ef-df8f-48a9-b5f8-8f656a4926e5 stays requires and does not become requires#3752e3ef-df8f-48a9-b5f8-8f656a4926e5; declare a new identity instead of rewriting this one, which would fork the subject's event stream
+~~~~
+
+Measured harness fact: `applySchema` does not throw on a failed statement — it replays the file
+statement by statement and reports each failure through `console.warn`, so the suite asserts
+`console.warn` stayed silent, which is the harness's only failure channel.
+
+Item 4 (loose mirror) measurement, as required: `migration_open_kg_classification.sql` is applied
+by `schema-open-classification-harness.ts` BEFORE `migration_relationship_polarity.sql`, and it
+declared no polarity/modality columns at all, so the two `add column if not exists polarity text;`
+/ `... modality text;` statements were added above its relationships backfill (next to its own
+`identity_key` add-column block) and the partition gained `, polarity, modality`. Its historical
+four-column `unique (stack_id, from_entity_id, to_entity_id, identity_key)` was NOT widened, and no
+polarity-aware identity_key was introduced.
+
+Two measurement-forced deviations from the prescribed edit list, both inside the allowed surface
+`schema.sql`: (a) after the partition fix the guard refusal was gone but the re-apply STILL failed —
+`alter table ontology_relationships add constraint unique_edge_identity_per_stack => could not
+create unique index "unique_edge_identity_per_stack"` — because a stale pre-force four-column
+`unique_edge_identity_per_stack` block (~:543-548) is re-added 30 lines before the force-aware
+six-column version that supersedes it; those three statements were removed. (b) S4 item 6's
+same-force duplicate cannot exist in this schema: `unique_edge_per_stack` is
+`unique nulls not distinct (stack_id, from_entity_id, to_entity_id, type, polarity, modality)`, so
+two identical-force duplicates are refused by that constraint on every path; the genuine identity
+collision it can produce is two rows with the SAME `predicate` (`requires`) and DIFFERENT `type`
+(`requires` / `REQUIERE`), which is what the second test now pins (constraint and guard trigger
+dropped to simulate the pre-constraint, pre-guard database the repair path was written for).
+
+GREEN after the fix: `test/schema/kg-schema-idempotence.test.ts` — 1 file passed, 2 tests passed,
+0 failed, exit 0. Regressions: `test/dimensions/db-parity-migration.test.ts`,
+`test/schema-parity-check.test.ts`, `test/schema/merge-union-registry.test.ts` — 3 files, 43 tests,
+43 passed, exit 0; the 36 `schema-open-classification` suites — 36 files, 263 tests, 263 passed,
+exit 0; `tsc --noEmit` exit 0. `kg_identity_key_is_fixed()`, `kg_relationship_identity_key()` and
+the identity_key format are untouched.
+
+**L3 — T1 lint blockers resolved (same worker, resuming).**
+
+T1 remains the work unit this closes; `Commit: pending close-out`; no SHA exists and none is claimed.
+`skill_resolution: none`. Only `test/schema/kg-schema-idempotence.test.ts` and
+`test/fixtures/per-run-database.ts` changed in this pass; `schema.sql` and
+`migration_open_kg_classification.sql` were NOT touched again.
+
+The independent verifier's `pnpm run lint` named two change-caused violations, both resolved:
+
+1. `test/schema/kg-schema-idempotence.test.ts:164 max-lines-per-function` (describe callback 45
+   lines > 39): the single `describe` was split into two — `re-applying the schema over a
+   force-differing pair` and `re-applying the schema over a genuine identity collision` — one `it`
+   each. No assertion was deleted and no behavior changed; the file is 215 lines, tests 18 and 30
+   lines.
+2. `test/schema/kg-schema-idempotence.test.ts:25 no-restricted-imports` on
+   `@repo/kg/testing/per-run-database` (the wiki-side tree, which includes `test/`, may not import
+   the KG package directly): the suite now imports `applySchema`, `createSuiteDatabase` and
+   `withClient` from the sanctioned shim `test/fixtures/per-run-database.js`. That shim did not
+   export the first and the third, so it now re-exports `applySchema` and `withClient` beside
+   `PER_RUN_DATABASE_PREFIX` and `isPerRunDatabaseName` in the same `export { ... }` style; the
+   `withClient` re-export is what avoids duplicating the kg module's notice-silencing client.
+
+Results after the fix: `vitest run test/schema/kg-schema-idempotence.test.ts` — 1 file passed,
+2 tests passed, 0 failed, exit 0. `pnpm run lint` — exit 1, 10 violation lines, all on files outside
+this work unit (document-consolidation.ts, flip-certificate.ts, live-projection.test.ts,
+verdict-writers.test.ts, source-forget.test.ts, reclassify.test.ts, page-removal-retires-graph.test.ts);
+NO violation line names `test/schema/kg-schema-idempotence.test.ts`,
+`test/fixtures/per-run-database.ts`, `packages/llmwiki-kg/db/schema.sql`,
+`packages/llmwiki-kg/db/migration_open_kg_classification.sql` or this feature document, and
+`eslint-baseline.json` was not touched. Because the shim changed,
+`test/dimensions/db-parity-migration.test.ts`, `test/schema-parity-check.test.ts` and
+`test/schema/merge-union-registry.test.ts` were re-run — 3 files, 43 tests, 43 passed, exit 0.
+`tsc --noEmit` exit 0. The verifier's two scratch paths
+(`/tmp/herdr-ikbi-verify.M5ZaXh`, `/tmp/herdr-ikbi-scratch-path.txt`) are removed and confirmed gone.

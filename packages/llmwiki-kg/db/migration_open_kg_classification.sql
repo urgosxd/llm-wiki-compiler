@@ -184,6 +184,15 @@ alter table ontology_relationships
 alter table ontology_relationships
     add column if not exists identity_key text;
 
+-- The claim force this file's relationship partition below includes. This migration is
+-- applied BEFORE `migration_relationship_polarity.sql`, so the columns do not exist yet
+-- when the partition runs; their constraints belong to that file and to `schema.sql`.
+alter table ontology_relationships
+    add column if not exists polarity text;
+
+alter table ontology_relationships
+    add column if not exists modality text;
+
 -- ------------------------------------------------------------
 -- 4. Backfill: state what is already true, invent nothing
 -- ------------------------------------------------------------
@@ -247,7 +256,7 @@ from (
         select
             id,
             row_number() over (
-                partition by stack_id, from_entity_id, to_entity_id, identity_key
+                partition by stack_id, from_entity_id, to_entity_id, identity_key, polarity, modality
                 order by created_at, id
             ) as position
         from ontology_relationships

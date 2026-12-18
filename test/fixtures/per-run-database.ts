@@ -23,16 +23,21 @@
  */
 import {
   PER_RUN_DATABASE_PREFIX,
+  applySchema,
   createSuiteDatabase as createSuiteDatabaseOn,
   isPerRunDatabaseName,
   listPerRunDatabases as listPerRunDatabasesOn,
   perRunDatabase as perRunDatabaseOn,
   reapStalePerRunDatabases as reapStalePerRunDatabasesOn,
+  withClient,
 } from "@repo/kg/testing/per-run-database";
 import type { SuiteDatabase } from "@repo/kg/testing/per-run-database";
 import { TEST_DATABASE_URL_ENV_VAR, testDatabaseUrl } from "./test-database.js";
 
-export { PER_RUN_DATABASE_PREFIX, isPerRunDatabaseName };
+// `applySchema` and `withClient` are re-exported here because the wiki-side tree (`test/`
+// included) may not import `@repo/kg` directly: this fixture is the one sanctioned shim, so a
+// suite under `test/` reaches the schema replay and its client through it.
+export { PER_RUN_DATABASE_PREFIX, applySchema, isPerRunDatabaseName, withClient };
 export type { SuiteDatabase };
 
 /**
