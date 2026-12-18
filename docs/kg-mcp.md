@@ -797,9 +797,10 @@ transports (`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`).
 
 **Both shapes arrive from the one reader**, and that is the point of a single tool rather than two:
 an edge pair is `class: "relationship"` under `kg.semantic-contradiction`, and a node is
-`class: "entity"` under `kg.semantic-node-conflict` or `kg.semantic-type-mismatch`. They are rows of
-the same table written by the same store, so a client filters on `class` and `rule` instead of
-choosing a tool.
+`class: "entity"` under `kg.semantic-type-mismatch`; rows stored before
+`odd/tasks/node-pass-cull.md` S1 removed the node-node family may still carry the historical
+`kg.semantic-node-conflict` rule. They are rows of the same table written by the same store, so a
+client filters on `class` and `rule` instead of choosing a tool.
 
 **Every column the row holds is served**, in the store's own order: `stackId`, `findingId`, `rule`,
 `threat`, `tier`, `class`, `subject`, `message`, `confidence`, `classification`, `severityBand`,
@@ -889,9 +890,11 @@ conflated them would read a never-billed skip as a judgement.
 resolved beside it: `stackId`, `candidateKey`, `kind`, `claimAnchor`, `claimAId`, `claimBId`,
 `claimA`, `claimB`, `rule`, `classification`, `severityBand`, `confidence`, `sufficiency`,
 `explanation`, `becameFinding`, `findingId`, `runs`, `firstSeenAt`, `lastSeenAt`. `kind` is which
-pass produced the evaluation — `edge-pair`, `node-node` or `node-ontology` — and `rule` is the
-finding rule that pass raises (`kg.semantic-contradiction`, `kg.semantic-node-conflict`,
-`kg.semantic-type-mismatch`), so a client reads a verdict in the same vocabulary it reads a finding.
+pass produced the evaluation — `edge-pair` or `node-ontology` — and `rule` is the finding rule that
+pass raises (`kg.semantic-contradiction`, `kg.semantic-type-mismatch`), so a client reads a verdict
+in the same vocabulary it reads a finding. HISTORICAL rows written before
+`odd/tasks/node-pass-cull.md` S1 removed the node-node family are still read and served verbatim,
+carrying `kind: "node-node"` and `rule: "kg.semantic-node-conflict"`; no current run produces them.
 The five judgement columns are nullable with no default, because absence is honest and a zero would
 read as an answer nobody gave.
 
@@ -899,11 +902,12 @@ read as an answer nobody gave.
 `ontology_relationships` rows the evaluation compared — the touched edge first, its peer second — and
 they are RECORDED at the write site rather than re-derived when the payload is built. Only
 `edge-pair` carries an anchor, because only that pass compares claims: a claim is a projection of
-one relationship row, while `node-node` compares two `ontology_entities` rows and `node-ontology`
-compares one entity against the literal `class:<Name>` of its declared class. Neither of those ids
-names a claim, so both node kinds carry `null` here BY DESIGN. An entity id or a `class:` string
-stored in this position would answer no relationship row at all, and would then read as a claim that
-does not exist — absence wearing the shape of a measurement.
+one relationship row, while `node-ontology` compares one entity against the literal
+`class:<Name>` of its declared class, and the historical `node-node` rows compared two
+`ontology_entities` rows. None of those ids names a claim, so node kinds carry `null` here BY
+DESIGN. An entity id or a `class:` string stored in this position would answer no relationship row
+at all, and would then read as a claim that does not exist — absence wearing the shape of a
+measurement.
 
 **`claimAnchor` is what tells the two nulls apart.** It is `claim-pair` when both anchors are
 recorded, `not-a-claim` for a node pass (this evaluation was never about a claim: a stated fact, not
@@ -991,9 +995,9 @@ distribution over the existing `classification` is served instead, and neither `
 `sufficiency` appears anywhere in the document.
 
 **`anchors` states how much of the population the claim evidence reaches.** `recordedPair` counts the
-`edge-pair` rows whose two anchors are stored, `notEdgePair` counts the two node passes — which have
-no claim to name, so they are anchorless BY DESIGN — and `nullAnchor` counts every row without a
-recorded pair, so `nullAnchor - notEdgePair` is exactly the part whose anchor was never recorded,
+`edge-pair` rows whose two anchors are stored, `notEdgePair` counts the node pass plus the historical
+`node-node` rows — which have no claim to name, so they are anchorless BY DESIGN — and `nullAnchor`
+counts every row without a recorded pair, so `nullAnchor - notEdgePair` is exactly the part whose anchor was never recorded,
 and `nullAnchor + recordedPair` is the population. Half a pair counts as no pair: the same rule the
 verdict reader applies (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`).
 

@@ -83,7 +83,8 @@ async function readOneStack(tx: Database, stackId: string): Promise<StackRead> {
  * The answer is the findings array and nothing else — no count, no envelope. Both SHAPES arrive
  * through this one call: an edge-pair finding is `class: "relationship"` under
  * `kg.semantic-contradiction`, and a node finding is `class: "entity"` under
- * `kg.semantic-node-conflict` or `kg.semantic-type-mismatch`. They come from one table and one
+ * `kg.semantic-type-mismatch`; historical rows may still carry the removed
+ * `kg.semantic-node-conflict` (`odd/tasks/node-pass-cull.md` S1). They come from one table and one
  * reader, so there is no second tool for the node half.
  *
  * @param args - The tool arguments; only `stackId` is read.

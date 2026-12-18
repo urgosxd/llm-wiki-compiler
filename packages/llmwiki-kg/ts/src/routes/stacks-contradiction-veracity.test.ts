@@ -30,9 +30,11 @@ import request from "supertest";
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
 import { createRequestTransactionWrapper } from "../db.js";
-import type { BilledEvaluationKind } from "../core/contradiction/evaluate.js";
 import { persistContradictionVerdicts } from "../core/lint/contradiction-verdict-store.js";
-import type { ContradictionVerdictInput } from "../core/lint/contradiction-verdict-store.js";
+import type {
+  ContradictionVerdictInput,
+  StoredVerdictKind,
+} from "../core/lint/contradiction-verdict-store.js";
 import { callTool } from "../mcp/dispatch.js";
 import { payloadOf } from "../mcp-harness.js";
 import { createStacksRouter } from "./stacks.js";
@@ -84,7 +86,7 @@ function appFor(): Express {
  */
 function row(
   candidateKey: string,
-  kind: BilledEvaluationKind,
+  kind: StoredVerdictKind,
   claimAId: string | null,
   claimBId: string | null,
 ): ContradictionVerdictInput {
@@ -113,6 +115,8 @@ async function writeVerdicts(stackId: string): Promise<void> {
   const verdicts = [
     row("k1", "edge-pair", "edge-a1", "edge-b1"),
     row("k2", "edge-pair", null, null),
+    // HISTORICAL kind: no current pass produces it since `odd/tasks/node-pass-cull.md` S1, and the
+    // route must keep counting stored rows that already carry it and its rule verbatim.
     row("k3", "node-node", null, null),
   ];
   await database().transaction(async (tx) => {

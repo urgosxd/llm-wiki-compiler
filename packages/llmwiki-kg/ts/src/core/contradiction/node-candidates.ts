@@ -14,18 +14,19 @@
  * (`assessSemanticConflict`, `core/semantic/assess.ts:334`); a node-aware comparison would be a
  * second opinion about what a contradiction is, with its own cost.
  *
- * ## The two kinds, and what each side of the pair is
+ * ## The one kind, and what each side of the pair is
  *
- * - `node-node`: two entities the compile touched that share ONE declared type. They are compared
- *   because the same class is exactly what makes two entities comparable at all — pairing a
- *   `Policy` with a `Document` asks a model whether two unrelated declarations disagree, which is
- *   noise the operator pays for.
  * - `node-ontology`: one touched entity against the declared meaning of its own class. The class
  *   side is prose, and prose exists in exactly one place in this package: the type catalog's
  *   `EntityTypeDef.definition` (`core/catalog/types.ts`). `Ontology` (`core/ontology.ts:76`)
  *   carries `entityTypes: readonly string[]` and NO prose, so it can never be that side; it can
  *   still satisfy {@link NodeClassVocabulary}, where a declaration without a definition compares
  *   against its own name and nothing else. That is a weaker question and it says so.
+ *
+ * There is no `node-node` kind. Two nodes of one stored `type` produced two claims with the SAME
+ * predicate, both positive/asserted and no `objectId`, which the guards leave open for the model to
+ * answer; that family could never contradict structurally and cost C(n,2) billed calls per
+ * same-type group (`odd/tasks/node-pass-cull.md` S1).
  *
  * ## Polarity and modality are STRUCTURAL CONSTANTS, not inferences
  *
@@ -114,23 +115,21 @@ export interface NodeClassVocabulary {
   readonly version?: string;
 }
 
-/** Which two things a node candidate compares. */
-export type NodeCandidateKind = "node-node" | "node-ontology";
+/** What a node candidate compares: a node against its declared class. */
+export type NodeCandidateKind = "node-ontology";
 
-/** Two claims, at least one of them a graph node, ready to be judged (S2). */
+/** Two claims, one of them a graph node, ready to be judged (S2). */
 export interface NodeCandidate {
-  /** What the pair compares: node against node, or node against its declared class. */
+  /** What the pair compares: node against its declared class. */
   readonly kind: NodeCandidateKind;
-  /** The entity's own claim; always the node for both kinds. */
+  /** The entity's own claim. */
   readonly left: SemanticClaim;
-  /** The other node, or the class's declaration. */
+  /** The class's declaration. */
   readonly right: SemanticClaim;
-  /** Stable identity of the candidate, order-independent for `node-node`. */
+  /** Stable identity of the candidate, sorted by key on every selection. */
   readonly key: string;
   /** The left entity's stored name, so a finding can name a human-readable subject. */
   readonly leftName: string;
-  /** The right entity's stored name, or the declared class's canonical spelling. */
-  readonly rightName: string;
 }
 
 /** What one node retrieval selected: the candidates the cap admitted, and how many existed. */
@@ -272,50 +271,6 @@ function compareCodeUnits(left: string, right: string): number {
 }
 
 /**
- * Groups the touched nodes by their declared class, keeping the row-id order inside each group.
- *
- * Grouping uses the STORED spelling: two spellings of a class are two declarations as far as the
- * stored rows say, and folding them here would pair entities the graph never declared comparable.
- *
- * @param nodes - The touched nodes, already ordered by id.
- * @returns One group per distinct declared class, in first-seen order.
- */
-function groupsByType(nodes: readonly GraphNode[]): readonly (readonly GraphNode[])[] {
-  const groups = new Map<string, GraphNode[]>();
-  for (const node of nodes) {
-    const group = groups.get(node.type);
-    if (group === undefined) groups.set(node.type, [node]);
-    else group.push(node);
-  }
-  return [...groups.values()];
-}
-
-/**
- * The `node-node` candidates of a change set: one per unordered pair of same-class nodes.
- *
- * @param nodes - The touched nodes, already ordered by id.
- * @param change - The compile's change set, which supplies the stack in the key.
- * @returns The candidates, in group order.
- */
-function nodeNodeCandidates(
-  nodes: readonly GraphNode[],
-  change: GraphChange,
-): readonly NodeCandidate[] {
-  return groupsByType(nodes).flatMap((group) =>
-    group.flatMap((left, index) =>
-      group.slice(index + 1).map((right) => ({
-        kind: "node-node" as const,
-        left: nodeClaimOf(left),
-        right: nodeClaimOf(right),
-        key: [change.stackId, "node-node", left.id, right.id].join(KEY_SEPARATOR),
-        leftName: left.name,
-        rightName: right.name,
-      })),
-    ),
-  );
-}
-
-/**
  * The `node-ontology` candidates of a change set: one per touched node whose class is declared.
  *
  * A class the vocabulary does not declare produces NO candidate, which is the pre-spend skip: there
@@ -342,7 +297,6 @@ function nodeOntologyCandidates(
       right: ontologyClaimOf(declaration, change.stackId, vocabulary?.version),
       key: [change.stackId, "node-ontology", node.id, declaration.name].join(KEY_SEPARATOR),
       leftName: node.name,
-      rightName: declaration.name,
     });
   }
   return candidates;
@@ -353,7 +307,7 @@ function nodeOntologyCandidates(
  *
  * @param nodes - The entity rows of the change set, projected by the caller.
  * @param change - The compile's change set, which scopes retrieval to its stack and its diff.
- * @param vocabulary - The Stack's declared classes; without one, only `node-node` pairs exist.
+ * @param vocabulary - The Stack's declared classes; without one, no candidate can be formed.
  * @param options - `maxPairs` bounds the output after sorting; defaults to
  * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
  * @returns The kept candidates in key order, the pre-cap total, and the cap.
@@ -365,10 +319,9 @@ export function selectNodeCandidates(
   options: { readonly maxPairs?: number } = {},
 ): NodeCandidateSelection {
   const touched = touchedNodes(nodes, change);
-  const ordered = [
-    ...nodeNodeCandidates(touched, change),
-    ...nodeOntologyCandidates(touched, change, vocabulary),
-  ].sort((left, right) => compareCodeUnits(left.key, right.key));
+  const ordered = [...nodeOntologyCandidates(touched, change, vocabulary)].sort((left, right) =>
+    compareCodeUnits(left.key, right.key),
+  );
   const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
   return { candidates: ordered.slice(0, maxPairs), totalCandidates: ordered.length, maxPairs };
 }

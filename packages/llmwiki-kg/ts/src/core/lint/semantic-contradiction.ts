@@ -84,9 +84,6 @@ import type { SeverityGateRecord } from "../contradiction/severity.js";
 /** The rule id a consumer filters on. */
 export const KG_SEMANTIC_CONTRADICTION_RULE = "kg.semantic-contradiction";
 
-/** The rule id of a contradiction between two graph nodes (S3). */
-export const KG_SEMANTIC_NODE_CONFLICT_RULE = "kg.semantic-node-conflict";
-
 /** The rule id of a contradiction between a node and its declared class (S3). */
 export const KG_SEMANTIC_TYPE_MISMATCH_RULE = "kg.semantic-type-mismatch";
 
@@ -197,7 +194,7 @@ export function findingOf(row: CandidateAssessment): JudgedFinding {
 /**
  * The axes a judged finding inherits from the assessment that produced it (S3).
  *
- * One composition, shared by the edge rule and both node rules: the severity and the threat are
+ * One composition, shared by the edge rule and the node rule: the severity and the threat are
  * DERIVED from the model's band and confidence (`./semantic-judgement.js`), and the band, the
  * classification, the confidence and the explanation travel as the model's own words so a reader —
  * and the store — can weigh the judgement instead of taking a literal's word for it.
@@ -234,11 +231,8 @@ function axesOf(judgement: SemanticConflictAssessment): Pick<
 function nodeMessageOf(candidate: NodeCandidate): string {
   const statements = [candidate.left.statement, candidate.right.statement].sort(compareText);
   const subject =
-    candidate.kind === "node-node"
-      ? `entities "${candidate.leftName}" and "${candidate.rightName}", both declared ` +
-        `"${candidate.left.predicate}"`
-      : `entity "${candidate.leftName}" is declared "${candidate.left.predicate}", which its class ` +
-        `declaration contradicts`;
+    `entity "${candidate.leftName}" is declared "${candidate.left.predicate}", which its class ` +
+    `declaration contradicts`;
   return (
     `${subject}: the semantic classifier judged these statements a direct contradiction: ` +
     statements.join(STATEMENT_SEPARATOR)
@@ -248,26 +242,22 @@ function nodeMessageOf(candidate: NodeCandidate): string {
 /**
  * Projects one kept NODE assessment into the rule's finding (S3).
  *
- * Both node rules walk the entity table, so both carry `class: "entity"` — a count that mixes
- * them with the relationship rule's findings would be a number whose unit is unknown. The two
- * rules differ in their SUBJECT and in what they accuse: `node-node` names both entities, because
- * either of the two declarations is the one a human may have to change, while `type-mismatch`
- * names the single entity whose stored class its own declaration contradicts.
+ * The node rule walks the entity table, so it carries `class: "entity"` — a count that mixes it
+ * with the relationship rule's findings would be a number whose unit is unknown. Its subject is
+ * the single entity whose stored class its own declaration contradicts; a human acts on one
+ * entity, and naming a peer would send them looking for a node that no longer exists.
  *
  * @param row - The node pair and the classifier's assessment of it.
  * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
 export function nodeFindingOf(row: NodeCandidateAssessment): JudgedFinding {
   const { candidate } = row;
-  const pair = candidate.kind === "node-node";
   return {
-    rule: pair ? KG_SEMANTIC_NODE_CONFLICT_RULE : KG_SEMANTIC_TYPE_MISMATCH_RULE,
+    rule: KG_SEMANTIC_TYPE_MISMATCH_RULE,
     ...axesOf(row.assessment),
     tier: "provider-judgement",
     class: "entity",
-    // The pair's own identity for `node-node`, the single entity for `type-mismatch`: a human acts
-    // on one entity in the second case, and naming two would send them looking for a peer.
-    subject: pair ? `'${candidate.leftName}' and '${candidate.rightName}'` : candidate.leftName,
+    subject: candidate.leftName,
     message: nodeMessageOf(candidate),
     engine: "semantic",
     // A stored class is a declaration the graph made; nothing here reads an absent value as
@@ -279,9 +269,9 @@ export function nodeFindingOf(row: NodeCandidateAssessment): JudgedFinding {
 /**
  * The rule one pass's candidates would raise a finding under.
  *
- * Three passes, three rules, and the mapping is stated here because this module already owns the
- * three rule ids: a verdict row reads in the same vocabulary a finding does, so a client that has
- * read one surface can name the other without a second table of names.
+ * Two passes, two rules, and the mapping is stated here because this module already owns the two
+ * rule ids: a verdict row reads in the same vocabulary a finding does, so a client that has read
+ * one surface can name the other without a second table of names.
  *
  * @param kind - Which pass produced the evaluation.
  * @returns The rule id that pass raises its findings under.
@@ -290,8 +280,6 @@ function ruleOf(kind: BilledEvaluationKind): string {
   switch (kind) {
     case "edge-pair":
       return KG_SEMANTIC_CONTRADICTION_RULE;
-    case "node-node":
-      return KG_SEMANTIC_NODE_CONFLICT_RULE;
     case "node-ontology":
       return KG_SEMANTIC_TYPE_MISMATCH_RULE;
   }
@@ -305,12 +293,11 @@ function ruleOf(kind: BilledEvaluationKind): string {
  * are the pair the retrieval produced, so the ids are the ones that were judged and not a
  * re-derivation of them.
  *
- * The other two arms are filled with NULL, deliberately. A `node-node` candidate's ids are
- * `ontology_entities` rows, and a `node-ontology` candidate's right side is the literal
- * `class:<Name>` (`contradiction/node-candidates.ts`), which is not a row of any table. Either one
- * written into `claim_a_id` would join to NOTHING, silently, because the column carries no foreign
- * key and no check (it must, so a verdict can outlive the edge it judged) — and the read would
- * render the anchor as a false absence rather than as the kind it was.
+ * The node arm is filled with NULL, deliberately. A `node-ontology` candidate's right side is the
+ * literal `class:<Name>` (`contradiction/node-candidates.ts`), which is not a row of any table. An
+ * id written into `claim_a_id` would join to NOTHING, silently, because the column carries no
+ * foreign key and no check (it must, so a verdict can outlive the edge it judged) — and the read
+ * would render the anchor as a false absence rather than as the kind it was.
  *
  * The order is the candidate's own: the touched edge is `a`, its peer is `b`. It is NOT
  * canonicalised here — the registry's `contradiction_cases` is what sorts a pair, and this column

@@ -45,14 +45,16 @@ NO check, deliberately: a verdict must outlive the row it judged, so `on delete 
 the record of a judgement when the assertion retires and `on delete restrict` would block retiring a
 contradicted edge. Nothing at the database would refuse a value that names no relationship at all.
 
-Only one of the three passes may carry an anchor, and the other two must carry `NULL`:
+Only one pass may carry an anchor, and the node pass — plus the historical `node-node` kind stored
+before `odd/tasks/node-pass-cull.md` S1 removed it — must carry `NULL`:
 
 - `edge-pair` compares two relationship rows, so `claimAId` / `claimBId` are their ids, in the order
 the candidate held them (the touched edge first). They are not sorted here — the registry's
 `contradiction_cases` is what canonicalises a pair, and this column records which rows were judged.
-- `node-node` compares two `ontology_entities` rows. An ENTITY id in this column would join to no
-relationship: it would render as a claim that does not exist, which is the "absence as a fact"
-defect wearing the opposite costume.
+- `node-node` (HISTORICAL: no current pass produces it; rows stored before
+`odd/tasks/node-pass-cull.md` S1 stay readable) compared two `ontology_entities` rows. An ENTITY id
+in this column would join to no relationship: it would render as a claim that does not exist, which
+is the "absence as a fact" defect wearing the opposite costume.
 - `node-ontology` compares one entity against the literal `class:<Name>` of its declared class, which
 is not a row of any table.
 
@@ -62,7 +64,7 @@ facts rather than one blank:
 | state | `kind` | `claimAnchor` | meaning |
 | --- | --- | --- | --- |
 | a recorded pair | `edge-pair` | `claim-pair` | the two rows that were compared |
-| not a claim at all | `node-node`, `node-ontology` | `not-a-claim` | a STATED fact: this judgement was never about a claim |
+| not a claim at all | `node-ontology`, historical `node-node` | `not-a-claim` | a STATED fact: this judgement was never about a claim |
 | never recorded | `edge-pair` | `unrecorded` | an UNKNOWN: every row written before the anchor existed |
 
 A NULL anchor is never rendered as an absent or empty claim. `claimA` / `claimB` are `null` unless
@@ -244,8 +246,9 @@ is the answer, and an "average confidence" field would be a number nobody gave o
 serialised document contains neither word, so such a field cannot arrive unnoticed.
 
 **`anchors` keeps the three readings of an anchor apart, as counts.** `recordedPair` is the
-`edge-pair` rows whose two anchors are stored, `notEdgePair` is the two node passes — anchorless BY
-DESIGN, because a node pass has no claim to name — and `nullAnchor` is every row without a recorded
+`edge-pair` rows whose two anchors are stored, `notEdgePair` is the node pass plus the historical
+`node-node` rows — anchorless BY DESIGN, because a node pass has no claim to name — and `nullAnchor`
+is every row without a recorded
 pair. So `nullAnchor - notEdgePair` is the part whose anchor was never recorded (every row written
 before the anchor existed), and `nullAnchor + recordedPair` is the population. Half a pair is not a
 pair, exactly as the verdict reader decides it.

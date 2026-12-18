@@ -5,8 +5,8 @@
  *
  * ## The two NULLs, and why one field cannot carry both
  *
- * `claim_a_id` / `claim_b_id` are NULL for two incompatible reasons. A `node-node` or
- * `node-ontology` verdict compared an `ontology_entities` row (and, for the second kind, a
+ * `claim_a_id` / `claim_b_id` are NULL for two incompatible reasons. A `node-ontology` verdict (or
+ * a historical `node-node` row) compared an `ontology_entities` row (and, for the first kind, a
  * `class:<Name>` literal that is not a row at all), so it has no claim to name — a STATED FACT. An
  * `edge-pair` verdict written before the anchor existed has one, and it was never recorded — an
  * UNKNOWN. Rendering both as `claimAId: null` alone would report a judgement about a claim nobody
@@ -366,8 +366,9 @@ describe.skipIf(skipReason !== false)("a resolved claim carries force as two axe
 });
 
 describe.skipIf(skipReason !== false)("a node verdict names no claim, and says so", () => {
-  it("serves a node-node verdict with a NULL anchor and the state that says it is not a claim", async () => {
-    const { stackId } = await compiled();
+  it("serves a historical node-node row with a NULL anchor and says it is not a claim", async () => {
+    const stackId = await createStack();
+    await writeVerdictRow(stackId, { candidateKey: "historical|node-node", kind: "node-node" });
     const verdict = (await rowsOf(stackId)).find((row) => row["kind"] === "node-node");
 
     expect(verdict).toBeDefined();

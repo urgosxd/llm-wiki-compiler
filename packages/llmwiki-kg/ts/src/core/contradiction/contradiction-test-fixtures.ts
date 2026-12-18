@@ -162,8 +162,9 @@ const CITA_RETENTION_UNDECLARED: FixtureTriplet = {
 /**
  * The second edge of {@link citaPairNoNodeCandidates}, with its own undeclared class.
  *
- * A DIFFERENT class from the first edge's object, so the two objects form no `node-node` pair
- * either: this fixture's diff is exactly one edge candidate and nothing else.
+ * A DIFFERENT undeclared class from the first edge's object, so neither node produces a
+ * `node-ontology` candidate either: this fixture's diff is exactly one edge candidate and nothing
+ * else.
  */
 const CITA_DELETION_UNDECLARED: FixtureTriplet = {
   subject: { type: "servicio", name: "runbook" },
@@ -200,9 +201,9 @@ export function citaSingleNoNodeCandidates(): FixtureExtraction {
  *
  * The two edges still assert the same thing about two different objects, so the EDGE pass retrieves
  * exactly the pair it retrieves from `citaPair`: what disappears is the node pass. `servicio`,
- * `norma` and `aviso` are undeclared, so no `node-ontology` pair forms, and the two objects carry
- * different classes, so no `node-node` pair forms either. A suite that is about the edge half of
- * the assessment uses this one and keeps billing exactly one request.
+ * `norma` and `aviso` are undeclared, so no `node-ontology` pair forms, and the `node-node` family
+ * was removed (`odd/tasks/node-pass-cull.md` S1). A suite that is about the edge half of the
+ * assessment uses this one and keeps billing exactly one request.
  *
  * @returns The answer, with both edges in a fixed order.
  */

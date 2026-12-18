@@ -46,10 +46,10 @@
  * `ontology_relationships` rows: `claim_a_id` / `claim_b_id`, filled at the write site from the
  * candidate's own `touchedEdge` / `peerEdge` (`core/lint/semantic-contradiction.ts`).
  *
- * Only an `edge-pair` verdict carries an anchor, and that is a fact about the three passes rather
- * than a convention. `node-node` compares two `ontology_entities` rows — an ENTITY id written into
- * this column would join to no relationship — and `node-ontology` compares one entity against a
- * `class:<Name>` literal that is not a row of any table. Neither has a claim to name.
+ * Only an `edge-pair` verdict carries an anchor, and that is a fact about the passes rather than a
+ * convention. `node-ontology` compares one entity against a `class:<Name>` literal that is not a
+ * row of any table, and a HISTORICAL `node-node` row compared two `ontology_entities` rows — an
+ * ENTITY id written into this column would join to no relationship. Neither has a claim to name.
  *
  * That mistake would be invisible: the two columns are bare `text` with NO foreign key and NO
  * check, deliberately (`db/schema.sql`, "Mirrors
@@ -131,8 +131,19 @@ import { openSupportClause } from "../source-forget.js";
 import { bindTenant } from "../stack_resolver.js";
 import { compareText } from "./findings.js";
 
-/** The closed vocabulary the `kind` column holds: one member per engine pass. */
-const STORED_KINDS: readonly BilledEvaluationKind[] = ["edge-pair", "node-node", "node-ontology"];
+/**
+ * The closed vocabulary the `kind` column holds: the engine's passes plus the HISTORICAL
+ * `node-node` member.
+ *
+ * `node-node` is no longer produced (`odd/tasks/node-pass-cull.md` S1 removed the family), but rows
+ * already stored under it are still read back here: dropping the member would make a stored
+ * verdict unreadable and fail the whole Stack's payload. Keeping it explicit gives those rows
+ * their own name instead of reporting them under a current pass.
+ */
+export type StoredVerdictKind = BilledEvaluationKind | "node-node";
+
+/** The closed vocabulary the `kind` column holds: the engine's passes plus the historical member. */
+const STORED_KINDS: readonly StoredVerdictKind[] = ["edge-pair", "node-node", "node-ontology"];
 
 /** The columns one stored verdict carries, for the read below. */
 const STORED_COLUMNS = sql.raw(
@@ -151,8 +162,8 @@ const STORED_COLUMNS = sql.raw(
 export interface ContradictionVerdictInput {
   /** The candidate's own stable key; half of its identity. */
   readonly candidateKey: string;
-  /** Which pass produced it. */
-  readonly kind: BilledEvaluationKind;
+  /** Which pass produced it, or the historical `node-node` member of a stored row. */
+  readonly kind: StoredVerdictKind;
   /**
    * The relationship row the pair's first claim is, or `null` for a node pass.
    *
@@ -286,8 +297,8 @@ export interface StoredContradictionVerdict {
   readonly stackId: string;
   /** The candidate's own stable key. */
   readonly candidateKey: string;
-  /** Which pass produced it. */
-  readonly kind: BilledEvaluationKind;
+  /** Which pass produced it, or the historical `node-node` member. */
+  readonly kind: StoredVerdictKind;
   /** Which of the three anchor states this row is in, so the two NULLs never collapse. */
   readonly claimAnchor: VerdictClaimAnchor;
   /** The first claim the judgement was about, as stored; `null` when there is none. */
@@ -349,7 +360,7 @@ type StoredVerdictRow = {
 };
 
 /**
- * Narrow one stored `kind` onto the closed vocabulary the engine declares.
+ * Narrow one stored `kind` onto the closed vocabulary the store declares.
  *
  * The table carries no check constraint — its shape is the sibling table's, and a new constraint
  * over live rows is a migration failure waiting for the first unexpected value — so a hand-edited
@@ -357,20 +368,21 @@ type StoredVerdictRow = {
  * nothing downstream can weigh.
  *
  * EXPORTED so the aggregate view (`contradiction-veracity.ts`) narrows a count of rows by the SAME
- * vocabulary this reader narrows a row: a second copy of the three pass names would agree today and
+ * vocabulary this reader narrows a row: a second copy of the pass names would agree today and
  * drift the first one an engine pass is added, and the drift would be a count nothing could weigh.
+ * The historical `node-node` member is part of that vocabulary so stored rows keep reading.
  *
  * @param value - The stored text.
- * @returns The pass, narrowed.
- * @throws {Error} When the stored value is not one of the engine's passes.
+ * @returns The pass, or the historical `node-node` member, narrowed.
+ * @throws {Error} When the stored value is not one of the store's kinds.
  */
-export function storedKind(value: string): BilledEvaluationKind {
+export function storedKind(value: string): StoredVerdictKind {
   if (!(STORED_KINDS as readonly string[]).includes(value)) {
     throw new Error(
       `kg_contradiction_verdicts.kind holds "${value}", which is not one of ${STORED_KINDS.join(", ")}`,
     );
   }
-  return value as BilledEvaluationKind;
+  return value as StoredVerdictKind;
 }
 
 /**
@@ -381,11 +393,11 @@ export function storedKind(value: string): BilledEvaluationKind {
  * pair is not a pair, and reporting one id as if it were the pair would name a claim the judgement
  * never had.
  *
- * @param kind - The stored kind, already narrowed onto the engine's vocabulary.
+ * @param kind - The stored kind, already narrowed onto the store's vocabulary.
  * @param row - The driver's row.
  * @returns The anchor state.
  */
-function anchorOf(kind: BilledEvaluationKind, row: StoredVerdictRow): VerdictClaimAnchor {
+function anchorOf(kind: StoredVerdictKind, row: StoredVerdictRow): VerdictClaimAnchor {
   if (kind !== "edge-pair") return "not-a-claim";
   return row.claim_a_id === null || row.claim_b_id === null ? "unrecorded" : "claim-pair";
 }

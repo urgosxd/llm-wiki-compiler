@@ -35,18 +35,18 @@
  * ## Why the rule registry is ONE total map, and what it no longer decides
  *
  * `RULE_ANCHORS` is `Readonly<Record<RuleId, RuleAnchor>>`, keyed by the detectors' own exported
- * rule constants — ALL FOURTEEN of them, which is every rule this package's lint can fire, the four
+ * rule constants — ALL THIRTEEN of them, which is every rule this package's lint can fire, the four
  * the shapes engine raises included — so a rule added to that union without an entry here is a
  * COMPILE error. The union is hand-written, so that error only covers a rule somebody thought to
  * add to it; the runtime half is a test that derives the exported `KG_*_RULE` constants from the
- * package's own sources and requires this registry's key set to be exactly them, so a FIFTEENTH
+ * package's own sources and requires this registry's key set to be exactly them, so a FOURTEENTH
  * rule nobody registers fails loudly instead of refusing a served finding at runtime (S3).
  *
  * What the map does NOT do any more is decide whether an acceptance is possible. The store is keyed
  * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
  * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
  * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
- * a reader can see why ten of the fourteen have none. The FIVE `rowAnchored` rules keep one
+ * a reader can see why eight of the thirteen have none. The FIVE `rowAnchored` rules keep one
  * CONSEQUENCE and no longer a precondition: their subjects are display NAMES that more than one row of
  * the Stack may carry, so this surface counts the rows that carry it and, when there are several,
  * says in the answer that the acceptance covers only the occurrence the finding names. The count
@@ -114,10 +114,7 @@ import {
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
 import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
-import {
-  KG_SEMANTIC_NODE_CONFLICT_RULE,
-  KG_SEMANTIC_TYPE_MISMATCH_RULE,
-} from "../core/lint/semantic-contradiction.js";
+import { KG_SEMANTIC_TYPE_MISMATCH_RULE } from "../core/lint/semantic-contradiction.js";
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import type { McpDependencies } from "./handlers.js";
@@ -179,7 +176,7 @@ export interface RuleAnchor {
 }
 
 /**
- * The rule ids the anchor registry classifies: all FOURTEEN rules the lint can fire.
+ * The rule ids the anchor registry classifies: all THIRTEEN rules the lint can fire.
  *
  * Written as the rule constants' own literal types rather than as `string`, because that is what
  * makes {@link RULE_ANCHORS} a total record: a rule added to this union without an entry below is a
@@ -202,7 +199,6 @@ export type RuleId =
   | typeof KG_TYPE_UNUSED_RULE
   | typeof KG_ONTOLOGY_ACYCLICITY_RULE
   | typeof KG_SEMANTIC_CONTRADICTION_RULE
-  | typeof KG_SEMANTIC_NODE_CONFLICT_RULE
   | typeof KG_SEMANTIC_TYPE_MISMATCH_RULE;
 
 /**
@@ -295,11 +291,6 @@ export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
     rowAnchored: false,
     anchor: "the pair key of two stored assertions the semantic classifier judged contradictory",
     why: "the subject is the PAIR's own order-independent key, so no single relationship row carries it",
-  },
-  [KG_SEMANTIC_NODE_CONFLICT_RULE]: {
-    rowAnchored: false,
-    anchor: "a pair of entity names the semantic classifier judged contradictory",
-    why: "the subject names TWO entities, so no single entity row carries it",
   },
   [KG_SEMANTIC_TYPE_MISMATCH_RULE]: {
     rowAnchored: true,

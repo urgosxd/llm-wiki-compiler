@@ -14,14 +14,15 @@
  * that stopped assessing nodes altogether would keep zero and look stricter, and a cap
  * that had become a constant `1` would pass while destroying the default. So the same
  * three-entity corpus is run twice and the ONLY difference is whether the variable is
- * set: `1` keeps one node pair, and an unset variable keeps all six under the single
- * house default `DEFAULT_MAX_CANDIDATE_PAIRS`. The pre-cap total of six is asserted in
+ * set: `1` keeps one node pair, and an unset variable keeps all three under the single
+ * house default `DEFAULT_MAX_CANDIDATE_PAIRS`. The pre-cap total of three is asserted in
  * both cases, so the cap is visibly the thing that changed and is visibly not the
  * default.
  *
  * The figures, from the formulas rather than from a snapshot: three touched entities
- * of ONE declared class yield `N(N-1)/2 = 3` `node-node` pairs plus `N = 3`
- * `node-ontology` pairs, so `totalCandidates` is `6` before any cap.
+ * of ONE declared class yield `N = 3` `node-ontology` pairs, so `totalCandidates` is `3`
+ * before any cap. (The `node-node` family, which added `N(N-1)/2 = 3` pairs, was removed by
+ * `odd/tasks/node-pass-cull.md` S1.)
  *
  * Every request goes to `ScriptedJevClient`, so nothing here reaches a vendor, and the
  * request list is the billed-attempt count rather than an inference from a result.
@@ -50,7 +51,7 @@ import { scriptedJevClient } from "../jev/doubles.js";
 /** One declared class, so all three entities are comparable with each other AND with it. */
 const ONTOLOGY = validateOntology({ entityTypes: ["Policy"], relationshipTypes: ["cites"] });
 
-/** Three touched entities of that one class: the corpus that yields six node candidates. */
+/** Three touched entities of that one class: the corpus that yields three node candidates. */
 const THREE_POLICIES = [
   fixtureNode("ent-deletion", "borrado", "Policy"),
   fixtureNode("ent-retention", "retención", "Policy"),
@@ -63,8 +64,8 @@ const CHANGE = changeFor(THREE_POLICIES.map((node) => node.id));
 /** A change set that touched nothing, which is one of the two reasons a run judges nothing. */
 const NOTHING_TOUCHED = changeFor([]);
 
-/** `N(N-1)/2 + N` for `N = 3`: three `node-node` pairs and three `node-ontology` pairs. */
-const NODE_CANDIDATES = 6;
+/** `N` for `N = 3`: three `node-ontology` pairs (the node-node family is removed). */
+const NODE_CANDIDATES = 3;
 
 /**
  * The engine configuration with the switch on and the pair cap as given.
@@ -102,8 +103,8 @@ describe("the configured pair cap bounds the node pass too (S3, S16)", () => {
   it("keeps one node pair and bills one decision when the cap is one", async () => {
     const { result, decisions } = await runNodePassWith(1);
 
-    // Six existed, one was admitted: the cap is the variable's value, and the removed
-    // five are reported rather than silently dropped.
+    // Three existed, one was admitted: the cap is the variable's value, and the removed
+    // two are reported rather than silently dropped.
     expect(result.nodeTruncation).toEqual({
       maxPairs: 1,
       totalCandidates: NODE_CANDIDATES,
@@ -118,10 +119,10 @@ describe("the configured pair cap bounds the node pass too (S3, S16)", () => {
     expect(decisions).toBe(1);
   });
 
-  it("keeps all six node pairs and bills six decisions when the cap is unset", async () => {
+  it("keeps all three node pairs and bills three decisions when the cap is unset", async () => {
     const { result, decisions } = await runNodePassWith();
 
-    // Bounded by the house default, not by the cap: the same corpus, six kept.
+    // Bounded by the house default, not by the cap: the same corpus, three kept.
     expect(result.nodeTruncation).toEqual({
       maxPairs: DEFAULT_MAX_CANDIDATE_PAIRS,
       totalCandidates: NODE_CANDIDATES,
@@ -183,13 +184,13 @@ describe("the ceiling a report states is the one the code resolved (S3, S16)", (
   });
 });
 
-/** Twenty touched entities of ONE class: `C(20,2) = 190` node-node pairs plus `20` node-ontology pairs. */
+/** Twenty touched entities of ONE class: `20` node-ontology pairs (no node-node pair exists). */
 const TWENTY_POLICIES = Array.from({ length: 20 }, (_, index) =>
   fixtureNode(`ent-policy-${String(index).padStart(2, "0")}`, `policy ${String(index)}`, "Policy"),
 );
 
-/** The pre-cap node total for twenty same-class nodes: `N(N-1)/2 + N`. */
-const MANY_NODE_CANDIDATES = 210;
+/** The pre-cap node total for twenty same-class nodes: `N`. */
+const MANY_NODE_CANDIDATES = 20;
 
 /** Both passes at once: the twenty nodes, and the two `uses` rows that make one EDGE pair. */
 const BOTH_PASSES_CHANGE = changeFor(["ent-ada", ...TWENTY_POLICIES.map((node) => node.id)]);
@@ -223,7 +224,7 @@ describe("the cap bounds the bill ACROSS both passes (S3, S16)", () => {
     const { result, decisions } = await runBothPassesWith(1);
 
     // The cross-pass figure FIRST, because it is the one no per-pass assertion can prove: a
-    // regression that reintroduced a per-pass allowance reads its failure as `201 to be 2`.
+    // regression that reintroduced a per-pass allowance would not read `2` here.
     expect(decisions).toBe(2);
     // Then each pass's own record: given the configured 1, each kept exactly one of what it held.
     expect(result.truncation).toMatchObject({ maxPairs: 1, keptCandidates: 1 });

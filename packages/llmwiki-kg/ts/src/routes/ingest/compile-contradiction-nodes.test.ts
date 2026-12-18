@@ -21,8 +21,8 @@
  *
  * ## What each case is the evidence for
  *
- * - two `norma` entities the compile writes are a `node-node` candidate, and the model's answer
- *   becomes exactly ONE stored `kg.semantic-node-conflict` row naming both entities.
+ * - one `policy` entity the compile writes is a `node-ontology` candidate, and the model's answer
+ *   becomes exactly ONE stored `kg.semantic-type-mismatch` row naming that entity.
  * - the response's `contradiction_findings` equals the rows the table holds: a count that omitted
  *   the node finding would tell a client "one" about a graph that stored two.
  * - a diff whose nodes all carry DIFFERENT classes produces no node candidate and bills exactly the
@@ -103,14 +103,17 @@ function answer(...triplets: readonly FixtureTriplet[]): FixtureExtraction {
 
 /**
  * The answer whose diff holds BOTH kinds of candidate: two `cita` edges from one subject (the edge
- * pair the engine already judged) and two entities of class `norma` (the node pair).
+ * pair the engine already judged) and one entity of a class the Stack's catalog declares (the
+ * node-ontology pair).
  *
- * `norma` is deliberately absent from the Stack's catalog, so no `node-ontology` candidate exists
- * here and every stored row below is attributable to one pass.
+ * The retention policy's `policy` class IS declared, so it bills one `node-ontology` candidate; the
+ * deletion policy's `norma` class is undeclared, and no `node-node` family exists any more
+ * (`odd/tasks/node-pass-cull.md` S1), so it bills nothing. Every stored row below is attributable to
+ * one pass.
  */
 function collidingAnswer(): FixtureExtraction {
   return answer(
-    triplet("servicio", "manual", "cita", "norma", "política de retención"),
+    triplet("servicio", "manual", "cita", "policy", "política de retención"),
     triplet("servicio", "manual", "cita", "norma", "política de borrado"),
   );
 }
@@ -181,22 +184,21 @@ afterEach(async () => {
 });
 
 describe.skipIf(skipReason !== false)("the compile judges the entity rows of its own change set", () => {
-  it("persists exactly one node-conflict row, naming both entities, at HIGH", async () => {
+  it("persists exactly one type-mismatch row, naming the entity, at HIGH", async () => {
     const app = buildApp();
     const world = await ingested(app, collidingAnswer());
     await compiled(app, world, collidingAnswer());
 
     const rows = await storedFindings(world.stackId);
-    const nodeRows = rows.filter((row) => row.rule === "kg.semantic-node-conflict");
+    const nodeRows = rows.filter((row) => row.rule === "kg.semantic-type-mismatch");
     expect(nodeRows).toHaveLength(1);
     expect(nodeRows[0]?.class).toBe("entity");
     expect(nodeRows[0]?.threat).toBe("HIGH");
-    expect(nodeRows[0]?.subject).toContain("política de retención");
-    expect(nodeRows[0]?.subject).toContain("política de borrado");
+    expect(nodeRows[0]?.subject).toBe("política de retención");
     // The edge pair of the same diff was judged too, and it is a different row.
     expect(rows.map((row) => row.rule).sort()).toEqual([
       "kg.semantic-contradiction",
-      "kg.semantic-node-conflict",
+      "kg.semantic-type-mismatch",
     ]);
   });
 
