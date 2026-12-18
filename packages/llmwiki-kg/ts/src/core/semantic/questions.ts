@@ -149,7 +149,7 @@ const SUFFICIENCY_INSTRUCTIONS =
  * the declarations MEAN for this pair, so the model reads one deterministic label and
  * no caller array reaches the wire.
  */
-export type PredicateCardinality = "single_valued" | "multi_valued" | "unknown";
+type PredicateCardinality = "single_valued" | "multi_valued" | "unknown";
 
 /** What a semantic conflict request needs from its caller. */
 export interface SemanticConflictRequestInput {

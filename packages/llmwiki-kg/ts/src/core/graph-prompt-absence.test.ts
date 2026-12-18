@@ -79,21 +79,20 @@ function payload(relation: Record<string, unknown>): string {
   });
 }
 
+/** Asserts the prompt carries the whole absence clause, every sentence included. */
+function expectAbsenceClause(prompt: string): void {
+  expect(prompt).toContain(NO_UNASSERTED);
+  expect(prompt).toContain(DENIAL_KEPT);
+  expect(prompt).toContain(NULL_TOGETHER);
+}
+
 describe("the absence clause reaches the model in both extraction prompts", () => {
   it("tells the strict extraction prompt not to emit an unasserted relation", () => {
-    const prompt = buildExtractionPrompt("body", 0, "demo", ONTOLOGY);
-
-    expect(prompt).toContain(NO_UNASSERTED);
-    expect(prompt).toContain(DENIAL_KEPT);
-    expect(prompt).toContain(NULL_TOGETHER);
+    expectAbsenceClause(buildExtractionPrompt("body", 0, "demo", ONTOLOGY));
   });
 
   it("carries the same absence clause in the open extraction prompt", () => {
-    const prompt = buildOpenExtractionPrompt("body", 0, "demo", ONTOLOGY);
-
-    expect(prompt).toContain(NO_UNASSERTED);
-    expect(prompt).toContain(DENIAL_KEPT);
-    expect(prompt).toContain(NULL_TOGETHER);
+    expectAbsenceClause(buildOpenExtractionPrompt("body", 0, "demo", ONTOLOGY));
   });
 
   it("keeps the orientation contract of the open prompt intact beside the clause", () => {

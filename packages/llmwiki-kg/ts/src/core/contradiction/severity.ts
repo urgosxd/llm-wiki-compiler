@@ -98,7 +98,7 @@ export const DEFAULT_MIN_REPORTED_CONFIDENCE = DEFAULT_REPORTED_CONFIDENCE_THRES
  * without lowering the confidence floor, and the measured C2 confidence of 0.48 does
  * not reach it.
  */
-export const PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE = 0.7;
+const PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE = 0.7;
 
 /**
  * The highest severity band a `partial_conflict` may carry (S1).

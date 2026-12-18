@@ -136,10 +136,9 @@ describe("keepsFinding: partial_conflict has its own lower gate (S1, S17)", () =
     expect(keepsFinding(assessment("partial_conflict", 0.99))).toBe(false);
   });
 
-  it("names the explicit partial_conflict threshold and the moderate ceiling", async () => {
-    const severity = (await import("./severity.js")) as Record<string, unknown>;
-    expect(severity["PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE"]).toBe(0.7);
-    expect(severity["PARTIAL_CONFLICT_SEVERITY_BAND"]).toBe("moderate");
+  it("holds the explicit partial_conflict threshold at the 0.7 boundary under the default floor", () => {
+    expect(keepsFinding(assessment("partial_conflict", 0.7, "low"))).toBe(true);
+    expect(keepsFinding(assessment("partial_conflict", 0.69, "low"))).toBe(false);
   });
 });
 
