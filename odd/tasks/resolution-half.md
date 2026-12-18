@@ -1,0 +1,242 @@
+# Resolution half — the resolution event, the source-authority policy, and the override path over extraction
+
+Documentation only. Branch `docs/resolution-half-spec`, base main `4455a0b6` (the branch head is this same commit: this document is the only change).
+The engine half is on main; a HIGH finding still BLOCKS and enters a queue with no exit. This document records the missing half against the code at that commit, quotes the user's grounds verbatim, and carries the action table whose `exists?` column was verified in `packages/llmwiki-kg`.
+
+## Specs
+
+### S1 — The governing principle, verbatim
+
+Verbatim, the user's principle:
+
+> "La fuente dice qué se escribió. El log dice qué cree el sistema y por qué. Una contradicción es una relación entre las dos — no una propiedad de ninguna."
+
+Observable: no clause of this half may assert what the system believes on the strength of the engine's own finding. The source says what was written; the log says what the system believes and why. A contradiction is a relation between the two — not a property of either.
+
+### S2 — The resolution event (piece 1), verbatim
+
+Verbatim, the user's definition of what the event records:
+
+> "este par se resolvió así, por esta razón, en este momento, por este actor"
+
+Four parts, each required: the PAIR and the decision (`así`), the REASON (`por esta razón`), the TIME (`en este momento`), and the ACTOR (`por este actor`).
+
+Observable: a resolution is recorded as an EVENT, not as a status flag, because the log is what says what the system believes and why (S1).
+
+State at `4455a0b6`: **DOES NOT EXIST** (see S6, S8).
+- No `KgEventPayload` member records a decision: the 16-member union (`packages/llmwiki-kg/ts/src/core/kg-events/vocabulary.ts:525-547`) is 9 `Node*`, 4 `Edge*`, 3 `Document*`, and nothing else.
+- The event envelope carries no actor and no free-text reason: `envelope.ts` fields are `graphKind, streamKind, streamKey, streamVersion, eventType, schemaVersion, jobId, payload, metadata, occurredAt`, `occurredAt` supplied by the caller; every `reason` in `kg-events/*.ts` is the closed `RejectionReason` vocabulary, not a note (`core/kg-events/canonical.ts:57` and its siblings).
+- `packages/llmwiki-kg/db/schema.sql:1108-1110` states the absence outright: "No `resolved_by`: nothing on either transport carries an authenticated ACTOR".
+
+### S3 — The source-authority policy (piece 2), verbatim
+
+Verbatim, the user's three admissible grounds:
+
+> "recency / an explicit \"this supersedes that\" / a human decision"
+
+Observable: a decision between two sides is grounded in one of these three, and never in the engine's own verdict.
+
+State at `4455a0b6`: **DOES NOT EXIST.** Storage for the middle ground exists and has no writer:
+- `superseded_at timestamptz`, `superseded_by text`, `superseded_reason text` on `stack_documents` (`schema.sql:773-775`) and on `ontology_relationships` (`:776-778`), with the partial indexes `idx_docs_current` (`:783`) and `idx_rels_current` (`:784`) — `superseded_at is null` is "current".
+- `schema.sql:768-769`: `superseded_by` names what superseded it (an opaque reference, deliberately NOT a foreign key) and `superseded_reason` records why.
+- `packages/llmwiki-kg/ts/src/core/kg-events/column-policy.ts:46` groups `superseded_at`/`by`/`reason` and `:205` labels `superseded_reason` `ceases-to-be-stored`; `:16-18` gives the reason: a free-text note per column is unenumerable.
+- No implementation of recency, precedence, source authority or trust ranking exists in `packages/llmwiki-kg` (searched; no hit).
+- The columns are the work of `odd/tasks/kg-claim-supersession.md` S1-S7, which records them as declared with no writer.
+
+OPEN QUESTION: the precedence among the three grounds is not stated — L2 Q2.
+
+### S4 — The override path over extraction (piece 3), verbatim
+
+Verbatim, the user's rule:
+
+> "retract an edge by EVENT, never by writing `ontology_relationships`"
+
+And the two affordances the user names as already present:
+
+> "`Edge*` payloads already carry `polarity`/`modality` in their five-part identity and `claimForceOf` already accepts force from caller input"
+
+Verified at `4455a0b6`:
+- `EdgeClaim` (`vocabulary.ts:349`): "The five components that identify an edge, stated by every edge event: from, to, type, polarity, modality." `EdgeDeclaredPayload` (`:358`), `EdgeCorroboratedPayload` (`:384`), `EdgeRetiredPayload` (`:396`) and `EdgeClassificationRecordedPayload` (`:519`) all extend it.
+- `claimForceOf(polarity, modality)` (`packages/llmwiki-kg/ts/src/core/claim-force.ts:113-138`) takes both from the caller, answers `undefined` when neither was stated, and throws `UnadmittedForceError` on an incomplete or unadmitted force. The closed vocabularies are `core/claim-force.ts:39,42`, pinned by the CHECKs `schema.sql:571-572` and `:575-576`.
+- The edge identity is the unique key `unique nulls not distinct (stack_id, from_entity_id, to_entity_id, type, polarity, modality)` (`packages/llmwiki-kg/db/schema.sql:584`).
+- The fold has `retireEdge` (`folds.ts`); the emitters are `nodeDeclaration, nodeCorroboration, nodeVerdict, edgeDeclaration, edgeCorroboration, nodeAttachment, edgeAttachment` (`emissions.ts`), appended through `kgEnvelope` + `createEventStore(...).append`.
+
+Observable: a retraction is an appended event; no statement writes a row of `ontology_relationships` in order to retract anything.
+
+State at `4455a0b6`: **the EVENT exists; an INVOCATION SURFACE does not.** No MCP tool writes KG graph rows (the 16-name registry, S8), and no `addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge` operation exists anywhere in `packages/` — the only `addEdge` is a private helper at `core/rdf/cycle-detection.ts:205`.
+
+OPEN QUESTION: whether retraction (this S) and supersession (S3) are the same act — L2 Q5.
+
+### S5 — What a resolution would have to unblock today
+
+Observable: a resolution unblocks exactly what the quarantine holds, and nothing that the engine's finding alone may hold forever.
+
+The block path at `4455a0b6`:
+- `packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-filter.ts` holds a row while `kg_contradiction_affected_rows` names it for a finding whose `kg_contradiction_blocks` row has not been justified: `and held_block.status <> 'justified'` (`:100`). Written as "not justified", so it fails CLOSED (`:31`). Eight read paths splice that predicate; export and rendered pages are deliberately unfiltered.
+- A `HIGH` is reachable only from a grave semantic judgement: `judgedThreat` emits `HIGH` only when severity is `error` and confidence is at or above the reported threshold (`core/semantic/semantic-judgement.ts:53-75`, `:131`).
+- What clears it today: `resolve_contradiction_block { stackId, token, resolution, note? }` (`mcp/contradiction-tools.ts:197`). Its resolution vocabulary is `BLOCK_RESOLUTIONS = ["justified", "rejected"]` (`core/lint/contradiction-quarantine-store.ts:111`) over `BLOCK_STATUSES = ["open", "justified", "rejected"]` (`:96`); it writes `update kg_contradiction_blocks set status = ${resolution}, note = ${note ?? null}, resolved_at = now()` (`:369-374`). Only an OPEN block may be answered; a second resolution of the same token is refused with `already_resolved`; `note` is the resolver's own words and is written on BOTH verdicts (`:68`).
+- The same act on HTTP: `GET /api/ingest/resolutions`, `POST /api/ingest/resolutions/:token/justify`, `POST /api/ingest/resolutions/:token/reject` (`packages/api/src/host/api.ts:3-9`, implemented in `api-resolutions.ts` and imported at `:106`).
+- `resolve_contradiction { stackId, findingId, status }` (`mcp/contradiction-tools.ts:154`) says of itself: the graph: no entity, no relationship and no finding status is touched.
+- `odd/tasks/high-blocks-and-quarantine.md` S5 already set the rule: "A block must never be a deadlock: blocking is only legitimate once the block itself is recorded and resolvable."
+
+Observable gap: the block can be answered, the answer carries a note and a time — and it carries NO actor (`schema.sql:1108-1110`) and is NOT an event (S2). And answering a block does not resolve the PAIR: both sides stay in the graph.
+
+### S6 — The action table, verified row by row at `4455a0b6`
+
+| situation | action | exists? |
+|---|---|---|
+| AUSENCIA | AGREGAR from a real document (`ingest_source` → compile) | **exists, with a corrected referent.** There is no `ingest_source` tool: the 16-name MCP registry carries no ingestion tool. The path is HTTP `POST /api/ingest` (`packages/api/src/host/api.ts:898`) then `POST /api/compile` (`:903`); `POST /api/lint` is documented beside them (`:3-9`). |
+| OPOSICIÓN / DIVERGENCIA / prosa / arista mal extraída | choose one side, RETRACT by an `Edge*` event — never by writing `ontology_relationships` | **the event exists; the action does not.** `EdgeRetiredPayload` (`vocabulary.ts:396`), fold `retireEdge` (`folds.ts`). No MCP or HTTP operation invokes it and no MCP tool writes KG graph rows — an agent cannot retract an edge today (S4). |
+| supersession mark | "this supersedes that" | **does NOT exist** — piece 2. The columns exist (`schema.sql:773-778`, indexes `:783-784`); `column-policy.ts:205` labels `superseded_reason` `ceases-to-be-stored`; there is no writer (S3). |
+| duplicate entities | `mergeNodes` / `redirectNode` / `deduplicateEdges` | **do NOT exist.** Zero occurrences in `packages/` (non-test) and in `packages/llmwiki-kg/ts/src/mcp`; absent from the MCP registry and from the event union. `kg_maintenance` has three modes only: `reclassify`, `prune`, `synthesize` (`mcp/tools.ts:531`). |
+| split an entity | `splitNode` | **does NOT exist.** Zero occurrences repo-wide. |
+| the resolution event itself | records the decision, its reason, its time and its actor | **does NOT exist** — piece 1. Nearest precedents, none of them an event: `contradiction_case_transitions` (`schema.sql:929`: `reason text not null` with `btrim(reason) <> ''` and `recorded_at`, no actor), and the block answer `kg_contradiction_blocks.note` + `resolved_at` (S5). `kg_contradiction_findings` has `resolved_at` and explicitly no `resolved_by` (`schema.sql:1108-1110, :1111`). |
+
+### S7 — The two traps, and the ground that is never a ground
+
+Verbatim, the user's two traps:
+
+> "AGREGAR without a source → phantom claim"
+
+> "REEMPLAZAR without a decision → deleting a truth because of a false positive."
+
+Verbatim, the user's two sentences on the engine's standing:
+
+> "El engine pregunta, no responde."
+
+> "What is NEVER a ground: that the engine said so."
+
+Observable:
+- AGREGAR must name a real document; a claim added with no source is a phantom claim. The extraction side already carries the failure mode this rule guards: `ABSENCE_CLAUSE` (`core/graph-prompt.ts:439`, interpolated at `:448` and `:627`) and the nullable polarity/modality alternative (`odd/tasks/divergence-and-absence.md` S7) exist precisely because an unspecified property was being rounded to positive/asserted.
+- REEMPLAZAR must name a decision — one of S3's three grounds. Replacing on the engine's finding alone deletes a truth because of a false positive.
+- A `HIGH` finding is a QUESTION, not an answer: it blocks and it asks (S5), and its own verdict is never the ground of a resolution.
+
+### S8 — Verified code state at `4455a0b6`
+
+**Schema (`packages/llmwiki-kg/db/schema.sql`) — EXISTS:** `ontology_relationships` (`:135-172`); `kg_finding_acceptances` (`:832`); `contradiction_cases` (`:894`, states `detected | under_review | resolved | unresolved | false_positive | reopened`); `contradiction_case_transitions` (`:929`); `contradiction_acceptances` (`:946`); `kg_contradiction_findings` (`:1080`, `resolved_at` at `:1111`); `kg_contradiction_verdicts` (`:1173`); `kg_contradiction_affected_rows` (`:1258`, primary key `(stack_id, finding_id, row_kind, row_id)`); `kg_contradiction_blocks` (`:1272`, `status` default `'open'`, `note`, `created_at`, `resolved_at`, unique `(stack_id, finding_id)`); `superseded_at`/`superseded_by`/`superseded_reason` on `stack_documents` (`:773-775`) and `ontology_relationships` (`:776-778`); `retired_at` on `ontology_entities` (`:804`) and `ontology_relationships` (`:805`); `detached_at` (`:1586`, `:1589`); `retracted_at` on the wiki sources (`:313`).
+
+**Schema — DOES NOT EXIST:** `statement_atomic_claims`; `statement_claims`.
+
+**Event vocabulary (`packages/llmwiki-kg/ts/src/core/kg-events/vocabulary.ts`):** the `KgEventPayload` union at `:525-547` has exactly 16 members — 9 `Node*` (`:228`, `:286`, `:304`, `:314`, `:321`, `:329`, `:338`, `:475`, `:512`), 4 `Edge*` (`:358`, `:384`, `:396`, `:519`), 3 `Document*` (`:422`, `:441`, `:462`). No member records a resolution, a supersession, a merge, a redirect or a split.
+
+**Agent-invocable surface — the 16 MCP tools, exactly:** `query_stack`, `traverse_stack`, `get_entities`, `list_stacks`, `lint_kg`, `accept_finding`, `list_findings`, `graph_health`, `kg_maintenance`, `list_link_candidates` (`mcp/tools.ts`: `:317`, `:351`, `:390`, `:437`, `:458`, `:472`, `:493`, `:507`, `:521`, `:554`); `list_contradictions`, `list_contradiction_verdicts`, `resolve_contradiction`, `list_contradiction_blocks`, `resolve_contradiction_block` (`mcp/contradiction-tools.ts`: `:136`, `:145`, `:154`, `:179`, `:197`); `contradiction_veracity` (`mcp/contradiction-veracity.ts:81`). **None writes KG graph rows.**
+
+**Absent operations (verified, zero occurrences):** `addNode`, `addEdge`, `removeNode`, `removeEdge`, `updateEdge`, `mergeNodes`, `redirectNode`, `deduplicateEdges`, `splitNode`. There is also **no GraphQL surface**: no `.graphql` or `.gql` file exists, and the two `type Mutation*` hits in the tree are unrelated TypeScript types (`packages/wiki/src/utils/mutation-lock.ts`, `packages/wiki/src/trust/planner.ts`).
+
+**Envelope:** `graphKind, streamKind, streamKey, streamVersion, eventType, schemaVersion, jobId, payload, metadata, occurredAt`. No `actor`, no `decidedBy`, no free-text reason field.
+
+### S9 — Reconciliation with the existing documents (reconcile, do not duplicate)
+
+- `odd/tasks/kg-claim-supersession.md` S1-S7 — the supersession columns and the rule that a confirmed-outdated claim is marked, never deleted. This document does not re-spec them; S3 records that they exist and have no writer.
+- `odd/tasks/high-blocks-and-quarantine.md` S3-S5 — quarantine of affected rows, the block record and its answer surface, and the no-deadlock rule. S5 builds on it and does not restate the quarantine data model.
+- `odd/tasks/divergence-and-absence.md` S1, S2, S6, S7 — the detection improvements P1 and P2. Detection, not resolution.
+- `odd/tasks/e7-source-retraction.md` S7 — "E7 delivers retraction BY DELETION. Reversibility as a product [...] is a SEPARATE feature"; source-level retraction is the legacy `retracted_at` mark (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:30-32`, `schema.sql:313`), not edge-level.
+- `odd/tasks/node-pass-cull.md` — the node-node family removed; a policy retracted by deleting the rule, never by writing `ontology_relationships`.
+- `odd/tasks/contradiction-engine.md` — the engine half; its severity gate is what S5 rests on.
+
+### S10 — Hard constraints on this document
+
+- **Documentation only.** Verbatim, the user: "**Documentation only: no source code, no tests, no commits to main, no push.**"
+- Every claim names a file and a line at `4455a0b6`, or says NOT PRESENT.
+- A requirement not yet decided stays in the Log as an OPEN QUESTION and is never promoted to an `S#`. Verbatim, the user: "If a requirement is not yet decided, write it as an OPEN QUESTION in the Log, not as an `S#`."
+- Nothing here is implemented: the three pieces are specified and the absence of each is recorded, not built.
+
+## Tasks
+
+- **T1** — Author this resolution-half feature document — S1-S10 — `gentle-ai-worker` — commit `docs(odd): add the resolution-half feature document` — status: done
+- **T2** — Piece 1, the resolution event: a record carrying the pair, the decision, the reason, the time and the actor, appended as an event — S2, S7 — `gentle-ai-worker` — status: pending, blocked on L2 Q1 (the actor) and Q3 (log payload or case table)
+- **T3** — Piece 2, the source-authority policy: recency, explicit supersedes, human decision — S3 — `gentle-ai-worker` — status: pending, blocked on L2 Q2 (precedence)
+- **T4** — Piece 3, the override path over extraction: an invocation surface that appends an `Edge*` retirement or supersession event and never writes `ontology_relationships` — S4 — `gentle-ai-worker` — status: pending, blocked on L2 Q5 (retract versus supersede) and Q6 (the surface)
+- **T5** — What a resolution clears: the relation between the resolution event and the existing block answer path — S5 — `gentle-ai-worker` — status: pending, blocked on L2 Q4
+- **T6** — The absent actions the user listed but did not require: `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` — S6, S8 — not routed — status: pending, scope undecided (L2 Q7)
+
+## Log
+
+### L1 — the Manager's assignment, verbatim
+
+```text
+Project assignment for branch docs/resolution-half-spec:
+
+Write the FEATURE DOCUMENT for the missing half of the plan — the RESOLUTION half — on the current `main` (`4455a0b6`). **Documentation only: no source code, no tests, no commits to main, no push.** Ground every claim in the real code by reading it.
+
+## Why
+
+The engine half is now on `main` (`4455a0b6`): contradiction surfaces, the merge-commit gate, the detection improvements (P1 `partial_conflict` lower band, P2 absence clause, P3 node-node removal, P4 definition filter), and the migrate idempotence fix. **What does not exist yet is the RESOLUTION half.** A HIGH finding still BLOCKS and enters a queue with no exit.
+
+## The governing principle (quote it VERBATIM in the document, never paraphrase)
+
+"La fuente dice qué se escribió. El log dice qué cree el sistema y por qué. Una contradicción es una relación entre las dos — no una propiedad de ninguna."
+
+And the three pieces of this half, in this order:
+1. **The resolution EVENT** — "este par se resolvió así, por esta razón, en este momento, por este actor".
+2. **The source-authority policy** — recency / an explicit "this supersedes that" / a human decision.
+3. **The override path over extraction** — retract an edge by EVENT, never by writing `ontology_relationships`. (`Edge*` payloads already carry `polarity`/`modality` in their five-part identity and `claimForceOf` already accepts force from caller input.)
+
+## What to read first (do not guess any coordinate)
+
+- `odd/tasks/` — look for any EXISTING document that already covers resolution, supersession, override, retraction, or the action table; **reconcile with it instead of duplicating**. Read `odd/tasks/divergence-and-absence.md`, `odd/tasks/node-pass-cull.md`, and the contradiction-engine documents.
+- `packages/llmwiki-kg/ts/src/core/kg-events/` — the event vocabulary (`vocabulary.ts`, `KgEventPayload`, `EdgeClaim`, the `Edge*` payloads), the live projection, the column policy, and the fold.
+- `packages/llmwiki-kg/db/schema.sql` — `ontology_relationships`, `statement_atomic_claims`/`statement_claims` if present, `kg_contradiction_verdicts`, `kg_contradiction_findings`, `kg_contradiction_blocks`, `contradiction_cases`, `superseded_at`/`superseded_reason` on `stack_documents` and `ontology_relationships`, `retired_at`, `detached_at`. **Report exactly which of these already exist and which do not.**
+- `packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-filter.ts` and the block/threat path (`semantic-judgement.ts`, `policy.ts`), to say **what a resolution would have to unblock today**.
+- The GraphQL/MCP surface: what an agent can already invoke (`addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge` over the 16-member `KgEventPayload`), and whether `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` exist. **Verify each one exists or does not; do not assume.**
+
+## The action table the document must carry (verify each row against code, name the referent or say it is unspecified)
+
+| situation | action | exists? |
+|---|---|---|
+| AUSENCIA | AGREGAR from a real document (`ingest_source` → compile) | exists |
+| OPOSICIÓN / DIVERGENCIA / prosa / arista mal extraída | choose one side, RETRACT by an `Edge*` event — never by writing `ontology_relationships` | exists (verify) |
+| supersession mark | "this supersedes that" | does NOT exist (piece 2) |
+| duplicate entities | `mergeNodes` / `redirectNode` / `deduplicateEdges` | verify — believed NOT to exist |
+| split an entity | `splitNode` | verify — believed NOT to exist |
+| the resolution event itself | records the decision, its reason, its time and its actor | does NOT exist (piece 1) |
+
+And the two traps that must be written as rules: **AGREGAR without a source → phantom claim**; **REEMPLAZAR without a decision → deleting a truth because of a false positive.** And: **"El engine pregunta, no responde."** What is NEVER a ground: that the engine said so.
+
+## Document shape (the repo's ODD feature-document format — follow it exactly)
+
+`odd/tasks/<feature-name>.md`, written in English (the repo's artifact language) EXCEPT the user strings quoted verbatim. Order: a two/three-line header; `## Specs` with numbered `S#`; `## Tasks` with one line per task (ID, linked `S#`, route, commit — commit column empty/pending); `## Log` LAST, where `L1` is the user's original request verbatim and later entries record the decisions. **Do not invent requirements the user did not ask for.** If a requirement is not yet decided, write it as an OPEN QUESTION in the Log, not as an `S#`.
+
+Check `AGENTS.md` first for any rule about `odd/tasks/` documents, and read two existing feature documents to copy the format.
+
+## Deliverable
+
+Write the document in YOUR worktree (create it on a new branch off `main`; commit it with a Conventional message like `docs(odd): add the resolution-half feature document`). **Report: the branch + SHA, the file path, the line count, the `S#` list, and — most importantly — the OPEN QUESTIONS you could not resolve from the code, each with the reason.** Do NOT implement any of it. Do NOT touch the primary checkout, `test-wiki-agent`, `pairs/`, `AgentDocumentor`, or `evidence/`. No push. Zero vendor calls, zero credentials.
+```
+
+### L2 — OPEN QUESTIONS the code could not answer
+
+- **Q1 — the actor.** The event must record "por este actor", and no transport carries an authenticated actor: `schema.sql:1108-1110` says so in the schema's own comment, and the event envelope has no `actor` field. Whether the actor is the MCP client identity, the stack owner, a caller-supplied string, or `unknown` is not decidable from the code.
+- **Q2 — precedence among the three grounds.** `recency / an explicit "this supersedes that" / a human decision` are listed in that order, but no sentence states what wins when they disagree, and there is no precedence implementation to read.
+- **Q3 — where the resolution event lives.** A 17th `KgEventPayload` member in the append-only log, or a row in `contradiction_cases`/`contradiction_case_transitions` (state, not event). The choice decides whether the log can answer why the system believes, or only what its state is.
+- **Q4 — what a resolution unblocks.** Justifying a block lifts the quarantine today (`contradiction-quarantine-filter.ts:100`). Whether the resolution event IS that answer or a second mechanism beside it is undecided; two mechanisms for one act would duplicate.
+- **Q5 — retract versus supersede.** Piece 3 retracts an edge by event (`EdgeRetiredPayload`), piece 2 marks "this supersedes that" (`superseded_*`); `kg-claim-supersession` S1 forbids deletion. Whether they are one act with one record or two acts is unresolved.
+- **Q6 — the invocation surface.** The override path must be invocable, and no MCP tool writes KG graph rows; the emitters and folds are internal. Whether a new MCP mutation is expected, or retraction is only ever emitted by the compiler on a new ground, is undecided.
+- **Q7 — scope of the merge/split actions.** The user lists `mergeNodes` / `redirectNode` / `deduplicateEdges` / `splitNode` as "verify — believed NOT to exist", a record of absence. Whether this half owns them or a separate feature does is not stated.
+- **Q8 — the ingestion referent.** The action table names `ingest_source`, which is not an MCP tool; the real path is `POST /api/ingest` then `POST /api/compile`. Which referent the table should carry for an agent is undecided.
+- **Q9 — two retraction vocabularies.** The wiki dimension marks a SOURCE retracted (`retracted_at`, `markSourceRetracted`); the KG retires entities and relationships (`retired_at`). Which one the override path over extraction uses, and whether they must agree, is unresolved.
+- **Q10 — the producer of `EdgeRetiredPayload`.** The fold `retireEdge` exists and the payload exists; the emitter list in `emissions.ts` (`nodeDeclaration, nodeCorroboration, nodeVerdict, edgeDeclaration, edgeCorroboration, nodeAttachment, edgeAttachment`) names no retirement emitter, so no producer was located in this pass.
+
+### L3 — reconnaissance evidence, read-only at `4455a0b6`
+
+Measured by `gentle-ai-verify` and `gentle-ai-explore` in the worktree `docs-resolution-half-spec`, base and head `4455a0b6`, working tree clean. Commands used were `grep -nE`, `sed -n`, `awk` and `find` over `packages/`; nothing was written and no scratch directory was created.
+
+- `create table if not exists` over the contradiction tables: `:832`, `:894`, `:929`, `:946`, `:1080`, `:1173`, `:1258`, `:1272`.
+- `KgEventPayload` declaration at `vocabulary.ts:525`; `KgEventType = KgEventPayload["eventType"]` at `:549`; the 16 payload interfaces at `:228`-`:519`.
+- The 16 MCP tool names, their files and lines, as listed in S8.
+- `grep` for `addNode|addEdge|removeNode|removeEdge|updateEdge|mergeNodes|redirectNode|deduplicateEdges|splitNode` across non-test `packages/`: one hit, the private `addEdge` at `core/rdf/cycle-detection.ts:205`.
+- `find` for `*.graphql` and `*.gql`: no files.
+- `grep` for `superseded_at|superseded_by|superseded_reason|retired_at|detached_at|resolved_at` in `schema.sql`: `:773-778`, `:783-784`, `:804-805`, `:1111`, `:1279`, `:1586`, `:1589`.
+- `grep` for `actor|decidedBy|decided_by` in `core/kg-events/*.ts`: no field hits.
+
+### L4 — premise corrections recorded while grounding
+
+- The `KgEventPayload` union has no `addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge` operation anywhere in `packages/`: the 4 `Edge*` members are events (`EdgeDeclared`, `EdgeCorroborated`, `EdgeRetired`, `EdgeClassificationRecorded`), and the write surface is the internal emitter and fold API, not an MCP or GraphQL mutation.
+- There is no GraphQL surface in this repository; the assignment's "GraphQL/MCP surface" premise holds for MCP only.
+- `ingest_source` is not a tool; ingestion is `POST /api/ingest` and `POST /api/compile`.
+- `kg_contradiction_findings`, `kg_contradiction_verdicts` and `kg_contradiction_blocks` DO exist (`schema.sql:1080`, `:1173`, `:1272`); `statement_atomic_claims` and `statement_claims` do not.
+- `api-retraction.ts` does not exist; the legacy retraction is `markSourceRetracted` in `packages/wiki/src/dimensions/wiki/source-documents-store.ts`.
+
+### L5 — T1 closure
+
+T1 is this document and only this document: no source file, no test, no migration. It is written on branch `docs/resolution-half-spec` at base `4455a0b6` and committed with `docs(odd): add the resolution-half feature document`. The `S#` list is S1-S10 and the open items are L2 Q1-Q10; nothing in S1-S10 is implemented by this change.
