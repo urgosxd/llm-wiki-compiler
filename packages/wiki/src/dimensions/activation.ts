@@ -307,6 +307,15 @@ export interface ResolveDimensionsOptions {
    * dimension the environment disabled.
    */
   readonly only?: readonly DimensionName[];
+  /**
+   * How this document's graph extraction treats a candidate its ontology refuses.
+   *
+   * Three values, spelled where the seam is rather than imported from the graph: this
+   * module reaches the `kg` dimension through its own options, and the union is the
+   * dimension's own vocabulary. Forwarded verbatim — absent stays absent, so a run that
+   * named no contract keeps its byte-identical extraction path.
+   */
+  readonly ontologyContract?: "open" | "strict" | "persist";
 }
 
 /**
@@ -421,6 +430,9 @@ export function resolveDimensions(options: ResolveDimensionsOptions): Dimension[
         stackName,
         databaseUrl,
         ...(options.kgDryRun === true ? { dryRun: true } : {}),
+        ...(options.ontologyContract === undefined
+          ? {}
+          : { contract: options.ontologyContract }),
       }),
     );
   }

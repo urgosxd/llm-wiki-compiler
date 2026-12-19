@@ -518,11 +518,19 @@ async function extractAndSynthesize(
  * the four checks that produce these classes are untouched (S9). This function only
  * removes what they already refused, and only when the caller asked for that.
  *
+ * ## One copy of the rule, two entry points
+ *
+ * Exported, and republished through the package barrel, because the graph's own ingest
+ * route is no longer the only path that turns an extraction into rows: the compiler's `kg`
+ * dimension applies the same contract over `extractGraphFromChunks`' answer
+ * (`packages/wiki/src/dimensions/kg/index.ts`). A second copy of "what strict removes" on
+ * that side would be a rule free to disagree with this one about the same contract.
+ *
  * @param extraction - What the provider stage produced, every row carrying its class.
  * @param contract - The admission contract this request selected.
  * @returns The same extraction on `open`; on `strict`, one without any refused row.
  */
-function admittedExtraction(
+export function admittedExtraction(
   extraction: ExtractionOutcome,
   contract: ExtractionContract,
 ): ExtractionOutcome {

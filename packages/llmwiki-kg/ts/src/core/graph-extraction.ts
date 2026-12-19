@@ -99,8 +99,11 @@ function emptyResult(): ExtractionOutcome {
  * Which admission contract the extractor asks the model with.
  *
  * - `strict`  the legacy contract: the caller's declaration is enforced, so a
- *   triplet outside it is dropped and reported. This is the DEFAULT, because it is
- *   the oracle-parity behaviour every existing caller and suite depends on.
+ *   triplet outside it is classified `rejected` and reported. The extractor does NOT
+ *   drop it: the row travels carrying its class, and removing it is the caller's
+ *   decision, taken at the admission seam (`admittedExtraction`). This is the DEFAULT,
+ *   because it is the oracle-parity behaviour every existing caller and suite depends
+ *   on.
  * - `open`    the open contract: the declaration is orientation, so a candidate
  *   the catalog does not name is ADMITTED with the type and predicate the model
  *   proposed. The ingest pipeline selects this one explicitly.

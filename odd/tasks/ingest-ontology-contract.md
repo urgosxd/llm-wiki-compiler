@@ -24,7 +24,8 @@ S7. **The divergence is written down in two places**: in `odd/tasks/ingest-ontol
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1-S6 | gentle-ai-worker | done | 59759b3d |
-| T2 | S1, S2, S3, S4 | gentle-ai-worker | pending | pending close-out |
+| T2 | S1, S2, S4 | gentle-ai-worker | done | pending close-out |
+| T2b | S1, S2, S3, S4 | gentle-ai-worker | pending | pending close-out |
 | T3 | S3, S5 | gentle-ai-worker | pending | pending close-out |
 | T4 | S6 | gentle-ai-verify | pending | pending close-out |
 | T5 | S1-S6 | gentle-ai-worker | pending | pending close-out |
@@ -97,3 +98,5 @@ ADENDA de chief (ratifica la Opción B y agrega asserts) — incorporala a tu im
 
 Todo lo demás queda igual.
 ```
+
+L5 (T2 seam work unit — slice boundary; Lead-authorized plan edit): T2 closes S1, S2, S4 on the host CONTRACT SEAM only, and T2b (new row, inserted below T2 by that one authorized edit) carries S3 plus the HTTP surface. Drop-filter approach = LIFTED `admittedExtraction` out of `packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts` and republished it through `core-index.ts`; the KG route and the compiler's `kg` dimension call the SAME function (nothing filters inside `extractGraphFromChunks`, whose `strict` result keeps `ontologyVerdict: "rejected"` rows plus `rejected` audit entries). `KgDimensionOptions.contract` is spread as the 4th argument of `extractGraphFromChunks` ONLY when a contract was supplied, so absent stays a 3-argument call byte-identical to today; absent reads as the effective `persist`, `strict` removes the refused rows at the seam (audit kept), `open` reaches `openChunkTriplets` (proved at the provider boundary: no `enum` on the entity type field, out-of-catalog type admitted). Threading done here: `DimensionsRequest.ontologyContract` (foundation, union declared locally) → `packages/api/src/dimensions/port.ts` → `ResolveDimensionsOptions.ontologyContract` → `KgDimensionOptions.contract`. NOT touched by T2: `packages/api/src/host/api.ts`, `jobs/**`, the HTTP surface, `docs/`. S1 stays only partially satisfied until T2b proves the query parameter, the 422 shape and the effective default on the wire.

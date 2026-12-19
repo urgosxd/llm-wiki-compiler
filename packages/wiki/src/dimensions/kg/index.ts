@@ -77,6 +77,7 @@
 import { createHash } from "node:crypto";
 import { defaultOntology, loadStoredOntology } from "@repo/kg";
 import {
+  admittedExtraction,
   chunkAndEmbed,
   ConfigValidationError,
   configuresOwnChatBackend,
@@ -110,6 +111,7 @@ import {
   type EmbeddingBackendRun,
   type ExtractedEntity,
   type ExtractedRelationship,
+  type ExtractionContract,
 } from "@repo/kg";
 import { type DatabaseHandle } from "@repo/foundation";
 import {
@@ -346,6 +348,16 @@ export interface KgDimensionOptions {
    */
   readonly ontology?: Ontology;
   /**
+   * How this document's graph extraction treats a candidate the ontology refuses.
+   *
+   * Absent is the host's EFFECTIVE contract, `persist`: the declaration is enforced and
+   * every row it refuses is kept carrying its class, which is the path every caller
+   * reached before this option existed. `strict` additionally REMOVES the refused rows
+   * (`admittedExtraction`), and `open` selects the extractor's open contract, where the
+   * declaration orients the model instead of admitting (`graph-extraction.ts:261`).
+   */
+  readonly contract?: ExtractionContract;
+  /**
    * Reads this Stack's stored declaration, called once per `prepare`.
    *
    * Injected rather than imported so the two consumers can differ: the compiler
@@ -429,16 +441,6 @@ async function resolveOntology(options: KgDimensionOptions): Promise<Ontology> {
   const load = options.loadOntology ?? loadStoredOntology;
   const stored = await load(options.stackId, options.databaseUrl);
   return withDefaultVocabulary(readStackOntology(stored) ?? defaultOntology());
-}
-
-/**
- * Trailing arguments for the extraction call, omitting the ontology when absent.
- *
- * @param ontology - The ontology to enforce, or `undefined` for none.
- * @returns An empty tuple without an ontology, or the single-element tuple with it.
- */
-function ontologyArgs(ontology: Ontology | undefined): [] | [Ontology] {
-  return ontology === undefined ? [] : [ontology];
 }
 
 /**
@@ -894,8 +896,8 @@ const REUSE_READER_FROM_LEDGER: ExtractedChunkHashesReader = createLedgerReader(
 /**
  * The extraction this run must pay for: only the chunks whose hash is absent from the ledger.
  *
- * The ontology is spread rather than passed as `undefined`, so a run without one calls
- * extraction with exactly the two arguments it always did: call arity is observable to spies.
+ * The contract is spread ONLY when the caller named one, so a run that named none calls
+ * extraction with exactly the three arguments it always did: call arity is observable to spies.
  *
  * @param pending - Chunks this source has not been extracted for yet.
  * @param options - Stack binding, for the name the prompt is contextualised with.
@@ -911,7 +913,7 @@ async function extractPendingChunks(
 ): Promise<ExtractionOutcome> {
   if (pending.length === 0) return NO_CHUNKS_EXTRACTED;
   return await withChatBackend(chatBackend, () =>
-    extractGraphFromChunks(pending, options.stackName, ...ontologyArgs(ontology)),
+    extractGraphFromChunks(pending, options.stackName, ontology, ...(options.contract === undefined ? [] : [{ contract: options.contract }])),
   );
 }
 
@@ -1034,12 +1036,20 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
         ontology,
         backends.chat.backend,
       );
+      // Admission is applied HERE, on what the extraction produced, rather than in the
+      // extractor: `strict` is the ONE contract that removes a row, and this is the seam
+      // that turns an extraction into this document's rows — the same shared rule the
+      // graph's own ingest route applies, never a second copy of it. Absent reads as
+      // `persist` on purpose: that is the contract every caller of this dimension already
+      // ran under (the enforcing path keeping what it refuses), so no unnamed option
+      // moves a graph.
+      const admitted = admittedExtraction(extraction, options.contract ?? "persist");
       const handle: KgHandle = {
         documentId: chunkLabel,
         registration: { source: input.source, body: input.body, title: input.title },
         chunks,
-        entities: extraction.entities,
-        relationships: extraction.relationships,
+        entities: admitted.entities,
+        relationships: admitted.relationships,
         rejected: extraction.rejected ?? [],
         failedChunks: extraction.failedChunks ?? 0,
         mangledChunks: extraction.mangledChunks ?? 0,
