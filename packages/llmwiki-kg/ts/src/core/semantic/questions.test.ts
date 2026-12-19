@@ -28,7 +28,8 @@ import { describe, expect, it } from "vitest";
 import { requestDecision } from "../jev/client.js";
 import { ScriptedJevClient, choiceAnswer, noulAnswer, vendorResponse } from "../jev/doubles.js";
 import { SEVERITY_BANDS, buildSemanticConflictRequest } from "./questions.js";
-import { REDIS_NOT_REQUIRED, REDIS_REQUIRED, SEMANTIC_PAIR_REQUEST } from "./semantic-test-fixtures.js";
+import type { SemanticConflictRequestInput } from "./questions.js";
+import { REDIS_NOT_REQUIRED, REDIS_REQUIRED, SEMANTIC_PAIR_REQUEST, semanticClaim } from "./semantic-test-fixtures.js";
 
 describe("buildSemanticConflictRequest: three questions, keyed as S3 declares", () => {
   it("asks exactly three questions, keyed classification, severity and sufficiency", () => {
@@ -109,6 +110,80 @@ describe("buildSemanticConflictRequest: the shared state (S3, T3)", () => {
       "AuthService does not require Redis in production",
     ]);
     expect(state.evidenceIds).toEqual(["evidence-1", "evidence-2"]);
+  });
+});
+
+/**
+ * The measured C2 shape: one subject and predicate, two different objects, and no
+ * declaration lists at all — so the state reports `predicateCardinality: "unknown"`.
+ */
+const C2_PAIR_REQUEST: SemanticConflictRequestInput = {
+  claimA: semanticClaim({
+    id: "claim-1",
+    subjectId: "promotion",
+    predicate: "IS_A",
+    objectId: "change of role and remuneration band",
+    statement: "promotion is a change of role and remuneration band",
+  }),
+  claimB: semanticClaim({
+    id: "claim-2",
+    subjectId: "promotion",
+    predicate: "IS_A",
+    objectId: "change of remuneration band",
+    statement: "promotion is a change of remuneration band",
+    provenance: { sourceId: "source-2" },
+  }),
+  evidenceIds: ["evidence-1"],
+  model: "jev-test",
+};
+
+/**
+ * The classification criteria map the model actually receives, for one request input.
+ *
+ * @param input - The pair the request is built from.
+ * @returns The seven option descriptions, keyed by arm.
+ */
+function classificationCriteriaOf(input: SemanticConflictRequestInput): Readonly<Record<string, string | null>> {
+  const question = buildSemanticConflictRequest(input).questions["classification"];
+  if (question?.type !== "choice") throw new Error("classification must be a choice question");
+  return question.criteria;
+}
+
+describe("buildSemanticConflictRequest: classification criteria scope (S4)", () => {
+  it("admits distinct values of one predicate as partial_conflict under unknown cardinality", () => {
+    const arm = classificationCriteriaOf(C2_PAIR_REQUEST)["partial_conflict"] ?? "";
+    expect(arm).toMatch(/does not by itself rule this arm out/i);
+    expect(arm).toMatch(/values or definitions/i);
+    expect(arm).not.toMatch(/requires the objects themselves to be mutually exclusive/i);
+  });
+
+  it("keeps single_valued as a divergence arm and still excludes multi_valued", () => {
+    const arm = classificationCriteriaOf({ ...C2_PAIR_REQUEST, exclusivePredicates: ["IS_A"] })["partial_conflict"] ?? "";
+    expect(arm).toMatch(/`single_valued` supports a divergence over the object's value/i);
+    expect(arm).toMatch(/`multi_valued` means different objects can coexist and is NOT this arm/i);
+  });
+
+  it("scopes compatible away from the distinct-object collision and keeps its true cases", () => {
+    const arm = classificationCriteriaOf(C2_PAIR_REQUEST)["compatible"] ?? "";
+    expect(arm).not.toMatch(/unless something asserts/i);
+    expect(arm).toMatch(/Different subjectIds or predicates are compatible/i);
+    expect(arm).toMatch(/`multi_valued`/);
+    expect(arm).toMatch(/uses PostgreSQL/);
+    expect(arm).toMatch(/uses Redis/);
+    expect(arm).toMatch(/`possible` claim is compatible with a negated `required` claim/i);
+    expect(arm).toMatch(/`single_valued` or `unknown`[^.]*partial_conflict/i);
+  });
+
+  it("keeps the seven classification option keys unchanged", () => {
+    expect(Object.keys(classificationCriteriaOf(C2_PAIR_REQUEST)).sort()).toEqual([
+      "compatible",
+      "context_mismatch",
+      "direct_contradiction",
+      "equivalent",
+      "insufficient_information",
+      "partial_conflict",
+      "temporal_change",
+    ]);
   });
 });
 

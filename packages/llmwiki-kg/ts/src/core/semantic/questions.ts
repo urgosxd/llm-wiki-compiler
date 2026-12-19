@@ -113,7 +113,7 @@ const SEVERITY_BAND_DESCRIPTIONS: Readonly<Record<SemanticSeverityBand, string>>
  */
 const CLASSIFICATION_CRITERIA: Readonly<Record<SemanticClassification, string>> = Object.freeze({
   compatible:
-    "Both claims can be true at the same time without adjustment. Two DIFFERENT objectIds under one subjectId and predicate are compatible (`uses PostgreSQL` and `uses Redis`), unless something asserts that only one may hold. A `possible` claim is compatible with a negated `required` claim: optional use does not contradict not requiring.",
+    "Both claims can be true at the same time without adjustment. Different subjectIds or predicates are compatible, and so are two DIFFERENT objectIds under one subjectId and predicate when the state declares `predicateCardinality` `multi_valued` (`uses PostgreSQL` and `uses Redis`). A `possible` claim is compatible with a negated `required` claim: optional use does not contradict not requiring. Under `single_valued` or `unknown` cardinality, different objectIds under one subjectId and predicate are a partial_conflict, not this arm.",
   equivalent:
     "The claims state the same thing: same subjectId, same objectId, same polarity, same modality, and no divergence between their contexts.",
   direct_contradiction:
@@ -123,7 +123,7 @@ const CLASSIFICATION_CRITERIA: Readonly<Record<SemanticClassification, string>> 
   context_mismatch:
     "The claims speak about different contexts — a differing environment, version or validity window — so neither refutes the other, even when their polarity is opposite.",
   partial_conflict:
-    "The claims share subjectId and predicate but name DIFFERENT objectIds that are mutually exclusive definitions or values of that predicate — a divergence: each object excludes the other as what the predicate names, so both cannot hold even though the claims are not exact opposites. Consult the `predicateCardinality` field in the state before choosing this arm: `single_valued` supports a divergence over the object's value; `multi_valued` means different objects can coexist and is NOT this arm; `unknown` requires the objects themselves to be mutually exclusive definitions, not merely different.",
+    "The claims share subjectId and predicate but name DIFFERENT objectIds that are diverging values or definitions of that predicate — a divergence: each object is a different answer to what the predicate names, so the claims are not exact opposites and never a direct_contradiction, yet both cannot hold. Consult the `predicateCardinality` field in the state before choosing this arm: `single_valued` supports a divergence over the object's value; `multi_valued` means different objects can coexist and is NOT this arm; `unknown` cardinality does not by itself rule this arm out, so distinct objectIds naming different values or definitions of the same predicate on one subjectId are this arm.",
   insufficient_information:
     "The state does not carry the material the distinction needs: a field it depends on is missing, or the claims are not comparable at all.",
 });
