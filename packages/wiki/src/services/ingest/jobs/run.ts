@@ -51,6 +51,7 @@ import type {
   DimensionName,
 } from "../../../dimensions/types.js";
 import { INGEST_DIMENSIONS, ingestSourceWithDimensions } from "../service.js";
+import type { IngestRunOptions } from "../service.js";
 import { buildIngestEnv } from "../ingest-env.js";
 import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
@@ -649,6 +650,28 @@ function observedLintStateOf(
 
 
 /**
+ * The run options one job carries into the ingest service.
+ *
+ * Both members are spread only when present, so a job that says nothing takes the service's
+ * default path exactly as before: no contract named keeps today's extraction, and no classifier
+ * leaves the wiki dimension as the single producer of the document's lint.
+ *
+ * The contract is read from the RECORD, not from a run argument: the snapshot a client polls and
+ * the contract the run obeys are then one value, and a job stored before this field existed reads
+ * back without one and runs the default.
+ *
+ * @param job - The job being run, whose snapshot carries the effective contract.
+ * @param input - The run input, which may carry a classifier the caller supplied.
+ * @returns The options `ingestSourceWithDimensions` takes.
+ */
+function runOptionsOf(job: IngestJob, input: RunJobInput): IngestRunOptions {
+  return {
+    ...(job.ontologyContract === undefined ? {} : { ontologyContract: job.ontologyContract }),
+    ...(input.classifyThreats === undefined ? {} : { classifyThreats: input.classifyThreats }),
+  };
+}
+
+/**
  * Run one job end to end, updating its record as it goes.
  *
  * Resolves rather than rejecting: this runs detached from the HTTP response that
@@ -684,9 +707,7 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
       // The Stack travels in `env`, not as an argument: see `buildIngestEnv`.
       {},
       input.dimensionsPort,
-      // Omitted entirely when the job carries no classifier, so the default path is exactly the
-      // one a caller that says nothing takes. See `RunJobInput.classifyThreats`.
-      input.classifyThreats === undefined ? {} : { classifyThreats: input.classifyThreats },
+      runOptionsOf(job, input),
     );
     await settleAfterSequence({ input, registry, root, env, ingested, observer, now });
   } catch (error) {

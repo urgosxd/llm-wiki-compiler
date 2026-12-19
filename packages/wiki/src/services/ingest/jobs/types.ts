@@ -1369,12 +1369,30 @@ export function lintRunsOf(
   return [...inTransaction, ...postCommit].filter((row): row is LintRun => row !== undefined);
 }
 
+/**
+ * The admission contract a graph extraction runs under: `open`, `strict` or `persist`.
+ *
+ * Declared here rather than imported from the knowledge-graph package because this package sits
+ * below the `api` joiner and may not name it; the strings are the same vocabulary KG's
+ * `INGEST_CONTRACTS` declares, and the api route is the one place that validates the two agree.
+ */
+export type IngestOntologyContract = "open" | "strict" | "persist";
+
 /** A complete job, as the wire sees it. Immutable: every transition replaces it. */
 export interface IngestJob {
   /** Job identity, of the form `ing_<ULID>`. */
   readonly id: string;
   /** Source identity the job was created for. */
   readonly source: string;
+  /**
+   * The EFFECTIVE admission contract this job's graph extraction runs under.
+   *
+   * Recorded at creation and read by the runner, so the snapshot a client polls and the contract
+   * the run obeys can never disagree. OPTIONAL because the store persists the record whole as
+   * `payload jsonb`, so a row written before the field existed reads back with no key — and such a
+   * legacy row runs the default contract, which is what every run before this field did anyway.
+   */
+  readonly ontologyContract?: IngestOntologyContract;
   /** ISO-8601 creation timestamp. */
   readonly createdAt: string;
   /** ISO-8601 timestamp of the last transition. */
@@ -1479,6 +1497,14 @@ export interface IngestJobAccepted {
   readonly stage: IngestStage | "queued";
   readonly ingest: IngestDimensionState;
   readonly compile: CompileDimensionState;
+  /**
+   * The EFFECTIVE admission contract, so the caller learns it from the accept itself.
+   *
+   * REQUIRED here (unlike the snapshot): a 202 is minted by the request, which always settled an
+   * effective value, and a client that had to poll the job to learn how its run will treat the
+   * ontology would be reading the visible truth one request too late.
+   */
+  readonly ontologyContract: IngestOntologyContract;
 }
 
 /** Advance the ingest dimension to a new stage. */
