@@ -375,7 +375,7 @@ Two consequences of sharing it are worth knowing before you read the output:
 `maxPairs: readPositiveInt(env)` (`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:185`)
 reads `LLMWIKI_CONTRADICTION_MAX_PAIRS` (`:151`) and falls back to `DEFAULT_MAX_CANDIDATE_PAIRS`
 (`:88`), whose single home is `200`
-(`packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts:84`). So it is a runtime option read
+(`packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts:93`). So it is a runtime option read
 from the environment: `200` when the variable is unset, and whatever your shell says otherwise. One
 ceiling bounds BOTH passes (`engine-config.ts:31-39`), applied to the edge pass at
 `evaluate.ts:595-603` and to the node pass at `:702-706`.
