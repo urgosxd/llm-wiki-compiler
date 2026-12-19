@@ -7,17 +7,22 @@
 # compilar ahi seria reconstruir lo que ya esta publicado. Este archivo usa
 # `image:` y no tiene `build:`, asi que `docker compose up` solo hace pull.
 #
-# `network_mode: host` NO ES PREFERENCIA
+# POR QUE YA NO HAY `network_mode: host`
 #
 # El listener valida el header `Host` contra la direccion que bindeo y rechaza el
-# wildcard. Con bridge + `-p 4173:4173`, el proceso bindea su IP interna pero un
-# request llega con `Host: <host>:4173`, no coincide, y responde 403 en todas las
-# rutas del wiki -- mientras las rutas del grafo siguen andando porque no validan
-# Host. Resultado medido: un contenedor sano que sirve medio producto.
+# wildcard: la unica forma de que responda es que el cliente pida exactamente
+# `http://<direccion bindeada>:<puerto>`. Con host networking la direccion bindeada
+# es del HOST, y en esta maquina los contenedores no alcanzan las IPs del host
+# (medido: 172.17.0.1, 172.20.0.1 y 10.0.0.45 dan EHOSTUNREACH desde un bridge).
+# Resultado: un hub sano que ningun otro contenedor puede consumir.
 #
-# Con host networking el proceso bindea una direccion real del host y el Host
-# coincide. Como efecto secundario, `ports:` se ignora y la base se alcanza por el
-# puerto publicado en el host, no por el nombre `db`. Los DSN de abajo lo reflejan.
+# La forma correcta es una red bridge COMPARTIDA con el consumidor, con subred e IP
+# fijas. La app bindea esa IP, el consumidor la llama por esa misma IP literal, y
+# el header `Host` coincide. Publicar un puerto NO sirve: el request llegaria con
+# `Host: <host>:<puerto>` y el gate responde 403 en todas las rutas del wiki.
+#
+# `wiki-link` la crea este compose y `harnes-wiki` la referencia como `external`.
+# Arrancar el hub primero, o el `up` del consumidor falla con "network not found".
 
 services:
   db:
@@ -26,8 +31,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-llmwiki}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-llmwiki}
       POSTGRES_DB: ${POSTGRES_DB:-llmwiki}
-    # Publicado en el host porque la app corre con host networking y no puede
-    # resolver `db` por DNS de red. El puerto interno queda en 5432.
+    # Publicado en el host solo para `psql` desde la maquina. La app entra por
+    # `db:5432` en la red por defecto de este compose, no por este puerto.
     ports:
       - "${POSTGRES_HOST_PORT:-5435}:5432"
     volumes:
@@ -45,7 +50,6 @@ services:
   # idempotente, asi que correrlo en cada `up` tambien pone al dia un volumen viejo.
   migrate:
     image: ${LLMWIKI_IMAGE:-urgosxd7/llmwiki:latest}
-    network_mode: host
     depends_on:
       db:
         condition: service_healthy
@@ -53,31 +57,46 @@ services:
     # dash, que lo rechaza con "Illegal option -o pipefail" y sale con 2.
     entrypoint: ["/bin/bash", "/app/scripts/apply-schemas.sh"]
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-llmwiki}:${POSTGRES_PASSWORD:-llmwiki}@127.0.0.1:${POSTGRES_HOST_PORT:-5435}/${POSTGRES_DB:-llmwiki}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-llmwiki}:${POSTGRES_PASSWORD:-llmwiki}@db:5432/${POSTGRES_DB:-llmwiki}
     restart: "no"
 
   llmwiki:
     image: ${LLMWIKI_IMAGE:-urgosxd7/llmwiki:latest}
-    network_mode: host
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    # Puerto publicado en el host (ademas de wiki-link). Nota: el gate valida el
+    # header Host contra LLMWIKI_HOST (172.30.0.10); para acceso directo el cliente
+    # debe enviar ese Host, o entrar via Caddy (mcp.josuecornejo.myaddr.tools).
+    ports:
+      - "${LLMWIKI_PORT:-4173}:${LLMWIKI_PORT:-4173}"
+    # Todo lo que este en `.env` entra al contenedor. Las variables de `environment:`
+    # de abajo GANAN sobre `env_file` y existen para fijar lo que no puede venir del
+    # host: los DSN deben usar `db:5432` (no `127.0.0.1:5435`) y el Host del gate.
+    env_file:
+      - .env
     environment:
       # MCP es el default de la imagen, pero un servidor stdio bajo `up -d` no tiene
       # stdin y sale al instante, lo que se lee como crash loop. Se pide HTTP.
       LLMWIKI_MODE: host
       LLMWIKI_PORT: ${LLMWIKI_PORT:-4173}
-      # Con host networking el entrypoint veria la IP de red del servidor y bindearia
-      # esa; loopback es la superficie correcta para poner un reverse proxy adelante.
-      # Cambiar a 0.0.0.0 NO funciona: el gate de origen rechaza el wildcard.
-      LLMWIKI_HOST: ${LLMWIKI_HOST:-127.0.0.1}
-      AKS_DATABASE_URL: postgresql://${POSTGRES_USER:-llmwiki}:${POSTGRES_PASSWORD:-llmwiki}@127.0.0.1:${POSTGRES_HOST_PORT:-5435}/${POSTGRES_DB:-llmwiki}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-llmwiki}:${POSTGRES_PASSWORD:-llmwiki}@127.0.0.1:${POSTGRES_HOST_PORT:-5435}/${POSTGRES_DB:-llmwiki}
+      # IP fija en `wiki-link`. Tiene que ser EXACTAMENTE la misma cadena que el
+      # consumidor pone en INGEST_API_BASE_URL, porque el gate compara el header
+      # `Host` con esta direccion. Cambiar a 0.0.0.0 NO funciona: el gate rechaza
+      # el wildcard y todo responde 403.
+      LLMWIKI_HOST: ${LLMWIKI_HOST:-172.30.0.10}
+      AKS_DATABASE_URL: postgresql://${POSTGRES_USER:-llmwiki}:${POSTGRES_PASSWORD:-llmwiki}@db:5432/${POSTGRES_DB:-llmwiki}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-llmwiki}:${POSTGRES_PASSWORD:-llmwiki}@db:5432/${POSTGRES_DB:-llmwiki}
       # Las dos dimensiones en una sola transaccion.
-      LLMWIKI_DIMENSIONS: wiki,kg
-      AKS_STACK_ID: ${AKS_STACK_ID:?defini AKS_STACK_ID en .env}
+      # El .env decide: `wiki` deja fuera el grafo, `wiki,kg` lo incluye.
+      LLMWIKI_DIMENSIONS: ${LLMWIKI_DIMENSIONS:-wiki}
+      # Opcional a proposito: las tools MCP reciben `stackId` por argumento, y sin
+      # esta variable el host arranca igual (solo los resources y los job tools, que
+      # no aceptan argumento, responden que no hay Stack configurado). Definila si
+      # queres un Stack fijo para resources. Ya no se exige en el .env.
+      AKS_STACK_ID: ${AKS_STACK_ID:-}
       AKS_STACK_NAME: ${AKS_STACK_NAME:-llmwiki}
       AKS_API_KEY: ${AKS_API_KEY:-}
       # Endpoint compatible con OpenAI, no necesariamente api.openai.com.
@@ -85,7 +104,8 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:?defini OPENAI_BASE_URL en .env}
       OPENAI_EMBEDDINGS_BASE_URL: ${OPENAI_EMBEDDINGS_BASE_URL:-${OPENAI_BASE_URL}}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?defini OPENAI_API_KEY en .env}
-      OPENAI_EMBEDDINGS_API_KEY: ${OPENAI_API_KEY}
+      # La key de embeddings NO es la de chat: aca van dos vendors distintos.
+      OPENAI_EMBEDDINGS_API_KEY: ${OPENAI_EMBEDDINGS_API_KEY:-${OPENAI_API_KEY}}
       LLMWIKI_MODEL: ${LLMWIKI_MODEL:-gpt-4o-mini}
       LLMWIKI_EMBEDDING_MODEL: ${LLMWIKI_EMBEDDING_MODEL:-text-embedding-3-small}
       # El lado KG lee estas tres, NO las de arriba. Si faltan sigue llamando a su
@@ -127,11 +147,51 @@ services:
       LLMWIKI_MAX_TOKENS: ${LLMWIKI_MAX_TOKENS:-4096}
       LLMWIKI_EMBED_BATCH_SIZE: ${LLMWIKI_EMBED_BATCH_SIZE:-64}
       LLMWIKI_OPENAI_REASONING_EFFORT: ${LLMWIKI_OPENAI_REASONING_EFFORT:-}
+      # ---- motor de contradicciones -------------------------------------------
+      # Dos puertas INDEPENDIENTES: el switch (intencion de pagar) y
+      # `TYPESAFE_API_KEY` (con que llamar). Ninguna sustituye a la otra: con el
+      # switch en 1 pero sin key el runtime del motor responde `undefined` sin abrir
+      # socket (medido en `contradiction-gate-barriers`). `env_file` ya trae todo
+      # `.env`; estas lineas se dejan explicitas para que el contrato del motor se
+      # lea en el compose y no dependa de un archivo no versionado.
+      # Switch vacio = motor apagado, el comportamiento de siempre; solo el
+      # literal `1` lo enciende.
+      LLMWIKI_CONTRADICTION_ENGINE: ${LLMWIKI_CONTRADICTION_ENGINE:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      # Techo por PASADA: el edge y el node pass leen el mismo numero, asi que el
+      # peor caso por cambio es el doble. Vaciar cae al default del codigo (200).
+      LLMWIKI_CONTRADICTION_MAX_PAIRS: ${LLMWIKI_CONTRADICTION_MAX_PAIRS:-}
+      # Predicados que pueden tener varios objetos legitimos para un mismo sujeto.
+      # Declararlos aca apaga la generacion de pares entre objetos distintos; NO
+      # retira findings ya escritos. `PART_OF` queda fuera a proposito: la ontologia
+      # ERP lo trata como jerarquia aciclica, asi que dos padres son una
+      # inconsistencia que el motor debe seguir viendo.
+      LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES: ${LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES:-}
+      # Vaciar NO apaga la consulta al modelo: un par sin declaracion de
+      # cardinalidad se abre como `unsettled` y se le pregunta igual, con
+      # `compatible`/`equivalent` excluidos. Lista por coma; duplicados se colapsan.
+      LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: ${LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES:-}
       LLMWIKI_ROOT: /work
     stdin_open: true
     volumes:
       - ${LLMWIKI_PROJECT:-./wiki}:/work
+    networks:
+      # `default` para llegar a `db`; `wiki-link` para que el consumidor llegue aca.
+      default: {}
+      wiki-link:
+        ipv4_address: ${LLMWIKI_HOST:-172.30.0.10}
     restart: unless-stopped
+
+networks:
+  # Red compartida con `harnes-wiki` (que la declara `external: true`). Subred e IP
+  # fijas a proposito: el gate de origen no acepta un nombre DNS ni un rango, solo
+  # la direccion literal que la app bindeo.
+  wiki-link:
+    name: wiki-link
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${WIKI_LINK_SUBNET:-172.30.0.0/24}
 
 volumes:
   postgres_data:
