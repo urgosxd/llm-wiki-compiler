@@ -135,6 +135,16 @@ export interface DimensionsRequest {
   readonly db: object;
   /** Stack the caller already resolved, when it did. */
   readonly stackId?: string;
+  /**
+   * How this document's graph extraction treats a candidate its ontology refuses.
+   *
+   * Three values, spelled here rather than imported so a published consumer needs no
+   * package it cannot install: `open` | `strict` | `persist`. Absent means the
+   * implementation's own default, which is what every caller had before this field
+   * existed — the field is forwarded verbatim to the implementation-side port and
+   * decides nothing about it.
+   */
+  readonly ontologyContract?: "open" | "strict" | "persist";
 }
 
 /**
