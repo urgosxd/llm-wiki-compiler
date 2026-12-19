@@ -21,6 +21,13 @@
  * blanks, blank means empty) and X3 pins that the result is frozen and de-duplicated,
  * because it is handed to a pure guard evaluator that must not see a list mutate
  * underneath it.
+ *
+ * M1-M3 pin the FOURTH setting (S15, `odd/tasks/predicate-cardinality.md` D1):
+ * `multiValuedPredicates`, read from `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES`
+ * through the same `readStringList`. Its default is the empty list too — which is what
+ * keeps every predicate UNKNOWN and keeps the model judging collisions — and the same
+ * CSV reading, dedupe and freeze are asserted here rather than assumed from the sibling
+ * list, because the two are parsed by one helper but exported as two settings.
  */
 
 import { describe, expect, it } from "vitest";
@@ -35,7 +42,12 @@ interface EnvCase {
 
 describe("parseContradictionEngineConfig: off by default (S10)", () => {
   it("leaves the engine disabled with the house pair ceiling when nothing is set", () => {
-    expect(parseContradictionEngineConfig({})).toEqual({ enabled: false, maxPairs: 200, exclusivePredicates: [] });
+    expect(parseContradictionEngineConfig({})).toEqual({
+      enabled: false,
+      maxPairs: 200,
+      exclusivePredicates: [],
+      multiValuedPredicates: [],
+    });
   });
 
   it("enables the engine only for exactly \"1\", after trimming", () => {
@@ -94,6 +106,31 @@ describe("parseContradictionEngineConfig: the exclusivity declaration (S14)", ()
       .exclusivePredicates;
 
     expect(declared).toEqual(["uses"]);
+    expect(Object.isFrozen(declared)).toBe(true);
+  });
+});
+
+describe("parseContradictionEngineConfig: the multi-valued declaration (S15)", () => {
+  it("declares no multi-valued predicate by default, so every predicate stays unknown", () => {
+    expect(parseContradictionEngineConfig({}).multiValuedPredicates).toEqual([]);
+  });
+
+  it("reads a comma-separated list, trimming entries and dropping the empty ones", () => {
+    const parsed = ["ACTS_IN,CONSTRAINS", "ACTS_IN, ,CONSTRAINS", ""].map(
+      (value) =>
+        parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES: value })
+          .multiValuedPredicates,
+    );
+
+    expect(parsed).toEqual([["ACTS_IN", "CONSTRAINS"], ["ACTS_IN", "CONSTRAINS"], []]);
+  });
+
+  it("returns a frozen list with duplicates collapsed to one entry", () => {
+    const declared = parseContradictionEngineConfig({
+      LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES: "ACTS_IN, ACTS_IN ",
+    }).multiValuedPredicates;
+
+    expect(declared).toEqual(["ACTS_IN"]);
     expect(Object.isFrozen(declared)).toBe(true);
   });
 });

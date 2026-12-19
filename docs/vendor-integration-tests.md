@@ -372,17 +372,26 @@ Two consequences of sharing it are worth knowing before you read the output:
 
 **The ceiling in play is not set by this command.** Neither the `package.json` script nor
 `vitest.engine-e2e.config.ts` carries a pair ceiling. The engine resolves it at run time:
-`maxPairs: readPositiveInt(env)` (`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:157`)
-reads `LLMWIKI_CONTRADICTION_MAX_PAIRS` (`:123`) and falls back to `DEFAULT_MAX_CANDIDATE_PAIRS`
-(`:71`), whose single home is `200`
+`maxPairs: readPositiveInt(env)` (`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:185`)
+reads `LLMWIKI_CONTRADICTION_MAX_PAIRS` (`:151`) and falls back to `DEFAULT_MAX_CANDIDATE_PAIRS`
+(`:88`), whose single home is `200`
 (`packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts:84`). So it is a runtime option read
 from the environment: `200` when the variable is unset, and whatever your shell says otherwise. One
-ceiling bounds BOTH passes (`engine-config.ts:32-36`), applied to the edge pass at
-`evaluate.ts:535` and to the node pass at `:646`.
+ceiling bounds BOTH passes (`engine-config.ts:31-39`), applied to the edge pass at
+`evaluate.ts:595-603` and to the node pass at `:702-706`.
+
+The same runtime reads two cardinality declarations from the environment
+(`engine-config.ts:186-187`): `LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` and
+`LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES`, both empty when unset. The seeded e2e corpus
+declares neither, so its pair stays at UNKNOWN cardinality and is still assessed; a shell that
+exports a multi-valued declaration naming that pair would suppress it before any request when the
+pair's two objects differ (a same-object opposition is never skipped) and the call budget below
+would over-state the bill. The operator reference is
+`docs/configuration/environment-variables.mdx` (section "Semantic contradiction engine (JEV)").
 
 **Billed calls at that ceiling.** One `decide()` per admitted pair: `assessSemanticConflict` makes
 exactly one call (`packages/llmwiki-kg/ts/src/core/semantic/assess.ts:351`), and each pass awaits one
-per admitted candidate in sequence (`evaluate.ts:491-492` for the edge pass, `:585-589` for the node
+per admitted candidate in sequence (`evaluate.ts:551-552` for the edge pass, `:645-649` for the node
 pass). Both passes run in one assessment, so at the ceiling:
 
 ```text

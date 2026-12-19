@@ -89,15 +89,36 @@
  * "declared multi-valued". The guards no longer guess. An undeclared predicate is
  * UNKNOWN, and unknown opens the pair for the model to judge with `compatible` and
  * `equivalent` excluded. The consequence here is the opposite of the one above: a
- * caller-supplied `multiValuedPredicates` list is what makes the engine report ZERO
- * for a pair, and it does so WITHOUT a request — a declared multi-valued pair is
- * skipped before `assessSemanticConflict` is reached, because a structural
- * non-contradiction cannot be improved by paying a vendor to agree with it.
+ * `multiValuedPredicates` declaration is what makes the engine report ZERO for a
+ * DISTINCT-OBJECT pair, and it does so WITHOUT a request — a declared multi-valued
+ * distinct-object pair is skipped before `assessSemanticConflict` is reached, because a
+ * structural non-contradiction cannot be improved by paying a vendor to agree with it.
+ * A SAME-object pair is never skipped: the cardinality branch applies only to distinct
+ * objects, and a same-object pair is admitted for its asserted opposition and decided
+ * `direct_contradiction` by `opposed_polarity` (`core/semantic/guards.ts:490-491`), which
+ * no declaration can override.
+ *
+ * ## Both declarations come from the parsed configuration (S14, S15)
+ *
+ * `runContradictionEngine` reads both lists from `deps.config` and nowhere else, because one
+ * deployment states a predicate's cardinality ONCE and the engine must not have a second,
+ * divergent answer. `config.exclusivePredicates` comes from
+ * `LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` and `config.multiValuedPredicates` from
+ * `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` (`engine-config.ts`), and BOTH flow
+ * unchanged into the suppression below — which skips only a DISTINCT-object collision — and
+ * into `assessSemanticConflict` →
+ * `buildSemanticConflictRequest` → `predicateCardinalityOf`, so the guard, the skip and the
+ * rendered `predicateCardinality` cannot disagree. Precedence is the guards' and the renderer's:
+ * a predicate named on both lists is single-valued. The NODE pass forwards NEITHER list, because
+ * a node claim's predicate is its declared class rather than a relationship type.
+ *
+ * `EvaluateCandidatesDeps` keeps both fields as optional inputs for a caller that drives
+ * `evaluateCandidates` directly; the run above the two passes has one authority.
  */
 
 import { assessSemanticConflict } from "../semantic/assess.js";
 import type { SemanticAssessmentDeps } from "../semantic/assess.js";
-import { isDeclaredMultiValued } from "../semantic/guards.js";
+import { isDeclaredMultiValued, isExclusivePredicate } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
@@ -141,9 +162,10 @@ export interface EvaluateCandidatesDeps {
    * The predicates the caller declares MULTI-VALUED, passed verbatim to the guards and
    * to the spend (S15).
    *
-   * A pair whose predicate is declared multi-valued is a structural
+   * A DISTINCT-OBJECT collision whose predicate is declared multi-valued is a structural
    * non-contradiction, so it is skipped before the classifier is asked: the guard would
-   * override the answer anyway, which would make the request pure cost. Absent and
+   * override the answer anyway, which would make the request pure cost. A same-object pair
+   * is never skipped, because the cardinality branch does not apply to it. Absent and
    * empty both mean NO declaration, i.e. unknown cardinality, which reaches the model.
    */
   readonly multiValuedPredicates?: readonly string[];
@@ -404,16 +426,6 @@ export interface RunContradictionEngineDeps {
   readonly selectEvidence?: (ids: readonly string[]) => readonly string[];
   /** Evidence the caller already validated; empty in MVP 1 (S7). */
   readonly evidenceIds?: readonly string[];
-  /** The caller's exclusivity declaration, passed through unchanged (S14). */
-  readonly exclusivePredicates?: readonly string[];
-  /**
-   * The caller's multi-valued declaration, passed through unchanged (S15).
-   *
-   * Read from the dependencies rather than the parsed configuration because no
-   * environment setting exists for it yet: it is an additive caller parameter, and
-   * absent means unknown cardinality, which is the shipped behaviour.
-   */
-  readonly multiValuedPredicates?: readonly string[];
   /**
    * The confidence floor a reported finding must reach (S17).
    *
@@ -445,9 +457,11 @@ function classifierDeps(deps: EvaluateCandidatesDeps): SemanticAssessmentDeps {
  * The two claims are the pair's own edges, normalized with the stack those edges
  * belong to, so the context of both sides is the stack the compile wrote into.
  *
- * `exclusivePredicates` is forwarded only when the caller actually declared one: the
- * semantic input declares the field optional, and an empty array and an absent field
- * are the same input to the guards, so the absent form is the honest one.
+ * Both cardinality declarations travel only when this caller actually supplied one: the
+ * semantic input declares the fields optional, an empty array and an absent field are the same
+ * input to the guards and the renderer, so the absent form is the honest one. Where they come
+ * from is the caller's business — `evaluateAdmitted` receives the run's parsed configuration
+ * list, and a direct caller of `evaluateCandidates` supplies its own.
  *
  * @param candidate - The pair to assess.
  * @param deps - The evaluation dependencies.
@@ -483,15 +497,43 @@ interface CandidateEvaluation {
 }
 
 /**
+ * Whether a candidate is a DISTINCT-OBJECT collision its predicate's declaration settles.
+ *
+ * The cardinality branch this skip mirrors applies only when the two objects differ
+ * (`core/semantic/guards.ts:473-481`): a same-object pair is admitted for its asserted
+ * opposition and decided `direct_contradiction` by `opposed_polarity`, which no declaration
+ * can override, so matching on the predicate name alone would bury a HIGH contradiction.
+ * The exclusive declaration keeps its precedence: a predicate on both lists is
+ * single-valued and never skipped.
+ *
+ * @param candidate - The pair admission is deciding about.
+ * @param deps - The injected declarations.
+ * @returns `true` only when the pair is settled without a request.
+ */
+function suppressesAsMultiValued(
+  candidate: ContradictionCandidate,
+  deps: EvaluateCandidatesDeps,
+): boolean {
+  if (candidate.touchedEdge.toEntityId === candidate.peerEdge.toEntityId) return false;
+  if (isExclusivePredicate(candidate.touchedEdge.type, deps.exclusivePredicates)) return false;
+  return isDeclaredMultiValued(candidate.touchedEdge.type, deps.multiValuedPredicates);
+}
+
+/**
  * Evaluates the candidates the ceiling admits, skipping the ones a declaration settles.
  *
  * The ceiling is applied first, so the spend bound is a bound on REQUESTS. Suppression
  * comes second and is the one skip this module performs without asking anybody: a
- * predicate the caller declared multi-valued is a structural non-contradiction, and the
- * guards would override whatever the model answered, so the request would buy nothing.
- * It is a DECLARATION rather than a heuristic, which is why it is not a confidence
+ * DISTINCT-OBJECT pair the caller declared multi-valued is a structural non-contradiction,
+ * and the guards would override whatever the model answered, so the request would buy
+ * nothing. It is a DECLARATION rather than a heuristic, which is why it is not a confidence
  * threshold in disguise and why it cannot quietly hide a broken guard: a caller who has
  * declared nothing suppresses nothing.
+ *
+ * The precedence is the guards' own: a predicate the caller declared single-valued is
+ * NEVER skipped here, even when the same name also appears on the multi-valued list,
+ * because `exclusivePredicates` wins. A same-object pair is never skipped either — the
+ * cardinality branch is about distinct objects (`suppressesAsMultiValued`).
  *
  * @param candidates - The candidates retrieval produced, in the order they must be reported.
  * @param deps - The injected client, model, evidence, ceiling and declarations.
@@ -504,9 +546,7 @@ async function evaluateAdmitted(
   const limit = Math.max(0, deps.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
   const evidenceIds = deps.evidenceIds ?? [];
   const admitted = candidates.slice(0, limit);
-  const spendable = admitted.filter(
-    (candidate) => !isDeclaredMultiValued(candidate.touchedEdge.type, deps.multiValuedPredicates),
-  );
+  const spendable = admitted.filter((candidate) => !suppressesAsMultiValued(candidate, deps));
   const assessments: CandidateAssessment[] = [];
   for (const candidate of spendable) {
     assessments.push({ candidate, assessment: await assessCandidate(candidate, deps, evidenceIds) });
@@ -560,7 +600,7 @@ export async function runContradictionEngine(
     ...(deps.selectEvidence === undefined ? {} : { selectEvidence: deps.selectEvidence }),
     ...(deps.evidenceIds === undefined ? {} : { evidenceIds: deps.evidenceIds }),
     exclusivePredicates: deps.config.exclusivePredicates,
-    ...(deps.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: deps.multiValuedPredicates }),
+    multiValuedPredicates: deps.config.multiValuedPredicates,
   });
   // The node pass comes after the edge pass so the report's order is one composition of two
   // deterministic lists rather than a function of which source answered first.

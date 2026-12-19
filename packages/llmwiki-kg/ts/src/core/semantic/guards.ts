@@ -376,12 +376,12 @@ function sharesValidityWindow(claimA: SemanticClaim, claimB: SemanticClaim): boo
 
 /**
  * Whether a caller-supplied source asserted the predicate exclusive.
- *
+ * Exported for `evaluateAdmitted`, which applies the same precedence before any request.
  * @param predicate - The predicate to look up.
  * @param exclusivePredicates - The predicates the caller's sources assert exclusive.
  * @returns `true` only when the caller named this predicate.
  */
-function isExclusivePredicate(predicate: string, exclusivePredicates: readonly string[] | undefined): boolean {
+export function isExclusivePredicate(predicate: string, exclusivePredicates: readonly string[] | undefined): boolean {
   return exclusivePredicates?.includes(predicate) ?? false;
 }
 

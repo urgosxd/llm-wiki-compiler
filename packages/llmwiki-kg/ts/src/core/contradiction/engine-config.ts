@@ -45,16 +45,33 @@
  * engine on: `"true"`, `"yes"`, `"0"` and a blank value do not, because a truthiness
  * test would enable an engine nobody asked for.
  *
- * ## The exclusivity declaration is the setting that decides whether anything is ever
- * ## detectable (S14)
+ * ## The two cardinality declarations are the settings that decide what is detectable (S14, S15)
  *
- * `exclusivePredicates` is a caller-supplied DOMAIN judgement, read here only so one
- * deployment can state it once. It is not a heuristic and this module derives nothing
- * from it: the semantic guards take it verbatim, and with it empty they decide every
- * retrieved pair `compatible` (`core/semantic/guards.ts:388-393`). Its default is
- * therefore the empty list — the shipped engine detects nothing, honestly.
+ * One predicate's cardinality is a caller-supplied DOMAIN judgement, read here so one
+ * deployment can state it in its own environment instead of in code. Both lists are
+ * parsed the same way and neither is a heuristic: this module derives nothing from them,
+ * and the semantic guards take each verbatim.
  *
- * Duplicates are collapsed and the result is frozen, because the list is handed to a
+ * - `LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` → `exclusivePredicates`: the predicates the
+ *   caller declares single-valued. The guards open a distinct-object collision under it
+ *   (`core/semantic/guards.ts:449-456`), which is what makes a contradiction detectable at
+ *   all.
+ * - `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` → `multiValuedPredicates`: the predicates
+ *   the caller declares multi-valued. The guards decide a distinct-object collision
+ *   `compatible` under it, and the engine skips such a pair before asking the classifier,
+ *   because a structural non-contradiction cannot be improved by a billed request
+ *   (`core/contradiction/evaluate.ts`).
+ *
+ * **Both default to the empty list**, which leaves every predicate with UNKNOWN cardinality:
+ * a distinct-object collision still reaches the model, so an undeclared predicate keeps the
+ * behaviour U1's C2 detection depends on (`odd/tasks/predicate-cardinality.md`, D2).
+ *
+ * **Precedence: a declaration on the exclusive list wins over the multi-valued list.** One
+ * predicate named in both is single-valued, which is the precedence the semantic guards and
+ * the rendered `predicateCardinality` already share (`core/semantic/guards.ts` rule 4,
+ * `core/semantic/questions.ts` `predicateCardinalityOf`).
+ *
+ * Duplicates are collapsed and each result is frozen, because the lists are handed to a
  * pure guard evaluator: a mutable list shared with a caller is a decision that can
  * change between two evaluations of the same pair.
  */
@@ -93,6 +110,17 @@ export interface ContradictionEngineConfig {
    * relation a contradiction is a domain judgement, not a code decision.
    */
   readonly exclusivePredicates: readonly string[];
+  /**
+   * The predicates the caller declares multi-valued, read from
+   * `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` (S15).
+   *
+   * A distinct-object collision under one of these predicates is a structural
+   * non-contradiction: the guards decide it `compatible` and the engine skips it before any
+   * request, because the guards would override the answer anyway. Empty is the shipped
+   * default, which leaves every predicate UNKNOWN and keeps the model judging collisions.
+   * A predicate named on BOTH lists is single-valued: {@link exclusivePredicates} wins.
+   */
+  readonly multiValuedPredicates: readonly string[];
 }
 
 /** The value of `LLMWIKI_CONTRADICTION_ENGINE` that enables the engine. */
@@ -147,7 +175,7 @@ function readStringList(env: EngineEnv, name: string): readonly string[] {
  *
  * @param env - The environment to read; defaults to `process.env`.
  * @returns A frozen configuration, disabled unless explicitly enabled, declaring no
- * exclusive predicate unless the caller declares one.
+ * exclusive and no multi-valued predicate unless the caller declares one.
  */
 export function parseContradictionEngineConfig(
   env: EngineEnv = process.env,
@@ -156,5 +184,6 @@ export function parseContradictionEngineConfig(
     enabled: readString(env, "LLMWIKI_CONTRADICTION_ENGINE") === ENABLED_VALUE,
     maxPairs: readPositiveInt(env),
     exclusivePredicates: readStringList(env, "LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES"),
+    multiValuedPredicates: readStringList(env, "LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES"),
   });
 }

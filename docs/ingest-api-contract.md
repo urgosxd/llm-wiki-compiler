@@ -1589,7 +1589,7 @@ are **unconditional**: a client never has to infer a fact from a missing key.
 `budget-exhausted` is emitted only by an injected engine runtime with a zero ceiling; an
 environment-configured deployment cannot produce it, because a non-positive
 `LLMWIKI_CONTRADICTION_MAX_PAIRS` falls back to the default
-(`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:121-126`).
+(`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:150-155`).
 
 `LLMWIKI_CONTRADICTION_MAX_PAIRS` is named for pairs, not for edge pairs, and it bounds
 **both** pair sources: the edge pass and the node pass each hand the classifier at most
@@ -1601,6 +1601,19 @@ and an unset variable leaves both passes at the single house default
 (`DEFAULT_MAX_CANDIDATE_PAIRS`, 200) — the same constant that answers an optionless
 `selectNodeCandidates` call and a run that judged nothing, so no report can state a ceiling
 the code did not use.
+
+Two cardinality declarations decide which pairs the engine can ask about at all, and both are
+environment settings on the same engine
+(`docs/configuration/environment-variables.mdx`, section "Semantic contradiction engine (JEV)").
+Both default to the empty list, so an unconfigured deployment leaves every relationship type at
+UNKNOWN cardinality and a distinct-object pair still reaches the model:
+`LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` declares relationship types single-valued, and
+`LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` declares them multi-valued. A pair under a
+multi-valued declaration is a structural non-contradiction: the engine settles it before any
+request, so it costs nothing, produces no finding and writes no `kg_contradiction_verdicts` row.
+A relationship type named on both lists is single-valued. No wire field in this route carries
+the declarations or their counts; what a client sees is that a declared multi-valued predicate
+yields `contradiction_assessment: "assessed"` with `contradiction_findings: 0`.
 
 The three **outcomes** are told apart by the first two fields, not by a third wire value:
 `assessed` + `0` is a graph judged and CLEAR, `assessed` + `n > 0` is a graph that contradicts itself
