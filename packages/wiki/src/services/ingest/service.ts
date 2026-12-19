@@ -71,7 +71,7 @@ import ingestTranscript from "../../ingest/transcript.js";
 import { buildDocument, enforceCharLimit, enforceMinContent } from "./document.js";
 import { classifyDocumentThreats } from "./classify-document.js";
 import { detectSourceType } from "./source-detection.js";
-import { lintRunOf, type IngestJobObserver } from "./jobs/types.js";
+import { lintRunOf, type IngestJobObserver, type IngestOntologyContract } from "./jobs/types.js";
 import type { IngestResult, SourceType, WriteStatus } from "../../utils/types.js";
 
 /** Input shape for raw-text ingestion. */
@@ -102,6 +102,15 @@ export interface IngestTextInput { title: string; text: string; source?: string 
 export interface IngestRunOptions {
   /** Classify this ingest's findings into the verdict the ingest acts on. */
   readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
+  /**
+   * How this document's graph extraction treats a candidate its ontology refuses.
+   *
+   * Forwarded verbatim as `DimensionsRequest.ontologyContract`, and to the internal resolution
+   * through the same option, so a caller that named a contract and a caller that injected a port
+   * cannot disagree about it. ABSENT is the implementation's default: the persist-equivalent path
+   * every caller reached before this option existed.
+   */
+  readonly ontologyContract?: IngestOntologyContract;
 }
 
 /**
@@ -751,9 +760,11 @@ async function ingestIntoStack(
   //
   // `env` reaches the resolution because it carries the dimension switch, the Stack name and
   // the connection string; `stackId` settles the one question this run answered.
-  const resolved = port === undefined
-    ? resolveDimensions({ root, db: dimensionsDb.db, env, stackId })
-    : port.resolve({ only: INGEST_DIMENSIONS, env, root, db: dimensionsDb.db, stackId });
+  // The SAME option on both branches: an injected port and the internal resolution answer the
+  // same question, and spreading it only when present keeps an unnamed contract absent.
+  const contract = runOptions.ontologyContract === undefined ? {} : { ontologyContract: runOptions.ontologyContract };
+  const resolved = port === undefined ? resolveDimensions({ root, db: dimensionsDb.db, env, stackId, ...contract })
+    : port.resolve({ only: INGEST_DIMENSIONS, env, root, db: dimensionsDb.db, stackId, ...contract });
   const outcome: IngestOutcome = await ingestDimensions(
     dimensionsDb.db,
     stackId,
@@ -896,6 +907,8 @@ export async function ingestSourceWithDimensions(
  *   is missing, when it names none and a database is configured.
  * @param port - The dimensions, injected by the caller that owns them. Omitted means
  *   "resolve internally", exactly as before; see {@link writeToDimensions}.
+ * @param runOptions - What this run's caller says about its findings and its graph extraction;
+ *   absent for a caller with nothing to say, which is the persist-equivalent path.
  * @returns Saved filename, character count, truncation flag, source URI, and source type.
  * @throws {LockBusyError} When another mutation holds the project lock.
  */
@@ -904,10 +917,9 @@ export async function ingestSource(
   source: string,
   observer?: IngestJobObserver,
   env: NodeJS.ProcessEnv = process.env,
-  stack: IngestStackArgument = {},
-  port?: DimensionsPort<Dimension>,
+  stack: IngestStackArgument = {}, port?: DimensionsPort<Dimension>, runOptions: IngestRunOptions = {},
 ): Promise<IngestResult> {
-  const { result } = await ingestSourceWithDimensions(root, source, observer, env, stack, port);
+  const { result } = await ingestSourceWithDimensions(root, source, observer, env, stack, port, runOptions);
   return result;
 }
 

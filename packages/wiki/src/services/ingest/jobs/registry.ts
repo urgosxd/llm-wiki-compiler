@@ -47,6 +47,7 @@ import {
   type CompileDimensionState,
   type IngestDimensionState,
   type IngestJob,
+  type IngestOntologyContract,
   type JobLintState,
   type JobLintSteps,
 } from "./types.js";
@@ -91,8 +92,14 @@ export interface JobRegistry {
    * and the choice belongs to the request. Omitted, the job belongs to no Stack: the host
    * refuses that request by name instead of substituting the Stack its own environment
    * names.
+   *
+   * `ontologyContract` is the EFFECTIVE admission contract the request settled, when it
+   * settled one. It rides on the creation call for the same reason `stackId` does: the work
+   * runs after the response is answered, so the record is the only thing that can carry it to
+   * the runner and to a client reading the snapshot. Omitted means "no contract was named",
+   * which is the legacy shape and runs the default.
    */
-  create(source: string, now: Date, stackId?: string): IngestJob;
+  create(source: string, now: Date, stackId?: string, ontologyContract?: IngestOntologyContract): IngestJob;
   /** Current snapshot of `id`, or `undefined` when unknown, evicted, or expired. */
   get(id: string): IngestJob | undefined;
   /** Every retained job, newest first. */
@@ -267,7 +274,7 @@ export function createJobRegistry(): RecoverableJobRegistry {
   const jobs = new Map<string, IngestJob>();
 
   return {
-    create(source, now, stackId) {
+    create(source, now, stackId, ontologyContract) {
       const at = now.toISOString();
       const job: IngestJob = {
         id: `ing_${ulid()}`,
@@ -276,6 +283,9 @@ export function createJobRegistry(): RecoverableJobRegistry {
         updatedAt: at,
         ingest: queuedIngestState(),
         compile: queuedCompileState(),
+        // Spread only when a contract was named: a job created without one keeps the
+        // snapshot shape it always had, which is what a legacy row reads back as.
+        ...(ontologyContract === undefined ? {} : { ontologyContract }),
       };
       jobs.set(job.id, job);
       evictOverflow(jobs);

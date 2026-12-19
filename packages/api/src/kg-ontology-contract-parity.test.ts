@@ -63,6 +63,10 @@ import { createApp } from "@repo/kg/server";
 import { perRunDatabase } from "@repo/kg/testing/per-run-database";
 import { resolveDimensions } from "@repo/wiki/dimensions-activation";
 import { listenOn } from "@repo/wiki/http-listen";
+import {
+  ONTOLOGY_CONTRACT_BODY as BODY,
+  ONTOLOGY_CONTRACT_TRIPLETS as TRIPLETS,
+} from "./host/ontology-contract-fixture.js";
 
 /** The server the run's per-process database is provisioned on, resolved as CI resolves it. */
 const SERVER_URL =
@@ -117,27 +121,6 @@ const scratch = await mkdtemp(join(tmpdir(), "kg-contract-parity-"));
 /** The declaration both entry points enforce: two entity types and exactly one verb. */
 const DECLARATION = { entityTypes: ["COMPANY", "PERSON"], relationshipTypes: ["EMPLOYS"] };
 
-/** One document body, short enough to chunk once, so extraction makes exactly one call. */
-const BODY = "Acme employs Ada. Globex acquired Nobody. Zorp employs Beacon.";
-
-/** The three triplets the stubbed model returns: one admitted, two refused, two reasons. */
-const TRIPLETS = [
-  {
-    subject: { name: "Acme", type: "COMPANY" },
-    relation: { type: "EMPLOYS" },
-    object: { name: "Ada", type: "PERSON" },
-  },
-  {
-    subject: { name: "Globex", type: "COMPANY" },
-    relation: { type: "ACQUIRED" },
-    object: { name: "Nobody", type: "PERSON" },
-  },
-  {
-    subject: { name: "Zorp", type: "ALIEN_CONSTRUCT" },
-    relation: { type: "EMPLOYS" },
-    object: { name: "Beacon", type: "PERSON" },
-  },
-];
 
 /** One stored graph row, as the class columns describe it. */
 interface GraphRow extends Record<string, unknown> {

@@ -79,5 +79,9 @@ export function prepareCoreExports(core: CoreModule, databaseUrl: string) {
     // reason as the two readers above: the adapter reaches it through the BARREL, so a factory that
     // omitted it would answer `undefined` at ACCESS time rather than fail at the type level.
     createBlockEntities: core.createBlockEntities,
+    // The `strict` drop filter the dimension applies over the extraction it just paid for.
+    // Forwarded for the same reason as the three above: the adapter reaches it through the
+    // BARREL, and a stub here would prove a rule the shipped one never ran.
+    admittedExtraction: core.admittedExtraction,
   };
 }

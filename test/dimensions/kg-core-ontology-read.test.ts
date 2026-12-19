@@ -21,7 +21,7 @@
  *     believe the graph is constrained when it is not.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const chunkAndEmbed = vi.fn();
 const extractGraphFromChunks = vi.fn();
@@ -46,13 +46,30 @@ const storedOntologyStub = vi.hoisted(() => ({
     | ((stackId: string, databaseUrl?: string) => Promise<unknown>),
 }));
 
+/**
+ * The REAL extractor, captured from the barrel inside the factory below.
+ *
+ * The contract-seam cases drive it instead of the stub, because what proves the
+ * `open` path ran is the extractor's own behaviour and not a name that travelled:
+ * the same canned model answer is refused under the enforcing path and admitted
+ * under `open`.
+ */
+const realExtractor = vi.hoisted(() => ({
+  current: undefined as undefined | ((...args: unknown[]) => Promise<unknown>),
+}));
+
 // `readStackOntology` is deliberately the REAL implementation, not a stub: the
 // property under test is that a stored declaration is validated and a malformed
 // one fails the run, and a stub could only assert that the dimension called
 // something. Tests may import packages freely; only `src/` may not.
-vi.mock("@repo/kg", async () => {
+vi.mock("@repo/kg", async (importOriginal) => {
   const core = await import("@repo/kg/core-index");
   const { prepareCoreExports } = await import("./kg-core-mock.js");
+  // The UNMOCKED extractor, for the contract-seam cases below: the barrel this
+  // factory replaces is the only door this suite has to it, so the real function is
+  // taken from `importOriginal` rather than from the mock being built here.
+  const actual = await importOriginal<typeof core>();
+  realExtractor.current = actual.extractGraphFromChunks as unknown as typeof realExtractor.current;
   return {
     chunkAndEmbed,
     extractGraphFromChunks,
@@ -272,4 +289,171 @@ describe("kg dimension default ontology source", () => {
       expect.objectContaining({ entityTypes: expect.arrayContaining(["COMPANY"]) }),
     );
   });
+});
+
+/** The chat backend a seam case installs, so the real extractor reaches a fetch stub. */
+const CHAT_BACKEND = {
+  baseURL: "https://wiki-chat.invalid/v1",
+  apiKey: "test-key-not-real",
+  model: "wiki-chat-model",
+};
+
+/** One triplet whose entity type the declaration never named. */
+const OUT_OF_ONTOLOGY = {
+  subject: { type: "ALIEN_CONSTRUCT", name: "Vex" },
+  relation: { type: "SUPPLIES" },
+  object: { type: "COMPANY", name: "Nobody" },
+};
+
+/** The rows a prepared run carries into its compile — the point the contract is consumed at. */
+interface SeamRows {
+  readonly entities: readonly { name: string; type: string; ontologyVerdict?: string }[];
+  readonly relationships: readonly { type: string; ontologyVerdict?: string }[];
+  readonly rejected: readonly unknown[];
+}
+
+/** The rows one prepared handle carries, narrowed from the port's opaque handle. */
+function rowsOf(prepared: { readonly handle: unknown }): SeamRows {
+  return prepared.handle as SeamRows;
+}
+
+/** The entity `type` field of the outgoing tool schema, read from a recorded request body. */
+function entityTypeFieldOf(body: unknown): Record<string, unknown> {
+  interface Schema {
+    readonly tools?: readonly {
+      readonly function?: {
+        readonly parameters?: {
+          readonly $defs?: {
+            readonly Entity?: { readonly properties?: Record<string, Record<string, unknown>> };
+          };
+        };
+      };
+    }[];
+  }
+  const tools = (body as Schema | undefined)?.tools;
+  return tools?.[0]?.function?.parameters?.$defs?.Entity?.properties?.["type"] ?? {};
+}
+
+/**
+ * Stub the chat endpoint with one canned tool-call answer.
+ *
+ * The provider is the one seam these cases replace: the real extractor is driven
+ * end to end, and a canned answer is the only way to make the model emit a type
+ * the declaration never named.
+ */
+function stubModel(payload: unknown): { readonly bodies: unknown[] } {
+  const bodies: unknown[] = [];
+  const envelope = {
+    choices: [
+      {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { type: "function", function: { name: "KGSchema", arguments: JSON.stringify(payload) } },
+          ],
+        },
+      },
+    ],
+  };
+  vi.stubGlobal("fetch", async (_url: unknown, init?: RequestInit): Promise<Response> => {
+    bodies.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"));
+    return new Response(JSON.stringify(envelope), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+  return { bodies };
+}
+
+/** Drive the REAL extractor, so the contract's effect is the extractor's own answer. */
+function installRealExtractor(): void {
+  const real = realExtractor.current;
+  if (real === undefined) throw new Error("the barrel mock captured no real extractor");
+  extractGraphFromChunks.mockImplementation(real);
+}
+
+/** A dimension bound to a declared Stack, driving the real extractor under `contract`. */
+function seamDimension(contract?: "open" | "strict" | "persist") {
+  return createKgDimension({
+    stackId: "s",
+    stackName: "demo",
+    ontology: ONTOLOGY,
+    readExtractedChunkHashes: async () => new Set<string>(),
+    describeEmbeddingBackend: () => undefined,
+    describeChatBackend: () => CHAT_BACKEND,
+    ...(contract === undefined ? {} : { contract }),
+  });
+}
+
+/** Case (a): absent stays byte-identical to today — three arguments, enforcing path. */
+async function absentContractKeepsToday(): Promise<void> {
+  const { bodies } = stubModel({ triplets: [OUT_OF_ONTOLOGY] });
+
+  const rows = rowsOf(await seamDimension().prepare({ ...INPUT, document: INPUT.body }));
+
+  // Call arity is observable to spies: absent stays byte-identical to today, which
+  // is the enforcing path keeping the rows it refused, each with its class.
+  expect(extractGraphFromChunks.mock.calls[0]).toHaveLength(3);
+  expect(bodies).toHaveLength(1);
+  expect(entityTypeFieldOf(bodies[0])["enum"]).toContain("COMPANY");
+  expect(rows.entities).toEqual([
+    expect.objectContaining({ name: "Vex", type: "ALIEN_CONSTRUCT", ontologyVerdict: "rejected" }),
+    expect.objectContaining({ name: "Nobody", type: "COMPANY", ontologyVerdict: "accepted" }),
+  ]);
+  expect(rows.relationships).toEqual([
+    expect.objectContaining({ type: "SUPPLIES", ontologyVerdict: "rejected" }),
+  ]);
+  expect(rows.rejected).toHaveLength(1);
+}
+
+/** Case (b): `strict` removes the refused rows at the seam before anything is written. */
+async function strictRemovesRefusedRows(): Promise<void> {
+  stubModel({ triplets: [OUT_OF_ONTOLOGY] });
+
+  const rows = rowsOf(await seamDimension("strict").prepare({ ...INPUT, document: INPUT.body }));
+
+  expect(extractGraphFromChunks.mock.calls[0]).toHaveLength(4);
+  expect(extractGraphFromChunks.mock.calls[0]?.[3]).toEqual({ contract: "strict" });
+  // The refused endpoint and its edge are gone from the rows this run carries into
+  // the write, while the audit still counts what the ontology turned away.
+  expect(rows.entities.map((entity) => entity.name)).toEqual(["Nobody"]);
+  expect(rows.relationships).toEqual([]);
+  expect(rows.rejected).toHaveLength(1);
+}
+
+/** Case (c): `open` really reaches the extractor's open path — no imposed ontology. */
+async function openTakesTheOpenPath(): Promise<void> {
+  const { bodies } = stubModel({ triplets: [OUT_OF_ONTOLOGY] });
+
+  const rows = rowsOf(await seamDimension("open").prepare({ ...INPUT, document: INPUT.body }));
+
+  // The catalog oriented the model instead of admitting: the entity type field
+  // carries no `enum` to fall outside of, and the out-of-catalog type reaches the
+  // graph as an admitted row with the wording the model proposed.
+  expect(entityTypeFieldOf(bodies[0])["enum"]).toBeUndefined();
+  expect(rows.entities.map((entity) => [entity.name, entity.type])).toEqual([
+    ["Vex", "ALIEN_CONSTRUCT"],
+    ["Nobody", "COMPANY"],
+  ]);
+  expect(rows.entities.every((entity) => entity.ontologyVerdict === "accepted")).toBe(true);
+  expect(rows.rejected).toEqual([]);
+}
+
+describe("kg dimension ontology contract seam", () => {
+  beforeEach(() => {
+    stubCore();
+    installRealExtractor();
+    vi.stubEnv("EXTRACTION_PROVIDER", undefined);
+    vi.stubEnv("EXTRACTION_MODEL", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps the three-argument call and today's rows when no contract is named", absentContractKeepsToday);
+  it("removes the rows the ontology refused when the contract is strict", strictRemovesRefusedRows);
+  it("takes the open path — no imposed ontology — when the contract is open", openTakesTheOpenPath);
 });

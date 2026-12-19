@@ -136,6 +136,12 @@ export function createDimensionsPort(): DimensionsPort<ResolvedDimension> {
         env: request.env,
         only: narrowOnly(request.only),
         stackId: request.stackId,
+        // Forwarded ONLY when the caller stated one: an absent contract is the
+        // implementation's default, and an explicit `undefined` on the seam would be
+        // the port deciding the question it forwards.
+        ...(request.ontologyContract === undefined
+          ? {}
+          : { ontologyContract: request.ontologyContract }),
       });
     },
   };

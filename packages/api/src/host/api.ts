@@ -89,7 +89,7 @@ import { resolveIngestJobStuckAfterMs } from "@repo/wiki/job-status";
 import type { JobStatusOptions } from "@repo/wiki/job-status";
 import { resolveMirrorFlushTimeoutMs } from "@repo/wiki/job-durable-registry";
 import type { IngestJobMirrorQueue } from "@repo/wiki/job-durable-registry";
-import type { IngestJob, IngestJobAccepted } from "@repo/wiki/job-types";
+import type { IngestJob, IngestJobAccepted, IngestOntologyContract } from "@repo/wiki/job-types";
 import type { CompileResult, IngestResult } from "@repo/wiki/utils-types";
 import { requireDimensionsPort, stackIdProblem } from "@repo/foundation";
 import { buildIngestEnv } from "@repo/wiki/ingest-env";
@@ -105,6 +105,7 @@ import {
   respondToThrow,
 } from "./api-resolutions.js";
 import { handleRetractionRequest } from "./api-retraction.js";
+import { DEFAULT_ONTOLOGY_CONTRACT, retryRequestOf, settleOntologyContract } from "./api-ontology-contract.js";
 
 /**
  * The dimensions port this mount threads to the ingest service.
@@ -146,6 +147,15 @@ export interface IngestRequest {
    * retracts; `undefined` and `false` select the ordinary ingest, any other value is a `400`.
    */
   readonly retract?: unknown;
+  /**
+   * The EFFECTIVE ontology contract this run's graph extraction obeys.
+   *
+   * Settled from the `ontology_contract` query parameter (`./api-ontology-contract.ts`) and
+   * carried here so both the async and the sync path read one value. Optional because a caller
+   * that constructs a request without one — the retry of a legacy row — takes the default, which
+   * is today's persist-equivalent behaviour.
+   */
+  readonly ontologyContract?: IngestOntologyContract;
 }
 
 /**
@@ -221,6 +231,7 @@ function acceptAsyncIngest(
 ): void {
   const { source, stackId } = request;
   const compile = request.compile !== false;
+  const ontologyContract = request.ontologyContract ?? DEFAULT_ONTOLOGY_CONTRACT;
   const registry = deps.ingestJobs;
   if (registry === undefined) {
     writeJsonError(res, 503, "jobs_unavailable", "this host does not track ingest jobs");
@@ -238,14 +249,17 @@ function acceptAsyncIngest(
     return;
   }
   // The Stack travels into the MIRROR, not only into the pipeline: the durable row is
-  // what a client reads back by id, so a job named in B must be findable under B.
-  const job = registry.create(source, new Date(), stackId);
+  // what a client reads back by id, so a job named in B must be findable under B. The contract
+  // rides the same call for the same reason: the run starts after this response is answered, so
+  // the record is what carries it to the runner and to a client polling the snapshot.
+  const job = registry.create(source, new Date(), stackId, ontologyContract);
   const accepted: IngestJobAccepted = {
     jobId: job.id,
     status: job.ingest.status,
     stage: "queued",
     ingest: job.ingest,
     compile: job.compile,
+    ontologyContract,
   };
   writeJson(res, 202, accepted);
   // The Stack travels ON the job: the work starts after this response is answered, so
@@ -318,6 +332,10 @@ async function readIngestRequest(
     writeJsonError(res, 400, "invalid_request", "body must be {\"source\": \"<url-or-path>\"}");
     return undefined;
   }
+  // BEFORE any Stack lookup, job or row: a value outside the enum is refused with KG's own
+  // 422, so nothing can be accepted under a contract the caller did not ask for.
+  const ontologyContract = settleOntologyContract(req, res);
+  if (ontologyContract === undefined) return undefined;
   const named = namedStackOf(req, request, res);
   if (named === undefined) return undefined;
   const stackId = named.value;
@@ -332,7 +350,7 @@ async function readIngestRequest(
     writeStackRefusal(res, refusal);
     return undefined;
   }
-  return { ...request, source, ...(stackId === undefined ? {} : { stackId }) };
+  return { ...request, source, ontologyContract, ...(stackId === undefined ? {} : { stackId }) };
 }
 
 /**
@@ -440,12 +458,8 @@ async function runSyncIngest(
     // previous assign-and-restore could not promise.
     const env = buildIngestEnv(request.stackId);
     const ingested: IngestResult = await ingestSource(
-      root,
-      request.source,
-      undefined,
-      env,
-      {},
-      dimensionsPort,
+      root, request.source, undefined, env, {}, dimensionsPort,
+      { ontologyContract: request.ontologyContract ?? DEFAULT_ONTOLOGY_CONTRACT },
     );
     const compiled: CompileResult | null =
       request.compile === false
@@ -841,7 +855,8 @@ async function handleJobRetry(
       writeJsonError(res, 409, "job_still_working", retryRefusalMessage(job));
       return;
     }
-    acceptAsyncIngest(root, { source: job.source, stackId: target.stackId }, res, deps);
+    // The stored snapshot's own contract travels with the retry; see `retryRequestOf`.
+    acceptAsyncIngest(root, retryRequestOf(job, target.stackId), res, deps);
   } catch (error) {
     respondToThrow(res, root, error);
   } finally {

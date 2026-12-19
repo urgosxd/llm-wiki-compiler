@@ -461,6 +461,8 @@ function stackBoundRegistry(
  * @param source - Source identity of the job being created.
  * @param now - Creation timestamp.
  * @param stackId - The Stack the request named, when it named one.
+ * @param ontologyContract - The EFFECTIVE contract the request settled, when the caller settled
+ *   one; forwarded so the job this wrapper mirrors carries it exactly as the in-memory one does.
  * @param queue - Write queue every wrapper shares, so one close flushes them all.
  * @returns The created job.
  * @throws {StackAuthorityError} when the job names no Stack.
@@ -471,14 +473,15 @@ function createNamedJob(
   db: DimensionsHandle,
   source: string,
   now: Date,
-  stackId: string | undefined,
+  // The contract's type is the registry's own fourth parameter, so this file cannot drift from it.
+  stackId: string | undefined, ontologyContract: Parameters<JobRegistry["create"]>[3],
   queue: IngestJobMirrorQueue | undefined,
 ): ReturnType<JobRegistry["create"]> {
   if (stackId === undefined || stackId.trim() === "") {
     throw new StackAuthorityError(unnamedJobStackRefusal(DURABLE_REGISTRY_CONTEXT));
   }
   const owner = createDurableJobRegistry(live, { db, stackId, onError: reportMirrorFailure, queue });
-  const job = owner.create(source, now, stackId);
+  const job = owner.create(source, now, stackId, ontologyContract);
   for (const id of [...owners.keys()]) if (live.get(id) === undefined) owners.delete(id);
   owners.set(job.id, owner);
   return job;
@@ -508,8 +511,8 @@ function unboundStackRegistry(
   /** The wrapper that owns `id`, falling back to the live store for a job nothing created here. */
   const ownerOf = (id: string): RecoverableJobRegistry => owners.get(id) ?? live;
   return {
-    create: (source, now, stackId) =>
-      createNamedJob(live, owners, dimensionsDb.db, source, now, stackId, queue),
+    create: (source, now, stackId, ontologyContract) =>
+      createNamedJob(live, owners, dimensionsDb.db, source, now, stackId, ontologyContract, queue),
     get: (id) => live.get(id),
     list: () => live.list(),
     patchIngest: (id, patch, now) => ownerOf(id).patchIngest(id, patch, now),

@@ -373,8 +373,10 @@ export function createDurableJobRegistry(
   };
 
   return {
-    create(source, now, stackId) {
-      const job = inner.create(source, now, stackId);
+    create(source, now, stackId, ontologyContract) {
+      // Forwarded verbatim: the contract is part of the snapshot this wrapper mirrors, so a
+      // wrapper that dropped it would persist a record whose run obeys another contract.
+      const job = inner.create(source, now, stackId, ontologyContract);
       if (stackId !== undefined) stacksByJob.set(job.id, stackId);
       // The Stack comes from THIS call, not from the wrapper's construction: a wrapper
       // built for one Stack must still mirror a job the caller created in another.

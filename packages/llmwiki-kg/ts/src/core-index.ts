@@ -229,6 +229,16 @@ export { capTripletsPerChunk, DEFAULT_MAX_TRIPLETS_PER_CHUNK } from "./core/grap
 export type { TripletTruncation } from "./core/graph-prompt.js";
 export type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from "./core/graph-extraction.js";
 
+// What the `strict` admission contract removes, published so NO caller re-implements it.
+//
+// Exported through this barrel because the compiler's `kg` dimension is the second consumer
+// of the same rule: the graph's own ingest route applies it over its extraction
+// (`routes/ingest/compile-chunks.ts`) and the dimension applies it over
+// `extractGraphFromChunks`' answer, and two copies of "what strict drops" would let one path
+// keep a row the other refused. The barrel is the door the dimension can name without
+// putting a storage-shaped subpath on the package's public face.
+export { admittedExtraction } from "./routes/ingest/compile-chunks.js";
+
 export { buildCandidateSpans, candidateEvidence } from "./routes/ingest/candidates.js";
 export type { CandidateSpan } from "./routes/ingest/candidates.js";
 

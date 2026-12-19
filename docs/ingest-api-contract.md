@@ -531,7 +531,10 @@ export function writeJsonError(
 
 So when a **route** answers an error itself, the envelope is
 `{"error":{"code":"…","message":"…"}}` — not the FastAPI `{"detail": …}` shape the KG surface
-uses. A client must branch on `error.code`.
+uses. A client must branch on `error.code`. There is exactly ONE exception on this surface: an
+invalid `?ontology_contract=` on `POST /api/ingest` answers `422` with the graph package's own
+`{"detail": […]}` body, because the two surfaces must not grow two rules for the same parameter
+(§5.1).
 
 **One response on this surface is not written that way, and a client must be ready for it.**
 `writeFallbackError` (`packages/api/src/host/server.ts:698-702`) answers a bare `500` with an
@@ -558,8 +561,8 @@ can describe its body.
 
 **Request.** Validated by **hand-rolled parsing, not a Zod schema**: `readJsonBody`
 (`packages/api/src/host/api-resolutions.ts:93-115`) then `readIngestRequest`
-(`packages/api/src/host/api.ts:288-314`). The accepted shape is the `IngestRequest` interface
-(`packages/api/src/host/api.ts:117-139`), quoted:
+(`packages/api/src/host/api.ts:320-354`). The accepted shape is the `IngestRequest` interface
+(`packages/api/src/host/api.ts:120-159`), quoted:
 
 ```ts
 interface IngestRequest {
@@ -575,6 +578,15 @@ interface IngestRequest {
    * cannot apply rather than rebuilding it the way `compile` and `async` rebuild a request.
    */
   readonly retract?: unknown;
+  /**
+   * The EFFECTIVE ontology contract this run's graph extraction obeys.
+   *
+   * Settled from the `ontology_contract` query parameter (`./api-ontology-contract.ts`) and
+   * carried here so both the async and the sync path read one value. Optional because a caller
+   * that constructs a request without one — the retry of a legacy row — takes the default, which
+   * is today's persist-equivalent behaviour.
+   */
+  readonly ontologyContract?: IngestOntologyContract;
 }
 ```
 
@@ -586,15 +598,71 @@ interface IngestRequest {
 | `stackId` | string | conditional | none | shape-checked by `stackIdProblem` → `400`; with a database configured, a request that names **no** Stack is refused `409` | `api.ts:331-343`, `:361-375` |
 | `retract` | `unknown`, and only the boolean `true` retracts | no | absent (ingests) | `absent` and `false` select the ORDINARY ingest; every other value selects the REMOVAL branch (`request.retract !== undefined && request.retract !== false`, `api.ts:285-288`), which then refuses anything but the boolean `true` with `400 invalid_request` — `"retract" must be the boolean "true"; received a "<typeof>".` (`api-retraction.ts:106-108`, `:179-186`) and also refuses `async` and `compile: false` (§5.1.1). The type is validated rather than read leniently **because the ordinary ingest does the opposite**: it would re-ingest the source and clear its mark | `api.ts:148`, `:285-288`, `api-retraction.ts:106` |
 
+**Query parameter `ontology_contract`.** Beside the body, the endpoint reads ONE query parameter —
+the admission contract the graph extraction runs under — and validates it with the knowledge-graph
+package's own object schema (`settleOntologyContract`,
+`packages/api/src/host/api-ontology-contract.ts:89-103`):
+
+| Parameter | Type | Required | Default | Bounds / validation | Source |
+| --- | --- | --- | --- | --- | --- |
+| `ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"persist"` — today's behaviour, see below | closed enum; a repeated parameter takes the **last** occurrence; any other value, the empty string included, is refused `422` | `api-ontology-contract.ts:59`, `:67`, `:76-79`, `:89-103` |
+
+What the three values do to the extraction:
+
+- `open` takes the extractor's open path (`openChunkTriplets`,
+  `packages/llmwiki-kg/ts/src/core/graph-extraction.ts:264`): the Stack's
+  declaration orients the model instead of admitting, so a candidate outside it is admitted with
+  the type and predicate the model proposed.
+- `strict` enforces the declaration and DROPS a refused triplet at the admission seam
+  (`admittedExtraction`, `packages/wiki/src/dimensions/kg/index.ts:1046`).
+- `persist` enforces the declaration and KEEPS the refused triplet carrying its class; the
+  extraction reports it and the run stores it.
+
+**An absent parameter means today's behaviour, and the EFFECTIVE contract published is
+`persist`.** The host path enforced the Stack's declaration and kept what it refused before this
+parameter existed, so `persist` IS that behaviour under its name; the 202 body and the job snapshot
+report `persist` when you send no parameter. **This is a deliberate divergence from the graph
+package, whose per-document routes default `open`**
+(`packages/llmwiki-kg/ts/src/routes/ingest/request.ts:183`, §6.1): a changed default would alter
+every existing caller's graph unasked, so "identical to today" wins. Ask for `open` explicitly with
+`?ontology_contract=open`.
+
+**An invalid value answers `422`, and it is the ONE `422` on this mount.** An unknown value or an
+empty one (`?ontology_contract=`) is refused with the graph package's own validation body
+(`toFastApiValidationError`, `api-ontology-contract.ts:101-102`) rather than the
+`{"error":{"code","message"}}` envelope every other refusal here uses — the two surfaces must not
+grow two rules for the same parameter. For `?ontology_contract=bogus` the body is:
+
+```json
+{
+  "detail": [
+    {
+      "type": "literal_error",
+      "loc": ["query", "ontology_contract"],
+      "msg": "Input should be 'open', 'strict' or 'persist'",
+      "input": "bogus",
+      "ctx": { "expected": "'open', 'strict' or 'persist'" }
+    }
+  ]
+}
+```
+
+The refusal happens while the request is read, BEFORE any Stack lookup, job or row: no job is
+created, no stored row changes, and nothing is accepted under a contract you did not ask for.
+
 **Unknown fields are silently ignored, not rejected.** The handler *casts* the parsed body instead
 of validating it — `const request = body.value as IngestRequest | undefined`
-(`packages/api/src/host/api.ts:315`) — and spreads the object into the request as it stands at
-`:335`. Only the five fields above are ever read, each against the one value it means
-(`typeof` for `source`, `===`/`!==` for the four flags and ids, plus the `typeof` refusal a
+(`packages/api/src/host/api.ts:329`) — and spreads the object into the request as it stands at
+`:353`. Only the five fields above are ever read from the **body**, each against the one value it
+means (`typeof` for `source`, `===`/`!==` for the four flags and ids, plus the `typeof` refusal a
 non-boolean `retract` earns); the cast keeps every unknown field in the object, unread. So
 `{"Source": "https://…"}` is a `400` for a missing `source`, while
-`{"source": "https://…", "extra": 1}` is a normal `200` with `extra` never read. **The contract is
-the five fields above, and only those five are read.**
+`{"source": "https://…", "extra": 1}` is a normal `200` with `extra` never read. `ontologyContract`
+is the one other member of `IngestRequest`, and the body never sets it: `readIngestRequest` settles
+it from the `ontology_contract` query parameter and writes that value into the returned object
+(`packages/api/src/host/api.ts:337-338`, `:353`), so a body carrying `"ontologyContract"` is
+overwritten, never obeyed. **The body contract is the five fields above, and only those five are
+read.**
 
 Bounds a frontend must know before it hits them:
 
@@ -650,7 +718,8 @@ Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:437
 
 **Success — asynchronous (`"async": true`): `202`**
 
-`IngestJobAccepted` (`packages/api/src/host/api.ts:233-239`, written at `:240`):
+`IngestJobAccepted` (`packages/wiki/src/services/ingest/jobs/types.ts:1494-1508`, written at
+`packages/api/src/host/api.ts:264`):
 
 ```ts
 export interface IngestJobAccepted {
@@ -659,8 +728,13 @@ export interface IngestJobAccepted {
   readonly stage: IngestStage | "queued";
   readonly ingest: IngestDimensionState;
   readonly compile: CompileDimensionState;
+  readonly ontologyContract: IngestOntologyContract;
 }
 ```
+
+`ontologyContract` is the **EFFECTIVE** contract — `persist` when you sent no
+`?ontology_contract=`, the value you sent otherwise, never a raw echo — and it is REQUIRED on this
+body, so the accept itself tells you how the run will treat the ontology.
 
 ```json
 {
@@ -668,7 +742,8 @@ export interface IngestJobAccepted {
   "status": "queued",
   "stage": "queued",
   "ingest": { "status": "queued", "attempts": [] },
-  "compile": { "status": "queued", "progress": null }
+  "compile": { "status": "queued", "progress": null },
+  "ontologyContract": "persist"
 }
 ```
 
@@ -680,6 +755,7 @@ export interface IngestJobAccepted {
 | `400` | `{"error":{"code":"invalid_request","message":"body is not valid JSON"}}` | via `api.ts:293-296` | **Fatal** | Nothing |
 | `400` | `{"error":{"code":"invalid_request","message":"body must be {\"source\": \"<url-or-path>\"}"}}` | `api.ts:298-302` | **Fatal** | Nothing |
 | `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem text>"}}` | `api.ts:336-342` | **Fatal** (fix the id) | Nothing |
+| `422` | `{"detail":[{"type":"literal_error","loc":["query","ontology_contract"],"msg":"Input should be 'open', 'strict' or 'persist'","input":"<the sent value>","ctx":{"expected":"'open', 'strict' or 'persist'"}}]}` | `api-ontology-contract.ts:101-102`, called from `api.ts:337-338` | **Fatal** for this request (fix the value) — the ONE `422` on this mount, and its body is the graph package's, not `{error:{code,message}}` | Nothing — no job is created and no stored row changes |
 | `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `api.ts:465-472` | **Fatal** — the client is misdeployed (see §2.5) | Nothing |
 | `409` | `{"error":{"code":"stack_unnamed","message":"This request named no Stack, and a database is configured: name one with ?stackId=."}}` | `packages/wiki/src/viewer/respond.ts:61-67`, written by `writeStackRefusal` (`respond.ts:113-115`) from `api.ts:312-315` | **Must branch** — add `?stackId=` (or `stackId` in the body) and retry | Nothing |
 | `404` | `{"error":{"code":"unknown_stack","message":"No Stack '<id>' exists."}}` | `respond.ts:81-91` | **Must branch** — a wrong Stack id, not a retry | Nothing |
@@ -940,7 +1016,10 @@ first (`:357-370`). Live entries win over durable ones with the same id (`:346-3
 `IngestJob`: `id`, `source`,
 `createdAt`, `updatedAt`, `ingest`, `compile`, optional `dimensions`
 (`readonly DimensionOutcome[]`, `types.ts:265` — element shape in [§9.3](#93-the-job-model)), optional
-`statusReason`, optional `stalledSince`, optional `abandonedAt`. `statusReason` is `{reason, kind}`
+`ontologyContract`, optional
+`statusReason`, optional `stalledSince`, optional `abandonedAt`. `ontologyContract` is the
+EFFECTIVE contract the run obeys (`"open" | "strict" | "persist"`, `types.ts:1379`, `:1395`) and is
+absent only on a row stored before the field existed (§5.4). `statusReason` is `{reason, kind}`
 with `kind: "observed" | "derived"` (`types.ts:313-318`) and is attached **by the read**, never
 stored (`status.ts:257-270`).
 
@@ -952,6 +1031,7 @@ stored (`status.ts:257-270`).
     {
       "id": "ing_01JEXAMPLE0000000000000000",
       "source": "https://example.com/article",
+      "ontologyContract": "persist",
       "createdAt": "2026-11-23T18:30:00.000Z",
       "updatedAt": "2026-11-23T18:31:02.000Z",
       "ingest": { "status": "succeeded", "stage": "journaling", "attempts": [], "endedAt": "2026-11-23T18:30:41.000Z" },
@@ -980,6 +1060,11 @@ stored (`status.ts:257-270`).
 **Request:** path `:jobId` (decoded, `api-ingest-jobs.ts:316`), optional `?stackId=`.
 
 **Success `200`:** one `IngestJob`, itself — not wrapped in `jobs` (`api-ingest-jobs.ts:343`).
+The snapshot publishes the EFFECTIVE `ontologyContract` the job runs under: `persist` for a job
+started with no `?ontology_contract=`, the value you sent otherwise. The field is **optional** on
+this read — the store persists the record whole as `jsonb`, so a row written before the field
+existed reads back with no key — and a row that carries none runs, and retries under, `persist`
+(§5.6).
 
 **Errors**
 
@@ -1024,7 +1109,10 @@ stored (`status.ts:257-270`).
 from the existing row (`api.ts:812-818`).
 
 **Success `202`:** exactly `IngestJobAccepted` for a **new** job id (`api.ts:826`, via
-`acceptAsyncIngest`). The old row is never written (`api.ts:798-803`, `:824-827`).
+`acceptAsyncIngest`). The old row is never written (`api.ts:798-803`, `:824-827`). The retry re-runs
+under the stored row's own `ontologyContract` (`retryRequestOf`,
+`api-ontology-contract.ts:119-128`) and falls back to `persist` only for a legacy row that carries
+none, so the snapshot you polled and the contract the retry obeys cannot disagree.
 
 **Errors**
 
@@ -1454,6 +1542,13 @@ export const IngestQuery = z.object({
 **Bound inside a regex/enum, called out:** the two UUID parameters carry an implicit format limit
 (non-UUID → `422`), and `ontology_contract` is a closed enum — there is no free-text value.
 
+**The host route defaults differently — read this before you port a call between the two
+surfaces.** `POST /api/ingest` reads `ontology_contract` with the same spelling, the same three
+values and the same last-occurrence rule, but an absent parameter there settles **`persist`**, not
+`open` (§5.1): `persist` is what the host path already did before the parameter existed, and
+changing the default would break every existing caller unasked. A caller that wants `open` on
+`POST /api/ingest` sends `?ontology_contract=open`.
+
 **Success `200`:** `IngestionResult` (`models.ts:33-55`), field order = JSON key order
 (`models.ts:16-20`):
 
@@ -1848,8 +1943,10 @@ POST /api/ingest?stackId=<uuid>
 ```
 
 → `202` `IngestJobAccepted` with `jobId` of the form `ing_<ULID>`. The registry
-entry is created at `api.ts:232` (`registry.create(source, new Date(), stackId)`) and the run is
-detached at `:244`.
+entry is created at `api.ts:255` (`registry.create(source, new Date(), stackId, ontologyContract)`)
+and the run is detached at `:268`. The entry records the EFFECTIVE `ontologyContract` — `persist`
+when the request named no `?ontology_contract=`, the value you sent otherwise — so the 202, the job
+snapshot and the contract the run obeys are one value.
 
 **Polling.** Two read routes, both on the viewer (so they inherit its origin policy and headers):
 
@@ -1961,6 +2058,7 @@ retryable and never transitions onward (`types.ts:210-219`, `status.ts:261`).
 {
   "id": "ing_01JEXAMPLE0000000000000000",
   "source": "https://example.com/article",
+  "ontologyContract": "persist",
   "createdAt": "2026-11-23T18:30:00.000Z",
   "updatedAt": "2026-11-23T18:30:12.000Z",
   "ingest": {
