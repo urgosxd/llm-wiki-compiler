@@ -36,10 +36,10 @@ D4 — Accounting (S2/S4): the multi-valued skip stays in `evaluateAdmitted` (af
 
 | T# | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1-S7 | gentle-ai-worker | done | pending close-out |
-| T2 | S2, S3, S4, S6 | gentle-ai-worker | done | pending close-out |
-| T3 | S5 | gentle-ai-worker | done | pending close-out |
-| T4 | S5-S7 | gentle-ai-verify + gentle-ai-worker | pending | pending close-out |
+| T1 | S1-S7 | gentle-ai-worker | done | 58a8304cdd45f833bbae8808690f96a1cf2123ff |
+| T2 | S2, S3, S4, S6 | gentle-ai-worker | done | 4dbb75fbadbab52e99491ea619625d649c57093a |
+| T3 | S5 | gentle-ai-worker | done | cd4ff741c20bf098e533e2a792e838c6c2952bf8 |
+| T4 | S5-S7 | gentle-ai-verify + gentle-ai-worker | done | this commit |
 
 ## Log
 
@@ -141,4 +141,18 @@ L4. T3 closed by gentle-ai-worker (S5, plus the one-token S6 doc-anchor correcti
 T3 verdict: S5 satisfied (all seven items answered from the current source with `path:line`), plus the S6 one-token anchor. Doc-only slice: no test-first evidence (`tdd_evidence` N/A), no gate re-run, nothing committed.
 
 L4 anchor corrections after independent inspection (doc-only, no commit; T3 stays done, `Commit: pending close-out`): the resolver handler range is `routes/stacks-contradictions.ts:130-155` (the file ends at `:155`), the compile tx2 writes are cited by full path `packages/llmwiki-kg/ts/src/routes/ingest/compile-stages.ts:169` (findings) and `:172` (verdicts), the preservation prose for `first_seen_at`/`status`/`resolved_at` is `contradiction-store.ts:28-33`, and the touched-endpoint requirement is `core/contradiction/candidates.ts:258-260` (`if (!leftTouched && !rightTouched) return undefined;` at `:260`) with the touched set built at `:441`.
+
+L5. T4 closed by gentle-ai-worker (S5-S7, feature close-out). Slice boundary: DOC-ONLY close-out of this feature contract — no code, no tests, no other document, no commit made by this worker (`Commit: this commit`). This entry closes T4 and with it the `predicate-cardinality` feature.
+
+(a) Commit chain verified with `git log --format='%H %s' -6` at this tree before any edit: `58a8304cdd45f833bbae8808690f96a1cf2123ff docs(odd): open the predicate-cardinality feature contract` (T1), `4dbb75fbadbab52e99491ea619625d649c57093a feat(kg): declare predicate cardinality from engine env` (T2), `cd4ff741c20bf098e533e2a792e838c6c2952bf8 docs(odd): trace the stored contradiction findings and correct doc anchors` (T3), on `fix/predicate-cardinality` off `9c4407d8`. All three matched exactly, so the three `pending close-out` Commit cells were filled from observed evidence; T4's cell reads `this commit` (the close-out commit itself, docs-only).
+
+(b) Independent whole-feature verification verdict (verifier: gentle-ai-verify `verify-feature-close`, NOT an implementer): S1 met, S2 met, S3 met, S4 met, S5 met, S6 met, S7 met; no blockers. The verifier's two suggested extra probes — an env-declared exclusive `single_valued` test and a whitespace-only multi-valued default case — were judged redundant by the Lead, because `multi-valued-declaration.test.ts`'s precedence test already declares a predicate on BOTH lists and observes `single_valued` plus 1 request, and `engine-config.test.ts` already pins the trim/blank parse behaviour; the verifier reported that its own independent scratch probes passed anyway.
+
+(c) Observed gate evidence at the feature tip `cd4ff741` (unchanged by this docs-only slice, which re-ran no gate). `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (815 files checked, 0 diagnostics, no regression); `corepack pnpm run typecheck:foundation` exit 0; `corepack pnpm run build` exit 0; `corepack pnpm run lint` exit 1 with the pre-named base-red (same 10 violations in 7 untouched files, 0 in any changed file); `FALLOW_BASE=9c4407d8 corepack pnpm run fallow:kg` exit 0 (0 dead-code, 0 complexity, 0 duplication introduced); focused 7-file vitest batch `Test Files 7 passed (7)`, `Tests 55 passed (55)`; whole `core/contradiction` + `core/semantic` trees `Test Files 29 passed (29)`, `Tests 234 passed (234)`; `corepack pnpm exec vitest run test/no-generic-graph-mutation.test.ts` exit 0 (15 passed); no forbidden `addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge` call in the changed code.
+
+(d) FAILED / SKIPPED / UNPROVEN, recorded as limitations and never as passes: `lint` base-red is pre-existing (same 10 violations in 7 untouched files); `typecheck:tests` is base-red pre-existing in two untouched wiki/viewer files (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`) and is not one of S6's gates; the billed vendor probe was SKIPPED (no billed probe was requested — every test uses the deterministic scripted client); `gentle_review` assess was UNAVAILABLE (returned `rejected`, RDD off), which is a limitation and never counted as a pass; the pre-existing stale doc anchor in `docs/vendor-integration-tests.md` pointing at `assess.ts:351` was left untouched as out of scope.
+
+(e) Risk: item 3 — the exported `ContradictionEngineConfig` shape and the env-var contract changed, plus the shared cardinality declaration flow is consumed by existing callers (the `exclusivePredicates`/`multiValuedPredicates` precedence path and the semantic guards). Verified by an independent `gentle-ai-verify` work-unit pass before the T2 commit, and by the whole-feature verdict above.
+
+(f) Final SHA: the close-out commit holding this L5 entry (docs-only; the three earlier SHAs in the table are exact and independently confirmed). The feature is closed at `fix/predicate-cardinality`; no push, no primary checkout or `main` touched, no prod database touched.
 
