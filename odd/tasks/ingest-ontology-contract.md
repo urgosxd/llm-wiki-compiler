@@ -5,23 +5,25 @@ Make `POST /api/ingest` accept `ontology_contract` — end-to-end, visible, neve
 
 ## Specs
 
-S1. Query parameter `ontology_contract` on `POST /api/ingest` — same spelling and values as KG: `open|strict|persist`. **Absent = `open`, byte-identical to today.** **Invalid = the SAME error shape KG gives (422) with a message naming the admitted values** — reuse KG's own validation/message rather than inventing a second one; report which.
+S1. Query parameter `ontology_contract` on `POST /api/ingest` — same spelling and values as KG: `open|strict|persist`. **Absent = today's behaviour**, which is persist-equivalent: `readIngestRequest` passes no contract, the host path reaches `kg/index.ts:914` `extractGraphFromChunks` with `options.contract === undefined`, and `graph-extraction.ts:261` is the only branch (`if (options.contract === "open" && ontology !== undefined) return openChunkTriplets(...)`), so `undefined`, `"strict"` and `"persist"` all fall through to the ontology-enforcing path. "Byte-identical to today" wins: changing the default would break every existing caller unasked. **Invalid = the SAME error shape KG gives (422) with a message naming the admitted values** — reuse KG's own validation/message (`INGEST_CONTRACTS`, `OntologyContractQuery`, `toFastApiValidationError`) through the sanctioned relative deep import (precedent `packages/api/src/host/api-source-identity-read.ts:74`); the rejection body is `writeJson(res, 422, { detail: [...] })`. The host surface has no 422 today — this is a documented exception.
 
-S2. **Thread it through for real**: `readIngestRequest`/`IngestRequest` (`api.ts:119-149`, `:306-335`) → `acceptAsyncIngest`/`runIngestJob` (`:216-254`; `jobs/run.ts:777`) and `runSyncIngest` (`:450-453`) → the compile half → `compile-chunks.ts:473,558` where the contract is consumed. **Verify `strict` really changes extraction/evaluation end-to-end — not just the name that travels.** If any hop drops it, that is the defect to fix.
+S2. **Thread it through for real**: `readIngestRequest`/`IngestRequest` (`api.ts:119-149`, `:306-335`) → `acceptAsyncIngest`/`runIngestJob` (`:216-254`; `jobs/run.ts:777`) and `runSyncIngest` (`:450-453`) → the compile half → the real consumption seam on the host path, `extractGraphFromChunks(..., options.contract)` at `kg/index.ts:914`. The seam is a contract member on `KgDimensionOptions` (`kg/index.ts:317-379`) passed as the 4th argument `ExtractionOptions.contract`. **`strict` must apply the drop filter on this path (none exists today)**, either inside `extractGraphFromChunks` or by lifting `admittedExtraction` (`compile-chunks.ts:473,525-538`) into a shared exported helper; whichever is chosen must be stated with its reason. **Explicit `open` must really reach `openChunkTriplets`** (`graph-extraction.ts:261`) — extraction without an imposed ontology — not merely travel as a name. **Both the async and the sync path carry it.** `/api/compile` is out of scope (it never reaches graph extraction).
 
-S3. **VISIBLE TRUTH**: the job snapshot (`GET /api/ingest/jobs/:id`, `jobs/types.ts:1373-1396`) **and** the 202 response must return the **EFFECTIVE** contract (field name following the snapshot's convention — document it).
+S3. **VISIBLE TRUTH**: the job snapshot (`GET /api/ingest/jobs/:id`, `jobs/types.ts:1373-1396`) **and** the 202 response must return the **EFFECTIVE** contract under the field name `ontologyContract` (camelCase, matching `IngestJobAccepted`/`IngestJob`): present on the 202, optional on the snapshot (the job is persisted whole as jsonb). `x-source` line pins in `docs/openapi/ingest.openapi.json` are re-pointed to match.
 
-S4. **Tests (RED first, then GREEN)**: absent = `open` identical to today; `strict` reaches the compile (assert at the point where it is CONSUMED, not only at the request); invalid rejected (422, message naming the admitted values); snapshot and 202 show the effective value. **Also test that the async and sync paths both carry it.**
+S4. **Tests (RED first, then GREEN)**: (a) absent → effective `persist` and a path IDENTICAL to today (pinned); (b) explicit `strict` → effective `strict` and the drop filter actually applied at the point where the contract is CONSUMED, not only at the request; (c) explicit `open` → the `open` path (extraction without an imposed ontology, `openChunkTriplets`) and effective `open`; (d) invalid → 422 carrying KG's exact shape and message naming the admitted values; (e) the 202 and the snapshot show the effective value. **All of (a)-(e) on BOTH the async and the sync path.**
 
-S5. **Docs**: the ingest API contract record and the OpenAPI artifact if the project ships one; name the new parameter, values and default, and the snapshot field.
+S5. **Docs**: the ingest API contract record and `docs/openapi/ingest.openapi.json`; name the parameter, its values, the effective default, the 202 and snapshot field, and **document the divergence with KG — KG's per-document routes default `open`, `POST /api/ingest` defaults to today's behaviour (persist-equivalent) — and why**.
 
 S6. Gates: `tsc --noEmit`, `typecheck:kg`, `typecheck:foundation`, `build`, `lint` (base red: the same 10 violations in 7 untouched files — 0 in changed files), `FALLOW_BASE=7007b699 fallow:kg` 0 introduced, `test/no-generic-graph-mutation.test.ts` green. Repo limits (400-line files, 40-line functions/tests). **No `addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge`.**
+
+S7. **The divergence is written down in two places**: in `odd/tasks/ingest-ontology-contract.md` (S1, S5) and in the ingest API contract record. KG defaults `open` (`packages/llmwiki-kg/ts/src/routes/ingest/request.ts:183`); `POST /api/ingest` defaults to today's behaviour, persist-equivalent, because "byte-identical to today" wins — a changed default would break every existing caller unasked.
 
 ## Tasks
 
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1-S6 | gentle-ai-worker | done | pending close-out |
+| T1 | S1-S6 | gentle-ai-worker | done | 59759b3d |
 | T2 | S1, S2, S3, S4 | gentle-ai-worker | pending | pending close-out |
 | T3 | S3, S5 | gentle-ai-worker | pending | pending close-out |
 | T4 | S6 | gentle-ai-verify | pending | pending close-out |
@@ -59,3 +61,39 @@ Branch + SHAs; **the exact contract for the consumer**: the parameter name, its 
 ```
 
 L2: T1 done; document created.
+
+L3 (Manager decision, verbatim):
+
+```text
+The conflict the previous Lead proved (and the DECISION already made)
+
+S1 said "Absent = `open`, byte-identical to today" — impossible: today `POST /api/ingest` does NOT run `open`. `readIngestRequest` (`packages/api/src/host/api.ts:306`) passes no contract; the host path reaches `kg/index.ts:914` `extractGraphFromChunks` with `options.contract === undefined`; `graph-extraction.ts:261` is the only branch — `if (options.contract === "open" && ontology !== undefined) return openChunkTriplets(...)`, so `undefined`, `"strict"` and `"persist"` all fall through to the ontology-enforcing path (persist-equivalent). `compile-chunks.ts:473/525-538` (`admittedExtraction`) is NOT on the host path (its only caller is the KG Express route). `graph-extraction.ts:107-110` says so; `packages/api/src/kg-ontology-contract-parity.test.ts:237-258` pins it.
+
+DECISION — Option B: absent = today's behaviour (persist-equivalent), and the 202 + the job snapshot report the EFFECTIVE contract `ontologyContract: "persist"`. "Byte-identical to today" wins; changing the default would break every existing caller unasked. Document the divergence with KG (KG default `open`, host default persist-equivalent) and why.
+
+Second finding accepted: the real consumption seam on the host path is `extractGraphFromChunks(..., options.contract)` at `kg/index.ts:914`. Add the seam: a contract member on `KgDimensionOptions` (`kg/index.ts:317-379`) → 4th arg `ExtractionOptions.contract` → and the `strict` drop filter on this path (none exists today): apply it inside `extractGraphFromChunks` when `contract === "strict"` (idempotent with KG's `admittedExtraction`) OR lift `admittedExtraction` into a shared exported helper — pick the smallest honest one and say which and why.
+
+`/api/compile` is OUT of scope (it never reaches graph extraction).
+
+Ratified non-blocker decisions from the previous Lead:
+- Invalid value: `422` with KG's exact shape via `writeJson(res, 422, { detail: [...] })`, reusing KG's `INGEST_CONTRACTS` / `OntologyContractQuery` / `toFastApiValidationError` through the sanctioned relative deep import (precedent `api-source-identity-read.ts:74`); the host surface has no 422 today — document the exception.
+- Field name: `ontologyContract` (camelCase, matching `IngestJobAccepted`/`IngestJob`), present on the 202, optional on the snapshot (the job is persisted whole as jsonb); re-point the `x-source` line pins in `docs/openapi/ingest.openapi.json`.
+- Query parameter: `ontology_contract` on `POST /api/ingest`, values `open|strict|persist`.
+```
+
+L4 (Manager adenda, verbatim):
+
+```text
+ADENDA de chief (ratifica la Opción B y agrega asserts) — incorporala a tu implementación y a tus tests:
+
+1. La divergencia KG (default `open`) vs host (default persist-equivalente) se documenta en el doc del contrato Y en la spec (`odd/tasks/ingest-ontology-contract.md`).
+2. Que quede explícito que `open` EXPLÍCITO sí debe dar el camino `open` — sólo si `contract === 'open'` se permite `openChunkTriplets` (`graph-extraction.ts:261`). O sea tu seam en `KgDimensionOptions` tiene que hacer que pasar `ontology_contract=open` llegue de verdad a `openChunkTriplets` (extracción SIN ontología impuesta).
+3. Asserts obligatorios en los tests (además de los que ya tenías):
+   (a) ausente → efectivo `persist` y camino IDÉNTICO a hoy;
+   (b) `strict` explícito → efectivo `strict` y que realmente aplique el filtro de drop en ese camino (assert en el punto donde se consume, no sólo en la request);
+   (c) `open` explícito → camino open (extraction sin ontología impuesta) y efectivo `open`;
+   (d) inválido → 422 con la forma exacta de KG.
+   Ambos caminos, async y sync.
+
+Todo lo demás queda igual.
+```
