@@ -3,7 +3,7 @@
   "info": {
     "title": "Ingest flow — host /api surface and the internal KG pipeline",
     "version": "1.0.0",
-    "description": "The ingest flow as a client drives it: ingest, compile, the linter, the questions a blocked ingest raises, and the job a client polls. Every operation and every schema here carries x-source: path:line plus x-source-anchor, and packages/api/src/parity/openapi-ingest/ fails when either stops matching the code (S1, S2). Two surfaces share one listener and one port: the host /api mount, which is the frontend contract, and the KG Express sub-app under /stacks, which is INTERNAL and marked x-internal on every operation.\n\nNOT MODELLED, DELIBERATELY (S4): the operations contradiction_cases and page_override appear nowhere in this document. Neither has an implementation a client can reach: contradiction_cases has a table and a case store but no route and no tool on any transport, and page_override has no store at all, with no PUT or PATCH route on any transport. The parity suite hardcodes both in NOT_IMPLEMENTED_ANYWHERE (packages/api/src/parity/flow-surface-parity.test.ts:132). Modelling them would be modelling an operation that cannot fire.\n\nOF THE TWO NAMED BLOCKERS A UI WOULD HIT, THE BLOCKING BRANCH IS CLOSED AND THE FILE-AUTHORITY ONE STANDS (S15). (a) THE BLOCKING BRANCH DOES FIRE, AND WHAT IT REFUSES IS STRUCTURAL: the wiki ingest service now supplies a classifier — coordinatorOptions (packages/wiki/src/services/ingest/service.ts:592) defaults classifyThreats to classifyDocumentThreats, and the seam consumes it at packages/wiki/src/dimensions/coordinator.ts:967 — so lint runs on every ingest and the job carries its verdict, but that classifier is WIKI-ORIGIN: only a `kg`-origin HIGH may form a blocking verdict (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki finding reports and never refuses, and no shipped wiki rule declares a HIGH either. The refusal a client MEETS in production is the KG's: kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and because that cause is recomputed from stored rows rather than recorded as a judgement, the door answers 409 {code:\"ingest_blocked_by_threat\", message, pending:null} with BOTH dimensions rolled back and no pending-resolution record — nothing is held, so nothing is waiting to be resolved (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027); the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, and accept_finding by the finding's kgf: id. A HOLDABLE cause — one whose EVERY blocking finding carries tier \"provider-judgement\", such as kg.semantic-contradiction — keeps the tokenised refusal, with pending.token; none reaches THIS door today, because the KG dimension's port drops the tier that predicate reads (packages/wiki/src/dimensions/kg/index.ts:862-877). (b) The file-authority ingest path has no gate at all: packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles before ingestDimensions runs, so a file ingest cannot be blocked by any HIGH and records no lint state at all (the file says so itself at :548-551).\n\nERROR SURFACE (S5, L5b). Every /api operation answers errors in ONE envelope, {\"error\":{\"code\":\"…\",\"message\":\"…\"}} (packages/wiki/src/viewer/respond.ts:28-35), and a client branches on error.code. NO /api OPERATION EMITS A 422: the pydantic-shaped {\"detail\":[…]} belongs to the KG Express surface only (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20), and it is documented here on the three KG operations where it is real. Each error response below states whether a client branches on it (x-client-action: branch) or must treat it as fatal (x-client-action: fatal). The generic 500 has TWO bodies, both real: the internal_error envelope, and the dispatcher's empty-body fallback — zero bytes, no Content-Type, no error.code (packages/api/src/host/server.ts:699-702) — which is fatal and opaque because there is nothing to branch on.\n\nAUTHENTICATION, TWO DIFFERENT SURFACES. The ten /api operations carry NO credential: they are guarded by the viewer's origin policy, applied on this mount per request (passesOriginPolicy, packages/api/src/host/api.ts:484-490), which rejects a Host, Origin or Sec-Fetch-Site the bind does not accept with 403 and stamps the security headers. Their `security` is therefore an explicit empty requirement, not an omission. The three /stacks operations are the KG Express sub-app and DO carry a credential: the raw X-API-Key value, compared by exact equality, and fail-open when AKS_API_KEY is unset (packages/llmwiki-kg/ts/src/auth.ts).",
+    "description": "The ingest flow as a client drives it: ingest, compile, the linter, the questions a blocked ingest raises, and the job a client polls. Every operation and every schema here carries x-source: path:line plus x-source-anchor, and packages/api/src/parity/openapi-ingest/ fails when either stops matching the code (S1, S2). Two surfaces share one listener and one port: the host /api mount, which is the frontend contract, and the KG Express sub-app under /stacks, which is INTERNAL and marked x-internal on every operation.\n\nNOT MODELLED, DELIBERATELY (S4): the operations contradiction_cases and page_override appear nowhere in this document. Neither has an implementation a client can reach: contradiction_cases has a table and a case store but no route and no tool on any transport, and page_override has no store at all, with no PUT or PATCH route on any transport. The parity suite hardcodes both in NOT_IMPLEMENTED_ANYWHERE (packages/api/src/parity/flow-surface-parity.test.ts:132). Modelling them would be modelling an operation that cannot fire.\n\nOF THE TWO NAMED BLOCKERS A UI WOULD HIT, THE BLOCKING BRANCH IS CLOSED AND THE FILE-AUTHORITY ONE STANDS (S15). (a) THE BLOCKING BRANCH DOES FIRE, AND WHAT IT REFUSES IS STRUCTURAL: the wiki ingest service now supplies a classifier — coordinatorOptions (packages/wiki/src/services/ingest/service.ts:592) defaults classifyThreats to classifyDocumentThreats, and the seam consumes it at packages/wiki/src/dimensions/coordinator.ts:967 — so lint runs on every ingest and the job carries its verdict, but that classifier is WIKI-ORIGIN: only a `kg`-origin HIGH may form a blocking verdict (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki finding reports and never refuses, and no shipped wiki rule declares a HIGH either. The refusal a client MEETS in production is the KG's: kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and because that cause is recomputed from stored rows rather than recorded as a judgement, the door answers 409 {code:\"ingest_blocked_by_threat\", message, pending:null} with BOTH dimensions rolled back and no pending-resolution record — nothing is held, so nothing is waiting to be resolved (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027); the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, and accept_finding by the finding's kgf: id. A HOLDABLE cause — one whose EVERY blocking finding carries tier \"provider-judgement\", such as kg.semantic-contradiction — keeps the tokenised refusal, with pending.token; none reaches THIS door today, because the KG dimension's port drops the tier that predicate reads (packages/wiki/src/dimensions/kg/index.ts:862-877). (b) The file-authority ingest path has no gate at all: packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles before ingestDimensions runs, so a file ingest cannot be blocked by any HIGH and records no lint state at all (the file says so itself at :548-551).\n\nERROR SURFACE (S5, L5b). Every /api operation answers errors in ONE envelope, {\"error\":{\"code\":\"…\",\"message\":\"…\"}} (packages/wiki/src/viewer/respond.ts:28-35), and a client branches on error.code. ONE /api OPERATION ANSWERS A 422, AS A DOCUMENTED EXCEPTION — POST /api/ingest refuses an invalid or empty ?ontology_contract= with the KG's own pydantic array (packages/api/src/host/api-ontology-contract.ts:101-102), so the two surfaces do not grow two rules for one parameter; every other /api operation emits the envelope only: the pydantic-shaped {\"detail\":[…]} belongs to the KG Express surface (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20), and it is documented here on the three KG operations where it is real, plus that one host operation. Each error response below states whether a client branches on it (x-client-action: branch) or must treat it as fatal (x-client-action: fatal). The generic 500 has TWO bodies, both real: the internal_error envelope, and the dispatcher's empty-body fallback — zero bytes, no Content-Type, no error.code (packages/api/src/host/server.ts:699-702) — which is fatal and opaque because there is nothing to branch on.\n\nAUTHENTICATION, TWO DIFFERENT SURFACES. The ten /api operations carry NO credential: they are guarded by the viewer's origin policy, applied on this mount per request (passesOriginPolicy, packages/api/src/host/api.ts:484-490), which rejects a Host, Origin or Sec-Fetch-Site the bind does not accept with 403 and stamps the security headers. Their `security` is therefore an explicit empty requirement, not an omission. The three /stacks operations are the KG Express sub-app and DO carry a credential: the raw X-API-Key value, compared by exact equality, and fail-open when AKS_API_KEY is unset (packages/llmwiki-kg/ts/src/auth.ts).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -41,10 +41,10 @@
         ],
         "operationId": "ingestSource",
         "summary": "Ingest one source and compile the wiki, or queue the work as a job",
-        "x-source": "packages/api/src/host/api.ts:898",
+        "x-source": "packages/api/src/host/api.ts:913",
         "x-source-anchor": "pathname === \"/api/ingest\"",
         "x-reachable-today": true,
-        "description": "The one call that both ingests a source and compiles the wiki; { \"compile\": false } opts out of the second half, and { \"async\": true } answers 202 with a job instead of waiting. { \"retract\": true } is the REMOVAL branch of the same call: it retracts an already-ingested source, marks it, and compiles the deletion (docs/ingest-api-contract.md §5.1.1).\n\nORDER A CLIENT MAY RELY ON (S11). There is ONE decision point, it is reached between preparation and commit, and it is INSIDE the transaction: commitOrReport (packages/wiki/src/dimensions/coordinator.ts:753) runs judgeCompiledState (:903) once every dimension's commit (:532) has written, the classifier's findings are folded there WITH each dimension's own, and a review verdict throws out of the transaction body (:911), so the transaction rolls back and neither dimension keeps a row. THE VERDICT IS FORMED FROM `kg`-origin FINDINGS ALONE (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40): a wiki-origin finding — the classifier's, or the wiki dimension's own — is carried in the run's observation and can never refuse it. So a refusal means nothing was committed, and it also means the prepared write already existed and was discarded — there is no window in which a client sees a half-written ingest.\n\nTHE 409 FIRES IN PRODUCTION TODAY, FOR A STRUCTURAL CAUSE (S3). kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and a Stack that violates its own declaration reaches this refusal on every compile: `pending` is null, BOTH dimensions were rolled back, no pending-resolution record exists, and there is nothing to resolve — the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, or `accept_finding` by the finding's `kgf:` id. A HOLDABLE cause is the other branch this contract reserves: a persisted judgement such as kg.semantic-contradiction is refused with `pending` carrying token, resolutionKeys and remediation — but no rule produces one at THIS route today, and the classifier the wiki ingest service now supplies cannot either: the seam consumes it at coordinator.ts:967 and the service defaults it at service.ts:592, while the one document-scoped wiki rule it runs emits severity error, whose default threat is LOW (packages/foundation/src/lint-threat.ts:108-111), and a HIGH it declared would be wiki-origin, which this gate will not refuse on (blocking-eligibility.ts:40, BLOCKING_DIMENSIONS). This refusal does NOT reach the removal branch: a retraction compiles through compileAndReport, which reaches neither the coordinator nor a verdict fold, so {\"retract\": true} answers a removal status and never carries a token (§5.1.1).\n\nTHE FILE-AUTHORITY BLOCKER (S15b). When no database is configured, packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles BEFORE ingestDimensions — the only caller of the gate — so a file-authority ingest cannot be blocked by any HIGH and carries no lint state at all. The source says so at :548-551. The removal branch answers that host its own 409 retraction_requires_stack instead, because a retraction is recorded per Stack and a file-backed host has no per-Stack record to mark (packages/api/src/host/api-retraction.ts:200-220).\n\nBODY VALIDATION IS HAND-ROLLED: the body is not schema-validated. There is no Zod on this surface: readJsonBody bounds the body at 64 KiB (packages/api/src/host/api-resolutions.ts:57), readIngestRequest casts the parsed value (packages/api/src/host/api.ts:315) and inspects `source` (api.ts:317); the one body value validated beyond it is `retract`, which the removal branch refuses with 400 unless it is the boolean `true` (packages/api/src/host/api-retraction.ts:182), because the ordinary ingest would revive the source (docs/ingest-api-contract.md §5.1.1). Unknown fields are ignored, not rejected.\n\nNO 422 (L5b). This operation never answers 422; its errors are the {error:{code,message}} envelope, plus the 409 blocked body documented below.",
+        "description": "The one call that both ingests a source and compiles the wiki; { \"compile\": false } opts out of the second half, and { \"async\": true } answers 202 with a job instead of waiting. { \"retract\": true } is the REMOVAL branch of the same call: it retracts an already-ingested source, marks it, and compiles the deletion (docs/ingest-api-contract.md §5.1.1).\n\nORDER A CLIENT MAY RELY ON (S11). There is ONE decision point, it is reached between preparation and commit, and it is INSIDE the transaction: commitOrReport (packages/wiki/src/dimensions/coordinator.ts:753) runs judgeCompiledState (:903) once every dimension's commit (:532) has written, the classifier's findings are folded there WITH each dimension's own, and a review verdict throws out of the transaction body (:911), so the transaction rolls back and neither dimension keeps a row. THE VERDICT IS FORMED FROM `kg`-origin FINDINGS ALONE (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40): a wiki-origin finding — the classifier's, or the wiki dimension's own — is carried in the run's observation and can never refuse it. So a refusal means nothing was committed, and it also means the prepared write already existed and was discarded — there is no window in which a client sees a half-written ingest.\n\nTHE 409 FIRES IN PRODUCTION TODAY, FOR A STRUCTURAL CAUSE (S3). kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and a Stack that violates its own declaration reaches this refusal on every compile: `pending` is null, BOTH dimensions were rolled back, no pending-resolution record exists, and there is nothing to resolve — the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, or `accept_finding` by the finding's `kgf:` id. A HOLDABLE cause is the other branch this contract reserves: a persisted judgement such as kg.semantic-contradiction is refused with `pending` carrying token, resolutionKeys and remediation — but no rule produces one at THIS route today, and the classifier the wiki ingest service now supplies cannot either: the seam consumes it at coordinator.ts:967 and the service defaults it at service.ts:592, while the one document-scoped wiki rule it runs emits severity error, whose default threat is LOW (packages/foundation/src/lint-threat.ts:108-111), and a HIGH it declared would be wiki-origin, which this gate will not refuse on (blocking-eligibility.ts:40, BLOCKING_DIMENSIONS). This refusal does NOT reach the removal branch: a retraction compiles through compileAndReport, which reaches neither the coordinator nor a verdict fold, so {\"retract\": true} answers a removal status and never carries a token (§5.1.1).\n\nTHE FILE-AUTHORITY BLOCKER (S15b). When no database is configured, packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles BEFORE ingestDimensions — the only caller of the gate — so a file-authority ingest cannot be blocked by any HIGH and carries no lint state at all. The source says so at :548-551. The removal branch answers that host its own 409 retraction_requires_stack instead, because a retraction is recorded per Stack and a file-backed host has no per-Stack record to mark (packages/api/src/host/api-retraction.ts:200-220).\n\nBODY VALIDATION IS HAND-ROLLED: the body is not schema-validated. There is no Zod on this surface: readJsonBody bounds the body at 64 KiB (packages/api/src/host/api-resolutions.ts:57), readIngestRequest casts the parsed value (packages/api/src/host/api.ts:315) and inspects `source` (api.ts:317); the one body value validated beyond it is `retract`, which the removal branch refuses with 400 unless it is the boolean `true` (packages/api/src/host/api-retraction.ts:182), because the ordinary ingest would revive the source (docs/ingest-api-contract.md §5.1.1). Unknown fields are ignored, not rejected.\n\nONTOLOGY CONTRACT (S1, S3, S5). The operation takes ONE query parameter, ontology_contract (open | strict | persist), validated through the knowledge-graph package's own IngestQuery so the wording cannot drift (packages/api/src/host/api-ontology-contract.ts:59, :89-103); a repeated parameter takes the LAST occurrence. ABSENT MEANS TODAY'S BEHAVIOUR, AND THE EFFECTIVE CONTRACT PUBLISHED IS persist: the 202 body (IngestJobAccepted.ontologyContract, required) and the job snapshot (IngestJob.ontologyContract, optional) report the EFFECTIVE value, never a raw echo. That is a deliberate divergence from the KG per-document routes, which default open (packages/llmwiki-kg/ts/src/routes/ingest/request.ts:183): a changed default here would alter every existing caller's graph unasked, so byte-identical-to-today wins; ask for open explicitly. strict enforces the Stack's declaration and DROPS a refused triplet at the admission seam (admittedExtraction, packages/wiki/src/dimensions/kg/index.ts:1046); open takes the extractor's open path (openChunkTriplets, packages/llmwiki-kg/ts/src/core/graph-extraction.ts:264); persist enforces the declaration and KEEPS the refused triplet carrying its class.\n\nONE 422 ON THE HOST SURFACE, AS A DOCUMENTED EXCEPTION (S5): an invalid or empty value is refused 422 with the graph package's own pydantic {detail:[...]} body (type literal_error, loc [query, ontology_contract], msg \"Input should be 'open', 'strict' or 'persist'\"), because the two surfaces must not grow two rules for the same parameter; every other refusal on this mount keeps the {error:{code,message}} envelope. The refusal is settled while the request is read, before any Stack lookup, job or row: no job is created and no stored row changes.",
         "requestBody": {
           "required": true,
           "content": {
@@ -64,8 +64,19 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:410",
+            "x-source": "packages/api/src/host/api.ts:428",
             "x-source-anchor": "searchParams.get(\"stackId\")"
+          },
+          {
+            "name": "ontology_contract",
+            "in": "query",
+            "required": false,
+            "description": "The admission contract the graph extraction runs under: open takes the extractor's open path (the declaration orients the model), strict enforces the Stack's declaration and DROPS a refused triplet at the admission seam, persist enforces it and KEEPS the refused triplet carrying its class. A repeated parameter takes the LAST occurrence. ABSENT IS TODAY'S BEHAVIOUR and the EFFECTIVE contract published is persist — a deliberate divergence from the KG per-document routes, which default open (packages/llmwiki-kg/ts/src/routes/ingest/request.ts:183) — because a changed default would alter every existing caller's graph unasked. Any other value, the empty string included, answers 422 with the graph package's own pydantic detail array (see the 422 response).",
+            "schema": {
+              "$ref": "#/components/schemas/OntologyContract"
+            },
+            "x-source": "packages/api/src/host/api-ontology-contract.ts:59",
+            "x-source-anchor": "const QUERY_NAME = \"ontology_contract\";"
           }
         ],
         "responses": {
@@ -75,14 +86,14 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "x-source": "packages/api/src/host/api.ts:460",
+                  "x-source": "packages/api/src/host/api.ts:474",
                   "x-source-anchor": "compileBusy: compiled.busy === true"
                 }
               }
             }
           },
           "202": {
-            "description": "Queued: { \"async\": true } answers with the job identity and runs the work detached (packages/api/src/host/api.ts:240).",
+            "description": "Queued: { \"async\": true } answers with the job identity — including the EFFECTIVE ontologyContract, required on this body — and runs the work detached (packages/api/src/host/api.ts:268).",
             "content": {
               "application/json": {
                 "schema": {
@@ -142,6 +153,17 @@
               }
             }
           },
+          "422": {
+            "description": "ONTOLOGY CONTRACT ONLY — the one 422 on the host surface, and a documented exception to the {error:{code,message}} envelope every other /api refusal uses. An invalid or empty ?ontology_contract= is refused with the graph package's own pydantic {detail:[...]} body: detail[0] is {type: literal_error, loc: [query, ontology_contract], msg: \"Input should be 'open', 'strict' or 'persist'\", input: <the sent value>, ctx: {expected: \"'open', 'strict' or 'persist'\"}}. Fatal for the request: fix the value. Nothing is created and no stored row changes — the refusal fires while the request is read, before any Stack lookup, job or row.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PydanticValidationError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "internal_error with the thrown message, OR the dispatcher's fallback with an EMPTY body, no Content-Type and no error.code. Both are fatal for the caller: the empty one cannot be branched on at all.",
             "x-client-action": "fatal",
@@ -177,7 +199,7 @@
         ],
         "operationId": "compileWiki",
         "summary": "Compile sources/ into the wiki without ingesting",
-        "x-source": "packages/api/src/host/api.ts:903",
+        "x-source": "packages/api/src/host/api.ts:918",
         "x-source-anchor": "pathname === \"/api/compile\"",
         "x-reachable-today": true,
         "description": "Compiles the sources directory into wiki pages. It reads NO body at all — the Stack can only arrive as ?stackId= (packages/api/src/host/api.ts:494-500) — and it answers 200 with the compile result plus an additive `dimensions` report.\n\nNO 422. This operation emits the {error:{code,message}} envelope only.",
@@ -190,7 +212,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:559",
+            "x-source": "packages/api/src/host/api.ts:573",
             "x-source-anchor": "async function queryStackOf"
           }
         ],
@@ -201,7 +223,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "x-source": "packages/api/src/host/api.ts:540",
+                  "x-source": "packages/api/src/host/api.ts:554",
                   "x-source-anchor": "dimensions: compileReportOf(result)"
                 }
               }
@@ -275,7 +297,7 @@
         ],
         "operationId": "lintWiki",
         "summary": "Run the wiki linter over one Stack and answer its report",
-        "x-source": "packages/api/src/host/api.ts:604",
+        "x-source": "packages/api/src/host/api.ts:618",
         "x-source-anchor": "pathname !== \"/api/lint\"",
         "x-reachable-today": true,
         "description": "THE LINTER STEP. It calls the same lint(root, env) entry point the lint_wiki MCP tool calls and answers its report unwrapped — errors, warnings, info, results and the eight-axis health report. It reads no body, writes nothing, and takes its Stack from ?stackId= only.\n\nTHIS ROUTE IS NOT IN THE PROSE CONTRACT. docs/ingest-api-contract.md gives it no row: a grep for \"api/lint\" over that file matched 0 lines at 5fdf398d and matches exactly 1 here — the register clause the docs repair added at docs/ingest-api-contract.md:39 to record that 76cd94a2 introduced the route — which is prose, not a row, so no row answers it. Its host section (docs/ingest-api-contract.md:334) lists 10 (method, path) pairs where the dispatcher serves 11: the same ten plus this one. Both counts cover the /api mount (handleApiRequest) plus the viewer's two GET job reads, and exclude /mcp (\u00a73.4, counted separately), the graph prefix, the viewer's non-ingest routes and the KG service surface. The dispatcher already served all eleven at 5fdf398d (the preview suffix at api-resolutions.ts:320, this claim at api.ts:586); the contract listed 9 there because its derivation greps match neither a route spelled \"api/lint\" nor one the module composes from RESOLUTIONS_PATH plus a suffix. The repair added the preview row, so the row still missing is exactly this one. The code claims and answers it (packages/api/src/host/api.ts:585-595, dispatched at :893), and this document is the first machine-readable place the lint step appears on the documented surface.\n\nIT IS ALSO THE ONLY WAY A CLIENT SEES FINDINGS BEFORE A DECISION. The job response carries the lint verdict and its per-level counts but no findings (see the IngestJob schema) — on a passing run as well, where the block reports a `proceed` verdict with `blocked: false` — so a client that must show a user what a refusal was about reads this operation, and it reports findings whether or not anything was held.\n\nNO 422. The {error:{code,message}} envelope only.",
@@ -288,7 +310,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:559",
+            "x-source": "packages/api/src/host/api.ts:573",
             "x-source-anchor": "async function queryStackOf"
           }
         ],
@@ -299,7 +321,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "x-source": "packages/api/src/host/api.ts:609",
+                  "x-source": "packages/api/src/host/api.ts:623",
                   "x-source-anchor": "await lint(root, buildIngestEnv"
                 }
               }
@@ -587,7 +609,7 @@
         ],
         "operationId": "deleteIngestJob",
         "summary": "Clear one settled job row",
-        "x-source": "packages/api/src/host/api.ts:622",
+        "x-source": "packages/api/src/host/api.ts:636",
         "x-source-anchor": "JOB_PATH_PREFIX = \"/api/ingest/jobs/\"",
         "x-reachable-today": true,
         "description": "A MUTATION, so it lives on the mount that checks the origin policy per request (packages/api/src/host/api.ts:604-612). The policy is not reimplemented here: deleteRecoverableJob decides what may be removed and deletes at the version it decided on.\n\nThe request NAMES its Stack by query only; a host with no database answers 503 jobs_unavailable rather than inventing a file-mode policy (api.ts:641).\n\nNO 422. The {error:{code:message}} envelope only.",
@@ -600,7 +622,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:646",
+            "x-source": "packages/api/src/host/api.ts:660",
             "x-source-anchor": "raw.includes(\"%\")"
           },
           {
@@ -611,7 +633,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:379",
+            "x-source": "packages/api/src/host/api.ts:397",
             "x-source-anchor": "async function stackRefusalFor"
           }
         ],
@@ -634,7 +656,7 @@
                       "type": "string"
                     }
                   },
-                  "x-source": "packages/api/src/host/api.ts:796",
+                  "x-source": "packages/api/src/host/api.ts:810",
                   "x-source-anchor": "writeJson(res, 200, { deleted: true, jobId })"
                 }
               }
@@ -708,10 +730,10 @@
         ],
         "operationId": "retryIngestJob",
         "summary": "Run the same source again, as a NEW job",
-        "x-source": "packages/api/src/host/api.ts:625",
+        "x-source": "packages/api/src/host/api.ts:639",
         "x-source-anchor": "RETRY_PATH_SUFFIX = \"/retry\"",
         "x-reachable-today": true,
-        "description": "The row this request names is READ and never written: no status is rewritten and no counter is bumped, because a retry that marked the old row retried would erase what actually happened. The work goes through the same accepted-ingest path a new ingest uses, so it answers exactly what starting one answers — 202 with the NEW job id — and inherits that path's refusals (packages/api/src/host/api.ts:804-830).\n\nThe retry gate asks the same policy the delete asks, so a job that may not be deleted may not be re-run either.\n\nNO 422. The {error:{code:message}} envelope only.",
+        "description": "The row this request names is READ and never written: no status is rewritten and no counter is bumped, because a retry that marked the old row retried would erase what actually happened. The work goes through the same accepted-ingest path a new ingest uses, so it answers exactly what starting one answers — 202 with the NEW job id — and inherits that path's refusals (packages/api/src/host/api.ts:804-830).\n\nThe retry gate asks the same policy the delete asks, so a job that may not be deleted may not be re-run either. The job re-runs under the stored row's own ontologyContract and falls back to persist only for a legacy row that carries none (packages/api/src/host/api-ontology-contract.ts:119-128), so the contract the snapshot published and the one the retry obeys are one value.\n\nNO 422. The {error:{code:message}} envelope only.",
         "parameters": [
           {
             "name": "jobId",
@@ -721,7 +743,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:646",
+            "x-source": "packages/api/src/host/api.ts:660",
             "x-source-anchor": "raw.includes(\"%\")"
           },
           {
@@ -732,7 +754,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:379",
+            "x-source": "packages/api/src/host/api.ts:397",
             "x-source-anchor": "async function stackRefusalFor"
           }
         ],
@@ -1576,9 +1598,9 @@
     "schemas": {
       "IngestRequest": {
         "type": "object",
-        "description": "The ingest body. HAND-ROLLED: the parsed value is CAST to this shape and `source` is the only field shape-checked here; `retract`'s type is validated one level down, by the removal branch, because a retraction REFUSES input it cannot apply rather than rebuilding it. Unknown fields are silently ignored rather than rejected.",
+        "description": "The ingest body. HAND-ROLLED: the parsed value is CAST to this shape and `source` is the only field shape-checked here; `retract`'s type is validated one level down, by the removal branch, because a retraction REFUSES input it cannot apply rather than rebuilding it. Unknown fields are silently ignored rather than rejected. The ontology contract is NOT a body field: it arrives as the ontology_contract query parameter and overwrites whatever the body carried under that name (packages/api/src/host/api.ts:337-338, :353).",
         "x-validation": "hand-rolled",
-        "x-source": "packages/api/src/host/api.ts:119",
+        "x-source": "packages/api/src/host/api.ts:120",
         "x-source-anchor": "interface IngestRequest {",
         "required": [
           "source"
@@ -1588,27 +1610,27 @@
             "type": "string",
             "minLength": 1,
             "description": "A URL or a path. Must be a string and must not be blank, or the request answers 400 with \"body must be {\\\"source\\\": \\\"<url-or-path>\\\"}\".",
-            "x-source": "packages/api/src/host/api.ts:317",
+            "x-source": "packages/api/src/host/api.ts:331",
             "x-source-anchor": "typeof source !== \"string\" || source.trim() === \"\""
           },
           "compile": {
             "type": "boolean",
             "default": true,
             "description": "Set false to ingest WITHOUT compiling. Only the literal false is meaningful: the handler compares to false, not to truthiness.",
-            "x-source": "packages/api/src/host/api.ts:223",
+            "x-source": "packages/api/src/host/api.ts:233",
             "x-source-anchor": "const compile = request.compile !== false;"
           },
           "async": {
             "type": "boolean",
             "default": false,
             "description": "Answer 202 with a job id immediately and run the work detached. Only the literal true is meaningful.",
-            "x-source": "packages/api/src/host/api.ts:289",
+            "x-source": "packages/api/src/host/api.ts:303",
             "x-source-anchor": "if (request.async === true) {"
           },
           "stackId": {
             "type": "string",
             "description": "The Stack to write into, when it is not the one the host was started with. The ?stackId= query wins over this field.",
-            "x-source": "packages/api/src/host/api.ts:410",
+            "x-source": "packages/api/src/host/api.ts:428",
             "x-source-anchor": "searchParams.get(\"stackId\")"
           },
           "retract": {
@@ -1891,10 +1913,21 @@
           }
         }
       },
+      "OntologyContract": {
+        "type": "string",
+        "description": "The admission contract a graph extraction runs under, spelled exactly as the KG per-document routes spell it. open: the Stack's declaration ORIENTS the model and a candidate outside it is admitted with the type and predicate the model proposed (openChunkTriplets, packages/llmwiki-kg/ts/src/core/graph-extraction.ts:264). strict: the declaration is an admission filter and a refused triplet is DROPPED at the seam (admittedExtraction, packages/wiki/src/dimensions/kg/index.ts:1046). persist: the declaration is enforced and the refused triplet is KEPT carrying its class.",
+        "enum": [
+          "open",
+          "strict",
+          "persist"
+        ],
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1379",
+        "x-source-anchor": "export type IngestOntologyContract"
+      },
       "IngestJob": {
         "type": "object",
         "description": "One job, as every read of it answers. Immutable: every transition replaces the snapshot.\n\nS1 — THE LINT PHASE IS CARRIED WHENEVER A CLASSIFIER OBSERVED THE RUN, A PASS AND A REFUSAL ALIKE. The `lint` property says whether linting blocked this ingest, what the verdict decided and how many findings it observed per threat class — and it is present on every settled run the wiki dimension linted, `verdict: proceed` with `blocked: false` included. The distinction that survives, and is now the whole point, is drawn by KEY PRESENCE and never by `blocked` or by a zero count: an ABSENT key means lint did not run — the file-authority ingest path reaches no coordinator, and a caller that comes to the coordinator without a classifier is the other shape — while a PRESENT record with an empty `findingsByThreat` map means lint ran and observed nothing at this gate's level. TWO PATHS CLASSIFY A RUN'S FINDINGS AND BOTH REPORT NOW. The caller's own findings come from `options.classifyThreats?.(input) ?? []` at packages/wiki/src/dimensions/coordinator.ts:967, which the wiki ingest service defaults to its own document classifier (packages/wiki/src/services/ingest/service.ts:592), so lint runs on this path. They are folded with every dimension's own INSIDE the transaction, after both dimensions wrote (packages/wiki/src/dimensions/coordinator.ts:538, :537, :903, :911), and a review verdict rolls the transaction back instead of committing; otherwise the pass rides out as the observation (:912, :1137). The verdict is formed from `kg`-origin findings alone (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki-origin finding is reported and cannot refuse. A REFUSAL is still the only shape that FAILS the job, and its record comes off the thrown IngestBlockedByThreat, whose verdict is a public member: a STRUCTURAL cause answers `pending: null` with BOTH dimensions rolled back and nothing held — the shape kg.relationship-required-missing produces in production (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027) — and only a cause whose EVERY finding carries tier \"provider-judgement\" answers a non-empty `pending` with a token. No shipped wiki rule declares a HIGH threat, so every verdict THIS classifier can produce is `proceed`: a documented member a client still branches on, because the vocabulary is the code's — and while this classifier never emits `review`, the job DOES observe it, from the KG dimension's structural refusal. The count map keys only the levels the run OBSERVED — a level it did not produce is ABSENT from the map rather than present as 0, because a promised zero is a positive claim the observation never made. A client that must show every finding, and not just its count, calls POST /api/lint, a separate request, before, during or after a job.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED. This response exposes statuses, stages, counts and failure text; it does not expose pages, findings, a diff or a preview, so a client cannot show a user what a pending decision is about from it. The artifact EXISTS before the decision but is persisted rather than carried: PendingResolution.artifact holds the prepared write on disk (packages/wiki/src/services/resolution/types.ts:103-104) and the listing deliberately strips it. A client gets an artifact path only AFTER a decision commits (JustifyOutcome.artifactPath), and the KG answers its committed result only after its write. What a client CAN get before a decision: the extraction plan (?dryRun= on the KG compile) and the findings themselves from POST /api/lint. Neither is the compiled artifact.\n\nHOW FAILURE IS REPORTED: ingest.status failed with ingest.error; compile.status failed with compile.error and compile.message; a compile that never started records skipped (or busy under lock contention) with a message, never a frozen queued; and statusReason {reason, kind} says whether the code OBSERVED that or DERIVED it.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1373",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1382",
         "x-source-anchor": "export interface IngestJob {",
         "required": [
           "id",
@@ -1908,33 +1941,39 @@
           "id": {
             "type": "string",
             "description": "ing_<ULID>.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1375",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1384",
             "x-source-anchor": "readonly id: string;"
           },
           "source": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1377",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1386",
             "x-source-anchor": "readonly source: string;"
+          },
+          "ontologyContract": {
+            "$ref": "#/components/schemas/OntologyContract",
+            "description": "The EFFECTIVE contract this job's graph extraction runs under. OPTIONAL: the store persists the record whole as jsonb, so a row written before the field existed reads back with no key, and such a legacy row runs — and retries under — persist.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1395",
+            "x-source-anchor": "readonly ontologyContract?: IngestOntologyContract;"
           },
           "createdAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1379",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1397",
             "x-source-anchor": "readonly createdAt: string;"
           },
           "updatedAt": {
             "type": "string",
             "description": "The last transition. A read sorts on it.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1381",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1399",
             "x-source-anchor": "readonly updatedAt: string;"
           },
           "ingest": {
             "$ref": "#/components/schemas/IngestDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1382",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1400",
             "x-source-anchor": "readonly ingest: IngestDimensionState;"
           },
           "compile": {
             "$ref": "#/components/schemas/CompileDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1383",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1401",
             "x-source-anchor": "readonly compile: CompileDimensionState;"
           },
           "dimensions": {
@@ -1943,31 +1982,31 @@
               "type": "object"
             },
             "description": "What EACH dimension did on this run: ran and succeeded, was skipped and why, or failed. Absent — not empty — on a file-authority run that performed no dimension work.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1415",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1433",
             "x-source-anchor": "readonly dimensions?: readonly DimensionOutcome[];"
           },
           "lint": {
             "$ref": "#/components/schemas/JobLintState",
             "description": "The lint phase, CARRIED WHENEVER A CLASSIFIER OBSERVED THE RUN and absent, not empty, when none did: see this schema's description for the two shapes and for why a passing verdict is carried rather than omitted.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1396",
-            "x-source-anchor": "readonly lint?: JobLintState;"
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1414",
+            "x-source-anchor": "readonly lint?: JobLintSteps | JobLintState;"
           },
           "statusReason": {
             "type": "object",
             "description": "{reason, kind} where kind is \"observed\" (a pipeline reported this) or \"derived\" (this read inferred it from an old timestamp). Attached by the read, never stored.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1425",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1443",
             "x-source-anchor": "readonly statusReason?: JobStatusReason;"
           },
           "stalledSince": {
             "type": "string",
             "description": "The instant a non-terminal, silent row last moved, past the stuck bound. A separate fact from statusReason because a row can be both failed and silent.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1435",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1453",
             "x-source-anchor": "readonly stalledSince?: string;"
           },
           "abandonedAt": {
             "type": "string",
             "description": "Set by the reaper when it concluded the owning process stopped. The machine-readable provenance of the failure sentence: a read that classified by matching the text would call an inference an observation.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1451",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1469",
             "x-source-anchor": "readonly abandonedAt?: string;"
           }
         }
@@ -1975,41 +2014,48 @@
       "IngestJobAccepted": {
         "type": "object",
         "description": "The 202 body. It carries both dimensions at creation time so a client never has to make a second request just to learn the job's identity and starting point.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1476",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1494",
         "x-source-anchor": "export interface IngestJobAccepted {",
         "required": [
           "jobId",
           "status",
           "stage",
           "ingest",
-          "compile"
+          "compile",
+          "ontologyContract"
         ],
         "properties": {
           "jobId": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1477",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1495",
             "x-source-anchor": "readonly jobId: string;"
           },
           "status": {
             "$ref": "#/components/schemas/IngestStatus",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1478",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1496",
             "x-source-anchor": "readonly status: IngestStatus;"
           },
           "stage": {
             "type": "string",
             "description": "An IngestStage, or \"queued\" before the pipeline starts.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1479",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1497",
             "x-source-anchor": "readonly stage: IngestStage | \"queued\";"
           },
           "ingest": {
             "$ref": "#/components/schemas/IngestDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1480",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1498",
             "x-source-anchor": "readonly ingest: IngestDimensionState;"
           },
           "compile": {
             "$ref": "#/components/schemas/CompileDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1481",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1499",
             "x-source-anchor": "readonly compile: CompileDimensionState;"
+          },
+          "ontologyContract": {
+            "$ref": "#/components/schemas/OntologyContract",
+            "description": "The EFFECTIVE admission contract, so the caller learns it from the accept itself. REQUIRED here (unlike the snapshot): a 202 is minted by the request, which always settled an effective value, and a client that had to poll the job to learn how its run will treat the ontology would be reading the visible truth one request too late.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1507",
+            "x-source-anchor": "readonly ontologyContract: IngestOntologyContract;"
           }
         }
       },
@@ -2057,7 +2103,7 @@
       },
       "PydanticValidationError": {
         "type": "object",
-        "description": "THE PYDANTIC-SHAPED 422, and the reason S5's 422 belongs to this surface and not to /api: {\"detail\":[{type, loc, msg, input}]}, produced by toFastApiValidationError (packages/llmwiki-kg/ts/src/errors.ts:51) and sent at status 422 (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20). `loc` names the offending parameter, so a client can point at the field.",
+        "description": "THE PYDANTIC-SHAPED 422. It is the KG surface's validation body, and ONE host operation now answers it too — POST /api/ingest refuses an invalid or empty ?ontology_contract= with it (packages/api/src/host/api-ontology-contract.ts:101-102), a documented exception so the two surfaces do not grow two rules for one parameter: {\"detail\":[{type, loc, msg, input}]}, produced by toFastApiValidationError (packages/llmwiki-kg/ts/src/errors.ts:51) and sent at status 422 (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20). `loc` names the offending parameter, so a client can point at the field.",
         "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15",
         "x-source-anchor": "export function sendValidationFailure(",
         "required": [
