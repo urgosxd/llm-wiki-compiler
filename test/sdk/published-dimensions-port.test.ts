@@ -105,6 +105,40 @@ const enginePortToIngest = (port: EngineDimensionsPort<Dimension>): IngestAccept
 type AssertRequestKeysMatch = SameKeys<EngineDimensionsRequest, PublishedDimensionsRequest>;
 const _requestKeysMatch: AssertRequestKeysMatch = true;
 
+/**
+ * The published request's contract field names exactly the three literals and is optional.
+ *
+ * `SameKeys` pins the KEY name only, so a widened mirror (`ontologyContract?: string`) would still
+ * pass it. Each check returns `false` on failure rather than `never`: inside a tuple, `never` is
+ * assignable to `true`, so a mixed tuple would still satisfy `extends [true, true, true]`. The
+ * bracketed members stop a union from distributing across the conditional.
+ */
+type PublishedContract = "open" | "strict" | "persist";
+type AssertPublishedContract = [
+  [PublishedDimensionsRequest["ontologyContract"]] extends [PublishedContract | undefined]
+    ? true
+    : false,
+  [PublishedContract | undefined] extends [PublishedDimensionsRequest["ontologyContract"]]
+    ? true
+    : false,
+] extends [true, true]
+  ? true
+  : never;
+const _publishedContract: AssertPublishedContract = true;
+const _publishedWithContract: PublishedDimensionsRequest = {
+  only: [],
+  env: {},
+  root: "/tmp/published-port-contract",
+  db: {},
+  ontologyContract: "strict",
+};
+const _publishedWithoutContract: PublishedDimensionsRequest = {
+  only: [],
+  env: {},
+  root: "/tmp/published-port-contract",
+  db: {},
+};
+
 /** The published port exposes exactly the member the engine's port exposes. */
 type AssertPortKeysMatch = SameKeys<
   EngineDimensionsPort<Dimension>,
@@ -127,6 +161,9 @@ void enginePortToIngest;
 void _requestKeysMatch;
 void _portKeysMatch;
 void _portIsOptional;
+void _publishedContract;
+void _publishedWithContract;
+void _publishedWithoutContract;
 void _rootOnlyOptions;
 
 describe("published DimensionsPort", () => {
