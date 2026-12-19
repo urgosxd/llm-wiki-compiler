@@ -284,9 +284,14 @@ export function corroboratedEdge(card: EdgeCard = {}): EdgeCorroboratedPayload {
   };
 }
 
-/** `EdgeRetired`, naming the slot whose validity closed. */
+/** `EdgeRetired`, naming the slot whose validity closed and the ground a new event states. */
 export function retiredEdge(card: EdgeCard = {}): EdgeRetiredPayload {
-  return { ...claimOf(card), eventType: "EdgeRetired" };
+  return {
+    ...claimOf(card),
+    eventType: "EdgeRetired",
+    reason: "the source alone supported this edge",
+    actor: "reviewer@example.test",
+  };
 }
 
 /** `EdgeSuperseded`, naming the slot and the opaque reference that supersedes it. */

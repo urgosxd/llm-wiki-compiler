@@ -270,7 +270,12 @@ describe("an edge that is already retired is refused already_retired", () => {
     await withSupersede("supersede-retired", async ({ client, fixture, relationshipId }) => {
       const retired = await client.callTool({
         name: "retire_relationship",
-        arguments: { stackId: fixture.stackId, relationshipId },
+        arguments: {
+          stackId: fixture.stackId,
+          relationshipId,
+          reason: "the fixture retired this edge to set up the case",
+          actor: "supersede-probe@example.test",
+        },
       });
       expect(payloadOf(retired)).toMatchObject({ outcome: "retired" });
       const before = await storedBytes(fixture);

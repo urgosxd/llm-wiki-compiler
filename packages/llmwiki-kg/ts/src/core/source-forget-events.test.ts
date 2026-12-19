@@ -300,6 +300,9 @@ describe.skipIf(skipped)("a forget closes validity and keeps the rows", () => {
 
     const stated = retiredSubjects((await driver.eventsOf(stackId)).slice(before.length));
     expect(stated).toEqual({ nodes: ["alpha", "beta"], edges: [edgeSlot("alpha", "beta", "RELATES_TO")] });
+    const retired = (await driver.eventsOf(stackId)).find((e) => e.eventType === "EdgeRetired");
+    expect(retired?.payload["reason"]).toBe("sources alone supported this edge");
+    expect(retired?.payload["actor"]).toBe("source-forget");
   });
 });
 

@@ -267,23 +267,38 @@ function requireClaimPart(
   return value;
 }
 
+/** What grounds one retirement: the reason it was reached and the caller-supplied actor. */
+export interface EdgeRetirementGround {
+  readonly reason: string;
+  readonly actor: string;
+}
+
 /**
  * `EdgeRetired` for one live edge slot.
  *
  * Pure: no database handle and no clock live here; the instant rides the envelope's `occurredAt`.
  * The claim is the five-part identity the live row carries, and its force is admitted through
  * `claimForceOf` so a half-stated or unadmitted force is refused while an absent force is legal.
+ * `reason` and `actor` are stored VERBATIM — the why lives in the log only, and the actor is
+ * caller-supplied and PROVIDED, NOT VERIFIED (Q1).
  *
  * @param claim - The five components that identify the edge.
+ * @param ground - The reason the retirement was reached and the caller-supplied actor.
  * @returns The retirement event body.
- * @throws {Error} Naming the missing part when `from`, `to` or `type` is blank or absent.
+ * @throws {Error} Naming the missing part when `from`, `to`, `type`, `reason` or `actor` is blank
+ *   or absent.
  * @throws {UnadmittedForceError} When the force has one half stated or a value outside the vocabulary.
  */
-export function edgeRetirement(claim: EdgeClaim): EdgeRetiredPayload {
+export function edgeRetirement(
+  claim: EdgeClaim,
+  ground: EdgeRetirementGround,
+): EdgeRetiredPayload {
   const from = requireClaimPart(claim.from, "from", "EdgeRetired");
   const to = requireClaimPart(claim.to, "to", "EdgeRetired");
   const type = requireClaimPart(claim.type, "type", "EdgeRetired");
   claimForceOf(claim.polarity, claim.modality);
+  const reason = requireGroundPart(ground.reason, "reason", "EdgeRetired");
+  const actor = requireGroundPart(ground.actor, "actor", "EdgeRetired", "an");
   return {
     eventType: "EdgeRetired",
     from,
@@ -291,6 +306,8 @@ export function edgeRetirement(claim: EdgeClaim): EdgeRetiredPayload {
     type,
     polarity: claim.polarity,
     modality: claim.modality,
+    reason,
+    actor,
   };
 }
 
@@ -314,7 +331,7 @@ export interface EdgeSupersessionGround {
 function requireGroundPart(
   value: string | null | undefined,
   part: string,
-  eventType: "EdgeSuperseded" | "DocumentSuperseded",
+  eventType: "EdgeRetired" | "EdgeSuperseded" | "DocumentSuperseded",
   article: "a" | "an" = "a",
 ): string {
   if (value === null || value === undefined || isBlank(value)) {

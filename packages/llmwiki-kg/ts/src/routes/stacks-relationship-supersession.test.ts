@@ -219,6 +219,7 @@ describe("the supersession route maps the two already-marked codes onto 409", ()
       const app = appFor(fixture.db);
       await request(app)
         .post(relationshipUrl(fixture.stackId, relationshipId, "retire"))
+        .send({ reason: "the fixture retired this edge first", actor: "supersede-route@example.test" })
         .expect(200);
       const before = await storedBytes(fixture);
       const response = await request(app)

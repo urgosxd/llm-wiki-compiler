@@ -29,6 +29,8 @@ import type { KgAxisFixture } from "../testing/kg-axis-suite.js";
 const TOOL = "retire_relationship";
 const UNKNOWN_RELATIONSHIP = "22222222-2222-4222-8222-222222222222";
 const UNKNOWN_STACK = "33333333-3333-4333-8333-333333333333";
+/** The ground every accepted call states: the why and the caller-supplied who. */
+const GROUND = { reason: "the source alone supported this edge", actor: "reviewer@example.test" };
 const RETIRED_KEYS = [
   "from",
   "message",
@@ -95,7 +97,10 @@ async function retire(
   stackId: string,
   relationshipId: string,
 ): Promise<Record<string, unknown>> {
-  const answer = await client.callTool({ name: TOOL, arguments: { stackId, relationshipId } });
+  const answer = await client.callTool({
+    name: TOOL,
+    arguments: { stackId, relationshipId, ...GROUND },
+  });
   return payloadOf(answer) as Record<string, unknown>;
 }
 
@@ -161,6 +166,8 @@ describe("retiring a live edge appends ONE EdgeRetired event and projects the ma
         type: "RELATES_TO",
         polarity: "positive",
         modality: "asserted",
+        reason: GROUND.reason,
+        actor: GROUND.actor,
       });
       const instant = event?.occurredAt.toISOString();
       expect(answer["retiredAt"]).toBe(instant);
@@ -225,19 +232,38 @@ describe("a Stack id no row carries is refused as stack_not_found", () => {
   });
 });
 
-/** The three argument refusals for `relationshipId`, each with its exact sentence. */
+/** Every argument refusal the tool answers, each with the exact sentence it returns. */
 const ARGUMENT_REFUSALS: readonly (readonly [string, Record<string, unknown>, string])[] = [
-  ["missing", {}, "Error: 'relationshipId' must be provided."],
-  ["non-string", { relationshipId: 7 }, "Error: 'relationshipId' must be a string."],
-  ["blank", { relationshipId: "   " }, "Error: 'relationshipId' must not be blank."],
+  ["a missing relationshipId", { relationshipId: undefined }, "Error: 'relationshipId' must be provided."],
+  ["a non-string relationshipId", { relationshipId: 7 }, "Error: 'relationshipId' must be a string."],
+  ["a blank relationshipId", { relationshipId: "   " }, "Error: 'relationshipId' must not be blank."],
+  ["a missing reason", { reason: undefined }, "Error: 'reason' must be provided."],
+  ["a non-string reason", { reason: 7 }, "Error: 'reason' must be a string."],
+  ["a blank reason", { reason: "   " }, "Error: 'reason' must not be blank."],
+  ["a missing actor", { actor: undefined }, "Error: 'actor' must be provided."],
+  ["a non-string actor", { actor: 7 }, "Error: 'actor' must be a string."],
+  ["a blank actor", { actor: "   " }, "Error: 'actor' must not be blank."],
 ];
 
-describe.each(ARGUMENT_REFUSALS)("a %s relationshipId", (slug, overrides, message) => {
-  it("is an argument error before any write, leaving the bytes and the log unchanged", async () => {
-    await withRetire(`retire-arg-${slug}`, async (client, fixture) => {
+/** One raw call carrying the valid ground, so only the field under test is malformed. */
+function argsWith(
+  stackId: string,
+  relationshipId: string,
+  overrides: Record<string, unknown>,
+): Record<string, unknown> {
+  const args: Record<string, unknown> = { stackId, relationshipId, ...GROUND, ...overrides };
+  for (const field of ["relationshipId", "reason", "actor"]) {
+    if (field in overrides && overrides[field] === undefined) delete args[field];
+  }
+  return args;
+}
+
+describe.each(ARGUMENT_REFUSALS)("%s is an argument error before any write", (slug, overrides, message) => {
+  it("leaves the digest and the log byte-identical", async () => {
+    await withRetire(`retire-arg-${slug.toLowerCase().replaceAll(" ", "-")}`, async (client, fixture, id) => {
       const before = await storedBytes(fixture);
       const eventsBefore = (await eventsOf(fixture)).length;
-      const result = await rawRetire(client, { stackId: fixture.stackId, ...overrides });
+      const result = await rawRetire(client, argsWith(fixture.stackId, id, overrides));
       expect((result as { isError?: boolean }).isError).toBe(true);
       expect(textOf(result)).toBe(message);
       expect(await storedBytes(fixture)).toBe(before);

@@ -159,7 +159,7 @@ the nine that do not say why.
 | `list_contradiction_blocks` | absent (its whole schema is `stackId` and an optional `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the QUARANTINE rows, not graph rows: a block records that acting on a judgement was suspended, and `kg_contradiction_blocks` carries no graph verdict to narrow |
 | `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | appends a `ResolutionRecorded` event and derives one `kg_contradiction_blocks` row from the fold, not a graph row: no `ontology_entities` or `ontology_relationships` row changes and there are no rows to narrow |
 | `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
-| `retire_relationship` | absent (its whole schema is `stackId` and `relationshipId`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeRetired` event that the single projector marks it with: it selects no rows by verdict and returns no rows to narrow |
+| `retire_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeRetired` event that the single projector marks it with: it selects no rows by verdict and returns no rows to narrow |
 | `supersede_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeSuperseded` event that the single projector marks it replaced with: it selects no rows by verdict and returns no rows to narrow |
 | `supersede_document` | absent (its whole schema is `stackId`, `documentId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live document row and appends a `DocumentSuperseded` event that the same command marks it replaced with, in one transaction: it touches no ontology row and selects no rows by verdict |
 
@@ -1228,36 +1228,56 @@ that read `rejected` as "delete the row" would believe the graph had been repair
 #### `retire_relationship`: the override path over extraction
 
 `retire_relationship` is the narrow MCP mutation tool that retires ONE live relationship row by
-EVENT: it takes a required `stackId` and a required `relationshipId` — the id of the live
+EVENT: it takes four required non-blank arguments — `stackId`, `relationshipId` (the id of the live
 `ontology_relationships` row in this Stack, the uuid `list_contradiction_verdicts` carries as
-`claimAId`/`claimBId` (`packages/llmwiki-kg/ts/src/mcp/override-tools.ts` is its registry entry,
+`claimAId`/`claimBId`), the `reason` the decision was reached and the `actor` who states it
+(`packages/llmwiki-kg/ts/src/mcp/override-tools.ts` is its registry entry,
 `packages/llmwiki-kg/ts/src/mcp/retire-relationship.ts` its handler, and
 `packages/llmwiki-kg/ts/src/mcp/dispatch.ts` its dispatch arm). Its HTTP twin is
 `POST /stacks/:stackId/relationships/:relationshipId/retire`
-(`packages/llmwiki-kg/ts/src/routes/stacks-relationship-retirement.ts`).
+(`packages/llmwiki-kg/ts/src/routes/stacks-relationship-retirement.ts`), where the two extra inputs
+arrive in a JSON body validated as required non-blank strings.
+
+**Required on the input, optional on the event's type — a deliberate decision.** `reason` and `actor`
+are REQUIRED non-blank strings on the tool input and on the route body (the same rule
+`supersede_relationship` and `supersede_document` state), and OPTIONAL on `EdgeRetiredPayload`
+(`readonly reason?: string; readonly actor?: string;`, `core/kg-events/vocabulary.ts`). The input is
+required because the repository has no optional-but-blank-refused shape and because the alternative —
+optional with a default — would either invent a ground or leave the gap open for every caller that
+omits it. The payload type is optional because historical `EdgeRetired` records exist that carry
+neither field, and absence stays ABSENT: the fold never invents a ground for them. The builder
+`edgeRetirement(claim, ground)` requires the ground, so a new retirement always states it and every
+producer hears it from the typecheck.
 
 **It retracts an edge by EVENT, never by writing `ontology_relationships`.** In one transaction it
 reads and locks the live row, builds the payload with the pure builder `edgeRetirement`
 (`packages/llmwiki-kg/ts/src/core/kg-events/emissions.ts`), appends ONE `EdgeRetired` event through
 `createKgEmitter` carrying the row's five-part identity (`from`, `to`, `type`, `polarity`,
-`modality`), folds it through the projector's own `retireEdge` arm, and calls `projectStack` so
-`ontology_relationships.retired_at` is projected by the ONE writer. The edge is MARKED, never
-deleted: the row still exists after retirement, and `graph_events` is append-only.
+`modality`) plus `reason` and `actor` verbatim, folds it through the projector's own `retireEdge`
+arm, and calls `projectStack` so `ontology_relationships.retired_at` is projected by the ONE writer.
+The edge is MARKED, never deleted: the row still exists after retirement, and `graph_events` is
+append-only. `reason` and `actor` are log only — `reason` is free text and the why is never a live
+column, and `actor` is caller-supplied and recorded as PROVIDED, NOT VERIFIED (no transport carries
+an authenticated identity, so the log records who said they acted, not who did).
 
 **A success payload is `{ outcome: "retired", relationshipId, from, to, type, polarity, modality,
 retiredAt, message }`.** `from`, `to`, `type`, `polarity` and `modality` are the identity the server
 read from the live row (the identity the event carries), `retiredAt` is the appended event's
-`occurredAt` derived from the fold, and `message` is `Relationship '<id>' retired`.
+`occurredAt` derived from the fold, and `message` is `Relationship '<id>' retired`. The payload does
+NOT echo `reason` or `actor`: the ground lives in the log, exactly as on the supersession act.
 
 **Three domain refusals are JSON payloads with `isError` unset, and each message names the
 relationship id.** `stack_not_found` (`Relationship '<id>' was not retired: Stack '<stackId>' not
 found`), `edge_not_found` (`Relationship '<id>' not found`) and `already_retired`
-(`Relationship '<id>' is already retired`). A missing, non-string or blank `relationshipId` is an
-argument error (`isError` over MCP, `422` on `["path", "relationshipId"]` over HTTP) refused before
-any write: `Error: 'relationshipId' must be provided.`, `Error: 'relationshipId' must be a string.`
-or `Error: 'relationshipId' must not be blank.` Over HTTP, `200` is the unwrapped payload, `404`
-covers an unknown Stack and `edge_not_found`, and `409` covers `already_retired`, each carrying the
-tool's own sentence in `detail`.
+(`Relationship '<id>' is already retired`). A missing, non-string or blank `relationshipId`, `reason`
+or `actor` is an argument error (`isError` over MCP) refused before any write:
+`Error: '<field>' must be provided.`, `Error: '<field>' must be a string.` or
+`Error: '<field>' must not be blank.` Over HTTP the path axis is checked first — `stackId` and
+`relationshipId` answer `422` on `["path", <field>]` — and a missing, blank or non-string `reason` or
+`actor` answers `422` on the `body` axis; a `relationshipId` that is not a uuid is refused
+`edge_not_found` before any query. `200` is the unwrapped payload, `404` covers an unknown Stack and
+`edge_not_found`, and `409` covers `already_retired`, each carrying the tool's own sentence in
+`detail`.
 
 #### `supersede_relationship`: the supersession act
 

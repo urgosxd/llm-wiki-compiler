@@ -15,8 +15,10 @@
  * The idiom `accept_finding` and the block tools established: a well-formed request about a row
  * nothing carries, a Stack nothing carries, or a row already retired is a real question with a
  * real answer, so it is a JSON payload with `isError` unset and the HTTP twin maps its `reason`
- * onto a status. Only ARGUMENT errors — a missing, non-string or blank `relationshipId`, or a
- * malformed `stackId` from the shared Stack-authority helper — stay `errorResult`.
+ * onto a status. Only ARGUMENT errors — a missing, non-string or blank `relationshipId`, `reason`
+ * or `actor`, or a malformed `stackId` from the shared Stack-authority helper — stay
+ * `errorResult`. The `reason` and the `actor` are caller-supplied and recorded as PROVIDED, NOT
+ * VERIFIED: the log records who said they acted, not who did.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { sql } from "drizzle-orm";
@@ -24,7 +26,6 @@ import { sql } from "drizzle-orm";
 import { foldedStack } from "../core/kg-events/declared-ids.js";
 import { edgeRetirement } from "../core/kg-events/emissions.js";
 import { createKgEmitter } from "../core/kg-events/emitter.js";
-import type { KgEmitter } from "../core/kg-events/emitter.js";
 import { projectStack } from "../core/kg-events/live-projection.js";
 import { edgeKeyOf } from "../core/kg-events/streams.js";
 import type { EdgeRetiredPayload } from "../core/kg-events/vocabulary.js";
@@ -44,10 +45,14 @@ const EDGE_NOT_FOUND = "edge_not_found";
 /** The refusal code for a relationship row that already carries `retired_at`. */
 const ALREADY_RETIRED = "already_retired";
 
-/** The three argument refusals for `relationshipId`, each naming the field. */
-const MISSING_RELATIONSHIP_ERROR = "Error: 'relationshipId' must be provided.";
-const RELATIONSHIP_TYPE_ERROR = "Error: 'relationshipId' must be a string.";
-const RELATIONSHIP_BLANK_ERROR = "Error: 'relationshipId' must not be blank.";
+/** The three text fields the tool owns, in the order it checks them. */
+const REQUIRED_FIELDS = ["relationshipId", "reason", "actor"] as const;
+
+/** One required text field of the retirement request. */
+type RequiredField = (typeof REQUIRED_FIELDS)[number];
+
+/** The three validated text values, keyed by their argument name. */
+type RetirementFields = Record<RequiredField, string>;
 
 /** One relationship row as the lock read it: its five-part identity and its validity mark. */
 type StoredRelationshipRow = {
@@ -126,16 +131,29 @@ function retired(
   };
 }
 
-/** One required `relationshipId` argument, or the argument refusal naming the field. */
-function checkedRelationshipId(
+/** The refusal one required text argument earns, or `undefined` when it is a non-blank string. */
+function argumentProblem(args: Record<string, unknown>, field: RequiredField): string | undefined {
+  if (!Object.hasOwn(args, field)) return `Error: '${field}' must be provided.`;
+  const value = args[field];
+  if (typeof value !== "string") return `Error: '${field}' must be a string.`;
+  return value.trim() === "" ? `Error: '${field}' must not be blank.` : undefined;
+}
+
+/** The three required text arguments, or the FIRST argument refusal in field order. */
+function checkedArguments(
   args: Record<string, unknown>,
-): { readonly refusal: string } | { readonly relationshipId: string } {
-  if (!("relationshipId" in args)) return { refusal: MISSING_RELATIONSHIP_ERROR };
-  const value = args["relationshipId"];
-  if (typeof value !== "string") return { refusal: RELATIONSHIP_TYPE_ERROR };
-  return value.trim() === ""
-    ? { refusal: RELATIONSHIP_BLANK_ERROR }
-    : { relationshipId: value };
+): { readonly refusal: string } | { readonly fields: RetirementFields } {
+  for (const field of REQUIRED_FIELDS) {
+    const problem = argumentProblem(args, field);
+    if (problem !== undefined) return { refusal: problem };
+  }
+  return {
+    fields: {
+      relationshipId: args["relationshipId"] as string,
+      reason: args["reason"] as string,
+      actor: args["actor"] as string,
+    },
+  };
 }
 
 /**
@@ -150,47 +168,47 @@ function checkedRelationshipId(
  * @param relationshipId - The row id the caller named.
  * @returns The row as it stands, or `undefined` when no row of this Stack carries the id.
  */
-async function lockedRelationship(
+async function liveRowFor(
   tx: Database,
   stackId: string,
   relationshipId: string,
 ): Promise<StoredRelationshipRow | undefined> {
-  const rows = await tx.execute<StoredRelationshipRow>(sql`
-    select source_entity.identity_key as "from",
-           target_entity.identity_key as "to",
-           edge.type, edge.polarity, edge.modality, edge.retired_at
-    from ontology_relationships edge
-    join ontology_entities source_entity on source_entity.id = edge.from_entity_id
-    join ontology_entities target_entity on target_entity.id = edge.to_entity_id
-    where edge.stack_id = ${stackId} and edge.id = ${relationshipId}
-    for update of edge
+  const found = await tx.execute<StoredRelationshipRow>(sql`
+    select src.identity_key as "from", dst.identity_key as "to",
+           rel.type, rel.polarity, rel.modality, rel.retired_at
+      from ontology_relationships rel
+      join ontology_entities src on src.id = rel.from_entity_id
+      join ontology_entities dst on dst.id = rel.to_entity_id
+     where rel.stack_id = ${stackId} and rel.id = ${relationshipId}
+       for update of rel
   `);
-  return rows[0];
+  return found.at(0);
 }
 
 /**
  * Append the retirement event through the emitter, fold it through the projector's `retireEdge`
- * arm, and answer the instant the fold derived for the mark.
+ * arm, project the mark, and answer the instant the fold derived.
  *
  * @param tx - The caller's transaction.
  * @param stackId - The Stack the event belongs to.
- * @param emitter - The transaction's emitter, on one clock instant.
  * @param payload - The retirement event body.
  * @returns The folded edge's `retiredAt`, which is the appended event's `occurredAt`.
  * @throws {Error} When the fold produced no retired edge, which would mean the log never declared it.
  */
-async function foldedRetiredAt(
+async function applyRetirement(
   tx: Database,
   stackId: string,
-  emitter: KgEmitter,
   payload: EdgeRetiredPayload,
 ): Promise<string> {
-  const state = await emitter.emitAndApply(await foldedStack(tx, stackId), payload);
-  const retiredAt = state.edges.get(edgeKeyOf(payload))?.retiredAt;
-  if (retiredAt === undefined) {
-    throw new Error(`relationship '${edgeKeyOf(payload)}' folded to no retiredAt`);
+  const instant = new Date();
+  const emitter = createKgEmitter(tx, stackId, { clock: () => instant });
+  const folded = await emitter.emitAndApply(await foldedStack(tx, stackId), payload);
+  const mark = folded.edges.get(edgeKeyOf(payload))?.retiredAt;
+  if (mark === undefined) {
+    throw new Error(`retirement of '${edgeKeyOf(payload)}' folded to no retiredAt`);
   }
-  return retiredAt;
+  await projectStack(tx, stackId);
+  return mark;
 }
 
 /**
@@ -198,37 +216,37 @@ async function foldedRetiredAt(
  *
  * @param tx - The caller's transaction.
  * @param stackId - The Stack the call named.
- * @param relationshipId - The relationship row the call named.
+ * @param fields - The three validated text arguments.
  * @returns The retirement payload or one of the three domain refusals.
  */
-async function retireInTransaction(
+async function retireRow(
   tx: Database,
   stackId: string,
-  relationshipId: string,
+  fields: RetirementFields,
 ): Promise<RetirementAnswer> {
-  const resolved = await resolveStackAuthority(tx, { stackId });
-  if (!resolved.ok) return stackAbsent(stackId, relationshipId);
-  const row = await lockedRelationship(tx, stackId, relationshipId);
-  if (row === undefined) return edgeAbsent(relationshipId);
-  if (row.retired_at !== null) return alreadyRetired(relationshipId);
-  const payload = edgeRetirement({
-    from: row.from,
-    to: row.to,
-    type: row.type,
-    polarity: row.polarity,
-    modality: row.modality,
-  });
-  const instant = new Date();
-  const emitter = createKgEmitter(tx, stackId, { clock: () => instant });
-  const retiredAt = await foldedRetiredAt(tx, stackId, emitter, payload);
-  await projectStack(tx, stackId);
-  return retired(relationshipId, row, retiredAt);
+  const authority = await resolveStackAuthority(tx, { stackId });
+  if (!authority.ok) return stackAbsent(stackId, fields.relationshipId);
+  const row = await liveRowFor(tx, stackId, fields.relationshipId);
+  if (row === undefined) return edgeAbsent(fields.relationshipId);
+  if (row.retired_at !== null) return alreadyRetired(fields.relationshipId);
+  const payload = edgeRetirement(
+    {
+      from: row.from,
+      to: row.to,
+      type: row.type,
+      polarity: row.polarity,
+      modality: row.modality,
+    },
+    { reason: fields.reason, actor: fields.actor },
+  );
+  const retiredAt = await applyRetirement(tx, stackId, payload);
+  return retired(fields.relationshipId, row, retiredAt);
 }
 
 /**
  * Retire one live relationship row of one Stack.
  *
- * @param args - The tool arguments: `stackId` and `relationshipId`.
+ * @param args - The tool arguments: `stackId`, `relationshipId`, `reason` and `actor`.
  * @param dependencies - Where the write goes through; the package's pool when none is injected.
  * @returns The retirement payload or refusal as one JSON text block, or an argument refusal marked
  *   `isError`.
@@ -237,18 +255,17 @@ export async function retireRelationshipTool(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = stackAuthorityRequest(args);
-  if (checked.refusal !== undefined) return checked.refusal;
-  const relationship = checkedRelationshipId(args);
-  if ("refusal" in relationship) return errorResult(relationship.refusal);
+  const authority = stackAuthorityRequest(args);
+  if (authority.refusal !== undefined) return authority.refusal;
+  const checked = checkedArguments(args);
+  if ("refusal" in checked) return errorResult(checked.refusal);
+  const { relationshipId } = checked.fields;
   // A value the uuid column cannot hold names no row, so it is the same domain refusal as an id
   // no row carries — answered BEFORE any query, so raw SQL never leaks as an internal error.
-  if (!isStackId(relationship.relationshipId)) {
-    return textResult(JSON.stringify(edgeAbsent(relationship.relationshipId)));
+  if (!isStackId(relationshipId)) {
+    return textResult(JSON.stringify(edgeAbsent(relationshipId)));
   }
-  const run = createTransactionRunner(dependencies.database ?? db);
-  const answer = await run((tx) =>
-    retireInTransaction(tx, checked.request.stackId, relationship.relationshipId),
-  );
+  const runner = createTransactionRunner(dependencies.database ?? db);
+  const answer = await runner((tx) => retireRow(tx, authority.request.stackId, checked.fields));
   return textResult(JSON.stringify(answer));
 }

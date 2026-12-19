@@ -263,21 +263,22 @@ describe("H7 — the retire twin still answers its own statuses unchanged", () =
       const relationshipId = await plantEdge(fixture);
       const app = stacksApp(fixture.db);
       const url = urlFor(fixture.stackId, relationshipId, "retire");
-      const first = await request(app).post(url);
+      const ground = { reason: PROBE_REASON, actor: PROBE_ACTOR };
+      const first = await request(app).post(url).send(ground);
       expect(first.status).toBe(200);
       expect(first.body).toMatchObject({ outcome: "retired", relationshipId });
       // The retirement WROTE its mark, so the digest is taken after it: the two refusals below
       // must leave THIS state untouched.
       const retiredBytes = await digestOf(fixture);
-      const second = await request(app).post(url);
+      const second = await request(app).post(url).send(ground);
       expect(second.status).toBe(409);
       expect(second.body).toEqual({
         detail: `Relationship '${relationshipId}' is already retired`,
       });
       expect(await digestOf(fixture)).toBe(retiredBytes);
-      const unknown = await request(app).post(
-        urlFor(fixture.stackId, UNKNOWN_RELATIONSHIP, "retire"),
-      );
+      const unknown = await request(app)
+        .post(urlFor(fixture.stackId, UNKNOWN_RELATIONSHIP, "retire"))
+        .send(ground);
       expect(unknown.status).toBe(404);
       expect(unknown.body).toEqual({
         detail: `Relationship '${UNKNOWN_RELATIONSHIP}' not found`,
