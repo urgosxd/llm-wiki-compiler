@@ -381,6 +381,41 @@ tune them with the evaluation harness before trusting an abstention rate. The ru
 the endpoint contract and the tuning commands are in
 [KG classification](/configuration/kg-classification).
 
+### Semantic contradiction engine (JEV)
+
+The `kg` dimension can ask System One whether two stored assertions about the same
+subject contradict each other. The engine is **off by default**, runs after a
+compile has committed its change set, and additionally needs the JEV credential
+above: with no `TYPESAFE_API_KEY`, or with the switch off, it does nothing and
+reports `engine-unconfigured`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLMWIKI_CONTRADICTION_ENGINE` | unset | Reachability switch. Only the trimmed value `1` turns the engine on |
+| `LLMWIKI_CONTRADICTION_MAX_PAIRS` | `200` | Candidates handed to the classifier **per pass** (edge pass and node pass each). A non-positive or non-numeric value falls back to the default |
+| `LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` | empty | Comma-separated relationship types you declare **single-valued**. A distinct-object pair under one of them stays open for the model to judge |
+| `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` | empty | Comma-separated relationship types you declare **multi-valued**. A **distinct-object** pair under one of them is a structural non-contradiction: the engine skips it before any request, so it costs nothing and reports no finding. A same-object pair is never skipped — an opposed force on one object is still a `direct_contradiction` |
+
+Both declaration lists are comma-separated and read the same way: entries are
+trimmed, blank entries are dropped and duplicates collapse to one entry. A
+relationship type named on **both** lists is single-valued — the exclusive
+declaration wins.
+
+**A predicate nobody declares has UNKNOWN cardinality**, and that default is
+deliberate: a distinct-object pair under an undeclared predicate still reaches
+the model, which is what lets a divergence such as two different `IS_A` objects
+be reported as a `partial_conflict`. Declaring the multi-valued predicates your
+domain actually has is what stops a genuinely multi-valued relation from billing
+`C(n,2)` pairs: `ACTS_IN` on one subject with 8 objects is 28 pairs, all
+suppressed once `ACTS_IN` is declared. The declaration settles only a collision
+between **distinct** objects; two opposing forces on the same object under a
+declared multi-valued relationship type are still judged and still reach `HIGH`.
+
+```bash
+LLMWIKI_CONTRADICTION_ENGINE=1
+LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES=ACTS_IN,CONSTRAINS,PART_OF,GRANTS,INTEGRATES_WITH
+```
+
 ### Shared embedding credentials
 
 When `kg` is activated alongside `wiki`, the `kg` dimension resolves its embedding

@@ -125,6 +125,12 @@ Optional, each with a default in code, reported as `configured (value not printe
 `using default`: `LLMWIKI_MODEL`, `OPENAI_EMBEDDINGS_BASE_URL`, `OPENAI_BASE_URL`,
 `LLMWIKI_JEV_BASE_URL`, `LLMWIKI_JEV_MODEL`, `LLMWIKI_CONTRADICTION_MAX_PAIRS`.
 
+Outside that preflight list, the engine's runtime also reads two cardinality declarations,
+`LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` and `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES`
+(`docs/configuration/environment-variables.mdx`, section "Semantic contradiction engine (JEV)").
+Both default to empty, which leaves the lane's pair at UNKNOWN cardinality; exporting a
+multi-valued declaration that names it would suppress the pair before any billed call.
+
 The preflight also scans every collectable lane file for an import of
 `core/extraction-provider-env`, which DELETES `TYPESAFE_API_KEY` and `LLMWIKI_CONTRADICTION_ENGINE`
 inside the worker, and refuses on any specifier it cannot read. See `docs/vendor-integration-tests.md`

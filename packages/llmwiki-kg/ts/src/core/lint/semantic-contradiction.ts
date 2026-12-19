@@ -96,8 +96,6 @@ interface SemanticContradictionDeps {
   readonly source: RelationshipEdgeSource;
   /** The engine's client, model and switch, or `undefined` when JEV is unconfigured (S4). */
   readonly runtime?: ContradictionRuntime | undefined;
-  /** Predicates the caller declares multi-valued; absent means unknown cardinality (S15). */
-  readonly multiValuedPredicates?: readonly string[];
   /** The change set's entity rows, when the caller projected them; absent means no node rules (S1). */
   readonly nodes?: readonly GraphNode[];
   /**
@@ -517,9 +515,6 @@ async function assessSemanticContradictions(
       config: runtime.config,
       client: runtime.client,
       model: runtime.model,
-      ...(deps.multiValuedPredicates === undefined
-        ? {}
-        : { multiValuedPredicates: deps.multiValuedPredicates }),
     },
   );
   // One stamping pass over the billed evaluations: the findings are the gate's kept subset of that

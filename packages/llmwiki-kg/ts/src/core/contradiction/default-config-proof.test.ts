@@ -19,7 +19,7 @@
  *
  * - the only setting supplied is `LLMWIKI_CONTRADICTION_ENGINE=1`, which is the
  *   reachability switch, not a bound or a threshold;
- * - `exclusivePredicates` is empty and `multiValuedPredicates` is undefined, so the
+ * - `exclusivePredicates` and `multiValuedPredicates` are both empty, so the
  *   cardinality under test is UNKNOWN, which is the shipped state;
  * - the pair budget is the house default, untouched;
  * - the severity floor is the house default, untouched — and the default is now the
@@ -38,27 +38,22 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
-import { FIXTURE_MODEL, changeFor, contradictionAnswer, fixedEdgeSource, usagePair } from "./contradiction-test-fixtures.js";
+import { contradictionAnswer, runUsagePair } from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
-import { runContradictionEngine } from "./evaluate.js";
 import { DEFAULT_MIN_REPORTED_CONFIDENCE } from "./severity.js";
-import { scriptedJevClient } from "../jev/doubles.js";
 
 describe("the acceptance criterion: an unknown cardinality reaches the model (S15)", () => {
   it("asks exactly once and reports a direct contradiction, with nothing tuned", async () => {
-    const client = scriptedJevClient([contradictionAnswer(0.83)]);
     const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" });
 
-    // The three defaults this proof stands on, asserted so a later change cannot tune
+    // The defaults this proof stands on, asserted so a later change cannot tune
     // them and leave the test green about a different engine.
     expect(config.exclusivePredicates).toEqual([]);
+    expect(config.multiValuedPredicates).toEqual([]);
     expect(config.maxPairs).toBe(DEFAULT_MAX_CANDIDATE_PAIRS);
     expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(0.7);
 
-    const result = await runContradictionEngine(
-      { change: changeFor(["ent-ada"]), source: fixedEdgeSource(usagePair()) },
-      { config, client, model: FIXTURE_MODEL },
-    );
+    const { result, client } = await runUsagePair(config, [contradictionAnswer(0.83)]);
 
     // UNKNOWN cardinality — neither list names the predicate — and the model is asked.
     expect(client.requests).toHaveLength(1);

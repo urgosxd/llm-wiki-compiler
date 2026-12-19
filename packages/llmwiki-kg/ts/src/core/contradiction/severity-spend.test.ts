@@ -81,7 +81,8 @@ describe("the severity gate reports, it does not save (S17)", () => {
 describe("every admitted candidate is accounted for exactly once (S16, S15, S17)", () => {
   it("reconciles the kept findings, the gate's drops and the free skips against the budget", async () => {
     // Two predicates over one subject: `uses` is undeclared (UNKNOWN, so it is assessed)
-    // and `depends_on` is declared multi-valued (so it is settled without a request).
+    // and `depends_on` is declared multi-valued in the deployment's environment (so it is
+    // settled without a request).
     const edges = [
       ...usagePair(),
       fixtureEdge("e3", "depends_on", "obj-aws"),
@@ -90,7 +91,14 @@ describe("every admitted candidate is accounted for exactly once (S16, S15, S17)
     const client = scriptedJevClient([contradictionAnswer()]);
     const result = await runContradictionEngine(
       { change: CHANGE, source: fixedEdgeSource(edges) },
-      { config: enabledConfig(), client, model: FIXTURE_MODEL, multiValuedPredicates: ["depends_on"] },
+      {
+        config: parseContradictionEngineConfig({
+          LLMWIKI_CONTRADICTION_ENGINE: "1",
+          LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES: "depends_on",
+        }),
+        client,
+        model: FIXTURE_MODEL,
+      },
     );
 
     expect(result.truncation.totalCandidates).toBe(2);

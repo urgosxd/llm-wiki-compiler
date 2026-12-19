@@ -25,6 +25,8 @@ import type { JevDecisionResponse } from "../jev/types.js";
 import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import type { ContradictionEngineConfig } from "./engine-config.js";
+import { runContradictionEngine } from "./evaluate.js";
+import type { EngineRunResult } from "./evaluate.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
 import type { GraphNode } from "./node-candidates.js";
 import type { GraphChange, RelationshipEdge } from "./types.js";
@@ -280,6 +282,29 @@ export function enabledRuntime(steps: readonly JevScriptStep[]): {
   const client = scriptedJevClient(steps);
   const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" });
   return { runtime: { client, model: FIXTURE_MODEL, config }, client };
+}
+
+/**
+ * Runs an enabled engine over the shared usage pair, with the configuration the test parsed.
+ *
+ * One helper for every suite that asks "what did this configuration cost on the usage pair?", so a
+ * change to the fixture pair is made once and the duplication gate sees one site instead of two
+ * copies that agree only until one of them moves.
+ *
+ * @param config - The parsed engine configuration the run uses.
+ * @param answers - The scripted responses to replay, oldest first.
+ * @returns What the run reported, and the client whose request count proves the spend.
+ */
+export async function runUsagePair(
+  config: ContradictionEngineConfig,
+  answers: readonly JevScriptStep[],
+): Promise<{ readonly result: EngineRunResult; readonly client: ReturnType<typeof scriptedJevClient> }> {
+  const client = scriptedJevClient(answers);
+  const result = await runContradictionEngine(
+    { change: changeFor(["ent-ada"]), source: fixedEdgeSource(usagePair()) },
+    { config, client, model: FIXTURE_MODEL },
+  );
+  return { result, client };
 }
 
 /**
