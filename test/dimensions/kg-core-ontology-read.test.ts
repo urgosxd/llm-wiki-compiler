@@ -390,7 +390,7 @@ function seamDimension(contract?: "open" | "strict" | "persist") {
 async function absentContractKeepsToday(): Promise<void> {
   const { bodies } = stubModel({ triplets: [OUT_OF_ONTOLOGY] });
 
-  const rows = rowsOf(await seamDimension().prepare(INPUT));
+  const rows = rowsOf(await seamDimension().prepare({ ...INPUT, document: INPUT.body }));
 
   // Call arity is observable to spies: absent stays byte-identical to today, which
   // is the enforcing path keeping the rows it refused, each with its class.
@@ -411,7 +411,7 @@ async function absentContractKeepsToday(): Promise<void> {
 async function strictRemovesRefusedRows(): Promise<void> {
   stubModel({ triplets: [OUT_OF_ONTOLOGY] });
 
-  const rows = rowsOf(await seamDimension("strict").prepare(INPUT));
+  const rows = rowsOf(await seamDimension("strict").prepare({ ...INPUT, document: INPUT.body }));
 
   expect(extractGraphFromChunks.mock.calls[0]).toHaveLength(4);
   expect(extractGraphFromChunks.mock.calls[0]?.[3]).toEqual({ contract: "strict" });
@@ -426,7 +426,7 @@ async function strictRemovesRefusedRows(): Promise<void> {
 async function openTakesTheOpenPath(): Promise<void> {
   const { bodies } = stubModel({ triplets: [OUT_OF_ONTOLOGY] });
 
-  const rows = rowsOf(await seamDimension("open").prepare(INPUT));
+  const rows = rowsOf(await seamDimension("open").prepare({ ...INPUT, document: INPUT.body }));
 
   // The catalog oriented the model instead of admitting: the entity type field
   // carries no `enum` to fall outside of, and the out-of-catalog type reaches the
