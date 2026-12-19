@@ -287,9 +287,14 @@ async function expectRefusedWithoutRows(world: World, payload: unknown): Promise
  * @param query - The query fragment naming the contract, `""` for an absent parameter.
  * @param contract - The EFFECTIVE value the 202 and the snapshot must publish.
  * @param rows - The graph rows this contract must leave in the tables.
+ * @param extraBody - Extra body members a probe adds; they must NOT change the outcome, because the
+ *   query is the only thing that settles the contract.
  */
-async function expectAsyncContract(world: World, query: string, contract: string, rows: GraphView): Promise<void> {
-  const accepted = await send(world, ingestRoute(world, query), { source: world.source, compile: false, async: true });
+async function expectAsyncContract(
+  world: World, query: string, contract: string, rows: GraphView, extraBody: Record<string, unknown> = {},
+): Promise<void> {
+  const body = { source: world.source, compile: false, async: true, ...extraBody };
+  const accepted = await send(world, ingestRoute(world, query), body);
 
   expect(accepted.status).toBe(202);
   expect(accepted.body["ontologyContract"]).toBe(contract);
@@ -385,6 +390,23 @@ async function repeatedParameterPublishesLast(): Promise<void> {
   await expectAsyncContract(world, "&ontology_contract=open&ontology_contract=strict", "strict", STRICT);
 }
 
+/** Verifier probe: a body `ontologyContract` is never read — the query settles it. */
+async function bodyContractIsIgnored(): Promise<void> {
+  const world = await worldWithDoc();
+  stubModel();
+  await expectAsyncContract(world, "", "persist", TODAY, { ontologyContract: "open" });
+}
+
+/** Verifier probe: whitespace-padded and case-changed values are refused 422 too. */
+async function paddedAndCasedValuesRefused(): Promise<void> {
+  const world = await worldWithDoc();
+  for (const q of ["&ontology_contract=OPEN", "&ontology_contract=open%20"]) {
+    const before = await storedCounts(world.stackId);
+    expect((await send(world, ingestRoute(world, q), { source: world.source, compile: false })).status).toBe(422);
+    expect(await storedCounts(world.stackId)).toEqual(before);
+  }
+}
+
 /** Retry re-applies the stored job's contract; a legacy row without one runs the default. */
 async function retryReappliesStoredContract(): Promise<void> {
   const world = await worldWithDoc();
@@ -415,4 +437,6 @@ describe("ontology_contract on POST /api/ingest", () => {
   it("(d) sync, invalid: KG's 422 and nothing is written", invalidSyncRefused, 60_000);
   it("(e) a repeated parameter publishes the last occurrence", repeatedParameterPublishesLast, 60_000);
   it("retry re-applies the stored contract, legacy rows run the default", retryReappliesStoredContract, 60_000);
+  it("ignores a body ontologyContract and keeps the query's effective persist", bodyContractIsIgnored, 60_000);
+  it("refuses padded/uppercase values with KG's 422 and writes nothing", paddedAndCasedValuesRefused, 60_000);
 });

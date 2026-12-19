@@ -67,4 +67,13 @@ describe("host ontology_contract matches KG (S1/S4d)", () => {
     const k = kg({});
     expect(k.ok && k.ontologyContract).toBe("open");
   });
+
+  it("matches KG for padded, cased and compound invalid values", () => {
+    for (const raw of ["BOGUS", " open", "open ", "strict1", "persist,open"]) {
+      const h = host(`/api/ingest?ontology_contract=${encodeURIComponent(raw)}`);
+      const k = kg({ ontology_contract: raw });
+      expect(h.status).toBe(422);
+      if (!k.ok) expect(h.body).toEqual({ detail: k.detail });
+    }
+  });
 });
