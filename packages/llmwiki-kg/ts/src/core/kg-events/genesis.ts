@@ -400,6 +400,9 @@ function edgeSubject(row: EdgeRow, attribution: readonly AttributionRow[]): Subj
   return {
     birth: edgeGenesis(row),
     catalog: edgeCatalog(claim, row.catalog, row.compatibility),
+    // No ground: an estate row carries only its `retired_at` mark, so no reason and no actor exist
+    // here and none is invented — the payload's optional fields stay ABSENT, as they do in every
+    // `EdgeRetired` record written before the field existed.
     retirement: { eventType: "EdgeRetired", ...claim },
     retired: row.retired,
     attributed: attribution.filter((one) => one.subjectId === row.id),

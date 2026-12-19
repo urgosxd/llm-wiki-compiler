@@ -520,6 +520,22 @@ reason, message }` is a domain answer with `isError` unset, and its three `reaso
 `ontology_relationships.retired_at` is projected from that value by `projectStack`, never read off a
 clock at request time.
 
+**The retirement event records its ground, and the payload does not echo it.** The appended
+`EdgeRetired` payload is `{ eventType: "EdgeRetired", from, to, type, polarity, modality, reason,
+actor }`: `reason` is the why, free text and log only (no live column stores it), and `actor` is the
+caller's actor verbatim — PROVIDED, NOT VERIFIED, because no transport carries an authenticated
+identity. The success payload keeps its nine keys exactly
+(`{ outcome: "retired", relationshipId, from, to, type, polarity, modality, retiredAt, message }`)
+and does NOT echo `reason` or `actor`; do not add them.
+
+**`reason` and `actor` are REQUIRED non-blank inputs and OPTIONAL payload fields.** The tool
+(`retire_relationship`) and the route body (`{ reason, actor }` beside the two path ids) require both
+as non-blank strings, refused before any write — over MCP as
+`Error: '<field>' must be provided.` / `must be a string.` / `must not be blank.`, over HTTP as
+`422` on the `body` axis. On `EdgeRetiredPayload` the two fields are optional, because historical
+`EdgeRetired` records exist without them: absence stays ABSENT and the fold invents no ground for a
+record written before the fields existed.
+
 ## A superseded relationship's mark is the event's instant, and the reference is opaque
 
 `supersede_relationship` and its HTTP twin

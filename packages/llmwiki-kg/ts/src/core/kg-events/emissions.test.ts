@@ -121,44 +121,87 @@ const BASE_CLAIM: EdgeClaim = {
   modality: "asserted",
 };
 
-describe("the edge retirement builder", () => {
-  it("states the five-part identity and leaves an absent force null", () => {
-    expect(edgeRetirement({ ...BASE_CLAIM, polarity: null, modality: null })).toEqual({
+/** The ground one retirement states: the why and the caller-supplied who. */
+const BASE_GROUND = { reason: "the source alone supported this edge", actor: "reviewer@example.test" };
+
+describe("the edge retirement builder states the identity and the ground", () => {
+  it("states the five-part identity, stores the ground verbatim and leaves an absent force null", () => {
+    expect(
+      edgeRetirement({ ...BASE_CLAIM, polarity: null, modality: null }, BASE_GROUND),
+    ).toEqual({
       eventType: "EdgeRetired",
       from: "alpha",
       to: "beta",
       type: "RELATES_TO",
       polarity: null,
       modality: null,
+      reason: BASE_GROUND.reason,
+      actor: BASE_GROUND.actor,
     });
   });
 
   it("carries an admitted force verbatim", () => {
-    expect(edgeRetirement(BASE_CLAIM)).toEqual({
+    expect(edgeRetirement(BASE_CLAIM, BASE_GROUND)).toEqual({
       eventType: "EdgeRetired",
       ...BASE_CLAIM,
+      ...BASE_GROUND,
     });
   });
 
+  it("keeps inner whitespace in the reason and the actor byte for byte", () => {
+    const ground = { reason: "  the newer  source ", actor: "  Ana (not verified) " };
+    const payload = edgeRetirement(BASE_CLAIM, ground);
+    expect(payload.reason).toBe(ground.reason);
+    expect(payload.actor).toBe(ground.actor);
+  });
+
+});
+
+describe("the edge retirement builder refuses a blank or absent part by name", () => {
   it("refuses a blank from, to or type naming the missing part", () => {
-    expect(() => edgeRetirement({ ...BASE_CLAIM, from: "  " })).toThrow(
+    expect(() => edgeRetirement({ ...BASE_CLAIM, from: "  " }, BASE_GROUND)).toThrow(
       "EdgeRetired requires a from",
     );
-    expect(() => edgeRetirement({ ...BASE_CLAIM, to: "" })).toThrow("EdgeRetired requires a to");
-    expect(() => edgeRetirement({ ...BASE_CLAIM, type: " " })).toThrow(
+    expect(() => edgeRetirement({ ...BASE_CLAIM, to: "" }, BASE_GROUND)).toThrow(
+      "EdgeRetired requires a to",
+    );
+    expect(() => edgeRetirement({ ...BASE_CLAIM, type: " " }, BASE_GROUND)).toThrow(
       "EdgeRetired requires a type",
     );
   });
 
   it("refuses a missing from as the same named error", () => {
     const missing = { ...BASE_CLAIM, from: undefined as unknown as string };
-    expect(() => edgeRetirement(missing)).toThrow("EdgeRetired requires a from");
+    expect(() => edgeRetirement(missing, BASE_GROUND)).toThrow("EdgeRetired requires a from");
+  });
+
+});
+
+describe("the edge retirement builder refuses a blank or absent ground part by name", () => {
+  it("refuses a blank or absent reason and actor by name", () => {
+    expect(() => edgeRetirement(BASE_CLAIM, { ...BASE_GROUND, reason: " " })).toThrow(
+      "EdgeRetired requires a reason",
+    );
+    expect(() => edgeRetirement(BASE_CLAIM, { ...BASE_GROUND, reason: "" })).toThrow(
+      "EdgeRetired requires a reason",
+    );
+    expect(() =>
+      edgeRetirement(BASE_CLAIM, { ...BASE_GROUND, reason: undefined as unknown as string }),
+    ).toThrow("EdgeRetired requires a reason");
+    expect(() => edgeRetirement(BASE_CLAIM, { ...BASE_GROUND, actor: "  " })).toThrow(
+      "EdgeRetired requires an actor",
+    );
+    expect(() =>
+      edgeRetirement(BASE_CLAIM, { ...BASE_GROUND, actor: undefined as unknown as string }),
+    ).toThrow("EdgeRetired requires an actor");
   });
 
   it("refuses a half-stated or unadmitted force with UnadmittedForceError", () => {
-    expect(() => edgeRetirement({ ...BASE_CLAIM, modality: null })).toThrow(UnadmittedForceError);
+    expect(() => edgeRetirement({ ...BASE_CLAIM, modality: null }, BASE_GROUND)).toThrow(
+      UnadmittedForceError,
+    );
     expect(() =>
-      edgeRetirement({ ...BASE_CLAIM, polarity: "maybe", modality: "asserted" }),
+      edgeRetirement({ ...BASE_CLAIM, polarity: "maybe", modality: "asserted" }, BASE_GROUND),
     ).toThrow(UnadmittedForceError);
   });
 });

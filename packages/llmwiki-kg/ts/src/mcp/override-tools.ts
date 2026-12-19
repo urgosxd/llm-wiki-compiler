@@ -29,7 +29,8 @@ import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
 const RETIRE_RELATIONSHIP_DESCRIPTION =
   "Retire one LIVE relationship row of an AKS Knowledge Stack by EVENT: it appends ONE" +
   " EdgeRetired event carrying the row's five-part identity (from, to, type, polarity, modality)" +
-  " and lets the single projector project retired_at from the fold." +
+  " plus the reason the decision was reached and the actor who states it, and lets the single" +
+  " projector project retired_at from the fold." +
   " It never writes ontology_relationships itself and never deletes the row: the relationship is" +
   " MARKED, so it stops being served while the row stays." +
   " relationshipId is the id of the live ontology_relationships row in this Stack (the uuid" +
@@ -37,7 +38,9 @@ const RETIRE_RELATIONSHIP_DESCRIPTION =
   " A Stack no row carries is refused with stack_not_found, an id no relationship row of this" +
   " Stack carries with edge_not_found, and a row that already carries retired_at with" +
   " already_retired; each refusal is a JSON payload with isError unset, and a missing, non-string" +
-  " or blank relationshipId is an argument error. No LLM call is made. " +
+  " or blank relationshipId, reason or actor is an argument error." +
+  " actor is caller-supplied and recorded as PROVIDED, NOT VERIFIED: the log records who said they" +
+  " acted, not who did. No LLM call is made. " +
   REQUIRED_STACK_DESCRIPTION;
 
 /**
@@ -104,8 +107,20 @@ export const OVERRIDE_TOOLS: readonly Tool[] = [
             " list_contradiction_verdicts carries as claimAId or claimBId). The row is marked" +
             " retired by one EdgeRetired event and is never deleted.",
         },
+        reason: {
+          type: "string",
+          description:
+            "Required: why the relationship is retired. Recorded verbatim in the event and in no" +
+            " column: the why lives in the log.",
+        },
+        actor: {
+          type: "string",
+          description:
+            "Required: who says they made this decision. Caller-supplied and recorded as PROVIDED," +
+            " NOT VERIFIED.",
+        },
       },
-      required: ["stackId", "relationshipId"],
+      required: ["stackId", "relationshipId", "reason", "actor"],
     },
   },
   {

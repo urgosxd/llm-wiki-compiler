@@ -252,7 +252,12 @@ describe("P3 — an edge that carries BOTH marks is refused already_retired", ()
       await supersede(client, fixture.stackId, relationshipId);
       const retired = await client.callTool({
         name: "retire_relationship",
-        arguments: { stackId: fixture.stackId, relationshipId },
+        arguments: {
+          stackId: fixture.stackId,
+          relationshipId,
+          reason: "the probe retires the edge to reach the both-marks case",
+          actor: "probe-author@example.test",
+        },
       });
       expect(payloadOf(retired)).toMatchObject({ outcome: "retired" });
       const before = await stackBytes(fixture, fixture.stackId);

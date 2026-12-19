@@ -447,18 +447,32 @@ not the produced-outside or unproduced lists.
 **The override path retires an edge by event (T4).** `EdgeRetired` already had a producer — the
 source-forget closure in `core/source-forget.ts` (`retireRelationshipsOnlySupportedBy`) — and now
 has a named pure builder and a decision path beside it. `edgeRetirement` in
-`core/kg-events/emissions.ts` returns the `EdgeRetiredPayload` for one `EdgeClaim`, refusing a blank
-or absent `from`, `to` or `type` by name and admitting the force through `claimForceOf` (an absent
-force is legal; a half-stated or unadmitted one throws `UnadmittedForceError`). Both producers now
-build through it. The new decision path is the narrow MCP tool `retire_relationship`
-(`mcp/retire-relationship.ts`) and its HTTP twin
+`core/kg-events/emissions.ts` returns the `EdgeRetiredPayload` for one `EdgeClaim` AND its ground,
+refusing a blank or absent `from`, `to`, `type`, `reason` or `actor` by name
+(`EdgeRetired requires a <part>`, `an actor` for the article) and admitting the force through
+`claimForceOf` (an absent force is legal; a half-stated or unadmitted one throws
+`UnadmittedForceError`). Both producers now build through it. The new decision path is the narrow
+MCP tool `retire_relationship` (`mcp/retire-relationship.ts`) and its HTTP twin
 `POST /stacks/:stackId/relationships/:relationshipId/retire`
-(`routes/stacks-relationship-retirement.ts`): it locks and READS the live `ontology_relationships`
-row, appends ONE `EdgeRetired` event through `createKgEmitter`, folds it through the projector's own
-`retireEdge` arm, and calls `projectStack`, which writes `retired_at` as the one projector. No
-statement of that path writes `ontology_relationships`, no event is updated or deleted, and the row
-is MARKED rather than deleted. `WRITER_INVENTORY` is unchanged: `EdgeRetired` was already an
-inventoried kind, and the projector remains the only writer of the four projection tables.
+(`routes/stacks-relationship-retirement.ts`): it takes a required non-blank `reason` and `actor`
+beside the two ids, locks and READS the live `ontology_relationships` row, appends ONE `EdgeRetired`
+event through `createKgEmitter`, folds it through the projector's own `retireEdge` arm, and calls
+`projectStack`, which writes `retired_at` as the one projector. No statement of that path writes
+`ontology_relationships`, no event is updated or deleted, and the row is MARKED rather than deleted.
+`WRITER_INVENTORY` is unchanged: `EdgeRetired` was already an inventoried kind, and the projector
+remains the only writer of the four projection tables.
+
+**The retirement grounds itself in the log (U2).** `EdgeRetiredPayload` carries the caller-supplied
+`reason` and `actor` — the why free text and log only (never a live column), the actor PROVIDED, NOT
+VERIFIED as a LIMIT, exactly as `EdgeSuperseded` states its own ground. The builder requires the
+ground; the payload's two fields are OPTIONAL because historical `EdgeRetired` records exist without
+them, and absence stays absent: `retireEdge` is unchanged, the ground is log-only, and a record
+written before the fields existed folds to `retired: true` and projects `retired_at` with nothing
+invented. `source-forget` supplies its own ground (`reason: "sources alone supported this edge"`,
+`actor: "source-forget"`) because the path has no caller identity and states itself; `genesis`
+leaves the fields ABSENT, because an estate row carries only its `retired_at` mark and no ground
+exists there. `KgEdgeState`, `canonicalJson`, `live-rows.ts`, `clock-projection.ts` and
+`column-policy.ts` gained nothing: no column is written for the ground.
 
 **The supersession mark has a writer (T8, S11).** `EdgeSuperseded` is the eighteenth member of
 `KgEventPayload` (`core/kg-events/vocabulary.ts`), minted rather than reused because Q5 keeps the two

@@ -409,9 +409,26 @@ export interface EdgeCorroboratedPayload extends EdgeClaim {
   readonly provenance?: KgProvenance;
 }
 
-/** `EdgeRetired` — the edge's validity closed, its row kept. */
+/**
+ * `EdgeRetired` — the edge's validity closed, its row kept.
+ *
+ * The ground rides the payload exactly as `EdgeSuperseded`'s does, and it is OPTIONAL on the type
+ * for the reason `extractedByModel` is: `EdgeRetired` records written before the field existed
+ * carry no ground, and absence stays ABSENT — the fold never invents one. The builder
+ * `edgeRetirement` requires the ground, so every new retirement states it.
+ */
 export interface EdgeRetiredPayload extends EdgeClaim {
   readonly eventType: "EdgeRetired";
+  /** The REASON, free text, log only: the why is never a live column. */
+  readonly reason?: string;
+  /**
+   * The ACTOR as the caller supplied it — PROVIDED, NOT VERIFIED (Q1).
+   *
+   * LIMIT: this is not an authenticated identity; no transport carries one (`schema.sql:1108-1110`).
+   * The log records who SAID they acted; it cannot prove it. Absent in a record written before the
+   * field existed.
+   */
+  readonly actor?: string;
 }
 
 /**

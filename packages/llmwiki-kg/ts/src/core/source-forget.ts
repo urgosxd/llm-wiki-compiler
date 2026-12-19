@@ -288,7 +288,11 @@ export async function retireRelationshipsOnlySupportedBy(
   await stateRetirements(
     tx,
     stackId,
-    rows.map((row): EdgeRetiredPayload => edgeRetirement(row)),
+    // The ground is this path's own: it has no caller identity to carry, so the actor states the
+    // path itself — PROVIDED, NOT VERIFIED, as every actor here is.
+    rows.map((row): EdgeRetiredPayload =>
+      edgeRetirement(row, { reason: "sources alone supported this edge", actor: "source-forget" }),
+    ),
   );
 }
 
