@@ -164,6 +164,11 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * `where` of the content update — it assigns the content fields, never the designation. The write
  * rules are left exactly as they were; the last two are the hits they measure on these files
  * (see {@link EXPECTED_DESIGNATION_WRITERS}).
+ *
+ * The relationship-list contract (S1) adds one more READER: `routes/stacks-relationships-list.ts`
+ * is the read-only `GET /stacks/:stackId/relationships` route, which names the `superseded_at` /
+ * `superseded_by` designation in its comments to say that its filter never touches those columns.
+ * It serves the marks and writes nothing, and it is not a hit of any write rule.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/health/report.ts",
@@ -189,6 +194,7 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "routes/documents/replace-write.ts",
   "routes/stacks-document-supersession.ts",
   "routes/stacks-relationship-supersession.ts",
+  "routes/stacks-relationships-list.ts",
   "routes/stacks.ts",
   "schema-kg-ontology.ts",
   "schema.ts",
