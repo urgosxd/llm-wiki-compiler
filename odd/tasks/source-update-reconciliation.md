@@ -105,7 +105,7 @@ inventing.
 | T1 | S4 | gentle-ai-worker | done | pending close-out |
 | T2 | S2, S3, S4, S7 | gentle-ai-worker | done | pending close-out |
 | T3 | S5, S7 | gentle-ai-worker | done | pending close-out |
-| T4 | S6, S7 | gentle-ai-worker | pending | pending close-out |
+| T4 | S6, S7 | gentle-ai-worker | done | pending close-out |
 | T5 | S1-S8 | gentle-ai-verify | pending | pending close-out |
 
 ## Log
@@ -379,3 +379,65 @@ both fixed); `tsc --noEmit` exit 0. Corrected trace note: the MCP tools-question
 `packages/llmwiki-kg/ts/src/mcp-tools.test.ts` (11 tests), listed correctly in the 13-file T3 run
 above; and `packages/llmwiki-kg/ts/src/mcp/flow-surface-out-of-flow.ts` WAS inside the follow-up's
 allowed edit surfaces, which is where its stale phrase was corrected.
+
+**L5 — T4 (S6, S7) closed: the wiki compile generation prompt carries no retired graph material.**
+
+Convention: skills loaded before repository work — `engineering-architecture` and `local-docs`
+(`paths-injected`); `local-docs` required reading `docs/AGENTS.md` and `docs/README.md` before
+touching `docs/` (none needed here: no production behaviour changed). Measured outcome, which the
+convention gate's house rule (`retirementClause()` on every KG graph read,
+`packages/llmwiki-kg/ts/src/core/retirement-filter.ts:121`) makes reachable: NO production change,
+because the wiki compile prompt path reads no graph row at all. The generation prompt is
+`buildPagePrompt(concept, sourceContent, existingPage, relatedPages)`
+(`packages/wiki/src/compiler/prompts.ts:303`), called once at
+`packages/wiki/src/compiler/page-renderer.ts:117` from the concept title, the merged source material
+(`extraction-merge.ts:149`), the existing page (`page-renderer.ts:112`) and sibling WIKI pages
+(`page-renderer.ts:115`); no module under `packages/wiki/src/compiler/` names an `ontology_*` table,
+`retired_at`, or `@repo/kg`, and `POST /api/compile` composes the `wiki` dimension alone
+(`packages/api/src/host/compile-report.ts:43`, reported as `kg: skipped/not-in-route` and already
+pinned by `packages/api/src/host/compile-report.test.ts`). Durable finding recorded here for the
+parent: the compile's corpus is `wiki.source_documents` (`extraction-phase.ts:168-177` ->
+`dimensions/wiki/source-documents-store.ts:669`, whose only writer is `saveSourceDocument` called by
+`dimensions/wiki/store-dimension.ts:335`), NOT the graph's `stack_documents.storage_path`; T2's PUT
+writes `stack_documents`/`document_chunks`/the graph only, so a KG-level replacement does not by
+itself feed the wiki compile — that cross-corpus bridge is a product decision outside S6 and was not
+invented.
+
+Covered S#: S6, S7. Files: `test/compiler/wiki-compile-retired-material.test.ts` (new, 5 cases, no
+production file touched).
+
+Evidence, all observed on this branch (path `$HOME/.nvm/versions/node/v24.21.0/bin` first):
+- TDD note: this is a CHARACTERIZATION guard, not RED->GREEN. RED is inapplicable because there is no
+  broken code path to fail: the prompt assemblers take strings only and the compile pipeline reads no
+  ontology row, so the invariant already holds on the unmodified tree.
+- Asserted through the public interface: the captured page-generation prompt of a real file-mode
+  compile is BYTE-EQUAL to `buildPagePrompt(concept, combinedSourceMaterial, "", "")`, so no material
+  outside the documented inputs (a retired edge, an entity) can ride in; the same seam after a
+  replaced source carries the new fact and NOT the old precondition in its SOURCE MATERIAL section
+  and the written page body is the model's new answer. Structural half: `packages/wiki/src/compiler/`
+  holds no `ontology_*`/`retired_at`/`@repo/kg` reference and the source store never reads
+  `stack_documents`. Only the LLM boundary is stubbed (shared provider spies); no vendor call.
+- `corepack pnpm exec vitest run test/compiler/wiki-compile-retired-material.test.ts` ->
+  `1 passed (1)` file, `5 passed (5)` tests, exit 0.
+- Neighbour suites `corepack pnpm exec vitest run test/compiler` ->
+  `26 passed | 3 failed | 1 skipped (30)` files, `144 passed | 5 failed | 3 skipped (152)`; the 3
+  failed files are the Postgres-backed `graph-retirement-*` suites and fail with
+  `ECONNREFUSED 127.0.0.1:1` because no database is reachable in this worktree (base state, not a
+  regression: my change adds one test file and no production file).
+- `corepack pnpm exec tsc --noEmit` -> exit 0.
+- `corepack pnpm run typecheck:foundation` -> exit 0. `corepack pnpm run build` -> exit 0.
+- `corepack pnpm run typecheck:kg` -> exit 1 on ONE entry that involves no changed file:
+  `packages/llmwiki-kg/ts/src/mcp/supersede-document-t3-probes.test.ts:17 TS6192` (T3's probe file,
+  base state on this branch).
+- `corepack pnpm run typecheck:tests` -> exit 1 on the same two BASE entries
+  (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`); no entry in
+  the new file.
+- `corepack pnpm run lint` -> exit 1 with the same 10 pre-existing violations in the same 7 untouched
+  files, 0 in the new file.
+- `FALLOW_BASE=25641286 corepack pnpm run fallow:kg` -> exit 0, `0 dead-code, 0 complexity, 0
+  duplication introduced` (kg scope only; the new test lives in `test/compiler/`).
+- `corepack pnpm exec vitest run test/no-generic-graph-mutation.test.ts` -> `15 passed (15)`, exit 0.
+- `git status --short` -> only `?? test/compiler/wiki-compile-retired-material.test.ts` (no scratch or
+  tool cache in the worktree).
+
+Risk: none (no production code changed; tests only).
