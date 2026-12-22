@@ -666,8 +666,10 @@ The contract, exactly as the route serves it:
   `apiError(404, ...)`; a malformed path UUID answers **422** on the `path` axis through
   `boundStackId` before any SQL runs. `stack_not_found` stays the MCP reason vocabulary name for the
   same condition.
-- **No OpenAPI entry.** `docs/openapi/` publishes the host `/api` surface only, whose parity suite
-  asserts set equality over that surface; this route adds nothing there.
+- **No OpenAPI entry.** `docs/openapi/ingest.openapi.json` is pinned by
+  `packages/api/src/parity/openapi-ingest/route-coverage.test.ts` to set-equality over the host `/api`
+  surface plus declared mount exclusions, and it also carries three host-dispatched `/stacks` ingest
+  paths; this route adds no OpenAPI entry.
 - **It is declared out of flow.** `packages/api/src/parity/flow-surface-http-direction.test.ts`
   enumerates every live route of the graph app, so the route is registered in
   `KG_OUT_OF_FLOW_ROUTE_GROUPS` (`mcp/flow-surface-out-of-flow.ts`) with a reason that cites the
