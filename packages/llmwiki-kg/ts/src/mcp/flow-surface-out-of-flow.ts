@@ -188,4 +188,12 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " extraction one grain up and not a step of the flow — its MCP twin supersede_document is" +
       " declared out of flow for the same reason.",
   },
+  {
+    routes: [{ method: "GET", path: "/stacks/:stackId/relationships" }],
+    reason:
+      "The read-only relationship list" +
+      " (packages/llmwiki-kg/ts/src/routes/stacks-relationships-list.ts): serves the edge identity" +
+      " and the retire/supersede marks the flow already stored, a read path over the graph rather" +
+      " than a step that produces, lints or decides anything.",
+  },
 ] as const;

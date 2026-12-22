@@ -629,6 +629,59 @@ the acceptance. `kg-events/pass-outcome.ts`'s `recomputedDisagreements` is that 
 SELECT and the input, NOT from the write's return; `graph-support.ts` said otherwise in one sentence and
 that sentence is corrected beside the field it describes.
 
+## The relationship list a consumer reads
+
+`GET /stacks/:stackId/relationships` (`routes/stacks-relationships-list.ts`) publishes the half of a
+relationship the graph payload withholds: the edge identity — `type`, `polarity`, `modality` — beside
+the retire and supersede state. It is READ-ONLY: one statement over `ontology_relationships` in the
+request's own transaction, no repository layer, and no write of any kind, so a client that lists the
+rows and then calls `POST /stacks/:stackId/relationships/:relationshipId/retire` or its supersede
+sibling can name the exact row it means.
+
+The contract, exactly as the route serves it:
+
+- **Response 200.** `{ "relationships": [ { relationshipId, fromEntityId, toEntityId, fromLabel,
+  toLabel, type, polarity, modality, retiredAt, supersededBy } ] }` — one array, every row carrying
+  all ten keys, in that order. `relationshipId`, `fromEntityId`, `toEntityId`, `type` are strings;
+  `fromLabel` and `toLabel` are strings or `null`; `polarity` (`positive` | `negative`) and `modality`
+  (`asserted` | `possible` | `required` | `prohibited`) are strings or `null`; `retiredAt` is the
+  ISO-8601 instant the column holds or `null`; `supersededBy` is the opaque reference or `null`. A
+  Stack that holds no relationship answers `{"relationships":[]}`.
+- **Field casing is a deliberate deviation.** These keys are camelCase, not the snake_case `/stacks`
+  resource uses, because the consumer UI is built against the key names the feature spec spells.
+  The stored columns keep their own names and one mapping function states the translation.
+- **`include_retired`.** Absent, `true`, or any textual form `pydanticBoolean` accepts as true
+  (`1`, `on`, `t`, `y`, `yes`, case-insensitive, trimmed) includes the retired rows; `false` (or `0`,
+  `off`, `f`, `n`, `no`) excludes them; a value that cannot mean either boolean is refused **422** on the
+  `query` axis with the sibling routes' body, `{"detail":[{"type":"bool_parsing",
+  "loc":["query","include_retired"],"msg":"Input should be a valid boolean, unable to interpret
+  input","input":"<value>"}]}`. The parameter is read with `readQuery` and parsed by
+  `pydanticBoolean().default(true)`, so the accepted spellings are the contract's own and not this
+  route's invention.
+- **Retirement is the only filtered axis.** `retirementClause` (`core/retirement-filter.ts`) is
+  spliced only for `include_retired=false`, and never into the two endpoint label joins. Supersession
+  is a separate axis: a superseded row whose `retired_at` is null is served under either setting,
+  with `supersededBy` non-null, because the UI has to show what was superseded.
+- **Labels are joined.** Both endpoints resolve their `name` through a `left join
+  ontology_entities`, so an edge whose endpoint entity is retired is still served and
+  `fromLabel`/`toLabel` are `null` only when the entity row is absent. The ids are always present
+  regardless.
+- **Ordering is deterministic.** `order by r.type, r.id` — independent of the retirement filter and
+  of the order the rows were stored in.
+- **404 and 422 before the domain.** A `:stackId` the `stacks` table does not carry answers the
+  sibling routes' **404** with `{"detail":"Stack '<uuid>' not found"}`, from `stackNotFound()` and
+  `apiError(404, ...)`; a malformed path UUID answers **422** on the `path` axis through
+  `boundStackId` before any SQL runs. `stack_not_found` stays the MCP reason vocabulary name for the
+  same condition.
+- **No OpenAPI entry.** `docs/openapi/ingest.openapi.json` is pinned by
+  `packages/api/src/parity/openapi-ingest/route-coverage.test.ts` to set-equality over the host `/api`
+  surface plus declared mount exclusions, and it also carries three host-dispatched `/stacks` ingest
+  paths; this route adds no OpenAPI entry.
+- **It is declared out of flow.** `packages/api/src/parity/flow-surface-http-direction.test.ts`
+  enumerates every live route of the graph app, so the route is registered in
+  `KG_OUT_OF_FLOW_ROUTE_GROUPS` (`mcp/flow-surface-out-of-flow.ts`) with a reason that cites the
+  handler module — an unregistered route fails that suite by name.
+
 ## Named follow-ups
 
 1. **A forget is a fact on every layer it touches, and the two delete statements it replaced.**
