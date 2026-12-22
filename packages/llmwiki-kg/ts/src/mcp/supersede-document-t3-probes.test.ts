@@ -14,7 +14,6 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
-import { edge, node } from "../core/kg-events/shadow-emission-harness.js";
 import { payloadOf } from "../mcp-harness.js";
 import {
   alphaBetaDocument,
