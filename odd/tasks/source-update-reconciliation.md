@@ -45,7 +45,8 @@ Route: `PUT /stacks/:stackId/documents/:documentId`.
   stored `filename`; content-derived fields (`source_hash`, `size_bytes`, `content_type`, `truncated`,
   `original_length`) are updated in place.
 - Route registration: the PUT is registered AFTER the existing GET/DELETE
-  `/stacks/:stackId/documents/:doc_id` so the 405 `Allow` stays `GET, DELETE`, and the route must be declared
+  `/stacks/:stackId/documents/:doc_id` so the item path's undeclared-method Allow stays as at base (GET; GET
+  and DELETE are separate routes), and the route must be declared
   in the pinned flow-surface register (a new group in `mcp/flow-surface-out-of-flow.ts`, since
   `mcp/flow-surface.ts` is at its 399-line ceiling).
 
@@ -102,11 +103,11 @@ inventing.
 
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S4 | gentle-ai-worker | done | pending close-out |
-| T2 | S2, S3, S4, S7 | gentle-ai-worker | done | pending close-out |
-| T3 | S5, S7 | gentle-ai-worker | done | pending close-out |
-| T4 | S6, S7 | gentle-ai-worker | done | pending close-out |
-| T5 | S1-S8 | gentle-ai-verify | pending | pending close-out |
+| T1 | S4 | gentle-ai-worker | done | 693ec6b64633e0afcffd6c51a4cbbc2078a45594 |
+| T2 | S2, S3, S4, S7 | gentle-ai-worker | done | f71a69de7f3e43ff899379cc05d4f7dffef32b52 (follow-up 5a764d5944e6b192c47834d8957f0e34da157401) |
+| T3 | S5, S7 | gentle-ai-worker | done | 9944b9826cd59474fc9aa83837f9c85ef63acfb9 (follow-up b62bd3e3e7fa0d8a4e94a595009394b02f3083c3) |
+| T4 | S6, S7 | gentle-ai-worker | done | ad22d8720b0506c066a6e68bdea7bddcea6d6f01 |
+| T5 | S1-S8 | gentle-ai-verify | done | verification-only — verdict and verified head b62bd3e3e7fa0d8a4e94a595009394b02f3083c3 (no source commit of its own) |
 
 ## Log
 
@@ -440,4 +441,34 @@ Evidence, all observed on this branch (path `$HOME/.nvm/versions/node/v24.21.0/b
 - `git status --short` -> only `?? test/compiler/wiki-compile-retired-material.test.ts` (no scratch or
   tool cache in the worktree).
 
+Addendum — export-only production change. Commit ad22d872 exported the existing `numberLines` helper in
+`packages/wiki/src/compiler/prompt-budget.ts` (behaviour unchanged) so the new test reuses it instead of
+duplicating it; the L5 line "no production file touched" therefore means no behaviour change.
+
 Risk: none (no production code changed; tests only).
+
+**L6 — feature close-out.**
+
+Independent final verifier (`gentle-ai-verify`, fresh agent) verdict per S#: S1 met; S2 met; S3 met; S4 met;
+S5 met; S6 PARTIALLY MET — the prompt/body input exclusion is met and pinned, while the end-to-end clause
+"POST /api/compile rewrites the body from the replaced source" for the PUT consumer flow is UNPROVEN / not
+met, because the wiki compile reads `wiki.source_documents` while the PUT writes
+`stack_documents`/`storage_path`/the graph; decision needed: accept that scoping or schedule a cross-corpus
+bridge. S7 met; S8 met.
+
+Gates observed at final verification: focused suites 14 files / 126 tests, parity/openapi 12 files / 68
+tests, neighbour suites 11 files / 76 tests, independent probes 2 files / 9 tests — all exit 0;
+`tsc --noEmit` exit 0; `typecheck:kg` 832 files checked, 0 diagnostics, exit 0; `typecheck:foundation` exit 0;
+`build` exit 0; `typecheck:tests` exit 1 with the same two PRE-EXISTING base entries
+(`packages/wiki/src/ingest/web-error-redaction.test.ts` exceeds baseline 0;
+`test/viewer-graph.test.ts` decreased 11->0) and no changed-file entry; `lint` exit 1 with the same 10
+pre-existing violations in 7 untouched files and 0 in changed files; `FALLOW_BASE=25641286` `fallow:kg` and
+`fallow:ci` 0 introduced.
+
+Failed / skipped / unproven: the S6 end-to-end clause (decision needed, above); the `typecheck:tests`
+base-red entries (pre-existing at 25641286); push not performed and not verifiable from the repository.
+
+Final feature head before this close-out commit: b62bd3e3e7fa0d8a4e94a595009394b02f3083c3; this close-out is
+a docs-only commit (Commit: this commit). Full commit list: 774bcf6cce4437a93123945b5ea630b95f05d44b (feature
+document), 693ec6b6 (T1), f71a69de (T2), 5a764d59 (T2 guard fix), 9944b982 (T3), ad22d872 (T4), b62bd3e3
+(T3 probe import fix).
