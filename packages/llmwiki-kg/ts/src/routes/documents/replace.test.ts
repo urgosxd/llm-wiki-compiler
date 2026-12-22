@@ -56,7 +56,14 @@ const NEW_BODY = "the replacement body\n";
 const ANSWER = { triplets: [], entities: [{ type: "role", name: "replacement" }] };
 
 /** The response key order S2 fixes. */
-const REPLACE_KEYS = ["documentId", "sourceHash", "chunks", "retiredEdges"] as const;
+const REPLACE_KEYS = [
+  "documentId",
+  "sourceHash",
+  "chunks",
+  "retiredEdges",
+  "wikiSourceUpdated",
+  "wikiSource",
+] as const;
 
 /** A Stack with one uploaded `.txt` document: the world every case mutates or refuses. */
 async function world(app: Express): Promise<{
@@ -127,6 +134,8 @@ it.skipIf(skipReason !== false)("answers 200 and rewrites bytes and content-deri
     sourceHash: computeSha256(Buffer.from(NEW_BODY)),
     chunks: 1,
     retiredEdges: [],
+    wikiSourceUpdated: false,
+    wikiSource: "not_linked",
   });
   expect(await storedText(target.storagePath)).toBe(NEW_BODY);
   expect(await documentRow(target.stackId, target.id)).toMatchObject({
@@ -165,7 +174,7 @@ it.skipIf(skipReason !== false)("a repeat of the same replacement is a 200 no-op
   const second = await putFile(app, target.stackId, target.id, NEW_BODY, "notes.txt");
 
   expect(second.status).toBe(200);
-  expect(second.body).toEqual(first.body);
+  expect(second.body).toEqual({ ...first.body, wikiSource: "unchanged" });
   expect(second.body["retiredEdges"]).toEqual([]);
   expect(await snapshot(target.stackId, target.id, target.storagePath)).toEqual(before);
 });

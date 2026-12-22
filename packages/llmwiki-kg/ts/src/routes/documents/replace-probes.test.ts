@@ -152,6 +152,8 @@ it.skipIf(skipReason !== false)("S2: the SAME non-UTF8 bytes already stored is a
   const r = await putFile(app, stackId, id, BINARY, "a.bin");
   expect(r.status).toBe(200);
   expect(r.body["retiredEdges"]).toEqual([]);
+  expect(r.body["wikiSourceUpdated"]).toBe(false);
+  expect(r.body["wikiSource"]).toBe("unchanged");
 });
 
 it.skipIf(skipReason !== false)("S3: a whitespace replacement leaves chunks matching the answer", async () => {

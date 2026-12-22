@@ -1,6 +1,8 @@
 import express from "express";
 import type { Express, NextFunction, Request, Response } from "express";
 
+import { requireApiKey } from "./auth.js";
+import { withRequestTransaction, withTransaction } from "./db.js";
 import { createMethodNotAllowed } from "./http-contract.js";
 import { BUDGET_EXHAUSTED_DETAIL, BUDGET_EXHAUSTED_STATUS, LlmBudgetExhaustedError } from "./core/llm/errors.js";
 import { createAksRouter } from "./routes/aks.js";
@@ -205,6 +207,53 @@ function installHealthProbe(app: Express): void {
 }
 
 /**
+ * Router dependencies {@link createApp} accepts: every router's collaborators, EACH optional.
+ *
+ * Derived from the routers' own parameter types rather than restated, so a collaborator added to a
+ * router is accepted here without a second declaration — the intersection's guarantee preserved,
+ * with each property optional so a caller can inject ONE collaborator and keep every other
+ * router's process-wide default.
+ */
+export type KgRouterDependencies = Partial<
+  StacksRouterDependencies &
+    StackGraphRouterDependencies &
+    DocumentsRouterDependencies &
+    IngestRouterDependencies &
+    AksRouterDependencies &
+    PagesRouterDependencies &
+    SynthesizeRouterDependencies
+>;
+
+/** A dependency set complete enough for every router: the two shared collaborators are present. */
+type ResolvedRouterDependencies = KgRouterDependencies & {
+  readonly wrap: StacksRouterDependencies["wrap"];
+  readonly apiKey: StacksRouterDependencies["apiKey"];
+};
+
+/**
+ * Fills the collaborators every router requires by default when the caller omitted them.
+ *
+ * `wrap`, `apiKey` and `run` are what each router's own `DEFAULT_DEPENDENCIES` names, and every
+ * router reads them without a fallback of its own — a caller injecting only, say, the wiki-corpus
+ * collaborator would otherwise hand `undefined` to eight routers. `run` is the one that bites
+ * silently: the compile route refuses a missing runner with an opaque 500, the reclassify route
+ * does the same once a classifier is configured, and the ingest route drops its bounded runner.
+ * The other collaborators keep the router-level defaults `createApp()` has always used, because
+ * each of those routers resolves its own optional seams itself (`??`).
+ *
+ * @param deps - What the caller supplied, possibly empty.
+ * @returns A dependency set every router accepts.
+ */
+function resolveRouterDependencies(deps: KgRouterDependencies): ResolvedRouterDependencies {
+  return {
+    ...deps,
+    wrap: deps.wrap ?? withRequestTransaction,
+    apiKey: deps.apiKey ?? requireApiKey,
+    run: deps.run ?? withTransaction,
+  };
+}
+
+/**
  * Every router, mirroring `app.include_router(...)` in app/main.py.
  *
  * Each router owns its own auth (`dependencies=[Depends(require_api_key)]` in
@@ -218,8 +267,9 @@ function installHealthProbe(app: Express): void {
  */
 function installRouters(
   app: Express,
-  deps: Parameters<typeof createApp>[0],
+  supplied: KgRouterDependencies,
 ): void {
+  const deps = resolveRouterDependencies(supplied);
   app.use("/stacks", createStacksRouter(deps));
   // Root mount, no prefix: `stack_graph.ts` carries its full absolute path
   // (`/domain/kg/stacks/{stackId}/graph`), so a prefix here would move the
@@ -301,19 +351,12 @@ export function handleError(err: unknown, _req: Request, res: Response, _next: N
  * connection pool and its own auth config instead of the process-wide
  * singletons. Production passes nothing and gets the defaults.
  *
- * The intersection is deliberate rather than a union: the stacks and documents
- * routers declare the same `wrap` / `apiKey` collaborators, so one value
- * satisfies both and each router keeps its own parameter type.
+ * Every property is optional and derived from the routers' own parameter types, so
+ * one value still satisfies every router, while a caller that injects only one
+ * collaborator — the API host's wiki-corpus bridge is the first — composes the two
+ * shared ones here instead of restating them.
  */
-export function createApp(
-  deps?: StacksRouterDependencies &
-    StackGraphRouterDependencies &
-    DocumentsRouterDependencies &
-    IngestRouterDependencies &
-    AksRouterDependencies &
-    PagesRouterDependencies &
-    SynthesizeRouterDependencies,
-): Express {
+export function createApp(deps: KgRouterDependencies = {}): Express {
   const app = express();
 
   installMiddleware(app);
