@@ -554,8 +554,15 @@ lives in the log. The command is the narrow MCP tool `supersede_document`
 (`routes/stacks-document-supersession.ts`): it locks and READS the live row, refuses `document_not_found`
 for an absent or forgotten row and for a non-uuid id before any query, refuses `already_superseded`, and
 appends the event before the row mark so an update that unexpectedly touched nothing throws and rolls
-the append back with it. No cascade: the claims the document supported keep their marks, and the row
-still exists afterwards. `core/health/served-prose-citations.test.ts` accounts for the three production
+the append back with it. The same transaction then reconciles the superseded document's subjects
+through the shared per-document reconciliation (`core/document-reconciliation.ts`) in its
+whole-document mode: every open attribution this document held is closed, an entity or relationship
+whose ONLY live attribution was this document is retired by an `EdgeRetired` / `NodeRetired` event
+carrying the act's `reason` and `actor`, and a subject another document still attributes keeps
+living on that attribution. No row is deleted and no other document's graph is touched. A
+superseded document therefore stops feeding served edges because of that retirement, not because
+the served read looks at `superseded_at` — `retired_at is null` stays the only served-read filter.
+The document row still exists afterwards. `core/health/served-prose-citations.test.ts` accounts for the three production
 sources the document axis adds and asserts the writer population EXACTLY as two paths —
 `core/kg-events/live-rows.ts` for the claim axis and `mcp/supersede-document.ts` for the document axis.
 

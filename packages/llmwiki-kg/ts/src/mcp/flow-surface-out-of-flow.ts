@@ -128,8 +128,10 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
     reason:
       "Marks one live document row replaced by APPENDING ONE DocumentSuperseded event and writing that" +
       " row's mark in the same transaction (packages/llmwiki-kg/ts/src/mcp/supersede-document.ts): a" +
-      " narrow override of an extraction one grain up, not a step of the ingest-to-findings flow, never" +
-      " a delete and never a cascade.",
+      " narrow override of an extraction one grain up, not a step of the ingest-to-findings flow and never" +
+      " a delete — in that same transaction it reconciles the subjects ONLY this document attributed," +
+      " retiring them with the act's reason and actor while a subject another document still attributes" +
+      " keeps living on that attribution.",
   },
 ];
 

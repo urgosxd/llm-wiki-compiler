@@ -578,6 +578,12 @@ fact, in the same transaction, because `stack_documents` is not one of the four 
 projects). `superseded_by` is the caller's reference verbatim, an opaque reference deliberately not
 a foreign key.
 
+The supersession's reconciliation does NOT widen this payload. In the same transaction the act
+retires the entities and relationships whose only live attribution is the superseded document —
+through `EdgeRetired` / `NodeRetired` events on their own streams — and that effect is observed on
+the graph, not in this answer: no `retiredEdges`, `retiredNodes`, `reason` or `actor` key is added
+to `{ outcome: "superseded", documentId, supersededBy, supersededAt, message }`.
+
 A refusal payload is `{ outcome: "refused", documentId, reason, message }` — a domain answer with
 `isError` unset — and its three `reason` codes (`stack_not_found`, `document_not_found`,
 `already_superseded`) are the only ones the tool answers. `document_not_found` covers an absent row,

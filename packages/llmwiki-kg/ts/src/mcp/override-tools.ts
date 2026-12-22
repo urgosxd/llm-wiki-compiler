@@ -67,16 +67,21 @@ const SUPERSEDE_RELATIONSHIP_DESCRIPTION =
   REQUIRED_STACK_DESCRIPTION;
 
 /**
- * The `supersede_document` description: ONE event, one mark on the document row, three refusals,
- * no delete, no cascade, and the actor stated as provided rather than verified.
+ * The `supersede_document` description: ONE event, one mark on the document row, reconciliation of
+ * the subjects only that document attributed, three refusals, no delete, and the actor stated as
+ * provided rather than verified.
  */
 const SUPERSEDE_DOCUMENT_DESCRIPTION =
   "Supersede one LIVE document row of an AKS Knowledge Stack by EVENT: it appends ONE" +
   " DocumentSuperseded event carrying the document id plus the opaque reference supersededBy" +
   " naming what replaces it, the reason and the actor, and writes superseded_at and superseded_by" +
   " on that stack_documents row in the SAME transaction from that event's instant." +
-  " It never deletes the row, never writes superseded_reason and cascades to nothing: the row is" +
-  " MARKED as replaced, so it stops being current while the row and the claims it supported stay." +
+  " In that same transaction it reconciles the subjects this document was the only source of: an" +
+  " entity or relationship whose only live attribution is this document is retired with the reason" +
+  " and the actor, while a subject another document still attributes keeps living and only loses" +
+  " this document's attribution — nothing is deleted, no other document's graph is touched, and a" +
+  " superseded document stops feeding served edges." +
+  " It never deletes the row and never writes superseded_reason." +
   " documentId is the id of the live stack_documents row in this Stack." +
   " A Stack no row carries is refused with stack_not_found, an id no live document row of this" +
   " Stack carries (absent or forgotten) with document_not_found, and a row that already carries" +
@@ -170,8 +175,8 @@ export const OVERRIDE_TOOLS: readonly Tool[] = [
           type: "string",
           description:
             "Required: the id of the live stack_documents row in this Stack. The row is marked" +
-            " superseded by one DocumentSuperseded event in the same transaction and is never" +
-            " deleted.",
+            " superseded by one DocumentSuperseded event in the same transaction, the subjects only" +
+            " it attributed are reconciled, and the row is never deleted.",
         },
         supersededBy: {
           type: "string",

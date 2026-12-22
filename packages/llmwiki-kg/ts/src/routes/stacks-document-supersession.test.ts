@@ -27,6 +27,11 @@ import {
 } from "../core/document-consolidation.js";
 import { edge, node } from "../core/kg-events/shadow-emission-harness.js";
 import { createRequestTransactionWrapper } from "../db.js";
+import {
+  openSupportCount,
+  retirementsOf,
+  servedGraph,
+} from "../testing/supersession-effects.js";
 import { withKgAxisFixture, type KgAxisFixture } from "../testing/kg-axis-suite.js";
 import { createStacksRouter } from "./stacks.js";
 
@@ -152,6 +157,38 @@ function assertIssue(
   expect(first?.["loc"]).toEqual([axis, field]);
   return first;
 }
+
+/** Register one document stating only Beta, so Beta is shared with the seeded document. */
+async function seedSharing(fixture: KgAxisFixture): Promise<string> {
+  return await fixture.db.transaction(async (tx) => {
+    const documentId = await registerDocumentRow(tx, {
+      source: `kg-document-route/${fixture.stackId}/other.md`,
+      stackId: fixture.stackId,
+      body: "the other body",
+      title: "other.md",
+    });
+    await consolidateEntityRows(tx, fixture.stackId, documentId, [node("Beta")]);
+    return documentId;
+  });
+}
+
+describe("the document-supersession route reconciles the superseded document's subjects", () => {
+  it("retires the sole-attributed node and edge and keeps a shared node served", async () => {
+    await withKgAxisFixture("document-route-reconcile", async (fixture) => {
+      const documentId = await seedDocument(fixture);
+      const sharing = await seedSharing(fixture);
+      const response = await postSupersede(fixture, fixture.stackId, documentId);
+      expect(response.status).toBe(200);
+      expect(await servedGraph(fixture)).toEqual({ nodes: ["Beta"], edges: [] });
+      expect((await retirementsOf(fixture)).map((row) => row.eventType)).toEqual([
+        "NodeRetired",
+        "EdgeRetired",
+      ]);
+      expect(await openSupportCount(fixture, documentId)).toBe(0);
+      expect(await openSupportCount(fixture, sharing)).toBe(1);
+    });
+  });
+});
 
 describe("the document-supersession route answers the tool's own payload", () => {
   it("answers 200 with the unwrapped payload and marks the row from the event instant", async () => {

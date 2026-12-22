@@ -104,7 +104,7 @@ inventing.
 | --- | --- | --- | --- | --- |
 | T1 | S4 | gentle-ai-worker | done | pending close-out |
 | T2 | S2, S3, S4, S7 | gentle-ai-worker | done | pending close-out |
-| T3 | S5, S7 | gentle-ai-worker | pending | pending close-out |
+| T3 | S5, S7 | gentle-ai-worker | done | pending close-out |
 | T4 | S6, S7 | gentle-ai-worker | pending | pending close-out |
 | T5 | S1-S8 | gentle-ai-verify | pending | pending close-out |
 
@@ -275,3 +275,107 @@ Risk: item 1 (the replacement overwrites the stored source bytes at the same pat
 chunk rows and retires edges irreversibly in the append-only `graph_events` log; the byte write is
 the last step of the write transaction, so a failed COMMIT after it can leave new bytes beside the
 old row — recorded, not hidden).
+
+**L4 — T3 (S5, S7) closed: `supersede_document` becomes effective.**
+
+Convention: skills loaded before repository work — `engineering-architecture` and `local-docs`
+(`paths-injected`); `local-docs` required reading `docs/AGENTS.md` and `docs/README.md` before
+touching `docs/`. Durable rules recorded here: (1) one shared core call — both transports go through
+`supersedeDocumentTool`, whose transaction now calls `reconcileDocumentAttributions(tx, stackId,
+documentId, NOTHING_SUPPORTED, { reason, actor })` (T1's module) after the `DocumentSuperseded`
+append and the row mark; nothing is reimplemented in `mcp/supersede-document.ts`, so the pinned
+probe forbidding direct ontology SQL and the five generic mutation identifiers there stays satisfied;
+(2) payload pins unchanged — the MCP/HTTP success payload is still
+`{ outcome, documentId, supersededBy, supersededAt, message }`, the refusal payload still
+`{ outcome, documentId, reason, message }`, 19 tools / 19 kinds unchanged, `docs/mcp-payload-pins.md`
+still satisfied; (3) served-read filter unchanged — `retired_at is null` stays the only served-read
+filter and no join on `superseded_at` was added: a superseded document stops feeding served edges
+because of the reconciliation at supersede time (proven by a case that marks a row superseded outside
+the tool and still reads its open edge as served); (4) `supersededBy` stays an opaque string stored
+verbatim; (5) the intentional probe/docs changes are the ones the S5 amendment names: the V1 probe
+in `mcp/supersede-document-probes.test.ts` (sole-attributed relationship now retired, claim rows and
+`claimCounts` unchanged) and the `docs/kg-mcp.md` table sentence that claimed supersede "touches no
+ontology row".
+
+Files: `mcp/supersede-document.ts`, `mcp/override-tools.ts` (tool description only),
+`mcp/supersede-document-reconcile.test.ts` (new), `testing/supersession-effects.ts` (new read-back
+helpers), `mcp/supersede-document.test.ts` and `mcp/supersede-document-probes.test.ts` (updated
+expectations), `routes/stacks-document-supersession.test.ts` (route-effect case), `docs/kg-mcp.md`,
+`docs/kg-event-sourced-graph.md`, `docs/mcp-payload-pins.md`.
+
+Covered S#: S5, S7. (S6 is T4; `docs/ingest-api-contract.md` needed no edit — it holds no supersede
+route section, only the PUT refusal row that already matches.)
+
+Evidence, all observed on this branch:
+- RED: `vitest run` over the new MCP reconcile suite, `mcp/supersede-document.test.ts`, the updated
+  probes and the route suite → `4 failed (4)` files, `8 failed | 44 passed (52)` (the five effect
+  cases, the chain case, the updated `supersede-document.test.ts` case and the route-effect case
+  failed; the two supersession-contract cases and the served-read-filter case passed as PRESERVE).
+- GREEN: same four suites (plus `supersede-document-probes-surface.test.ts` and
+  `routes/stacks-document-supersession-probes.test.ts`) → `6 passed (6)` files, `67 passed (67)`.
+- T1 reconciliation suites + MCP/route/contract/parity neighbours → `13 passed (13)` files,
+  `123 passed (123)`.
+- `vitest run test/no-generic-graph-mutation.test.ts` → `15 passed (15)`, exit 0.
+- `tsc --noEmit` exit 0; `typecheck:kg` → 831 files checked, 0 diagnostics, no regression, exit 0;
+  `typecheck:foundation` exit 0; `build` exit 0; `typecheck:tests` → exit 1 on the same two BASE
+  entries (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`), no
+  entry in a changed file; `lint` → exit 1 with the same 10 pre-existing violations in 7 untouched
+  files, 0 in changed files (a first run measured two `max-lines-per-function` violations in the new
+  test file, fixed by flattening its `describe` wrappers); `FALLOW_BASE=25641286 fallow:kg` → exit 0,
+  `0 dead-code, 0 complexity, 0 duplication introduced` (the first run measured one 6-line clone
+  inside the new test file, removed by extracting `retirementsOfKind`).
+
+Risk: item 1 (the reconciliation retires edges and nodes irreversibly in the append-only
+`graph_events` log; the guard that keeps a wrong retirement off another document's subject is T1's
+`shared` predicate, measured here by the shared-edge, shared-node, sibling-document and second-doc
+cases). Recorded finding outside this task's allowed edit surfaces: the neighbour suite
+`packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts` fails on this branch's base
+(T2) with 3 failed | 28 passed because its expected naming/writer lists do not name the three
+`routes/documents/replace-*.ts` sources T2 added; T3's changed files are already in those lists and
+contribute no new entry. Also recorded at the time: `mcp/flow-surface-out-of-flow.ts` still
+described `supersede_document` as "never a delete and never a cascade" — corrected in the follow-up
+below, once that file was added to the allowed edit surfaces.
+
+Follow-up (Lead review before the T3 commit) — T2 regression fixed and stale prose corrected.
+(1) `packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts`: the three sources T2's
+replacement route added were missing from the accounting — `routes/documents/replace-harness.ts`,
+`replace-target.ts`, `replace-write.ts` are naming sources (readers of the document mark). The write
+rules were NOT narrowed: `replace-write.ts` matches the `update … set …` window through its `where`
+guard (`and superseded_at is null`) and `replace-harness.ts` matches the bare-key rule through a
+`superseded_at::text` SELECT cast, so both are pinned in `EXPECTED_DESIGNATION_WRITERS` beside the
+two real writers, with the comment stating they never assign the designation; the naming list's
+docstring records all three roles. Before: `3 failed | 13 passed (16)` in that file. After: `16
+passed (16)`, exit 0. (2) `packages/llmwiki-kg/ts/src/mcp/flow-surface-out-of-flow.ts`: the
+`supersede_document` out-of-flow reason no longer says "never a cascade"; it now states that in the
+same transaction it reconciles the subjects ONLY that document attributed, retiring them with the
+act's reason and actor while a shared subject keeps living on its other attribution. No flow-surface
+pin asserted the old phrase (the parity, http-direction and evidence-citation suites stayed green).
+Re-run after both fixes: the 13-file supersede/parity/reconciliation suite → `13 passed (13)` files,
+`123 passed (123)`; `test/no-generic-graph-mutation.test.ts` → `15 passed (15)`; `lint` → exit 1
+with the same 10 pre-existing violations in the same 7 untouched files, 0 in changed files;
+`FALLOW_BASE=25641286 fallow:kg` → exit 0, `0 dead-code, 0 complexity, 0 duplication introduced`;
+`tsc --noEmit` exit 0; `typecheck:kg` → 831 files, no regression. T3 row stays done, `Commit: pending
+close-out`.
+
+Independent verification follow-up — verifier probes added, no defect exposed. The probe regression
+file is `packages/llmwiki-kg/ts/src/mcp/supersede-document-t3-probes.test.ts` (6 cases: a failing
+`EdgeRetired` append rolls the mark and the `DocumentSuperseded` event back; the success payload
+keeps exactly five keys and the refusal exactly four; a shared edge retires once on the SECOND act
+with THAT act's reason and actor; sole nodes and edge retire with reason/actor while their rows
+stay; a blank reason is refused before any write; an unknown document refusal leaves the bytes and
+the log unchanged). Only the fixture helpers moved: `alphaBetaDocument`, `seedDocument` and a
+module-private edge now live in `testing/supersession-effects.ts` and both suites import them, and
+the probe's digest query was reshaped from a `union all` into one row of per-table subselects so the
+KG gate measures no clone against the sibling probe file (the verifier's first version cloned a
+54-token SQL run with `mcp/supersede-document-probes.test.ts`); every assertion is kept and no
+production file changed. Observed: `vitest run` over the probe file +
+`mcp/supersede-document-reconcile.test.ts` + `mcp/supersede-document.test.ts` +
+`mcp/supersede-document-probes.test.ts` + `core/health/served-prose-citations.test.ts` →
+`5 passed (5)` files, `57 passed (57)` (6 + 8 + 20 + 7 + 16); `test/no-generic-graph-mutation.test.ts`
+→ `15 passed (15)`; `lint` → exit 1 with the same 10 pre-existing violations in the same 7 untouched
+files, 0 in changed files; `FALLOW_BASE=25641286 fallow:kg` → exit 0, `0 dead-code, 0 complexity, 0
+duplication introduced` (first run measured one unused export `ALPHA_BETA_EDGE` and that SQL clone,
+both fixed); `tsc --noEmit` exit 0. Corrected trace note: the MCP tools-question suite's real path is
+`packages/llmwiki-kg/ts/src/mcp-tools.test.ts` (11 tests), listed correctly in the 13-file T3 run
+above; and `packages/llmwiki-kg/ts/src/mcp/flow-surface-out-of-flow.ts` WAS inside the follow-up's
+allowed edit surfaces, which is where its stale phrase was corrected.
