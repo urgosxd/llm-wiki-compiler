@@ -40,10 +40,10 @@ Exact response JSON for every 200: `{"documentId": "<id>", "sourceHash": "<sha25
 
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2, S3, S4, S7 | gentle-ai-worker | done | pending close-out |
-| T2 | S5, S7 | gentle-ai-worker | done | pending close-out |
-| T3 | S6, S8 | gentle-ai-worker | done | pending close-out |
-| T4 | S1-S9 | gentle-ai-verify | pending | — |
+| T1 | S2, S3, S4, S7 | gentle-ai-worker | done | 9c7369ee4f955d5590ae9d93588b5d8102dc168c (follow-up probe 0f41df69cfe35a043bcfc67ee541de5ab1d78c87) |
+| T2 | S5, S7 | gentle-ai-worker | done | 6bca5847eb4fce4ed01a07043d461b00dbf68134 |
+| T3 | S6, S8 | gentle-ai-worker | done | 476d727be9119b12f8a2cff8ea35364433bc530f |
+| T4 | S1-S9 | gentle-ai-verify | done | verification-only — verdict: S1–S9 all MET; verified head 476d727be9119b12f8a2cff8ea35364433bc530f, re-confirmed at 0f41df69cfe35a043bcfc67ee541de5ab1d78c87 |
 
 ## Log
 
@@ -184,3 +184,15 @@ Observed evidence (this worktree, HEAD `6bca5847` plus the uncommitted doc edits
 - `git status --short` -> `M docs/ingest-api-contract.md`, `M docs/openapi/ingest.openapi.json` and this feature document only.
 
 **L8 addendum — the two `docs/ingest-dimension-observability.md` hits fixed.** The two out-of-surface statements L8 reported became false with this feature, and S6's docs obligation covers health prose that becomes false, so both are corrected minimally in place (that file carries no pinned-commit/branch block like `docs/ingest-api-contract.md`: its own rule is the `**Status.**` paragraph, which keeps the measured finding and names which part describes today's code, plus `path:line` citations — both kept). In the section *The cause in this instance — and what it was NOT* the sentence no longer says the KG package never writes `wiki.source_documents`: the ingest route still never does, and the package's replacement route `PUT /stacks/:stackId/documents/:documentId` now updates the live matching `wiki.source_documents` row (`content`, `content_hash`, `size_bytes`, `changed_at`) and re-captures its fenced-block index inside the PUT's own transaction, through an injected `WikiSourceUpdate` port implemented in `@repo/wiki` (`packages/wiki/src/dimensions/wiki/source-document-content.ts:69-89`) and injected at the API composition root (`packages/api/src/host/server.ts:587`, `createGraphApp()`), so the import boundary stays intact (the KG package still imports no `@repo/wiki`). In the section *Where sources canonically live* the sentence no longer says "Nothing in code bridges the two trees": one path now does, and only for a document that already has a live wiki row; an upload is not that path, so the two options (a)/(b) still stand for making an uploaded document visible to a compile. Both edits also state the current answers: a KG-only document writes nothing there and answers `wikiSource: "not_linked"`, a same-hash no-op writes nothing and answers `"unchanged"`, and the KG-only standalone deployment (no wiki schema) injects no updater. Re-grepped `docs/` for the phrasings (`never writes wiki.*`, `bridges the two trees`, `KG package imports no`) and the only hits were the two lines in `docs/ingest-dimension-observability.md`, both now corrected; `odd/tasks/source-update-reconciliation.md:455-460` is left alone on purpose — a historical Log record at that feature's own commit. No test under `packages/`, `test/` or `scripts/` reads `docs/ingest-dimension-observability`, so no docs suite to run; the parity/openapi suites stay 12 files / 68 tests and `fallow --gate new-only --changed-since main` stays clean.
+
+**L9 — feature close-out.**
+
+Independent final verifier (fresh `gentle-ai-verify`, T4): **verdict S1 MET, S2 MET, S3 MET, S4 MET, S5 MET, S6 MET, S7 MET, S8 MET, S9 MET; no blockers.** Verified head `476d727be9119b12f8a2cff8ea35364433bc530f`, re-confirmed at `0f41df69cfe35a043bcfc67ee541de5ab1d78c87` after the test-only probe pin.
+
+The verifier's five independent probes were committed as `packages/api/src/host/documents-replace-wiki-probe.test.ts` (commit `0f41df69cfe35a043bcfc67ee541de5ab1d78c87`): 4 focused files / 24 tests green, `test/no-generic-graph-mutation.test.ts` 15/15, `tsc --noEmit` exit 0, fallow 0 issues in 21 changed files, eslint clean.
+
+Gates observed at verification: focused suites 8 files / 54 tests; `no-generic-graph-mutation` 15/15; `served-prose-citations` 16/16 + `dimension-boundary` 4/4; parity/openapi + flow-surface 12 files / 68 tests; `tsc --noEmit` exit 0; `typecheck:foundation` exit 0; `typecheck:kg` 839 files, 0 diagnostics, no regression; `build` exit 0; FAILED/BASE-RED: `typecheck:tests` exit 1 with ONLY its two pre-existing base entries (`packages/wiki/src/ingest/web-error-redaction.test.ts`: 1 exceeds baseline 0; `test/viewer-graph.test.ts`: decreased 11->0), reproduced on base `6b2bcead`; `lint` exit 1 with the same 10 pre-existing violations in 7 untouched files, 0 in changed files, reproduced on base `6b2bcead`; fallow 0 introduced.
+
+SKIPPED/PENDING: push NOT performed (none requested; branch `feat/wiki-corpus-bridge`, no merge to `main` — `main` stays frozen at `6b2bcead`; the user has not confirmed option B); 401/413 refusal bodies not separately probed (the shared `sendReplaceRefusal` emits neither field; 413 is decided before any write); `test-wiki-agent` (`5322f43`) and `pairs/llmwiki-agentdoc` (`7981078a`) are not resolvable refs in this clone, and no commit path touches them.
+
+Commit list: `9c7369ee4f955d5590ae9d93588b5d8102dc168c` (T1), `6bca5847eb4fce4ed01a07043d461b00dbf68134` (T2), `476d727be9119b12f8a2cff8ea35364433bc530f` (T3), `0f41df69cfe35a043bcfc67ee541de5ab1d78c87` (T4 probe pins); final feature head before this close-out: `0f41df69cfe35a043bcfc67ee541de5ab1d78c87`; this close-out is a docs-only commit (Commit: this commit).
