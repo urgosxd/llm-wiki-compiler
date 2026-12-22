@@ -1480,11 +1480,11 @@
           ],
           "operationId": "kgReplaceDocumentSource",
           "summary": "INTERNAL — replace a document's source in place (new bytes, same documentId)",
-          "x-source": "packages/llmwiki-kg/ts/src/routes/documents/router.ts:78",
+          "x-source": "packages/llmwiki-kg/ts/src/routes/documents/router.ts:95",
           "x-source-anchor": "\"/stacks/:stackId/documents/:documentId\"",
           "x-reachable-today": true,
           "x-internal": true,
-          "description": "INTERNAL. A FRONTEND MUST NOT CALL IT — same KG Express sub-app, same trust boundary (X-API-Key, fail-open when unset), and the prose contract places it on the internal side (docs/ingest-api-contract.md §6.3). It is the contract AgentDocumentor's \"Actualizar fuente\" UI drives.\n\nWHAT IT DOES: writes the replacement bytes to the SAME storage_path, keeps the documentId, the stored filename and the storage path, updates the content-derived columns (source_hash, size_bytes, content_type, truncated, original_length), re-chunks the new bytes in place through the ingest path, deletes every surplus chunk row (chunk_index >= N) and forgets the source's chunk-reuse ledger marks, re-declares the new content's entities and relationships, and reconciles the document's attributions: a subject only this document stated and the new content no longer states is retired (EdgeRetired / NodeRetired with reason \"source_replaced\" and actor \"documents-api\"); a subject another document also states only loses this document's attribution and stays live.\n\nEXTENSION: the replacement file's extension must match the stored document's, because the storage path is kept. A different extension is refused 409 extension_mismatch rather than rewriting the path.\n\nHASH: an identical source_hash is a 200 NO-OP (nothing written, chunks = the current stored count, retiredEdges []); a hash another document of the same Stack already holds is 409 hash_conflict naming existingDocumentId, and unique(stack_id, source_hash) is never violated.\n\nREFUSALS: every refusal is decided before any write and leaves the stored bytes, the stack_documents row, the chunk rows, the projection and graph_events unchanged. Refusals use the extended envelope (KgReplaceRefusal). A malformed :stackId or :documentId answers the pydantic 422 array every KG route answers for its path parameters; the file-field 422 answers the coded envelope with invalid_file.\n\nTWO BOUNDED TRANSACTIONS: the checks run in a read transaction and the writes in a second one, with the embedding and extraction calls between them and no transaction open (S44).",
+          "description": "INTERNAL. A FRONTEND MUST NOT CALL IT — same KG Express sub-app, same trust boundary (X-API-Key, fail-open when unset), and the prose contract places it on the internal side (docs/ingest-api-contract.md §6.3). It is the contract AgentDocumentor's \"Actualizar fuente\" UI drives.\n\nWHAT IT DOES: writes the replacement bytes to the SAME storage_path, keeps the documentId, the stored filename and the storage path, updates the content-derived columns (source_hash, size_bytes, content_type, truncated, original_length), re-chunks the new bytes in place through the ingest path, deletes every surplus chunk row (chunk_index >= N) and forgets the source's chunk-reuse ledger marks, re-declares the new content's entities and relationships, and reconciles the document's attributions: a subject only this document stated and the new content no longer states is retired (EdgeRetired / NodeRetired with reason \"source_replaced\" and actor \"documents-api\"); a subject another document also states only loses this document's attribution and stays live.\n\nWIKI CORPUS: in the SAME transaction, a LIVE wiki.source_documents row matched by the correspondence (same Stack, source_identity = stack_documents.storage_path, retracted_at is null) has its content, content_hash (the wiki store's own hashSourceContent(stableSourceContent(content)), never the KG source_hash — the two corpora hash different inputs), size_bytes and changed_at updated, and its derived fenced-block index re-captured through the store's own captureSourceBlocks; a subsequent POST /api/compile regenerates the page body from the new bytes. The 200 reports which of three outcomes happened in wikiSource (\"updated\" | \"not_linked\" | \"unchanged\") and in wikiSourceUpdated (always wikiSource === \"updated\"): \"updated\" = a live matching row was found and updated (the document feeds a wiki page); \"not_linked\" = no live matching row exists, so nothing was written to the wiki corpus and the prose will not regenerate from this document (a retracted matching row is NOT resurrected and answers not_linked); \"unchanged\" = the same-hash no-op wrote nothing anywhere and left any matching wiki corpus row as it was. The wiring is an injected port: the API host composition root injects the real updater, while the KG-only standalone entrypoint has no wiki schema and answers not_linked.\n\nEXTENSION: the replacement file's extension must match the stored document's, because the storage path is kept. A different extension is refused 409 extension_mismatch rather than rewriting the path.\n\nHASH: an identical source_hash is a 200 NO-OP (nothing written, chunks = the current stored count, retiredEdges [], wikiSource \"unchanged\", wikiSourceUpdated false); a hash another document of the same Stack already holds is 409 hash_conflict naming existingDocumentId, and unique(stack_id, source_hash) is never violated.\n\nREFUSALS: every refusal is decided before any write and leaves the stored bytes, the stack_documents row, the chunk rows, the projection, graph_events and the wiki corpus row unchanged, and NO refusal carries wikiSourceUpdated or wikiSource. Refusals use the extended envelope (KgReplaceRefusal). A malformed :stackId or :documentId answers the pydantic 422 array every KG route answers for its path parameters; the file-field 422 answers the coded envelope with invalid_file.\n\nTWO BOUNDED TRANSACTIONS: the checks run in a read transaction and the writes in a second one, with the embedding and extraction calls between them and no transaction open (S44).",
           "parameters": [
             {
               "name": "stackId",
@@ -1534,7 +1534,7 @@
           },
           "responses": {
             "200": {
-              "description": "The replacement landed, or the bytes were already the stored content (same-hash no-op).",
+              "description": "The replacement landed, or the bytes were already the stored content (same-hash no-op). Every 200 carries the wikiSource / wikiSourceUpdated pair naming what the act did to the document's wiki corpus row.",
               "content": {
                 "application/json": {
                   "schema": {
@@ -2708,14 +2708,16 @@
       },
       "KgDocumentReplaceResponse": {
         "type": "object",
-        "description": "The 200 body of PUT /stacks/{stackId}/documents/{documentId}. `documentId` is the SAME id the caller named — a replacement never mints a second document — and `sourceHash` is the SHA-256 of the bytes just stored. `chunks` is the number of chunk rows the document holds after the replacement (the same-hash no-op reports the current stored count). `retiredEdges` lists the relationships this act retired, in the deterministic order the reconciliation reports them; an empty array is the ordinary answer.",
-        "x-source": "packages/llmwiki-kg/ts/src/dto.ts:460",
+        "description": "The 200 body of PUT /stacks/{stackId}/documents/{documentId}. `documentId` is the SAME id the caller named — a replacement never mints a second document — and `sourceHash` is the SHA-256 of the bytes just stored. `chunks` is the number of chunk rows the document holds after the replacement (the same-hash no-op reports the current stored count). `retiredEdges` lists the relationships this act retired, in the deterministic order the reconciliation reports them; an empty array is the ordinary answer. `wikiSourceUpdated` and `wikiSource` close the body and are APPENDED, so every earlier member keeps its position: they state what the act did to the document's own wiki.source_documents row, updated in the SAME transaction when a live row matched by the correspondence (same Stack, source_identity = stack_documents.storage_path, retracted_at is null) exists, so a later POST /api/compile regenerates the page body from the new bytes. `wikiSource` is the tri-state \"updated\" (row found and updated; `wikiSourceUpdated` true) | \"not_linked\" (no live matching row — the document lives only in the KG corpus and the prose will not regenerate from it; a retracted matching row is not resurrected) | \"unchanged\" (same-hash no-op, nothing written anywhere); `wikiSourceUpdated` is ALWAYS `wikiSource === \"updated\"`. Both members are present on every 200 and on no refusal.",
+        "x-source": "packages/llmwiki-kg/ts/src/dto.ts:475",
         "x-source-anchor": "export const DocumentReplaceResponse = z.object({",
         "required": [
           "documentId",
           "sourceHash",
           "chunks",
-          "retiredEdges"
+          "retiredEdges",
+          "wikiSourceUpdated",
+          "wikiSource"
         ],
         "properties": {
           "documentId": {
@@ -2766,6 +2768,19 @@
                 }
               }
             }
+          },
+          "wikiSourceUpdated": {
+            "type": "boolean",
+            "description": "True only when wikiSource is \"updated\". Present on every 200 (a real replacement and the same-hash no-op) and on no refusal."
+          },
+          "wikiSource": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "not_linked",
+              "unchanged"
+            ],
+            "description": "What this act did to the document's own wiki.source_documents row: \"updated\" (a live matching row was updated in the PUT's own transaction, so a later POST /api/compile regenerates the page body from the new bytes), \"not_linked\" (no live matching row; the document lives only in the KG corpus and the prose will not regenerate from it), or \"unchanged\" (same-hash no-op, nothing written anywhere)."
           }
         }
       }

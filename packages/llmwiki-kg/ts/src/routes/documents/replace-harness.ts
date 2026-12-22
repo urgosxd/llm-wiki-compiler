@@ -46,6 +46,7 @@ import {
   deleteFixtureRows,
   deps,
 } from "../documents-harness.js";
+import type { WikiSourceUpdate } from "./replace-wiki-source.js";
 
 /** One edge a fixture declares: its two endpoint names and its folded type. */
 export interface SeedEdge {
@@ -59,14 +60,20 @@ export function replaceUrl(stackId: string, documentId: string): string {
   return `/stacks/${stackId}/documents/${documentId}`;
 }
 
-/** The app: the real documents router, with a bounded runner bound to this process's pool. */
-function replaceApp(): Express {
+/**
+ * The app: the real documents router, with a bounded runner bound to this process's pool.
+ *
+ * The wiki-corpus collaborator is optional on purpose: omitting it exercises the router's own
+ * default, which is the KG-only deployment whose schema has no wiki corpus at all.
+ */
+function replaceApp(wikiSourceUpdate?: WikiSourceUpdate): Express {
   const app = express();
   app.use(express.json({ strict: false }));
   app.use(
     createDocumentsRouter({
       ...deps(),
       run: createTransactionRunner(database()),
+      ...(wikiSourceUpdate === undefined ? {} : { wikiSourceUpdate }),
     }),
   );
   app.use((_req, res) => {
@@ -179,20 +186,35 @@ export async function fileHash(storagePath: string): Promise<string> {
   return computeSha256(bytes);
 }
 
-/**
- * Everything a refused replacement must leave byte-for-byte unchanged.
- *
- * @param stackId - The Stack whose rows are read.
- * @param documentId - The document the snapshot centres on.
- * @param storagePath - The stored bytes of that document.
- * @returns The document row, its chunks, the projection, the attributions, the log and the file hash.
- */
-export async function snapshot(
-  stackId: string,
-  documentId: string,
-  storagePath: string,
-): Promise<Record<string, unknown>> {
-  const doc = await tenantRows(stackId, sql`
+/** One `wiki.source_documents` row, as the corpus bridge's predictions read it. */
+export type WikiCorpusRow = {
+  readonly source_identity: string;
+  readonly title: string;
+  readonly filename: string;
+  readonly content: string;
+  readonly content_hash: string;
+  readonly size_bytes: number;
+  readonly changed_at: string;
+  readonly retracted_at: string | null;
+};
+
+/** Every wiki corpus row of the Stack, ordered by identity: the corpus a compile reads. */
+export async function wikiRows(stackId: string): Promise<readonly WikiCorpusRow[]> {
+  const rows = await tenantRows<WikiCorpusRow>(
+    stackId,
+    sql`
+      select source_identity, title, filename, content, content_hash, size_bytes,
+             changed_at::text as changed_at, retracted_at::text as retracted_at
+      from wiki.source_documents where stack_id = ${stackId}
+      order by source_identity
+    `,
+  );
+  return rows.map((row) => ({ ...row }));
+}
+
+/** The `stack_documents` rows of the Stack, as the refusal snapshot compares them. */
+async function documentSnapshotRows(stackId: string): Promise<readonly Record<string, unknown>[]> {
+  return await tenantRows(stackId, sql`
     select id, stack_id, filename, storage_path, size_bytes, content_type,
            source_hash, truncated, original_length, ingested_at::text as ingested_at,
            forgotten_at::text as forgotten_at, superseded_at::text as superseded_at,
@@ -200,27 +222,54 @@ export async function snapshot(
     from stack_documents where stack_id = ${stackId}
     order by id
   `);
-  const chunks = await tenantRows(stackId, sql`
+}
+
+/** The `document_chunks` rows of the Stack, as the refusal snapshot compares them. */
+async function chunkSnapshotRows(stackId: string): Promise<readonly Record<string, unknown>[]> {
+  return await tenantRows(stackId, sql`
     select document_id, chunk_index, content, content_hash, token_count
     from document_chunks where stack_id = ${stackId}
     order by document_id, chunk_index
   `);
-  const entities = await tenantRows(stackId, sql`
+}
+
+/** The entity rows of the Stack, as the refusal snapshot compares them. */
+async function entitySnapshotRows(stackId: string): Promise<readonly Record<string, unknown>[]> {
+  return await tenantRows(stackId, sql`
     select identity_key, name, retired_at::text as retired_at, confidence
     from ontology_entities where stack_id = ${stackId} order by identity_key
   `);
-  const relations = await edgeRows(stackId);
-  const events = await tenantRows(stackId, sql`
+}
+
+/** The event-log rows of the Stack, as the refusal snapshot compares them. */
+async function eventSnapshotRows(stackId: string): Promise<readonly Record<string, unknown>[]> {
+  return await tenantRows(stackId, sql`
     select seq, event_type, payload from graph_events
     where stack_id = ${stackId} order by seq
   `);
+}
+
+/**
+ * Everything a refused replacement must leave byte-for-byte unchanged.
+ *
+ * @param stackId - The Stack whose rows are read.
+ * @param documentId - The document the snapshot centres on.
+ * @param storagePath - The stored bytes of that document.
+ * @returns The document row, its chunks, the projection, the log, the wiki corpus and the file hash.
+ */
+export async function snapshot(
+  stackId: string,
+  documentId: string,
+  storagePath: string,
+): Promise<Record<string, unknown>> {
   return {
     documentId,
-    doc,
-    chunks,
-    entities,
-    relations,
-    events,
+    doc: await documentSnapshotRows(stackId),
+    chunks: await chunkSnapshotRows(stackId),
+    entities: await entitySnapshotRows(stackId),
+    relations: await edgeRows(stackId),
+    events: await eventSnapshotRows(stackId),
+    wikiSources: await wikiRows(stackId),
     fileHash: await fileHash(storagePath),
   };
 }
@@ -298,10 +347,10 @@ export async function servedLabels(stackId: string): Promise<readonly string[]> 
 }
 
 /** Builds a clean world for one case: fixture rows deleted, the app built, the fetch stub on. */
-export async function freshReplaceApp(): Promise<Express> {
+export async function freshReplaceApp(wikiSourceUpdate?: WikiSourceUpdate): Promise<Express> {
   await deleteFixtureRows();
   installFetchStub();
-  return replaceApp();
+  return replaceApp(wikiSourceUpdate);
 }
 
 /** Undoes {@link freshReplaceApp}: the stub off, then the fixture rows and files removed. */

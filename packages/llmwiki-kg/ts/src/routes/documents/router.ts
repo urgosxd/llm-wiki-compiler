@@ -16,6 +16,8 @@ import { deleteDocument } from "./delete.js";
 import { getDocument } from "./get.js";
 import { listDocuments } from "./list.js";
 import { createReplaceHandler } from "./replace.js";
+import { noWikiCorpus } from "./replace-wiki-source.js";
+import type { WikiSourceUpdate } from "./replace-wiki-source.js";
 import { uploadDocument } from "./upload.js";
 
 /** Injectable collaborators, so integration tests can bind their own pool. */
@@ -31,6 +33,16 @@ export interface DocumentsRouterDependencies {
    * single request transaction through `wrap` and call no provider, so they need no second shape.
    */
   readonly run?: TransactionRunner;
+  /**
+   * How the replacement route reaches the wiki dimension's own corpus, when this deployment has one.
+   *
+   * The default is {@link noWikiCorpus}: the standalone KG container is provisioned from the
+   * KG-only schema (`packages/llmwiki-kg/db/schema.sql`, replayed by `scripts/apply-schemas.sh`),
+   * which has no wiki schema, so there is no corpus row to link. The API host composition root
+   * (`packages/api/src/host/server.ts`) injects the real updater, which is the only place allowed
+   * to join both dimensions.
+   */
+  readonly wikiSourceUpdate?: WikiSourceUpdate;
 }
 
 const DEFAULT_DEPENDENCIES: DocumentsRouterDependencies = {
@@ -64,6 +76,11 @@ export function createDocumentsRouter(
   deps: DocumentsRouterDependencies = DEFAULT_DEPENDENCIES,
 ): Router {
   const router = Router();
+  // Resolved EXPLICITLY rather than by merging `deps` over the defaults: a caller that passes only
+  // `wrap` and `apiKey` (every suite built on `documents-harness.deps()`) is the ordinary shape,
+  // and reading `deps.wikiSourceUpdate` directly would hand the replacement route `undefined`
+  // instead of the KG-only default.
+  const wikiSourceUpdate = deps.wikiSourceUpdate ?? noWikiCorpus;
 
   router.use(deps.apiKey);
 
@@ -76,7 +93,10 @@ export function createDocumentsRouter(
   // `405 Allow: GET, DELETE` — the method set of those two routes — instead of one widened by this.
   router.put(
     "/stacks/:stackId/documents/:documentId",
-    createReplaceHandler({ run: deps.run ?? withTransaction }),
+    createReplaceHandler({
+      run: deps.run ?? withTransaction,
+      wikiSourceUpdate,
+    }),
   );
 
   return router;

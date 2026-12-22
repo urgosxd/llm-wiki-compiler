@@ -39,6 +39,7 @@ import { persistChunks } from "../ingest/compile-chunks.js";
 import type { ReplacementExtraction } from "../ingest/replace-extraction.js";
 import { declareReplacement } from "../ingest/replace-extraction.js";
 import type { ReplacementTarget } from "./replace-target.js";
+import type { WikiSourceOutcome, WikiSourceUpdate } from "./replace-wiki-source.js";
 
 /**
  * The act every retirement of a replacement states, verbatim in the log.
@@ -56,12 +57,22 @@ export interface ReplacementWrite {
   readonly target: ReplacementTarget;
   readonly file: { readonly data: Uint8Array; readonly contentType: string | null };
   readonly extracted: ReplacementExtraction;
+  /**
+   * The replacement's FULL decoded text, which is what the wiki corpus row receives.
+   *
+   * Not the extraction text: that one is cut at the ingest limit before the provider sees it, while
+   * the corpus keeps the whole document a compile reads back.
+   */
+  readonly content: string;
+  /** The wiki-corpus collaborator the router resolved for this deployment. */
+  readonly wikiSourceUpdate: WikiSourceUpdate;
 }
 
-/** What the write answered: the stored chunk count and the relationships this act retired. */
+/** What the write answered: the stored chunk count, the retired relationships and the corpus link. */
 export interface ReplacementOutcome {
   readonly chunks: number;
   readonly retiredEdges: readonly RetiredEdgeRef[];
+  readonly wikiSource: WikiSourceOutcome;
 }
 
 /**
@@ -153,6 +164,16 @@ export async function writeReplacement(
     REPLACE_ACT,
   );
   await updateDocumentContent(tx, write);
+  const wikiUpdated = await write.wikiSourceUpdate(
+    tx,
+    target.stackId,
+    target.storagePath,
+    write.content,
+  );
   await writeBytesToStorage(write.file.data, target.storagePath);
-  return { chunks: chunks.length, retiredEdges: reconciled.retiredEdges };
+  return {
+    chunks: chunks.length,
+    retiredEdges: reconciled.retiredEdges,
+    wikiSource: wikiUpdated ? "updated" : "not_linked",
+  };
 }

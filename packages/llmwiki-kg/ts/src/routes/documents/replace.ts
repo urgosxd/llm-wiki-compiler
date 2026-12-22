@@ -35,33 +35,49 @@ import { truncateForExtraction, textOfBytes } from "../ingest/request.js";
 import type { ReplacementExtraction } from "../ingest/replace-extraction.js";
 import { extractReplacement } from "../ingest/replace-extraction.js";
 import type { TransactionRunner } from "../../db.js";
-import { DocumentReplaceResponse } from "../../dto.js";
+import { DocumentReplaceResponse, type WikiSourceState } from "../../dto.js";
 import type { RetiredEdgeRef } from "../../core/document-reconciliation.js";
 import { sendValidationError } from "./params.js";
 import { sendReplaceRefusal } from "./replace-error.js";
 import { prepareReplacement } from "./replace-request.js";
 import { resolveTarget } from "./replace-target.js";
 import type { ReplacementTarget } from "./replace-target.js";
+import type { WikiSourceUpdate } from "./replace-wiki-source.js";
 import { writeReplacement } from "./replace-write.js";
+
+/** The replacement bytes decoded twice over: the full document text, and the cut extraction text. */
+interface DecodedReplacement {
+  /** The whole decoded text — what the wiki corpus row receives. */
+  readonly fullText: string;
+  /** The text the provider sees, cut at the ingest limit. */
+  readonly extractionText: string;
+}
 
 /**
  * Decodes the replacement bytes the way the ingest route decodes a stored file.
  *
  * A body that is neither UTF-8 text nor a readable DOCX cannot be chunked or extracted, so it is
  * refused as `invalid_file` (422) with the ingest route's own sentence, before any provider call or
- * write. The on-disk bytes keep every byte; only the extraction text is cut at the ingest limit.
+ * write. The on-disk bytes keep every byte; only the extraction text is cut at the ingest limit,
+ * while the wiki corpus keeps the whole decode (S3).
  *
  * @param res - The response a refusal is written to.
  * @param data - The replacement bytes.
- * @returns The text to extract and whether it was cut, or `undefined` once the refusal went out.
+ * @returns Both texts, or `undefined` once the refusal went out.
  */
-async function extractionText(res: Response, data: Uint8Array): Promise<string | undefined> {
+async function decodedReplacement(
+  res: Response,
+  data: Uint8Array,
+): Promise<DecodedReplacement | undefined> {
   const decoded = await textOfBytes(data);
   if (!decoded.ok) {
     sendReplaceRefusal(res, { status: 422, code: "invalid_file", detail: decoded.detail });
     return undefined;
   }
-  return truncateForExtraction(decoded.text).text;
+  return {
+    fullText: decoded.text,
+    extractionText: truncateForExtraction(decoded.text).text,
+  };
 }
 
 /** The provider stage, with no transaction open: chunk, embed and extract the new bytes (S44). */
@@ -83,6 +99,7 @@ async function extractFor(target: ReplacementTarget, text: string): Promise<Repl
  * @param sourceHash - The SHA-256 of the stored bytes.
  * @param chunks - The stored chunk count the body reports.
  * @param retiredEdges - The relationships this act retired, in the reconciliation's order.
+ * @param wikiSource - What happened to the document's wiki corpus row.
  */
 function sendReplaced(
   res: Response,
@@ -90,9 +107,17 @@ function sendReplaced(
   sourceHash: string,
   chunks: number,
   retiredEdges: readonly RetiredEdgeRef[],
+  wikiSource: WikiSourceState,
 ): void {
   res.status(200).json(
-    DocumentReplaceResponse.parse({ documentId, sourceHash, chunks, retiredEdges }),
+    DocumentReplaceResponse.parse({
+      documentId,
+      sourceHash,
+      chunks,
+      retiredEdges,
+      wikiSourceUpdated: wikiSource === "updated",
+      wikiSource,
+    }),
   );
 }
 
@@ -103,18 +128,35 @@ function sendReplaced(
  * @param file - The validated replacement file.
  * @param target - What the read transaction resolved.
  * @param run - How this deployment opens the write transaction.
+ * @param wikiSourceUpdate - The wiki-corpus collaborator the router resolved.
  */
 async function acceptedReplacement(
   res: Response,
   file: UploadedFile,
   target: ReplacementTarget,
   run: TransactionRunner,
+  wikiSourceUpdate: WikiSourceUpdate,
 ): Promise<void> {
-  const text = await extractionText(res, file.data);
-  if (text === undefined) return;
-  const extracted = await extractFor(target, text);
-  const outcome = await run((tx) => writeReplacement(tx, { target, file, extracted }));
-  sendReplaced(res, target.documentId, target.sourceHash, outcome.chunks, outcome.retiredEdges);
+  const decoded = await decodedReplacement(res, file.data);
+  if (decoded === undefined) return;
+  const extracted = await extractFor(target, decoded.extractionText);
+  const outcome = await run((tx) =>
+    writeReplacement(tx, {
+      target,
+      file,
+      extracted,
+      content: decoded.fullText,
+      wikiSourceUpdate,
+    }),
+  );
+  sendReplaced(
+    res,
+    target.documentId,
+    target.sourceHash,
+    outcome.chunks,
+    outcome.retiredEdges,
+    outcome.wikiSource,
+  );
 }
 
 /**
@@ -122,12 +164,12 @@ async function acceptedReplacement(
  *
  * @param req - The replacement request.
  * @param res - The response.
- * @param run - How this deployment opens a short transaction.
+ * @param deps - The injected runner and wiki-corpus collaborator.
  */
 async function replaceDocument(
   req: Request,
   res: Response,
-  run: TransactionRunner,
+  deps: ReplaceDocumentDependencies,
 ): Promise<void> {
   const prepared = await prepareReplacement(req);
   if (prepared.kind === "validation") {
@@ -138,22 +180,42 @@ async function replaceDocument(
     sendReplaceRefusal(res, prepared.refusal);
     return;
   }
-  const resolution = await run((tx) => resolveTarget(tx, prepared));
+  const resolution = await deps.run((tx) => resolveTarget(tx, prepared));
   if (resolution.kind === "refusal") {
     sendReplaceRefusal(res, resolution.refusal);
     return;
   }
   if (resolution.kind === "noop") {
-    sendReplaced(res, prepared.prepared.documentId, resolution.sourceHash, resolution.chunks, []);
+    sendReplaced(
+      res,
+      prepared.prepared.documentId,
+      resolution.sourceHash,
+      resolution.chunks,
+      [],
+      "unchanged",
+    );
     return;
   }
-  await acceptedReplacement(res, prepared.prepared.file, resolution.target, run);
+  await acceptedReplacement(
+    res,
+    prepared.prepared.file,
+    resolution.target,
+    deps.run,
+    deps.wikiSourceUpdate,
+  );
 }
 
 /** The injected collaborators the replacement route needs. */
 export interface ReplaceDocumentDependencies {
   /** How the route opens its two bounded transactions. */
   readonly run: TransactionRunner;
+  /**
+   * How the route reaches the wiki dimension's own corpus.
+   *
+   * Resolved by the router: the API host's real updater, or `noWikiCorpus` for the KG-only
+   * deployment whose schema has no wiki corpus.
+   */
+  readonly wikiSourceUpdate: WikiSourceUpdate;
 }
 
 /**
@@ -162,7 +224,7 @@ export interface ReplaceDocumentDependencies {
  * Errors that are not refusals reach Express's error handler (`next`), the same way the compile
  * route reports them, and only when nothing has been sent yet.
  *
- * @param deps - The injected runner.
+ * @param deps - The injected runner and wiki-corpus collaborator.
  * @returns The Express handler for `PUT /stacks/:stackId/documents/:documentId`.
  */
 export function createReplaceHandler(deps: ReplaceDocumentDependencies): (
@@ -171,7 +233,7 @@ export function createReplaceHandler(deps: ReplaceDocumentDependencies): (
   next: NextFunction,
 ) => void {
   return (req, res, next) => {
-    void replaceDocument(req, res, deps.run).catch((error: unknown) => {
+    void replaceDocument(req, res, deps).catch((error: unknown) => {
       if (!res.headersSent) next(error);
     });
   };

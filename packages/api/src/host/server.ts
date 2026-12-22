@@ -65,6 +65,7 @@ import { listenOn } from "@repo/wiki/http-listen";
 import type { AddressInfo } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp } from "@repo/kg/server";
+import { updateSourceDocumentContent } from "@repo/wiki/dimensions-source-document-content";
 
 /** The graph sub-app type, derived so this module needs no direct express import. */
 type GraphApp = ReturnType<typeof createApp>;
@@ -73,11 +74,7 @@ import { handleApiRequest, type ApiDeps, type IngestDimensionsPort } from "./api
 import { claimSourceRoutes } from "./api-source-identity-read.js";
 import { createDimensionsPort } from "../dimensions/port.js";
 import { handleMcpHttp, isMcpHttpPath } from "./mcp-http.js";
-import {
-  createJobRegistry,
-  type JobRegistry,
-  type RecoverableJobRegistry,
-} from "@repo/wiki/job-registry";
+import { createJobRegistry, type JobRegistry, type RecoverableJobRegistry } from "@repo/wiki/job-registry";
 import { createDurableJobRegistry, createIngestJobMirrorQueue, resolveMirrorFlushTimeoutMs, type DurableJobRegistry, type IngestJobMirrorQueue } from "@repo/wiki/job-durable-registry";
 import { listIngestJobs, readIngestJob } from "@repo/wiki/job-store";
 import {
@@ -578,9 +575,16 @@ export interface HostHandle {
  *
  * `createApp()` builds without binding a port and keeps the router factories'
  * dependency injection, so the fidelity-tested internals are reused unchanged.
+ *
+ * The ONE collaborator injected here is the wiki-corpus bridge. This file is the
+ * composition root for it because `packages/api` is the only package allowed to
+ * name both dimensions: the KG replacement route declares the port
+ * (`WikiSourceUpdate`) and never imports the wiki, the wiki dimension owns the
+ * statement that rewrites its corpus row in the replacement's own transaction
+ * (`updateSourceDocumentContent`), and joining them is what an API host is for.
  */
 function createGraphApp(): GraphApp {
-  return createApp();
+  return createApp({ wikiSourceUpdate: updateSourceDocumentContent });
 }
 
 /**

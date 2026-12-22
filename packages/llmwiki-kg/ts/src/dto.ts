@@ -446,13 +446,28 @@ const RetiredEdgeRef = z.object({
 });
 
 /**
- * Response shape for `PUT /stacks/:stackId/documents/:documentId` only (S2).
+ * The three facts a replacement's 200 can publish about the wiki corpus (S4).
+ *
+ * Collapsing them into one boolean conflated two states the consumer must tell apart: `not_linked`
+ * means the document feeds no wiki page at all, while `unchanged` means the same-hash no-op wrote
+ * nothing although the document may well feed one. `wikiSourceUpdated` stays beside the tri-state
+ * because it is the answer the earlier contract named, and it is ALWAYS `wikiSource === "updated"`.
+ */
+const WIKI_SOURCE_STATES = ["updated", "not_linked", "unchanged"] as const;
+
+/** The published tri-state of {@link WIKI_SOURCE_STATES}. */
+export type WikiSourceState = (typeof WIKI_SOURCE_STATES)[number];
+
+/**
+ * Response shape for `PUT /stacks/:stackId/documents/:documentId` only (S2, S4).
  *
  * `documentId` is the SAME id the caller named — a replacement never mints a second document — and
  * `sourceHash` is the SHA-256 of the bytes that were just stored. `chunks` is the number of chunk
  * rows the document holds after the replacement, which the same-hash no-op reports from the current
  * stored count. `retiredEdges` lists the relationships this act retired, in the deterministic order
- * the reconciliation reports them; an empty array is the ordinary answer.
+ * the reconciliation reports them; an empty array is the ordinary answer. `wikiSourceUpdated` and
+ * `wikiSource` close the body: they state what the act did to the document's wiki corpus row, and
+ * they are APPENDED so every field before them keeps its position.
  *
  * The camelCase names are the contract's own, matching the supersede route's payloads rather than
  * the snake_case document rows: this is a new route and S2 fixed its body.
@@ -462,6 +477,8 @@ export const DocumentReplaceResponse = z.object({
   sourceHash: pydanticString(),
   chunks: pydanticInt(),
   retiredEdges: z.array(RetiredEdgeRef),
+  wikiSourceUpdated: z.boolean(),
+  wikiSource: z.enum(WIKI_SOURCE_STATES),
 });
 
 // ============================================================
