@@ -351,10 +351,25 @@ export interface NodeTypeRejectedPayload {
   readonly reason: RejectionReason;
 }
 
-/** `NodeRetired` — the node's validity closed. The projection keeps the node, and marks it. */
+/**
+ * `NodeRetired` — the node's validity closed. The projection keeps the node, and marks it.
+ *
+ * The ground rides the payload exactly as {@link EdgeRetiredPayload}'s does, and it is OPTIONAL for
+ * the same reason: `NodeRetired` records written before the fields existed carry no ground, and
+ * absence stays ABSENT — the fold never invents one. The builder `nodeRetirement` requires the
+ * ground, so every new retirement states it; the projection has no reason column, so both fields
+ * are log-only (`ontology_entities` carries `retired_at` and nothing else).
+ */
 export interface NodeRetiredPayload {
   readonly eventType: "NodeRetired";
   readonly identityKey: string;
+  /** The REASON, free text, log only: the why is never a live column. */
+  readonly reason?: string;
+  /**
+   * The ACTOR as the caller supplied it — PROVIDED, NOT VERIFIED (Q1); see
+   * {@link EdgeRetiredPayload.actor}. Absent in a record written before the field existed.
+   */
+  readonly actor?: string;
 }
 
 /**

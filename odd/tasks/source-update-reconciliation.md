@@ -21,11 +21,15 @@ Route: `PUT /stacks/:stackId/documents/:documentId`.
   number of chunk rows stored for the document after the replacement; `retiredEdges` lists the relationships
   retired by this act, in deterministic order (empty array when none).
 - Refusals — every one of them leaves stored bytes, chunks, the `stack_documents` row, the projection and
-  `graph_events` unchanged:
-  - `401`/`403` — missing/invalid API key, same as the existing KG routes.
+  `graph_events` unchanged. Refusals use the existing FastAPI-shaped KG envelope additively:
+  `{"detail": "<message>", "code": "<token>"}` (plus `"existingDocumentId"` on `hash_conflict`), with tokens
+  `stack_not_found` (404), `document_not_found` (404), `already_superseded` (409, matching the existing
+  supersede-route word), `extension_mismatch` (409), `hash_conflict` (409), `invalid_file` (the 400/422
+  statuses upload uses for a missing/empty/invalid file) and `payload_too_large` (413):
+  - `401` — missing/invalid API key, same as the existing KG routes (the KG guard emits 401 only).
   - `404` `stack_not_found` — the stack does not exist (same error shape as the upload route).
   - `404` `document_not_found` — the document does not exist, belongs to another stack, or is forgotten.
-  - `409` `document_superseded` — the target document is already superseded (a superseded document is
+  - `409` `already_superseded` — the target document is already superseded (a superseded document is
     frozen; update its replacement instead).
   - `409` `extension_mismatch` — the replacement file's extension differs from the existing document's
     extension. The storage path `<UPLOAD_DIR>/<stackId>/<documentId><ext>` is kept; a different extension is
@@ -33,12 +37,17 @@ Route: `PUT /stacks/:stackId/documents/:documentId`.
   - `409` `hash_conflict` — the new `source_hash` equals the `source_hash` of a DIFFERENT document in the
     same stack; `unique(stack_id, source_hash)` is never violated. The refusal names the conflicting
     `existingDocumentId`.
-  - `400` invalid/empty/missing `file`, and `413` over the upload size bound — same behaviour as upload.
+  - `400`/`422` `invalid_file` — invalid/empty/missing `file` (the same statuses upload uses for it), and
+    `413` `payload_too_large` — over the upload size bound, same behaviour as upload.
 - Same content: if the new `source_hash` equals the target document's current `source_hash`, the request is a
   `200` no-op — nothing is written, `chunks` is the current stored count, `retiredEdges` is `[]`.
 - Accepted replacement: new bytes written to the SAME `storage_path`; the document keeps its `documentId` and
   stored `filename`; content-derived fields (`source_hash`, `size_bytes`, `content_type`, `truncated`,
   `original_length`) are updated in place.
+- Route registration: the PUT is registered AFTER the existing GET/DELETE
+  `/stacks/:stackId/documents/:doc_id` so the 405 `Allow` stays `GET, DELETE`, and the route must be declared
+  in the pinned flow-surface register (a new group in `mcp/flow-surface-out-of-flow.ts`, since
+  `mcp/flow-surface.ts` is at its 399-line ceiling).
 
 **S3 — in-place re-chunk, surplus chunks deleted.** The replacement reuses the document's ingest
 (chunk + extract) path on the new bytes; chunks are upserted by `(document_id, chunk_index)` and every
@@ -54,6 +63,8 @@ surplus chunk row with `chunk_index >= N` for that document is deleted, so no st
 - The same rule applies at node level (entities): a node whose sole live attribution is the updated/superseded
   document and which the new content no longer declares is retired with the act's reason/actor; a node still
   attributed by another document only loses this attribution.
+- `NodeRetiredPayload` carries optional `reason` and `actor` (new optional fields on the existing event kind;
+  no new event kind); node retirement is emitted with the act's reason/actor like `EdgeRetired`.
 - It is idempotent, touches no other document's edges/attributions, and writes only through the projector:
   `graph_events` stays append-only (no UPDATE/DELETE), no direct CRUD on `ontology_*`, and no
   `addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge` identifier
@@ -65,6 +76,9 @@ the superseded document is retired as in S4; shared ones only lose that document
 `supersededBy` stays an opaque string. The served-read filter is NOT changed to join `superseded_at`
 (`retired_at is null` stays the only served-read filter); a superseded document stops feeding served edges
 because the reconciliation at supersede time is the lever. A superseded document no longer feeds served edges.
+The `supersede_document` MCP payload field set stays unchanged (`{outcome, documentId, supersededBy,
+supersededAt, message}`; 19 tools / 19 kinds unchanged); the existing pinned probes and the `docs/kg-mcp.md`
+sentence "it touches no ontology row" are updated to the new expected effect in T3.
 
 **S6 — the wiki compile shows no retired precondition.** Verify whether the wiki compile generation prompt
 (`POST /api/compile` -> `runGenerationStage`) can include retired relationships/entities (retired_at not
@@ -88,7 +102,7 @@ inventing.
 
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S4 | gentle-ai-worker | pending | pending close-out |
+| T1 | S4 | gentle-ai-worker | done | pending close-out |
 | T2 | S2, S3, S4, S7 | gentle-ai-worker | pending | pending close-out |
 | T3 | S5, S7 | gentle-ai-worker | pending | pending close-out |
 | T4 | S6, S7 | gentle-ai-worker | pending | pending close-out |
@@ -130,3 +144,60 @@ On marking a document superseded_by, **apply THE SAME reconciliation**: retire (
 
 Branch + SHAs; **THE CONTRACT for the consumer (AgentDocumentor's "Actualizar fuente" UI), fixed early**: method, path, request shape, response fields, every status code and refusal; what happens on extension change and on hash collision; the reconciliation rule (exactly when an edge is retired vs only detached) and whether it applies at node level; what you verified/fixed about the wiki prompt excluding retired edges; the supersede_document change; RED->GREEN numbers; docs touched; gates; FAILED/SKIPPED/UNPROVEN. Risk: item N (reason).
 ```
+
+**L2 — T1 (S4) closed: the shared per-document reconciliation.**
+
+Convention: skill selection mandatory — `engineering-architecture` read before repository work
+(`paths-injected`); where the project convention is stricter it governs: the projection (`projectStack`)
+is the only writer of `ontology_*`, `graph_events` stays append-only and is written only through the core
+emitter, and the reusable module lives in `core/document-reconciliation.ts`, never in
+`mcp/supersede-document.ts`. Durable rules recorded here: `NodeRetiredPayload` carries optional `reason` and
+`actor` on the EXISTING event kind (no new event kind; `ontology_entities` has no reason column, so the
+projection columns stay untouched and the ground is log-only, exactly as on `EdgeRetired`); the
+FastAPI-shaped KG refusal envelope is extended ADDITIVELY as `{"detail": "<message>", "code": "<token>"}`
+(S2); "open attribution" splices `openSupportClause` from `core/source-forget.ts`, and retirements are built
+by `edgeRetirement` / `nodeRetirement`, never composed by hand.
+
+Exported surface for T2/T3: `reconcileDocumentAttributions(tx, stackId, documentId, supported, act)`
+answering `ReconciliationOutcome {retiredEdges, retiredNodes, detachedEdges, detachedNodes}`;
+`edgeSubjectKey(claim)`; `NOTHING_SUPPORTED`; types `SupportedSubjects`, `ReconciliationAct`, `RetiredEdgeRef`.
+`NOTHING_SUPPORTED` is the whole-document (supersession) mode; a superseded document needs no other input.
+
+Covered S#: S4. (The S2 and S5 amendments applied above are contract text for T2/T3, not implemented here.)
+
+Evidence, all observed on this branch:
+- RED: `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/document-reconciliation.test.ts` →
+  suite failed with `Cannot find module './document-reconciliation.js'`, 0 tests run.
+- GREEN: same command → `1 passed (1)` file, `9 passed (9)` tests, re-run twice with identical results. The
+  nine cases: sole-attribution edge retired and no longer served; deterministic retired-edge order; shared
+  edge keeps living with only this document's attribution closed; edge the new content still supports
+  untouched; node-level rule (sole → `NodeRetired`, shared → detach only); idempotence (second run emits
+  nothing, total event count unchanged); a sibling document's graph untouched; `reason`/`actor` recorded on
+  both `EdgeRetired` and `NodeRetired`; blank reason refused before anything is written.
+- Neighbour suites for the touched shared modules (`emissions`, `vocabulary`, `retirement-ground`,
+  `retirement-ground-probes`, `writer-inventory`, `writer-emissions`, `document-detach`, `document-forget`,
+  `source-forget`) → `9 passed (9)` files, `76 passed (76)` tests.
+- `corepack pnpm exec tsc --noEmit` → exit 0; `corepack pnpm run typecheck:kg` → `817 files checked;
+  0 diagnostics ... no regression`, exit 0.
+- `corepack pnpm exec vitest run test/no-generic-graph-mutation.test.ts` → `15 passed (15)`, exit 0.
+- `corepack pnpm run lint` → exit 1 with the same 10 pre-existing violations in 7 untouched files (base red),
+  0 in changed files.
+- `FALLOW_BASE=25641286 corepack pnpm run fallow:kg` → exit 0, `0 dead-code, 0 complexity, 0 duplication
+  introduced` after extracting the one duplicate fixture block the first run measured inside the new test.
+
+- Follow-up probe regression (the independent verifier's passing probes, added as
+  `packages/llmwiki-kg/ts/src/core/document-reconciliation-probes.test.ts`, 6 cases: a CLOSED attribution
+  of another document is not support; stack scoping; blank actor refused with stored state unchanged;
+  force is part of the claim identity; a document with no open attributions is a no-op). Adaptations: the
+  combined force case was split into two tests to fit the 39-line function limit and the probe's helpers
+  were reshaped to avoid cross-file clones with the original suite; every supplied assertion is kept.
+  `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/document-reconciliation-probes.test.ts
+  packages/llmwiki-kg/ts/src/core/document-reconciliation.test.ts` → `2 passed (2)` files,
+  `15 passed (15)` tests (6 probes + 9 original). No defect exposed: `document-reconciliation.ts` is
+  unchanged. `corepack pnpm run lint` → the same 10 pre-existing violations in 7 untouched files, 0
+  introduced; `FALLOW_BASE=25641286 corepack pnpm run fallow:kg` → exit 0, 0 introduced;
+  `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` → 818 files, no regression.
+
+Risk: item 1 (retirement events are irreversible in the append-only `graph_events` log; the rule that keeps
+a wrong retirement from reaching another document is the `shared` predicate in `otherOpenSupport`, measured
+by the shared-edge, shared-node and sibling-document cases).
