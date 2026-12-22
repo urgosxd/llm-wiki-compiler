@@ -37,6 +37,7 @@ import {
 } from "./stacks-contradiction-blocks.js";
 import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
 import { getStackContradictionVeracity } from "./stacks-contradiction-veracity.js";
+import { listStackRelationships } from "./stacks-relationships-list.js";
 import { retireStackRelationship } from "./stacks-relationship-retirement.js";
 import { supersedeStackDocument } from "./stacks-document-supersession.js";
 import { supersedeStackRelationship } from "./stacks-relationship-supersession.js";
@@ -688,10 +689,7 @@ export function createStacksRouter(
   // one module (`routes/stacks-contradictions.ts`), each serving the MCP tool's own payload, so the
   // two transports cannot disagree about a row, a column or a refusal.
   router.get("/:stackId/contradictions", deps.wrap(listStackContradictions));
-  router.post(
-    "/:stackId/contradictions/:findingId/resolve",
-    deps.wrap(resolveStackContradiction),
-  );
+  router.post("/:stackId/contradictions/:findingId/resolve", deps.wrap(resolveStackContradiction));
   // The EVALUATIONS those findings were concluded from: one row per candidate the engine was billed
   // for, the withheld ones included. A route of its own rather than a field on the reader above, so
   // a client cannot mistake a rejected judgement for a contradiction it has to resolve.
@@ -708,6 +706,9 @@ export function createStacksRouter(
     "/:stackId/contradiction-blocks/:token/resolve",
     deps.wrap(resolveStackContradictionBlock),
   );
+  // The READ-ONLY relationship list: the edge identity and the retire/supersede marks the graph
+  // payload withholds, so a client can retire the right row and show what was retired.
+  router.get("/:stackId/relationships", deps.wrap(listStackRelationships));
   // The HTTP twin of `retire_relationship`: retires one live relationship by event, through the
   // same narrow override path the MCP tool takes.
   router.post(
