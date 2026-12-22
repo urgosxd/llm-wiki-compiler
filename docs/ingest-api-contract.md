@@ -383,12 +383,18 @@ was written**: at the head measured in §1 the preview route did not exist at al
 and the OpenAPI path. A re-run of the documented grep could not have caught it; the tenth pair above
 had to be read out of the module's own `previewTokenOf`.
 
-### 3.2 KG service surface — 30 routes in `createApp()`, 2 ingest-related
+### 3.2 KG service surface — 43 routes in `createApp()`, 2 ingest-related
 
 ```
 $ grep -rnE 'router\.(get|post|put|patch|delete|all)\(' --include=*.ts packages/llmwiki-kg/ts/src/routes --exclude='*.test.ts' | wc -l
-29
+42
 ```
+
+The count was re-measured at the head of this revision, where `PUT /stacks/:stackId/documents/:documentId`
+(§6.3) joins the documents router. The per-mount rows below are the derivation as this section first
+recorded it; the enumeration has grown since (42 registrations across eleven route modules now), and
+only the count and the `createDocumentsRouter` row were re-read here. A full per-router
+re-enumeration is owed by whoever next edits this section.
 
 Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243` applied:
 
@@ -399,7 +405,7 @@ Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243
 | `createAksRouter` | `/aks/v1` | `GET /entities`, `GET /entities/:name`, `GET /traverse`, `POST /context`, `GET /export` (`routes/aks.ts:65-69`) |
 | `createPagesRouter` | `/aks/v1/pages` | `GET /:entity_name`, `GET /` (`routes/pages/router.ts:53-54`) |
 | `createBackfeedRouter` | `/aks/v1/backfeed` | `POST /flag`, `GET /queue`, `POST /approve`, `POST /reject`, `GET /:item_id` (`routes/backfeed/router.ts:52-57`) |
-| `createDocumentsRouter` | root | `POST /stacks/:stackId/documents`, `GET /stacks/:stackId/documents`, `GET …/documents/:doc_id`, `DELETE …/documents/:doc_id` (`routes/documents/router.ts:60-63`) |
+| `createDocumentsRouter` | root | `POST /stacks/:stackId/documents`, `GET /stacks/:stackId/documents`, `GET …/documents/:doc_id`, `DELETE …/documents/:doc_id`, **`PUT …/documents/:documentId`** (`routes/documents/router.ts:70-80`) |
 | **`createIngestRouter`** | root | **`POST /stacks/:stackId/documents/:doc_id/ingest`** (`routes/ingest/router.ts:185`), **`POST /stacks/:stackId/documents/:doc_id/compile`** (`routes/ingest/router.ts:189`) |
 | `createSynthesizeRouter` | root | `POST /stacks/:stackId/synthesize-descriptions`, `POST /aks/v1/entities/:name/synthesize-description` (`routes/synthesize/router.ts:52-56`) |
 | `createReclassifyRouter` | root — mounted **inside** `createIngestRouter`, **not** by `createApp()` (`router.use(createReclassifyRouter(…))`, `routes/ingest/router.ts:190-199`) | `POST /stacks/:stackId/reclassify` (`routes/reclassify/router.ts:167`) |
@@ -412,16 +418,16 @@ classification-log routers are mounted by `createIngestRouter` on itself
 only — both still answer at the absolute paths they declare, because each module carries its full
 path.
 
-**The arithmetic.** The `29` the grep prints is **29 registrations, one per matched line**; the
+**The arithmetic.** The `42` the grep prints is **42 registrations, one per matched line**; the
 multi-line `router.post(` at `routes/synthesize/router.ts:53` is its own registration (its path is
 on `:54`, and `:52` is a second, separate one written on a single line), so nothing is
 double-counted and nothing has to be subtracted. Then add the one route a `router.*` grep cannot
 see:
 
-**29 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
-= 30 routes mounted by `createApp()`.**
+**42 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
+= 43 routes mounted by `createApp()`.**
 
-`createKgApp` — the KG package's own standalone app — adds a 31st route *on top of those*,
+`createKgApp` — the KG package's own standalone app — adds a 44th route *on top of those*,
 `app.all(MCP_HTTP_PATH, …)` → `/mcp` (`packages/llmwiki-kg/ts/src/app.ts:81-87`). That belongs to
 the KG process's own listener (`packages/llmwiki-kg/ts/src/index.ts:41`), **not to this host**: the
 host builds `createApp()` directly (`packages/api/src/host/server.ts:578-580`) and serves its own
@@ -448,9 +454,10 @@ only path-keyword ingest routes are the two pipeline phases registered by `creat
 | Host `/mcp` — MCP/JSON-RPC transport (§3.4): reachable and ingest-capable, **not** this contract | **1** |
 | **Ingest-capable request paths on the host's one port** | **13** |
 
-Four more routes are *adjacent* (document upload, reclassify, classification-log prune, synthesize)
-and are listed in [§7](#7-adjacent-routes-documented-but-not-part-of-the-contract) so nothing is
-hidden, but they are not part of the 12.
+Five more routes are *adjacent* (document upload, source replacement, reclassify,
+classification-log prune, synthesize) and are listed in
+[§7](#7-adjacent-routes-documented-but-not-part-of-the-contract) so nothing is hidden, but they are
+not part of the 12.
 
 ### 3.4 The ingest entry point that is **not** REST: `/mcp`
 
@@ -508,6 +515,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
 | 14 | host — compiler mount | DELETE | `RETRACTION_PATH` | `DELETE /stacks/:stackId/sources/:identity` | `handleSourceRetractionRequest`, `packages/api/src/host/api-source-retraction.ts:251` | Remove a source from **both** dimensions — its graph rows and its `stack_documents` row are deleted, and the wiki dimension's own source row is marked retracted so it stops being listed — and enqueue the reconciliation compile: `202` with `{deleted, jobId}`. `:identity` is **either** the verbatim `storage_path` — a path two rows share still answers `409 ambiguous_source`, and nothing it answers today changed — **or** one `documentId` from §5.10, which names exactly one row, deletes that row alone, and can never answer `409`. **One additive member, and only in one case.** A `documentId` removal that hits a `storage_path` shared with another row cannot narrow the chunk ledger to the row it deletes, so the ledger is deliberately left alone, and the `202` body carries `notCleaned` — an array of `{table, source, rows, reason}` — so the body is `{"deleted":"<documentId>","jobId":"…","notCleaned":[{"table":"wiki.kg_extracted_chunks","source":"<storage_path>","rows":<n>,"reason":"the chunk ledger is keyed by (stack_id, source, content_hash) and carries no document row id, so the marks of one row cannot be separated from the surviving row's; they are left in place"}]}`: `table` names `wiki.kg_extracted_chunks`, `source` is the shared `storage_path`, `rows` is the real count of ledger rows for that `(stack, source)` left in place, and `reason` is that sentence verbatim. In **every other case** — the locator form and a sole-row `documentId` — the member is **absent, not an empty array**: the body is exactly `{deleted, jobId}` and a client branches on absent-versus-present, never on the array's length |
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
+| 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:78` | **Adjacent, not part of the 12**: replace a source in place (new bytes, same `documentId`) and reconcile the graph subjects the document no longer states (§6.3) |
 
 ---
 
@@ -1504,7 +1512,7 @@ retraction path with a different method, it is answered by the graph app, and it
 
 ## 6. KG service surface (`/stacks/…/documents/…`) — internal, documented for completeness
 
-`Provenance: read from code` for both routes.
+`Provenance: read from code` for its three routes.
 
 Reminder from §2: this surface is **not** the frontend contract. It is included because it is
 reachable on the same port, and because a client that accidentally calls it gets very different
@@ -1767,16 +1775,104 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 
+### 6.3 `PUT /stacks/:stackId/documents/:documentId` (replace a source in place)
+
+**This is the contract AgentDocumentor's "Actualizar fuente" UI drives.** It is on the INTERNAL
+surface (§2), so it carries `X-API-Key` and answers `{"detail","code"}`; a frontend that must not
+hold the key reaches it through the host, not from the browser.
+
+**Request.** `multipart/form-data` with one `file` field carrying the replacement bytes — the same
+multipart parsing (`parseUploadForm`) and the same size bound (`MAX_UPLOAD_BYTES`) as
+`POST /stacks/:stackId/documents`.
+
+**Success `200`:**
+
+```json
+{
+  "documentId": "22222222-2222-4222-8222-222222222222",
+  "sourceHash": "<sha256 hex of the bytes just stored>",
+  "chunks": 3,
+  "retiredEdges": [
+    { "from": "alpha", "to": "gamma", "type": "CAUSES", "polarity": null, "modality": null }
+  ]
+}
+```
+
+| member | type | meaning |
+| --- | --- | --- |
+| `documentId` | string | the SAME id the caller named — a replacement never mints a second document |
+| `sourceHash` | string | SHA-256 of the stored bytes (hex) |
+| `chunks` | integer | chunk rows the document holds after the replacement; the same-hash no-op reports the current stored count |
+| `retiredEdges` | array | the relationships this act retired, in the deterministic claim order (`from`, `to`, `type`, `polarity nulls first`, `modality nulls first`); `[]` when none |
+
+Schemas, quoted (`packages/llmwiki-kg/ts/src/dto.ts`): `RetiredEdgeRef`
+(`{from, to, type, polarity: nullable, modality: nullable}`) and `DocumentReplaceResponse`
+(`{documentId, sourceHash, chunks, retiredEdges}`). `from` and `to` are entity **identity keys**,
+never row uuids.
+
+**Refusals.** Every refusal is decided before any write and leaves the stored bytes, the
+`stack_documents` row, the `document_chunks` rows, the projection and `graph_events` unchanged. The
+envelope is the KG's `{"detail": "<message>"}` extended ADDITIVELY with `"code"`; `hash_conflict`
+adds `"existingDocumentId"`.
+
+| Status | `code` | `detail` | When | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `401` | — | `Invalid or missing API key. Provide it in the X-API-Key header.` | the router-level guard (§6.1) | Nothing |
+| `400` | `invalid_file` | the multipart parser's own sentence, or `Uploaded file is empty` | the body is not a form the parser accepts, or the file is empty | Nothing |
+| `404` | `stack_not_found` | `Stack <stackId> not found` | the Stack does not exist (the upload route's sentence) | Nothing |
+| `404` | `document_not_found` | `Document <documentId> not found in Stack <stackId>` | the document does not exist, belongs to another Stack, or is forgotten | Nothing |
+| `409` | `already_superseded` | `Document <documentId> is already superseded` | the target is superseded — a superseded document is frozen; update its replacement instead | Nothing |
+| `409` | `extension_mismatch` | `Replacement file extension does not match the stored document extension` | the replacement filename would move the storage path `<UPLOAD_DIR>/<stackId>/<documentId><ext>`, which is kept | Nothing |
+| `409` | `hash_conflict` | `Replacement content already belongs to document <existingDocumentId>` (plus `"existingDocumentId"`) | another document of the same Stack already holds these bytes; `unique(stack_id, source_hash)` is never violated | Nothing |
+| `413` | `payload_too_large` | `File exceeds <MAX_UPLOAD_BYTES> byte limit` | the replacement exceeds the upload bound (checked after the Stack, as upload does) | Nothing |
+| `422` | `invalid_file` | `Field required` (absent `file`), `Value error, Expected UploadFile, received: <class 'str'>` (a plain string), or the ingest route's not-UTF-8 / unreadable-DOCX sentence | the `file` field is absent or not a file, or the bytes are neither UTF-8 text nor a readable DOCX | Nothing |
+| `422` | — | the pydantic array `{"detail":[{type,loc,msg,input}]}` | a malformed `:stackId` (`loc: ["path","stackId"]`) or `:documentId` (`loc: ["path","documentId"]`) — the shared path-parameter validator every sibling route runs | Nothing |
+| `500` | — | `text/plain` `Internal Server Error` | a provider or storage fault | possibly |
+
+**Same content is a no-op.** If the replacement bytes hash to the document's current `source_hash`,
+the answer is `200` with nothing written, `chunks` equal to the current stored chunk count and
+`retiredEdges: []`. No chunk row, no graph row and no log event moves, and no provider is called, so
+a repeated PUT is idempotent.
+
+**An accepted replacement**, in the order it happens:
+
+1. The bytes are written to the SAME `storage_path`; the document keeps its `documentId`, its stored
+   `filename` and its path. `source_hash`, `size_bytes`, `content_type`, `truncated` and
+   `original_length` are updated in place (`truncated` / `original_length` by the upload route's own
+   UTF-8 rule).
+2. The new bytes are re-chunked in place through the ingest path: `document_chunks` is upserted by
+   `(document_id, chunk_index)`, every surplus row with `chunk_index >= N` is deleted, and the
+   source's `wiki.kg_extracted_chunks` ledger marks are forgotten.
+3. The new content is extracted and its entities/relationships are declared through the same
+   consolidation passes a compile writes with (`classification_state: pending`; a later compile
+   classifies them — a replacement runs no classifier, no contradiction assessment and no audit
+   rewrite).
+4. **Reconciliation.** For every entity or relationship this document still has an OPEN attribution
+   to and the new content no longer states: this document's attribution is closed
+   (`DocumentDetached`), and `EdgeRetired` / `NodeRetired` is appended **only when no other document
+   holds an open attribution to the same subject**. A subject another document also states keeps
+   living and only loses this document's attribution. Nothing here writes a delete: `graph_events`
+   stays append-only and the projection is folded from it.
+5. Every retirement states `reason: "source_replaced"` and `actor: "documents-api"` verbatim in the
+   log — the actor is the HTTP surface itself, because the KG API carries one Stack key and no
+   per-user identity.
+
+**Method axis.** The route is registered AFTER the item's `GET` / `DELETE` pair, so the `405 Allow`
+an undeclared method on this path answers is unchanged (`GET`, the first path-matching route's own
+method set — never a union that includes `PUT`).
+
 ---
 
 ## 7. Adjacent routes (documented, but not part of the contract)
+
 
 These share the ingest story and live on the reachable surfaces. They are **not** counted in the
 11, and a client should not need them to ingest:
 
 | Surface | Method | Path | Handler | Why it is adjacent, not ingest |
 | --- | --- | --- | --- | --- |
-| KG | POST | `/stacks/:stackId/documents` | `routes/documents/router.ts:60` (`uploadDocument`) | the upload that produces the `doc_id` phase one needs |
+| KG | POST | `/stacks/:stackId/documents` | `routes/documents/router.ts:70` (`uploadDocument`) | the upload that produces the `doc_id` phase one needs |
+| KG | PUT | `/stacks/:stackId/documents/:documentId` | `routes/documents/router.ts:78` (`createReplaceHandler`, `routes/documents/replace.ts:168`) | replaces a source in place — new bytes, new chunks, new extraction — and reconciles what the document no longer states (§6.3). A correction of an ingested source, not an ingest step |
 | KG | POST | `/stacks/:stackId/reclassify` | `routes/reclassify/router.ts:167` | re-decides rows an earlier ingest wrote |
 | KG | POST | `/stacks/:stackId/classification-log/prune` | `routes/classification-log/router.ts:261` | administrative retention bound for ingest failure history |
 | KG | POST | `/stacks/:stackId/synthesize-descriptions` | `routes/synthesize/router.ts:52` | description backfill, not ingest |

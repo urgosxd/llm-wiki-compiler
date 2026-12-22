@@ -430,6 +430,40 @@ export const DocumentUploadResponse = DocumentResponse.extend({
   text_extractable: pydanticBoolean(),
 });
 
+/**
+ * One relationship a replacement retired, as `EdgeRetired` states it.
+ *
+ * The five components are the edge's identity: `from` and `to` are entity identity keys, never row
+ * uuids, and `polarity` / `modality` are required-nullable because an edge that states no force
+ * stores two NULLs rather than an empty string.
+ */
+const RetiredEdgeRef = z.object({
+  from: pydanticString(),
+  to: pydanticString(),
+  type: pydanticString(),
+  polarity: pydanticString().nullable(),
+  modality: pydanticString().nullable(),
+});
+
+/**
+ * Response shape for `PUT /stacks/:stackId/documents/:documentId` only (S2).
+ *
+ * `documentId` is the SAME id the caller named — a replacement never mints a second document — and
+ * `sourceHash` is the SHA-256 of the bytes that were just stored. `chunks` is the number of chunk
+ * rows the document holds after the replacement, which the same-hash no-op reports from the current
+ * stored count. `retiredEdges` lists the relationships this act retired, in the deterministic order
+ * the reconciliation reports them; an empty array is the ordinary answer.
+ *
+ * The camelCase names are the contract's own, matching the supersede route's payloads rather than
+ * the snake_case document rows: this is a new route and S2 fixed its body.
+ */
+export const DocumentReplaceResponse = z.object({
+  documentId: pydanticString(),
+  sourceHash: pydanticString(),
+  chunks: pydanticInt(),
+  retiredEdges: z.array(RetiredEdgeRef),
+});
+
 // ============================================================
 // AKS endpoint models (Group 4)
 // ============================================================

@@ -161,7 +161,7 @@ the nine that do not say why.
 | `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
 | `retire_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeRetired` event that the single projector marks it with: it selects no rows by verdict and returns no rows to narrow |
 | `supersede_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeSuperseded` event that the single projector marks it replaced with: it selects no rows by verdict and returns no rows to narrow |
-| `supersede_document` | absent (its whole schema is `stackId`, `documentId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live document row and appends a `DocumentSuperseded` event that the same command marks it replaced with, in one transaction: it touches no ontology row and selects no rows by verdict |
+| `supersede_document` | absent (its whole schema is `stackId`, `documentId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live document row and appends a `DocumentSuperseded` event that the same command marks it replaced with, in one transaction, reconciling the subjects only that document attributed (retiring them with the act's `reason` and `actor`, or detaching only this document's attribution when another document still supports them): it selects no rows by verdict and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -1341,10 +1341,19 @@ replaces it, the `reason` the decision was reached and the `actor` who states it
 (`packages/llmwiki-kg/ts/src/routes/stacks-document-supersession.ts`), where the three extra inputs
 arrive in a JSON body validated as required non-blank strings.
 
-**It is the same act as `supersede_relationship`, one grain up.** The owner's scenario is a
-document: re-ingesting a corrected version adds claims and picks no winner, so the original would
-stay live beside it. The mark is a mark and never a delete, and it touches that document row only —
-the claims the document supported keep their marks, because both versions' claims coexist.
+**It is the same act as `supersede_relationship`, one grain up, and it reconciles what the superseded
+document was the only source of.** The owner's scenario is a document: re-ingesting a corrected
+version adds claims and picks no winner, so the original would stay live beside it. The mark is a
+mark and never a delete. In the SAME transaction the act runs the shared per-document
+reconciliation (`reconcileDocumentAttributions` in
+`packages/llmwiki-kg/ts/src/core/document-reconciliation.ts`) in its whole-document mode: every
+entity and every relationship whose open attribution is ONLY this document's is retired through
+`EdgeRetired` / `NodeRetired` with the act's `reason` and `actor` (both stored in the log only),
+while a subject another document still attributes keeps living and only loses this document's
+attribution. Rows are never deleted, no other document's graph is touched, and a document with no
+open attribution is a no-op. Because the reconciliation runs at supersede time, a superseded
+document no longer feeds served edges; the served read is NOT changed to join `superseded_at` —
+`retired_at is null` stays its only filter.
 
 **It marks the row by EVENT, in ONE transaction.** In one transaction it reads and locks the live
 row (`for update`), builds the payload with the pure builder `documentSupersession`
@@ -1353,7 +1362,8 @@ through `createKgEmitter` on one minted instant, and writes `superseded_at` (tha
 never `now()`) and `superseded_by` (the caller's reference) on that `stack_documents` row. The
 projector `projectStack` writes none of it: `stack_documents` is not one of the four tables it
 projects, so the command that appends the fact writes the row's mark, and a mark that unexpectedly
-touches no row throws so the transaction — event included — rolls back. `superseded_reason` stays
+touches no row throws so the transaction — event included — rolls back. The reconciliation then
+rides the same transaction through the one emitter and the one projector. `superseded_reason` stays
 unwritten: the why lives in the log. The row still exists afterwards, and `graph_events` is
 append-only.
 

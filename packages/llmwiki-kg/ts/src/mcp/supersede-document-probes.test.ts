@@ -239,7 +239,7 @@ async function emitLaterMark(fixture: KgAxisFixture, documentId: string): Promis
   });
 }
 
-/** The first act of the owner's scenario: keys, one event, both marks, current rows, no cascade. */
+/** The first act of the owner's scenario: keys, one event, both marks, current rows, one retirement. */
 async function expectOwnerMarked(
   fixture: KgAxisFixture,
   versions: TwoVersions,
@@ -262,14 +262,13 @@ async function expectOwnerMarked(
   await expectMarkedOriginal(fixture, versions.originalId, instant);
   expect(await currentRows(fixture)).toEqual([versions.correctedId]);
   expect(await claimCounts(fixture)).toEqual(countsBefore);
-  const [cascade] = await fixture.client<{ marked: number }[]>`
+  const [retired] = await fixture.client<{ marked: number }[]>`
     select count(*)::int as marked from ontology_relationships
-    where stack_id = ${fixture.stackId}
-      and (retired_at is not null or superseded_at is not null)`;
-  expect(cascade?.marked).toBe(0);
+    where stack_id = ${fixture.stackId} and retired_at is not null`;
+  expect(retired?.marked).toBe(1);
 }
 
-it("V1 — the owner's scenario: the original stops being current and its claims stay", async () => {
+it("V1 — the owner's scenario: the original stops being current and its sole claims retire", async () => {
   await withTwoVersions("probe-v1-owner", async ({ client, fixture, versions }) => {
     const both = [versions.originalId, versions.correctedId].sort();
     expect(await currentRows(fixture)).toEqual(both);

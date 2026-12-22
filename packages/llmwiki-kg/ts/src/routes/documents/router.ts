@@ -10,10 +10,12 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 
 import { requireApiKey, type ApiKeyMiddleware } from "../../auth.js";
-import { withRequestTransaction, type TransactionalHandler } from "../../db.js";
+import { withRequestTransaction, withTransaction } from "../../db.js";
+import type { TransactionRunner, TransactionalHandler } from "../../db.js";
 import { deleteDocument } from "./delete.js";
 import { getDocument } from "./get.js";
 import { listDocuments } from "./list.js";
+import { createReplaceHandler } from "./replace.js";
 import { uploadDocument } from "./upload.js";
 
 /** Injectable collaborators, so integration tests can bind their own pool. */
@@ -22,11 +24,19 @@ export interface DocumentsRouterDependencies {
   readonly wrap: (handler: TransactionalHandler) => RequestHandler;
   /** Router-level auth; defaults to the process-wide `requireApiKey`. */
   readonly apiKey: ApiKeyMiddleware;
+  /**
+   * How the replacement route opens its bounded transactions; defaults to the process-wide runner.
+   *
+   * Only `PUT /stacks/:stackId/documents/:documentId` consults it. The other four routes hold their
+   * single request transaction through `wrap` and call no provider, so they need no second shape.
+   */
+  readonly run?: TransactionRunner;
 }
 
 const DEFAULT_DEPENDENCIES: DocumentsRouterDependencies = {
   wrap: withRequestTransaction,
   apiKey: requireApiKey,
+  run: withTransaction,
 };
 
 /**
@@ -61,6 +71,13 @@ export function createDocumentsRouter(
   router.get("/stacks/:stackId/documents", deps.wrap(listDocuments));
   router.get("/stacks/:stackId/documents/:doc_id", deps.wrap(getDocument));
   router.delete("/stacks/:stackId/documents/:doc_id", deps.wrap(deleteDocument));
+  // AFTER the item's GET/DELETE pair, on purpose: `resolvePathMatch` remembers the FIRST route whose
+  // path matches and whose method does not, so a sibling method on this path must keep answering
+  // `405 Allow: GET, DELETE` — the method set of those two routes — instead of one widened by this.
+  router.put(
+    "/stacks/:stackId/documents/:documentId",
+    createReplaceHandler({ run: deps.run ?? withTransaction }),
+  );
 
   return router;
 }

@@ -7,8 +7,9 @@
  *
  * A supersession is a mark, never a delete: the row still EXISTS with `superseded_at` equal to the
  * appended event's `occurredAt` and `superseded_by` the caller's reference, while `superseded_reason`
- * stays NULL because the why lives in the log. The mark touches that document row only — the
- * entities and relationships the document supported keep their marks — and every refusal is decided
+ * stays NULL because the why lives in the log. In the same transaction the act reconciles the
+ * subjects the document sole-attributed — they retire with the act's `reason` and `actor`, while
+ * their rows stay — and every refusal is decided
  * BEFORE the append, because an appended event is permanent. A refusal therefore asserts the exact
  * sentence AND a digest over `stack_documents`, `ontology_relationships` and `public.graph_events`
  * plus the event count unchanged, because "nothing was written" is a claim about bytes.
@@ -238,8 +239,8 @@ async function graphCounts(
   return { entities: row?.entities ?? -1, relationships: row?.relationships ?? -1 };
 }
 
-describe("superseding a document cascades to nothing", () => {
-  it("keeps the claims the document supported and their open attribution", async () => {
+describe("superseding a document retires the subjects only it attributed", () => {
+  it("keeps the claim rows, retires the sole-attributed edge and closes its attribution", async () => {
     await withDocument("document-supersede-nocascade", async ({ client, fixture, documentId }) => {
       const countsBefore = await graphCounts(fixture);
       await supersede(client, fixture.stackId, documentId);
@@ -249,13 +250,13 @@ describe("superseding a document cascades to nothing", () => {
       >`
         select retired_at::text as retired_at, superseded_at::text as superseded_at
         from ontology_relationships where stack_id = ${fixture.stackId}`;
-      expect(marks?.retired_at).toBeNull();
+      expect(marks?.retired_at).not.toBeNull();
       expect(marks?.superseded_at).toBeNull();
       const [support] = await fixture.client<{ open: number }[]>`
         select count(*)::int as open from relationship_source_documents support
         where support.stack_id = ${fixture.stackId}
           and support.document_id = ${documentId} and support.detached_at is null`;
-      expect(support?.open).toBeGreaterThan(0);
+      expect(support?.open).toBe(0);
     });
   });
 });

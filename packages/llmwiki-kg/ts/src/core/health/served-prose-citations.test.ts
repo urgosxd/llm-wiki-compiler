@@ -154,6 +154,16 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * `routes/stacks.ts` names the route it REGISTERS beside the two relationship overrides. None of
  * the three holds a write against `ontology_relationships`, and `projectStack` stays that table's
  * single writer.
+ *
+ * The in-place source replacement (CAMINO 1) adds three sources, all three READERS of the
+ * document mark (none of them assigns it): `routes/documents/replace-harness.ts` is the suites'
+ * snapshot harness, which selects `superseded_at::text as superseded_at` and `superseded_by`;
+ * `routes/documents/replace-target.ts` reads `(sd.superseded_at is not null) as superseded` to
+ * refuse an already-superseded target (`already_superseded`); and
+ * `routes/documents/replace-write.ts` keeps the mark as a GUARD, `and superseded_at is null` in the
+ * `where` of the content update — it assigns the content fields, never the designation. The write
+ * rules are left exactly as they were; the last two are the hits they measure on these files
+ * (see {@link EXPECTED_DESIGNATION_WRITERS}).
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/health/report.ts",
@@ -174,6 +184,9 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "mcp/override-tools.ts",
   "mcp/supersede-document.ts",
   "mcp/supersede-relationship.ts",
+  "routes/documents/replace-harness.ts",
+  "routes/documents/replace-target.ts",
+  "routes/documents/replace-write.ts",
   "routes/stacks-document-supersession.ts",
   "routes/stacks-relationship-supersession.ts",
   "routes/stacks.ts",
@@ -490,10 +503,21 @@ describe("S2 — the designation exists on both tables, and no bare version colu
  * the SECOND real writer, sorted after the first, and a type-only field declaration is still not a
  * writer, so `core/rdf/projection.ts`'s `readonly superseded_at: string | null;` row-shape
  * declaration does not match.
+ *
+ * The two `routes/documents/replace-*.ts` entries are the WRITE RULES' measured hits on CAMINO 1,
+ * not assignments of the mark: `routes/documents/replace-write.ts` matches the `update … set …`
+ * window because its `where` guard states `and superseded_at is null` (the statement assigns
+ * `source_hash`, `size_bytes`, `content_type`, `truncated` and `original_length` only), and
+ * `routes/documents/replace-harness.ts` matches the bare-key rule through its SELECT's
+ * `superseded_at::text` cast, which the rule's type lookahead does not exclude. The rules are NOT
+ * narrowed to hide them: the population they measure is pinned here as it is, and the two real
+ * writers above stay the only ones that assign the designation.
  */
 const EXPECTED_DESIGNATION_WRITERS: readonly string[] = [
   "core/kg-events/live-rows.ts",
   "mcp/supersede-document.ts",
+  "routes/documents/replace-harness.ts",
+  "routes/documents/replace-write.ts",
 ];
 
 describe("S3 — the prose names its writers, and the accounting proves exactly which sources name the designation", () => {

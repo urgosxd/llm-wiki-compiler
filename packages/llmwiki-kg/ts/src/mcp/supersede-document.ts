@@ -34,15 +34,21 @@
  *
  * ## What it does NOT do
  *
- * No cascade: the mark touches that document row only, and the claims the document supported keep
- * their marks — the claims both versions carry coexist (`odd/tasks/kg-claim-supersession.md` S1
- * forbids deletion). The row still exists afterwards, `superseded_reason` is never written, and no
- * statement here touches `ontology_entities`, `ontology_relationships` or `public.graph_events`
- * except to append one event through the store.
+ * No generic graph mutation: the reconciliation below is the shared `reconcileDocumentAttributions`
+ * (`core/document-reconciliation.ts`), which appends through the one emitter and lets the single
+ * projector write the graph. It never deletes a row: a subject whose ONLY live attribution is the
+ * superseded document is RETIRED with this act's `reason` and `actor`, while a subject another
+ * document still supports keeps living and only loses this document's attribution (S4/S5). A
+ * superseded document therefore stops feeding served edges because of the reconciliation performed
+ * here, not because the served read joins `superseded_at`. `superseded_reason` is never written, and
+ * no statement here touches `ontology_entities`, `ontology_relationships` or
+ * `public.graph_events` except to append events through the store and let `projectStack` project
+ * them.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { sql } from "drizzle-orm";
 
+import { NOTHING_SUPPORTED, reconcileDocumentAttributions } from "../core/document-reconciliation.js";
 import { documentSupersession } from "../core/kg-events/emissions.js";
 import { createKgEmitter } from "../core/kg-events/emitter.js";
 import { resolveStackAuthority } from "../core/stack-authority.js";
@@ -239,6 +245,7 @@ async function supersedeInTransaction(
   const emitter = createKgEmitter(tx, stackId, { clock: () => instant });
   await emitter.emit(documentSupersession({ ...fields }));
   await markDocument(tx, stackId, fields, instant);
+  await reconcileSuperseded(tx, stackId, fields);
   return {
     outcome: "superseded",
     documentId: fields.documentId,
@@ -246,6 +253,29 @@ async function supersedeInTransaction(
     supersededAt: instant.toISOString(),
     message: `Document '${fields.documentId}' superseded`,
   };
+}
+
+/**
+ * Reconcile the subjects the superseded document was the only source of (S4/S5).
+ *
+ * The whole-document mode: a superseded document supports NOTHING any more, so every open
+ * attribution it holds is closed and a subject no other document still holds is retired with this
+ * act's `reason` and `actor`. Called inside the same transaction as the mark, so a refusal or a
+ * failed append rolls the whole act back; an unchanged document graph is a no-op.
+ *
+ * @param tx - The caller's transaction, tenant already bound by Stack resolution.
+ * @param stackId - The Stack the document belongs to.
+ * @param fields - The validated arguments, whose `reason` and `actor` the retirements state.
+ */
+async function reconcileSuperseded(
+  tx: Database,
+  stackId: string,
+  fields: SupersedeFields,
+): Promise<void> {
+  await reconcileDocumentAttributions(tx, stackId, fields.documentId, NOTHING_SUPPORTED, {
+    reason: fields.reason,
+    actor: fields.actor,
+  });
 }
 
 /** What a validated call carries: the Stack and the four fields, or the refusal to return. */

@@ -81,8 +81,12 @@ export function buildBudgetedCombinedContent(
 /**
  * Prepend right-aligned 1-indexed line numbers to each line of source content.
  * Gives the LLM explicit anchors so its ^[file.md:N-M] citations are accurate.
+ *
+ * Exported because it IS the prompt's line-number format: a caller that has to state the
+ * expected source material independently (a test pinning what the prompt carries) reuses
+ * this one spelling instead of keeping a second copy that could drift from the prompt.
  */
-function numberLines(content: string): string {
+export function numberLines(content: string): string {
   const lines = content.split("\n");
   const width = String(lines.length).length;
   return lines

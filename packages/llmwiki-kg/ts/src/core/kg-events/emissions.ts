@@ -51,6 +51,7 @@ import type {
   KgClass,
   NodeCorroboratedPayload,
   NodeDeclaredPayload,
+  NodeRetiredPayload,
   NodeTypeClassifiedPayload,
   NodeTypeRejectedPayload,
   ResolutionDecision,
@@ -268,9 +269,40 @@ function requireClaimPart(
 }
 
 /** What grounds one retirement: the reason it was reached and the caller-supplied actor. */
-export interface EdgeRetirementGround {
+export interface RetirementGround {
   readonly reason: string;
   readonly actor: string;
+}
+
+/**
+ * The ground an EDGE retirement states — the same two fields a node retirement carries.
+ *
+ * Kept as its own name because it was the type `edgeRetirement` was published with; the shape is one
+ * and {@link nodeRetirement} takes it too, so a caller states the ground once and either kind accepts
+ * it.
+ */
+export type EdgeRetirementGround = RetirementGround;
+
+/**
+ * `NodeRetired` for one live node, with the ground the act states.
+ *
+ * The node half of {@link edgeRetirement}: the same two log-only fields, the same refusals, and no
+ * clock here — the instant rides the envelope's `occurredAt`. `ontology_entities` has no reason
+ * column, so `reason` and `actor` are stored VERBATIM in the log and projected nowhere.
+ *
+ * @param identityKey - The node's domain identity.
+ * @param ground - The reason the retirement was reached and the caller-supplied actor.
+ * @returns The retirement event body.
+ * @throws {Error} Naming the missing part when `identityKey`, `reason` or `actor` is blank or absent.
+ */
+export function nodeRetirement(
+  identityKey: string,
+  ground: RetirementGround,
+): NodeRetiredPayload {
+  if (isBlank(identityKey)) throw new Error("NodeRetired requires an identityKey");
+  const reason = requireGroundPart(ground.reason, "reason", "NodeRetired");
+  const actor = requireGroundPart(ground.actor, "actor", "NodeRetired", "an");
+  return { eventType: "NodeRetired", identityKey, reason, actor };
 }
 
 /**
@@ -331,7 +363,7 @@ export interface EdgeSupersessionGround {
 function requireGroundPart(
   value: string | null | undefined,
   part: string,
-  eventType: "EdgeRetired" | "EdgeSuperseded" | "DocumentSuperseded",
+  eventType: "EdgeRetired" | "EdgeSuperseded" | "DocumentSuperseded" | "NodeRetired",
   article: "a" | "an" = "a",
 ): string {
   if (value === null || value === undefined || isBlank(value)) {

@@ -128,8 +128,10 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
     reason:
       "Marks one live document row replaced by APPENDING ONE DocumentSuperseded event and writing that" +
       " row's mark in the same transaction (packages/llmwiki-kg/ts/src/mcp/supersede-document.ts): a" +
-      " narrow override of an extraction one grain up, not a step of the ingest-to-findings flow, never" +
-      " a delete and never a cascade.",
+      " narrow override of an extraction one grain up, not a step of the ingest-to-findings flow and never" +
+      " a delete — in that same transaction it reconciles the subjects ONLY this document attributed," +
+      " retiring them with the act's reason and actor while a subject another document still attributes" +
+      " keeps living on that attribution.",
   },
 ];
 
@@ -167,6 +169,15 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " (packages/llmwiki-kg/ts/src/routes/stacks-relationship-supersession.ts): marks one" +
       " relationship row replaced by event, an override of an extraction and not a step of the flow —" +
       " its MCP twin supersede_relationship is declared out of flow for the same reason.",
+  },
+  {
+    routes: [{ method: "PUT", path: "/stacks/:stackId/documents/:documentId" }],
+    reason:
+      "Replacing a source in place" +
+      " (packages/llmwiki-kg/ts/src/routes/documents/replace.ts): swaps a document's bytes for a" +
+      " new version under the same documentId, re-chunks and re-extracts them, and reconciles the" +
+      " graph subjects the document no longer states — a correction of an ingested source, not a" +
+      " step of the ingest-to-findings flow, and never a delete.",
   },
   {
     routes: [{ method: "POST", path: "/stacks/:stackId/documents/:documentId/supersede" }],
