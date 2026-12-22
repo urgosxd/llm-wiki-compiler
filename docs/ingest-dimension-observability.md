@@ -37,7 +37,19 @@ The corpus entered through the KG package's own routes: `POST
 `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:143` (handler `:89`), mounted root-only at
 `packages/llmwiki-kg/ts/src/server.ts:242`. That package has **0** production imports of
 `@repo/wiki` and **0** reads of `LLMWIKI_DIMENSIONS`; it writes `public.document_chunks`
-(`routes/ingest/pipeline.ts:638`) and never writes `wiki.pages` or `wiki.source_documents`.
+(`routes/ingest/pipeline.ts:638`) and never writes `wiki.pages`. The ingest route never writes
+`wiki.source_documents` either, but the package's replacement route,
+`PUT /stacks/:stackId/documents/:documentId`, now DOES update the live matching
+`wiki.source_documents` row (`content`, `content_hash`, `size_bytes`, `changed_at`) and re-captures
+its fenced-block index inside the PUT's own transaction — through an injected `WikiSourceUpdate`
+port implemented in `@repo/wiki`
+(`packages/wiki/src/dimensions/wiki/source-document-content.ts:69-89`) and injected at the API
+composition root (`packages/api/src/host/server.ts:587`, `createGraphApp()`), so the import
+boundary stays intact: the KG package still imports no `@repo/wiki`. That bridge reaches only a
+document that already has a live wiki row — a KG-only document answers `wikiSource: "not_linked"`
+and writes nothing there, a same-hash no-op answers `"unchanged"` and writes nothing, and the
+KG-only standalone deployment, whose schema has no wiki schema, has no updater injected and answers
+`"not_linked"`.
 
 The dimension-coordinating ingest is a **different surface**: `POST /api/ingest`
 (`packages/api/src/host/api.ts:453`, dispatched at `:865`) → `requireDimensionsPort(…,
@@ -122,9 +134,15 @@ configured (`packages/wiki/src/compiler/index.ts:2173-2178`). Separately, the KG
 (`packages/llmwiki-kg/ts/src/core/files/constants.ts:26-27`; composed at `core/files/storage.ts:61`),
 recorded per document in `stack_documents.storage_path` (`routes/documents/upload.ts:178`)
 and read back by the KG pipeline (`routes/ingest/request.ts:278`, called at
-`routes/ingest/pipeline.ts:414`). Nothing in code bridges the two trees: the KG package
-imports no `@repo/wiki` and never writes `wiki.source_documents`. The two options are therefore
-(a) push the uploaded documents through the dimension-composing ingest, so the rows the
+`routes/ingest/pipeline.ts:414`). One path in code now does bridge the two trees, and only for a
+document that already has a live wiki row: the replacement route
+`PUT /stacks/:stackId/documents/:documentId` updates that row through an injected `WikiSourceUpdate`
+port (`packages/wiki/src/dimensions/wiki/source-document-content.ts:69-89`, injected at
+`packages/api/src/host/server.ts:587`) — the KG package still imports no `@repo/wiki`, and the
+KG-only standalone deployment (no wiki schema) injects no updater. An upload is not that path: it
+leaves a KG-only document with no wiki row, which answers `wikiSource: "not_linked"` (a same-hash
+no-op answers `"unchanged"`). The two options are therefore still (a) push the uploaded documents
+through the dimension-composing ingest, so the rows the
 compiler reads exist, or (b) place the documents under `<root>/sources/` in the format
 `SOURCES_CONTRACT.md` defines — noting that on a deployed Stack the directory scan is not
 consulted, so files there become visible to a compile only once rows exist.

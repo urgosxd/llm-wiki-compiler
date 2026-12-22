@@ -405,7 +405,7 @@ Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243
 | `createAksRouter` | `/aks/v1` | `GET /entities`, `GET /entities/:name`, `GET /traverse`, `POST /context`, `GET /export` (`routes/aks.ts:65-69`) |
 | `createPagesRouter` | `/aks/v1/pages` | `GET /:entity_name`, `GET /` (`routes/pages/router.ts:53-54`) |
 | `createBackfeedRouter` | `/aks/v1/backfeed` | `POST /flag`, `GET /queue`, `POST /approve`, `POST /reject`, `GET /:item_id` (`routes/backfeed/router.ts:52-57`) |
-| `createDocumentsRouter` | root | `POST /stacks/:stackId/documents`, `GET /stacks/:stackId/documents`, `GET …/documents/:doc_id`, `DELETE …/documents/:doc_id`, **`PUT …/documents/:documentId`** (`routes/documents/router.ts:70-80`) |
+| `createDocumentsRouter` | root | `POST /stacks/:stackId/documents`, `GET /stacks/:stackId/documents`, `GET …/documents/:doc_id`, `DELETE …/documents/:doc_id`, **`PUT …/documents/:documentId`** (`routes/documents/router.ts:87-100`) |
 | **`createIngestRouter`** | root | **`POST /stacks/:stackId/documents/:doc_id/ingest`** (`routes/ingest/router.ts:185`), **`POST /stacks/:stackId/documents/:doc_id/compile`** (`routes/ingest/router.ts:189`) |
 | `createSynthesizeRouter` | root | `POST /stacks/:stackId/synthesize-descriptions`, `POST /aks/v1/entities/:name/synthesize-description` (`routes/synthesize/router.ts:52-56`) |
 | `createReclassifyRouter` | root — mounted **inside** `createIngestRouter`, **not** by `createApp()` (`router.use(createReclassifyRouter(…))`, `routes/ingest/router.ts:190-199`) | `POST /stacks/:stackId/reclassify` (`routes/reclassify/router.ts:167`) |
@@ -515,7 +515,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
 | 14 | host — compiler mount | DELETE | `RETRACTION_PATH` | `DELETE /stacks/:stackId/sources/:identity` | `handleSourceRetractionRequest`, `packages/api/src/host/api-source-retraction.ts:251` | Remove a source from **both** dimensions — its graph rows and its `stack_documents` row are deleted, and the wiki dimension's own source row is marked retracted so it stops being listed — and enqueue the reconciliation compile: `202` with `{deleted, jobId}`. `:identity` is **either** the verbatim `storage_path` — a path two rows share still answers `409 ambiguous_source`, and nothing it answers today changed — **or** one `documentId` from §5.10, which names exactly one row, deletes that row alone, and can never answer `409`. **One additive member, and only in one case.** A `documentId` removal that hits a `storage_path` shared with another row cannot narrow the chunk ledger to the row it deletes, so the ledger is deliberately left alone, and the `202` body carries `notCleaned` — an array of `{table, source, rows, reason}` — so the body is `{"deleted":"<documentId>","jobId":"…","notCleaned":[{"table":"wiki.kg_extracted_chunks","source":"<storage_path>","rows":<n>,"reason":"the chunk ledger is keyed by (stack_id, source, content_hash) and carries no document row id, so the marks of one row cannot be separated from the surviving row's; they are left in place"}]}`: `table` names `wiki.kg_extracted_chunks`, `source` is the shared `storage_path`, `rows` is the real count of ledger rows for that `(stack, source)` left in place, and `reason` is that sentence verbatim. In **every other case** — the locator form and a sole-row `documentId` — the member is **absent, not an empty array**: the body is exactly `{deleted, jobId}` and a client branches on absent-versus-present, never on the array's length |
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
-| 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:78` | **Adjacent, not part of the 12**: replace a source in place (new bytes, same `documentId`) and reconcile the graph subjects the document no longer states (§6.3) |
+| 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:95` | **Adjacent, not part of the 12**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
 
 ---
 
@@ -1794,7 +1794,9 @@ multipart parsing (`parseUploadForm`) and the same size bound (`MAX_UPLOAD_BYTES
   "chunks": 3,
   "retiredEdges": [
     { "from": "alpha", "to": "gamma", "type": "CAUSES", "polarity": null, "modality": null }
-  ]
+  ],
+  "wikiSourceUpdated": true,
+  "wikiSource": "updated"
 }
 ```
 
@@ -1804,14 +1806,46 @@ multipart parsing (`parseUploadForm`) and the same size bound (`MAX_UPLOAD_BYTES
 | `sourceHash` | string | SHA-256 of the stored bytes (hex) |
 | `chunks` | integer | chunk rows the document holds after the replacement; the same-hash no-op reports the current stored count |
 | `retiredEdges` | array | the relationships this act retired, in the deterministic claim order (`from`, `to`, `type`, `polarity nulls first`, `modality nulls first`); `[]` when none |
+| `wikiSourceUpdated` | boolean | `true` only when `wikiSource` is `"updated"`. PRESENT on every `200` — a real replacement and the same-hash no-op alike — and on NO refusal |
+| `wikiSource` | `"updated"`, `"not_linked"`, or `"unchanged"` | what this act did to the document's own `wiki.source_documents` row — see **The wiki corpus** below |
 
 Schemas, quoted (`packages/llmwiki-kg/ts/src/dto.ts`): `RetiredEdgeRef`
-(`{from, to, type, polarity: nullable, modality: nullable}`) and `DocumentReplaceResponse`
-(`{documentId, sourceHash, chunks, retiredEdges}`). `from` and `to` are entity **identity keys**,
-never row uuids.
+(`{from, to, type, polarity: nullable, modality: nullable}`), `WIKI_SOURCE_STATES`
+(`["updated", "not_linked", "unchanged"]`, `dto.ts:456`) and `DocumentReplaceResponse`
+(`{documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource}`,
+`dto.ts:475-482`). `from` and `to` are entity **identity keys**, never row uuids. The two
+`wikiSource*` members are APPENDED, so every earlier member keeps its position.
+
+**The wiki corpus, in the PUT's own transaction.** The wiki compile reads its OWN corpus
+(`wiki.source_documents`), not the graph's document rows, so an accepted replacement also carries
+the new bytes into the matching wiki corpus row. The correspondence is the one the sources read
+already joins on (`packages/api/src/host/api-source-identity-read.ts`: the identity IS the stored
+`storage_path`): `wiki.source_documents.source_identity = stack_documents.storage_path`, same
+Stack, on a row whose `retracted_at` is null. When such a LIVE row exists, the SAME transaction
+that writes `stack_documents` updates its `content` (the replacement's UTF-8 text), `content_hash`
+(the wiki store's own `hashSourceContent(stableSourceContent(content))` — never the KG's
+`source_hash`, because the two corpora hash different inputs), `size_bytes` and `changed_at`, and
+re-captures the derived fenced-block index through the store's own `captureSourceBlocks`
+(`packages/wiki/src/dimensions/wiki/source-document-content.ts:69-89`). A later `POST /api/compile`
+therefore regenerates the page body from the new bytes. The three values `wikiSource` can carry are
+the visible truth of that:
+
+| `wikiSource` | `wikiSourceUpdated` | what happened |
+| --- | --- | --- |
+| `"updated"` | `true` | a live matching row was found and its content columns were updated in the PUT's own transaction: the document feeds a wiki page and the next compile regenerates the prose from the new bytes |
+| `"not_linked"` | `false` | no live matching row exists, so nothing was written to the wiki corpus — the document lives only in the KG corpus (a document uploaded through `POST /stacks/:stackId/documents` has no wiki row at all) and the prose will not regenerate from it. A RETRACTED matching row is not resurrected: it is neither updated nor re-captured, and it answers `not_linked` |
+| `"unchanged"` | `false` | the same-hash no-op: nothing was written anywhere, and a matching wiki corpus row is left exactly as it was |
+
+The wiring is injected rather than imported: the replace route takes a `WikiSourceUpdate`
+collaborator (`packages/llmwiki-kg/ts/src/routes/documents/replace-wiki-source.ts`) that runs inside
+the write transaction (`replace-write.ts:167-178`); the API host composition root
+(`packages/api/src/host/server.ts:587`) injects the real updater, and the KG-only standalone
+entrypoint keeps the default that writes nothing and answers `not_linked`, because its schema has
+no wiki schema.
 
 **Refusals.** Every refusal is decided before any write and leaves the stored bytes, the
-`stack_documents` row, the `document_chunks` rows, the projection and `graph_events` unchanged. The
+`stack_documents` row, the `document_chunks` rows, the projection, `graph_events` and the wiki
+corpus row unchanged, and NO refusal carries `wikiSourceUpdated` or `wikiSource`. The
 envelope is the KG's `{"detail": "<message>"}` extended ADDITIVELY with `"code"`; `hash_conflict`
 adds `"existingDocumentId"`.
 
@@ -1830,9 +1864,10 @@ adds `"existingDocumentId"`.
 | `500` | — | `text/plain` `Internal Server Error` | a provider or storage fault | possibly |
 
 **Same content is a no-op.** If the replacement bytes hash to the document's current `source_hash`,
-the answer is `200` with nothing written, `chunks` equal to the current stored chunk count and
-`retiredEdges: []`. No chunk row, no graph row and no log event moves, and no provider is called, so
-a repeated PUT is idempotent.
+the answer is `200` with nothing written, `chunks` equal to the current stored chunk count,
+`retiredEdges: []`, `wikiSourceUpdated: false` and `wikiSource: "unchanged"`. No chunk row, no
+graph row, no log event and no wiki corpus row moves, and no provider is called, so a repeated PUT
+is idempotent.
 
 **An accepted replacement**, in the order it happens:
 
@@ -1856,6 +1891,10 @@ a repeated PUT is idempotent.
 5. Every retirement states `reason: "source_replaced"` and `actor: "documents-api"` verbatim in the
    log — the actor is the HTTP surface itself, because the KG API carries one Stack key and no
    per-user identity.
+6. **The wiki corpus row**, when a live one is matched by the correspondence above, is updated in
+   the same transaction with the new bytes and answers `wikiSource: "updated"`
+   (`wikiSourceUpdated: true`); with no live matching row the wiki corpus is not touched and the
+   body answers `not_linked` (`wikiSourceUpdated: false`). See **The wiki corpus** above.
 
 **Method axis.** The route is registered AFTER the item's `GET` / `DELETE` pair, so the `405 Allow`
 an undeclared method on this path answers is unchanged (`GET`, the first path-matching route's own
@@ -1871,8 +1910,8 @@ These share the ingest story and live on the reachable surfaces. They are **not*
 
 | Surface | Method | Path | Handler | Why it is adjacent, not ingest |
 | --- | --- | --- | --- | --- |
-| KG | POST | `/stacks/:stackId/documents` | `routes/documents/router.ts:70` (`uploadDocument`) | the upload that produces the `doc_id` phase one needs |
-| KG | PUT | `/stacks/:stackId/documents/:documentId` | `routes/documents/router.ts:78` (`createReplaceHandler`, `routes/documents/replace.ts:168`) | replaces a source in place — new bytes, new chunks, new extraction — and reconciles what the document no longer states (§6.3). A correction of an ingested source, not an ingest step |
+| KG | POST | `/stacks/:stackId/documents` | `routes/documents/router.ts:87` (`uploadDocument`) | the upload that produces the `doc_id` phase one needs |
+| KG | PUT | `/stacks/:stackId/documents/:documentId` | `routes/documents/router.ts:95` (`createReplaceHandler`, `routes/documents/replace.ts:230`) | replaces a source in place — new bytes, new chunks, new extraction, and the matching `wiki.source_documents` row in the same transaction — and reconciles what the document no longer states (§6.3). A correction of an ingested source, not an ingest step |
 | KG | POST | `/stacks/:stackId/reclassify` | `routes/reclassify/router.ts:167` | re-decides rows an earlier ingest wrote |
 | KG | POST | `/stacks/:stackId/classification-log/prune` | `routes/classification-log/router.ts:261` | administrative retention bound for ingest failure history |
 | KG | POST | `/stacks/:stackId/synthesize-descriptions` | `routes/synthesize/router.ts:52` | description backfill, not ingest |
