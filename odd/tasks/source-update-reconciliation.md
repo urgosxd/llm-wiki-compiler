@@ -103,7 +103,7 @@ inventing.
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S4 | gentle-ai-worker | done | pending close-out |
-| T2 | S2, S3, S4, S7 | gentle-ai-worker | pending | pending close-out |
+| T2 | S2, S3, S4, S7 | gentle-ai-worker | done | pending close-out |
 | T3 | S5, S7 | gentle-ai-worker | pending | pending close-out |
 | T4 | S6, S7 | gentle-ai-worker | pending | pending close-out |
 | T5 | S1-S8 | gentle-ai-verify | pending | pending close-out |
@@ -201,3 +201,77 @@ Evidence, all observed on this branch:
 Risk: item 1 (retirement events are irreversible in the append-only `graph_events` log; the rule that keeps
 a wrong retirement from reaching another document is the `shared` predicate in `otherOpenSupport`, measured
 by the shared-edge, shared-node and sibling-document cases).
+
+**L3 — T2 (S2, S3, S4, S7) closed: the in-place source replacement route.**
+
+Convention: skills loaded before repository work — `engineering-architecture` and `local-docs`
+(`paths-injected`); `local-docs` required reading `docs/AGENTS.md` and `docs/README.md` before
+touching `docs/`. Durable rules recorded here: (1) refusal envelope additivity — the route answers
+`{"detail","code"}` (plus `"existingDocumentId"` on `hash_conflict`) through
+`routes/documents/replace-error.ts`, leaves the sibling routes' envelopes untouched, and keeps the
+shared pydantic 422 array for path parameters; (2) route registration — the PUT is declared in
+`mcp/flow-surface-out-of-flow.ts` as a new out-of-flow group (the register still sits at 399 code
+lines), and is registered AFTER the item's GET/DELETE pair, so the `405 Allow` an undeclared method
+answers on that path is unchanged (`GET` — the first path-matching route's own method set, never a
+union including `PUT`; the task's "GET, DELETE" premise was wrong for this app, since GET and DELETE
+are two separate Express routes); (3) T1 reuse — the route calls `reconcileDocumentAttributions`
+with `supported` computed from the NEW extraction (identity keys and `edgeSubjectKey(claim)`), never
+from the projection, and `reason: "source_replaced"` / `actor: "documents-api"`; (4) the replacement
+keeps `wrap`-free bounded transactions like the compile route, because it calls providers (S44).
+
+Files: `routes/documents/replace.ts`, `replace-request.ts`, `replace-target.ts`, `replace-write.ts`,
+`replace-error.ts`, `routes/ingest/replace-extraction.ts`, plus `dto.ts` (`DocumentReplaceResponse`),
+`router.ts`, `mcp/flow-surface-out-of-flow.ts`, and minimal exports added to
+`routes/ingest/compile-chunks.ts` (`consolidationEntities`, `consolidationRelationships`,
+`ontologyArgument`, `resolveIdentityKeys`) and `routes/ingest/request.ts` (`textOfBytes`,
+`truncateForExtraction`) so the route reuses the compile path's own row mapping.
+
+Covered S#: S2, S3, S4, S7. (S5, S6 are T3, T4.)
+
+Evidence, all observed on this branch:
+- RED: `vitest run` over the three new suites → `3 failed (3)`, `21 failed | 1 passed (22)` before
+  the route existed (the one pass is the PRESERVE 405 case, which already held).
+- GREEN: same three suites → `3 passed (3)` files, `22 passed (22)` tests
+  (`replace.test.ts` 15, `replace-reconcile.test.ts` 6, `replace-method.test.ts` 1).
+- T1 suites + the new suites → `5 passed (5)` files, `37 passed (37)`.
+- Neighbour suites for the touched shared modules (`documents-*` six files, `ingest/compile-route`,
+  `ingest/persist-audit-rows`, `ingest/ingest-response-boundary`, `ingest-contract`,
+  `ingest-audit-merge`, `ingest-failures`) → `12 passed (12)` files, `57 passed (57)`.
+- Parity + mutation: `flow-surface-http-direction`, `flow-surface-parity`,
+  `flow-surface-evidence-citation`, `packages/api/src/parity/openapi-ingest` (9 files),
+  `test/no-generic-graph-mutation.test.ts` → `13 passed (13)` files, `83 passed (83)`.
+- `tsc --noEmit` exit 0; `typecheck:kg` → 828 files, no regression, exit 0;
+  `typecheck:foundation` exit 0; `build` exit 0;
+  `FALLOW_BASE=25641286 fallow:kg` → exit 0, `0 dead-code, 0 complexity, 0 duplication introduced`.
+- `lint` → exit 1 with the same 10 pre-existing violations in the 7 untouched files, 0 in changed
+  files.
+- `typecheck:tests` → exit 1 on two entries that involve NO changed file:
+  `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`
+  (`new Response(body, { status, headers })`, `HeadersInit` vs `exactOptionalPropertyTypes`) and
+  `test/viewer-graph.test.ts: diagnostics decreased from 11 to 0; update the baseline`. Both are base
+  state; no entry in a changed file moved.
+
+- Follow-up probe regression (the independent verifier's passing probes, added as
+  `packages/llmwiki-kg/ts/src/routes/documents/replace-probes.test.ts`, 9 cases: 401 with a
+  configured key; malformed path parameters answer the pydantic 422 array with both locs; a
+  different extension CASE is `409 extension_mismatch`; an extensionless document keeps its path and
+  `.md` is refused; a hash held by a FORGOTTEN sibling is `409 hash_conflict` naming it; a non-UTF8
+  replacement is `422 invalid_file` and unchanged; the SAME non-UTF8 bytes already stored are a 200
+  no-op; a whitespace replacement reports chunks matching the stored rows; a different basename with
+  the same extension is accepted). Only the formatting the function-size limit requires, the typed
+  `wrap` collaborator and the `Express` type import were adapted; no assertion weakened and no
+  production code changed — no defect exposed. `corepack pnpm exec vitest run
+  packages/llmwiki-kg/ts/src/routes/documents/replace-probes.test.ts
+  packages/llmwiki-kg/ts/src/routes/documents/replace.test.ts
+  packages/llmwiki-kg/ts/src/routes/documents/replace-reconcile.test.ts
+  packages/llmwiki-kg/ts/src/routes/documents/replace-method.test.ts` → `4 passed (4)` files,
+  `31 passed (31)` tests (9 probes + 15 + 6 + 1). `corepack pnpm run lint` → exit 1, the same 10
+  pre-existing violations in the 7 untouched files, 0 in the probe file; `FALLOW_BASE=25641286
+  corepack pnpm run fallow:kg` → exit 0, 0 introduced; `corepack pnpm exec vitest run
+  test/no-generic-graph-mutation.test.ts` → `15 passed (15)`; `corepack pnpm run typecheck:kg` → 829
+  files checked, no regression.
+
+Risk: item 1 (the replacement overwrites the stored source bytes at the same path, deletes surplus
+chunk rows and retires edges irreversibly in the append-only `graph_events` log; the byte write is
+the last step of the write transaction, so a failed COMMIT after it can leave new bytes beside the
+old row — recorded, not hidden).

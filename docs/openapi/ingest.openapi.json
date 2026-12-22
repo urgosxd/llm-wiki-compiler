@@ -1473,6 +1473,154 @@
         ]
       }
     },
+      "/stacks/{stackId}/documents/{documentId}": {
+        "put": {
+          "tags": [
+            "kg-internal"
+          ],
+          "operationId": "kgReplaceDocumentSource",
+          "summary": "INTERNAL — replace a document's source in place (new bytes, same documentId)",
+          "x-source": "packages/llmwiki-kg/ts/src/routes/documents/router.ts:78",
+          "x-source-anchor": "\"/stacks/:stackId/documents/:documentId\"",
+          "x-reachable-today": true,
+          "x-internal": true,
+          "description": "INTERNAL. A FRONTEND MUST NOT CALL IT — same KG Express sub-app, same trust boundary (X-API-Key, fail-open when unset), and the prose contract places it on the internal side (docs/ingest-api-contract.md §6.3). It is the contract AgentDocumentor's \"Actualizar fuente\" UI drives.\n\nWHAT IT DOES: writes the replacement bytes to the SAME storage_path, keeps the documentId, the stored filename and the storage path, updates the content-derived columns (source_hash, size_bytes, content_type, truncated, original_length), re-chunks the new bytes in place through the ingest path, deletes every surplus chunk row (chunk_index >= N) and forgets the source's chunk-reuse ledger marks, re-declares the new content's entities and relationships, and reconciles the document's attributions: a subject only this document stated and the new content no longer states is retired (EdgeRetired / NodeRetired with reason \"source_replaced\" and actor \"documents-api\"); a subject another document also states only loses this document's attribution and stays live.\n\nEXTENSION: the replacement file's extension must match the stored document's, because the storage path is kept. A different extension is refused 409 extension_mismatch rather than rewriting the path.\n\nHASH: an identical source_hash is a 200 NO-OP (nothing written, chunks = the current stored count, retiredEdges []); a hash another document of the same Stack already holds is 409 hash_conflict naming existingDocumentId, and unique(stack_id, source_hash) is never violated.\n\nREFUSALS: every refusal is decided before any write and leaves the stored bytes, the stack_documents row, the chunk rows, the projection and graph_events unchanged. Refusals use the extended envelope (KgReplaceRefusal). A malformed :stackId or :documentId answers the pydantic 422 array every KG route answers for its path parameters; the file-field 422 answers the coded envelope with invalid_file.\n\nTWO BOUNDED TRANSACTIONS: the checks run in a read transaction and the writes in a second one, with the embedding and extraction calls between them and no transaction open (S44).",
+          "parameters": [
+            {
+              "name": "stackId",
+              "in": "path",
+              "required": true,
+              "description": "The Stack. A malformed UUID answers 422 with the pydantic array, loc [\"path\",\"stackId\"].",
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "x-source": "packages/llmwiki-kg/ts/src/routes/documents/replace-request.ts:28",
+              "x-source-anchor": "const StackIdParams = z.object({ stackId: pydanticUuid() });"
+            },
+            {
+              "name": "documentId",
+              "in": "path",
+              "required": true,
+              "description": "The stored document to replace. A malformed UUID answers 422 with the pydantic array, loc [\"path\",\"documentId\"].",
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "x-source": "packages/llmwiki-kg/ts/src/routes/documents/replace-request.ts:31",
+              "x-source-anchor": "const DocumentIdParams = z.object({ documentId: pydanticUuid() });"
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "description": "multipart/form-data with one `file` field carrying the replacement bytes — the same multipart parsing and the same size bound as POST /stacks/{stackId}/documents.",
+            "content": {
+              "multipart/form-data": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "file"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "format": "binary",
+                      "description": "The replacement bytes. Over MAX_UPLOAD_BYTES answers 413 payload_too_large; empty answers 400 invalid_file; absent or a plain string answers 422 invalid_file."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "The replacement landed, or the bytes were already the stored content (same-hash no-op).",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/KgDocumentReplaceResponse"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "invalid_file: the body is not a form the multipart parser accepts, or the file is empty. Nothing was written.",
+              "x-client-action": "branch",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/KgReplaceRefusal"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "The router-level X-API-Key check. Fatal: an internal caller with the wrong key has no retry.",
+              "x-client-action": "fatal"
+            },
+            "404": {
+              "description": "stack_not_found (the Stack does not exist — the upload route's own sentence) or document_not_found (the document does not exist, belongs to another Stack, or is forgotten). Nothing was written.",
+              "x-client-action": "branch",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/KgReplaceRefusal"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "already_superseded (a superseded document is frozen — update its replacement instead), extension_mismatch (the replacement extension differs from the stored document's) or hash_conflict (another document of this Stack already holds these bytes; existingDocumentId names it). Nothing was written.",
+              "x-client-action": "branch",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/KgReplaceRefusal"
+                  }
+                }
+              }
+            },
+            "413": {
+              "description": "payload_too_large: the replacement exceeds the upload size bound. Nothing was written.",
+              "x-client-action": "branch",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/KgReplaceRefusal"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Two shapes. A malformed path parameter answers the pydantic array {\"detail\":[{type,loc,msg,input}]} every KG route answers; a missing `file` field, or one sent as a plain string, answers the coded envelope with invalid_file. Nothing was written.",
+              "x-client-action": "branch",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/PydanticValidationError"
+                      },
+                      {
+                        "$ref": "#/components/schemas/KgReplaceRefusal"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "500": {
+              "description": "An internal fault (a provider failure, or a storage write failure). Fatal for the caller. This surface has no empty-body fallback: its errors answer JSON.",
+              "x-client-action": "fatal"
+            }
+          },
+          "security": [
+            {
+              "kgApiKey": []
+            }
+          ]
+        }
+      },
     "/stacks/{stackId}/classification-log/prune": {
       "post": {
         "tags": [
@@ -2523,6 +2671,101 @@
             "description": "The constant sentence at resolution-actions.ts:105-107: a rejection publishes nothing and discards the held artifact, so the corrected document must be re-ingested.",
             "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:183",
             "x-source-anchor": "readonly nextStep: string;"
+          }
+        }
+      },
+      "KgReplaceRefusal": {
+        "type": "object",
+        "description": "THE EXTENDED KG REFUSAL ENVELOPE of PUT /stacks/{stackId}/documents/{documentId}: the FastAPI-shaped {\"detail\":\"<sentence>\"} every KG route answers, extended ADDITIVELY with the machine token a caller branches on, and with `existingDocumentId` on hash_conflict alone.",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/documents/replace-error.ts:45",
+        "x-source-anchor": "res.status(refusal.status).json({",
+        "required": [
+          "detail",
+          "code"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "stack_not_found",
+              "document_not_found",
+              "already_superseded",
+              "extension_mismatch",
+              "hash_conflict",
+              "invalid_file",
+              "payload_too_large"
+            ],
+            "description": "The refusal token. One per refusal kind, and the only thing a client should branch on."
+          },
+          "existingDocumentId": {
+            "type": "string",
+            "description": "PRESENT ONLY on hash_conflict: the document of this Stack that already holds the replacement content hash. Absent — not null — on every other refusal."
+          }
+        }
+      },
+      "KgDocumentReplaceResponse": {
+        "type": "object",
+        "description": "The 200 body of PUT /stacks/{stackId}/documents/{documentId}. `documentId` is the SAME id the caller named — a replacement never mints a second document — and `sourceHash` is the SHA-256 of the bytes just stored. `chunks` is the number of chunk rows the document holds after the replacement (the same-hash no-op reports the current stored count). `retiredEdges` lists the relationships this act retired, in the deterministic order the reconciliation reports them; an empty array is the ordinary answer.",
+        "x-source": "packages/llmwiki-kg/ts/src/dto.ts:460",
+        "x-source-anchor": "export const DocumentReplaceResponse = z.object({",
+        "required": [
+          "documentId",
+          "sourceHash",
+          "chunks",
+          "retiredEdges"
+        ],
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string",
+            "description": "Hex SHA-256 of the stored bytes."
+          },
+          "chunks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retiredEdges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to",
+                "type",
+                "polarity",
+                "modality"
+              ],
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "description": "Endpoint entity identity key, never a row uuid."
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Endpoint entity identity key, never a row uuid."
+                },
+                "type": {
+                  "type": "string"
+                },
+                "polarity": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "modality": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
           }
         }
       }

@@ -307,8 +307,21 @@ const NOT_READABLE_DOCX_DETAIL =
   "Document is a ZIP archive, but not a readable DOCX (Office Open XML) document. " +
   "This endpoint reads UTF-8 text and DOCX documents only.";
 
-/** Either the text of a stored file, or the 415 body explaining why there is none. */
-type Decoded =
+/**
+ * The text of some bytes: the UTF-8 decode, or a DOCX conversion when the bytes are a ZIP archive.
+ *
+ * Exported for `PUT /stacks/:stackId/documents/:documentId`, which holds the replacement bytes in
+ * hand and must reach the same verdict on them that this module reaches on the stored file.
+ *
+ * @param raw - The bytes.
+ * @returns The text, or the 415 detail explaining why there is none.
+ */
+export async function textOfBytes(raw: Uint8Array): Promise<Decoded> {
+  return await decodeOrConvert(raw);
+}
+
+/** Either the text of some bytes, or the 415 body explaining why there is none. */
+export type Decoded =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly detail: string };
 
@@ -370,8 +383,13 @@ async function decodeOrConvert(raw: Uint8Array): Promise<Decoded> {
   return convertArchive(raw);
 }
 
-/** The extraction-time tail: the on-disk file keeps every byte, the text is cut here. */
-function truncateForExtraction(text: string): LoadedText {
+/**
+ * The extraction-time tail: the on-disk file keeps every byte, the text is cut here.
+ *
+ * @param text - The document text, whole.
+ * @returns The text the extractor reads, and whether it was cut.
+ */
+export function truncateForExtraction(text: string): LoadedText {
   if (text.length > MAX_EXTRACTION_CHARS) {
     return { text: text.slice(0, MAX_EXTRACTION_CHARS), truncated: true };
   }
@@ -393,7 +411,7 @@ export async function readDocumentText(
   if (raw === undefined) {
     return undefined;
   }
-  const decoded = await decodeOrConvert(raw);
+  const decoded = await textOfBytes(raw);
   if (!decoded.ok) {
     sendApiError(res, apiError(415, decoded.detail));
     return undefined;

@@ -577,7 +577,7 @@ function extractionOptions(params: IngestParams): ExtractionOptions {
  * @returns Exactly one validated ontology: the declared one, or the default.
  * @throws {OntologyError} When the stored value is present but not a valid declaration.
  */
-function ontologyArgument(stored: unknown): Ontology {
+export function ontologyArgument(stored: unknown): Ontology {
   // The floor is applied HERE and not in the reader: the reader answers "what is stored"
   // and the linters read that answer, while admission is this boundary's question.
   return withDefaultVocabulary(readStackOntology(stored) ?? defaultOntology());
@@ -596,7 +596,7 @@ function ontologyArgument(stored: unknown): Ontology {
  * @param known - Every identity the Stack already holds.
  * @returns Folded entity name → the key its row must carry.
  */
-function resolveIdentityKeys(
+export function resolveIdentityKeys(
   extraction: ExtractionResult,
   known: readonly KnownIdentity[],
 ): Map<string, string> {
@@ -683,15 +683,7 @@ async function persistCandidates(
   identityKeys: ReadonlyMap<string, string>,
   catalogVersion: string,
 ): Promise<{ entityIds: Map<string, string>; writtenRelationships: number }> {
-  const entities: ConsolidationEntity[] = extraction.entities.map((entity) => {
-    const identityKey = identityKeys.get(normalizeCatalogName(entity.name));
-    return {
-      ...entity,
-      ...(identityKey === undefined ? {} : { identityKey }),
-      proposedType: entity.type,
-      classificationState: PENDING_STATE,
-    };
-  });
+  const entities = consolidationEntities(extraction, identityKeys);
   const entityIds = await consolidateEntityRows(tx, params.stackId, params.docId, entities);
   const relationships = consolidationRelationships(extraction);
   const outcome = await consolidateRelationshipRowsDetailed(
@@ -751,7 +743,7 @@ function disagreementCounts(
  * @param extraction - The folded extraction result.
  * @returns One consolidation row per extracted relationship.
  */
-function consolidationRelationships(
+export function consolidationRelationships(
   extraction: ExtractionResult,
 ): ConsolidationRelationship[] {
   return extraction.relationships.map((relationship) => ({
@@ -759,6 +751,33 @@ function consolidationRelationships(
     predicate: originalPredicate(relationship),
     classificationState: PENDING_STATE,
   }));
+}
+
+/**
+ * The entity rows one extraction declares, carrying the identity each mention resolved to.
+ *
+ * Exported because the replacement route declares an extraction's entities too: the mapping from a
+ * mention to a `ConsolidationEntity` (its resolved key, its proposed type, its pending state) is one
+ * rule, and a second copy on the replacement path would be a second place a mention could be given
+ * a different key than a compile gives it.
+ *
+ * @param extraction - What the extraction folded.
+ * @param identityKeys - The identity resolver's mention → key map.
+ * @returns One row per entity mention.
+ */
+export function consolidationEntities(
+  extraction: ExtractionResult,
+  identityKeys: ReadonlyMap<string, string>,
+): ConsolidationEntity[] {
+  return extraction.entities.map((entity) => {
+    const identityKey = identityKeys.get(normalizeCatalogName(entity.name));
+    return {
+      ...entity,
+      ...(identityKey === undefined ? {} : { identityKey }),
+      proposedType: entity.type,
+      classificationState: PENDING_STATE,
+    };
+  });
 }
 
 /** What the candidate write is given, besides the transaction and the extraction. */

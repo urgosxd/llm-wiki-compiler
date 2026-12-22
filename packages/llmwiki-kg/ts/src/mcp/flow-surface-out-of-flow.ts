@@ -169,6 +169,15 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " its MCP twin supersede_relationship is declared out of flow for the same reason.",
   },
   {
+    routes: [{ method: "PUT", path: "/stacks/:stackId/documents/:documentId" }],
+    reason:
+      "Replacing a source in place" +
+      " (packages/llmwiki-kg/ts/src/routes/documents/replace.ts): swaps a document's bytes for a" +
+      " new version under the same documentId, re-chunks and re-extracts them, and reconciles the" +
+      " graph subjects the document no longer states — a correction of an ingested source, not a" +
+      " step of the ingest-to-findings flow, and never a delete.",
+  },
+  {
     routes: [{ method: "POST", path: "/stacks/:stackId/documents/:documentId/supersede" }],
     reason:
       "The HTTP twin of supersede_document" +
