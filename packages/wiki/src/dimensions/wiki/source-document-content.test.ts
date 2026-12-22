@@ -30,12 +30,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import type { KgPostgresHarness } from "../../../../../test/fixtures/kg-postgres.js";
-import { provisionStack, wikiReachable } from "../../../../../test/fixtures/stack-harness.js";
+import { provisionStack } from "../../../../../test/fixtures/stack-harness.js";
 import { updateSourceDocumentContent } from "./source-document-content.js";
 import { markSourceRetracted, saveSourceDocument } from "./source-documents-store.js";
-
-/** The wiki schema must exist for these cases to mean anything. */
-const harnessReachable = await wikiReachable("src-doc-content");
 
 /** The identity the replaced source is stored under. */
 const SOURCE = "https://bridge.test/original";
@@ -82,10 +79,16 @@ const OLD_BLOCK = "```js\nconst old = 1;\n```";
 /** Every Stack a case provisioned, released after it. */
 const cleanups: (() => Promise<void>)[] = [];
 
-/** Provisions one Stack and registers its release. */
+/** Refuse to run against a database this worker never reached. */
+function requireDatabase(harness: KgPostgresHarness): void {
+  expect(harness.reachable, "no database reached this worker: the bridge's wiki-corpus write is void").toBe(true);
+}
+
+/** Provisions one Stack, registers its release, and refuses to run without a live database. */
 async function stack(label: string): Promise<KgPostgresHarness> {
   const harness = (await provisionStack(label)).harness;
   cleanups.push(() => harness.cleanup());
+  requireDatabase(harness);
   return harness;
 }
 
@@ -227,7 +230,7 @@ function unmatchedAndRetractedCases(): void {
   });
 }
 
-describe.skipIf(!harnessReachable)("the bridge's wiki-corpus write", () => {
+describe("the bridge's wiki-corpus write", () => {
   recaptureCase();
   isolationCase();
   unmatchedAndRetractedCases();
