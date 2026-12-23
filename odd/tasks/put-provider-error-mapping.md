@@ -52,10 +52,11 @@ may be made to fail because a document drifted; only the structural OpenAPI guar
 
 ## Tasks
 
-- T1 — docs: create this document and amend `odd/tasks/source-update-reconciliation.md` S2 token list. Spec: S1-S6. Route: gentle-ai-worker. Commit: pending close-out.
-- T2 — map the provider stage of the class-II PUT to the `503 provider_unavailable` refusal (conditions S1 i-iii), with tests and the contract/OpenAPI docs (S5). Spec: S1, S2, S4, S5, S6. Route: gentle-ai-worker. Status: done. Commit: pending close-out.
-- T3 — the sanitised uncontrolled-500 log line of S3 with its tests and doc prose. Spec: S3, S5, S6. Route: gentle-ai-worker. Status: done. Commit: pending close-out.
-- T4 — verification: static gates, serial focused suites, detached full suite compared against `aff9bcf0`. Spec: S1-S6. Route: gentle-ai-verify. Commit: verification-only (verdict + verified head).
+- T1 — docs: create this document and amend `odd/tasks/source-update-reconciliation.md` S2 token list. Spec: S1-S6. Route: gentle-ai-worker. Commit: a70550b9fcab5968a19bc0704ab2a1b74c9e3b3f.
+- T2 — map the provider stage of the class-II PUT to the `503 provider_unavailable` refusal (conditions S1 i-iii), with tests and the contract/OpenAPI docs (S5). Spec: S1, S2, S4, S5, S6. Route: gentle-ai-worker. Status: done. Commit: 6b2606b3064c4332ec815d8af51e5ce9dc2040fb.
+- T3 — the sanitised uncontrolled-500 log line of S3 with its tests and doc prose. Spec: S3, S5, S6. Route: gentle-ai-worker. Status: done. Commit: 8e896cbcc2060fca5e0085cbce8a44befaf5b4c1.
+- T4 — verification: static gates, serial focused suites, detached full suite compared against `aff9bcf0`. Spec: S1-S6. Route: gentle-ai-verify. Commit: verification-only — verdict PASS at verified head 51c1a20277d3d16dd6b907cebe977094add49ceb (no source commit).
+- T4 corrections forced by verification: `T4a e59b6f0e2004f18876b2e79d6eda4ab8074406bf` — cleared the `fallow:kg` gate (dead export + 5 test clone groups) and added the first wrong-width refusal; `T4b 67587af3284c24285475702794aed1adaab8c5de` — named the column width once in `schema.ts` and resized the fixtures; `T4c 51c1a20277d3d16dd6b907cebe977094add49ceb` — moved the width check to `persistChunks` (the storage boundary), restored `test/dimensions` to base, corrected the contract prose.
 
 ## Log
 
@@ -843,3 +844,63 @@ Cleanup: `/tmp/t4c-verify-pBSmrh` and `/tmp/t4c-scratch-path-281381.txt` removed
 T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
 `typecheck:tests` base entries, both unchanged by this unit. SKIPPED: the one `AKS_TEST_GATEWAY`-gated
 suite above (pre-existing). UNPROVEN: nothing.
+
+**L16 — feature close: verification PASS at head `51c1a20277d3d16dd6b907cebe977094add49ceb`, per-spec
+verdicts S1-S6 all PASS, and one stale comment corrected (docs/comment close only).**
+
+Feature closed. Independent verification answered verdict PASS (GO) at head
+`51c1a20277d3d16dd6b907cebe977094add49ceb`; every spec S1 through S6 is PASS (S1 the whole provider
+stage mapped: missing config, status-less `LlmError` transport/parse/malformed-embedding and wrong-width
+vector in (i)-(iii), `LlmBudgetExhaustedError` `502` preserved in (iv); S2 the `503 provider_unavailable`
+envelope `{detail, code}` with scrubbed, 200-character cause and a write-nothing refusal; S3 the single
+sanitised `http_error` stderr line for every `status >= 500` with injectable sink; S4 the 200 / 409
+`extension_mismatch` / 409 `source_not_updatable` / 422 contracts each pinned; S5 the §6.3 row and the
+OpenAPI enum token plus `503` response; S6 the graph limits and `no-generic-graph-mutation.test.ts`
+green).
+
+Part 1 of this close (comment-only, `schema.ts`): the comment on `EMBEDDING_COLUMN_DIMENSIONS` and the
+inline comment on `document_chunks.embedding` still said the provider-response parser
+(`core/llm/embeddings.ts`) refuses other widths BEFORE a transaction opens. Rewritten to name the real
+site — `assertStorableWidths` in `routes/ingest/compile-chunks.ts` `persistChunks`, inside the write
+transaction that then rolls back — with no code, value or type change.
+- `corepack pnpm exec tsc --noEmit`: exit 0.
+- `corepack pnpm run typecheck:kg`: exit 0, `853 files checked; 0 diagnostics`.
+- `corepack pnpm run lint`: exit 1 on the pre-existing 10 entries / 7 files, 0 in `schema.ts`.
+- `corepack pnpm exec vitest run --maxWorkers=1 test/dimensions
+  packages/llmwiki-kg/ts/src/routes/ingest/persist-chunks-width.test.ts`: `Test Files 105 passed (105);
+  Tests 628 passed (628)`, exit 0.
+
+Gates as observed by the final verification (all at head `51c1a202`):
+- `tsc --noEmit` exit 0; `typecheck:kg` exit 0 (853 files, 0 diagnostics); `typecheck:foundation` exit 0;
+  `build` exit 0.
+- `typecheck:tests` exit 1 with ONLY its two pre-existing base entries
+  (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`).
+- `lint` exit 1 on the pre-existing 10 entries / 7 files, ZERO in changed files.
+- `FALLOW_BASE=aff9bcf0 fallow:kg` and `fallow:ci` exit 0 with 0 dead-code / 0 complexity / 0
+  duplication introduced over 22 compared files.
+
+Full suite compared against base `aff9bcf0` (1436 files / 10273 tests, 10268 passed, 5 skipped, 0
+failed): at head, `1438 passed | 4 skipped (1442)` files and `10342 passed | 5 skipped (10347)` tests, 0
+failed, exit 0 — delta +6 files, +74 tests, identical skip set. Log retained at
+`/tmp/put-provider-T4d-full-suite-20261223-071044.log`; turbo created no run/artifact directory
+(cache-less config).
+
+FAILED: none. SKIPPED: the 2 pre-existing `AKS_TEST_GATEWAY`-gated focused suites (`aks-gateway`,
+`ingest-gateway`) and the 4 skipped full-suite files / 5 tests, identical to base. UNPROVEN: the
+base-vs-head differential of a wrong-width vector on `POST …/ingest` (reasoning only: base died at the
+`vector(768)` insert with a 500, head throws the same status-less `LlmError` to the same 500 handler;
+the full suite covers the ingest path); and one advisory left as-is — `path` in the 5xx log line is
+query-stripped and scrubbed but not length-bounded (message 200 and stack 400 are).
+
+Accepted residuals: a secret that is neither in the environment nor in a recognised credential shape
+is not redacted (stated in the contract, the OpenAPI `503` description and the scrubber header); and
+the shared scrubber's new shape layers over-redact prose that contains `key=value` / `"key":"value"`
+/ `sk-…`-like fragments in existing Jev/audit/eval output (intentional, stated, all jev suites green).
+
+The verifier's final probe file was NOT added because its cases duplicate coverage the branch already
+ships (`error-log.test.ts` 16, `error-log-hostile-probe.test.ts` 9, `provider-failure-refusal.test.ts`
+28, `persist-chunks-width.test.ts` 5, `replace-provider-failure.test.ts` 10,
+`core/llm/embeddings.test.ts` 3) and a seventh overlapping probe file would re-create a fallow clone
+group.
+
+This docs/comment close is `Commit: this commit`.

@@ -184,10 +184,12 @@ export const stackDocuments = pgTable(
  * Width of the `document_chunks.embedding` pgvector column — the ONE name for it.
  *
  * Two places must agree on this width and each has its own reason: the column
- * definition below is what Postgres enforces on every INSERT, and the provider-response parser
- * (`core/llm/embeddings.ts`) refuses a vector of any other width BEFORE a transaction opens, so a
- * provider answering a short or over-long vector is a mapped `503 provider_unavailable` rather than
- * a `500` from the middle of the write.
+ * definition below is what Postgres enforces on every INSERT, and
+ * `assertStorableWidths` in `routes/ingest/compile-chunks.ts` refuses any other width at the top of
+ * `persistChunks`, the one funnel that stores a chunk row, inside the write transaction
+ * that then rolls back. A provider answering a short or over-long vector is therefore a mapped
+ * `503 provider_unavailable` (the route maps the status-less `LlmError`) rather than a `500`
+ * from the middle of the write.
  *
  * `EMBEDDING_DIM` is NOT this width: that variable is config with a default of 1536 and does not
  * move the column, so a check reading it accepted a vector Postgres then rejected and refused a
@@ -210,7 +212,8 @@ export const documentChunks = pgTable(
     contentHash: text("content_hash").notNull(),
     tokenCount: integer("token_count"),
     // pgvector column. Its width is {@link EMBEDDING_COLUMN_DIMENSIONS}, the same
-    // constant the provider-response parser refuses against.
+    // constant `assertStorableWidths` (`routes/ingest/compile-chunks.ts` `persistChunks`)
+    // refuses against inside the write transaction.
     embedding: vector("embedding", { dimensions: EMBEDDING_COLUMN_DIMENSIONS }),
     chunkerStrategy: text("chunker_strategy").default("sentence"),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
