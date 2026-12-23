@@ -54,7 +54,7 @@ may be made to fail because a document drifted; only the structural OpenAPI guar
 
 - T1 — docs: create this document and amend `odd/tasks/source-update-reconciliation.md` S2 token list. Spec: S1-S6. Route: gentle-ai-worker. Commit: pending close-out.
 - T2 — map the provider stage of the class-II PUT to the `503 provider_unavailable` refusal (conditions S1 i-iii), with tests and the contract/OpenAPI docs (S5). Spec: S1, S2, S4, S5, S6. Route: gentle-ai-worker. Status: done. Commit: pending close-out.
-- T3 — the sanitised uncontrolled-500 log line of S3 with its tests and doc prose. Spec: S3, S5, S6. Route: gentle-ai-worker. Commit: pending close-out.
+- T3 — the sanitised uncontrolled-500 log line of S3 with its tests and doc prose. Spec: S3, S5, S6. Route: gentle-ai-worker. Status: done. Commit: pending close-out.
 - T4 — verification: static gates, serial focused suites, detached full suite compared against `aff9bcf0`. Spec: S1-S6. Route: gentle-ai-verify. Commit: verification-only (verdict + verified head).
 
 ## Log
@@ -234,3 +234,103 @@ Observed proof:
 
 T2 keeps `Status: done` and `Commit: pending close-out`. FAILED: the pre-existing lint baseline (7
 files / 10 entries, unchanged). SKIPPED: none. UNPROVEN: nothing added — T3 and T4 remain open.
+
+**L7 — T3 closed: the KG terminal error middleware writes ONE sanitised line to stderr for every
+response it answers with `status >= 500` (S3, S5, S6).**
+
+T3 closed. This slice is the whole of T3: one new pure log module, its new test file, the two
+middleware call sites and the two doc sentences. T4 (verification) is untouched and open.
+
+What this unit did:
+- New `packages/llmwiki-kg/ts/src/core/error-log.ts`: `ERROR_LOG_EVENT = "http_error"`,
+  `MAX_LOG_MESSAGE_LENGTH = 200`, `MAX_LOG_STACK_LENGTH = 400`, `ErrorLogInput`
+  (`{method, path, status, error, env?}` — `env` injectable, defaults to `process.env`),
+  `formatErrorLogLine(input)` and `writeErrorLogLine(input, sink?)`. One JSON line, no embedded
+  newline, keys in a fixed order: `event`, `method`, `path`, `status`, `errorName`, `message`,
+  `stack`. `errorName` is the error's constructor name or `NonError:<typeof>`; `stack` is `null`
+  when the thrown value carries none; `path` loses everything from `?` on inside the formatter;
+  every string passes the repository's single scrubber `redactEnvSecrets(text, env)`; `message`
+  and `stack` are cut to their bounds with a trailing `…`. The thrown value is read only through
+  `name`/`message`/`stack` — no request body, header, authorization value or token is an input.
+  `writeErrorLogLine` writes `line + "\n"` through `sink` (default `process.stderr.write`) and
+  wraps the whole call in a try/catch that swallows, so neither a failing sink nor a failing
+  formatter can turn the 500 it reports into a crashed request.
+- `packages/llmwiki-kg/ts/src/server.ts`: `handleError` now takes `req` and adds ONE
+  `writeErrorLogLine({method: req.method, path: req.path, status, error})` call to each 5xx branch
+  — the `LlmBudgetExhaustedError` `502` and the `errorStatus(err) >= 500` branch. The sub-500
+  `{detail}` branch is NOT logged. No response status or body changed.
+- New `packages/llmwiki-kg/ts/src/core/error-log.test.ts` (12 tests, no DB, no HTTP): the field
+  contract and single-line guarantee, a planted `GATEWAY_API_KEY` secret and a `sk-live-…` vendor
+  token scrubbed, 5 000-character message and stack bounded by the constants plus `…`, the query
+  string stripped and its value absent, a throwing sink swallowed, a non-Error thrown value still
+  producing one valid JSON line, and the real `handleError` driven with a fake request/response for
+  the generic `500` (one line, request body absent), the provider `401` (zero lines, JSON kept) and
+  `LlmBudgetExhaustedError` (`502` plus one line).
+- Docs: `docs/ingest-api-contract.md` §6.3 gained the paragraph **Server-side log for an
+  uncontrolled `5xx`** (table untouched); `docs/openapi/ingest.openapi.json`'s PUT `500` description
+  gained one sentence about the same line.
+
+Observed proof:
+- RED (before `error-log.ts` existed): `Test Files 1 failed (1); Tests no tests`, exit 1 —
+  `Cannot find module './error-log.js'`.
+- GREEN: `Test Files 1 passed (1); Tests 12 passed (12)`, exit 0.
+- Sibling replace suites + `test/no-generic-graph-mutation.test.ts`:
+  `Test Files 11 passed (11); Tests 119 passed (119)`, exit 0. `core/jev` suites:
+  `Test Files 11 passed (11); Tests 87 passed (87)`, exit 0. `packages/api/src/parity/openapi-ingest`:
+  `Test Files 9 passed (9); Tests 48 passed (48)`, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (849 files, 0
+  diagnostics); `corepack pnpm exec tsc -p tsconfig.foundation-strict.json --noEmit` exit 0.
+- `corepack pnpm run lint`: 10 entries across the 7 pre-existing files, ZERO in any changed file
+  (two `max-lines-per-function` violations my test file introduced were fixed by splitting its
+  `describe` blocks).
+- `docs/openapi/ingest.openapi.json` still parses: `3.1.0`, 14 paths, 26 schemas, PUT responses
+  `200,400,401,404,409,413,422,500,503`.
+
+T3 keeps `Status: done` and `Commit: pending close-out` until the real SHA exists. FAILED: the
+pre-existing lint baseline (7 files / 10 entries, unchanged). SKIPPED: none. UNPROVEN: nothing —
+T4 remains open.
+
+**L8 — T3 addition after the independent verifier's GO: the durable hostile-input probe suite ships
+inside the same work unit (S3).**
+
+Same T3 work unit, same contract, no new task and no product-code change. The verifier wrote a
+hostile-input probe suite and asked for it to ship with this unit.
+
+What this addition did:
+- New `packages/llmwiki-kg/ts/src/core/error-log-hostile-probe.test.ts` (9 tests), the verifier's
+  probes verbatim in their assertions, adapted only to this module's signatures: `ErrorLogInput`
+  objects instead of `as never` casts, a typed response recorder, a module-level `drive` helper,
+  `describe` blocks split so every function stays under the 40-line limit, and one typing fix the
+  KG typecheck caught (`const e = new Error("plain") as Error & Record<string, unknown>` — the same
+  own-property probe, only typed). No assertion was weakened and no product file changed: every
+  probe passed on its first run, so there is no RED for this file and no leak to report.
+- The probes pin: credential header positions quoted in a message, env secrets plus URL userinfo
+  and `?api_key=`/`?token=` in message AND stack, a 1 000 000-character message bounded to 201
+  characters with `…` on one line, no cause chain and no own enumerable `token`/`authorization`/
+  `body` property, a non-Error thrown string scrubbed with `NonError:string` and `stack: null`, a
+  credential-bearing path scrubbed (`https://[REDACTED]@gw/v1`, `/documents/[REDACTED]`) and
+  query-free, a pathological `toString`/`message` accessor producing zero lines and no throw, a
+  throwing sink swallowed, and the real `handleError` driven with a request carrying a body,
+  `authorization`/`x-api-key` headers and a query: exactly one line for `500`/`503`, zero for
+  `400`/`418`, response status and body unchanged, and `NonError:object` for a thrown plain object.
+
+Observed proof:
+- Probe file alone: `Test Files 1 passed (1); Tests 9 passed (9)`, exit 0 — passed immediately
+  (no RED: the T3 implementation already satisfied every probe).
+- Probe + `error-log.test.ts` + sibling replace suites + `provider-failure-refusal.test.ts` +
+  `verify-final-probes.test.ts` + all 11 `core/jev` suites + `test/no-generic-graph-mutation.test.ts`
+  serially: `Test Files 24 passed (24); Tests 227 passed (227)`, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (850 files, 0
+  diagnostics); `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only (`packages/wiki/src/ingest/web-error-redaction.test.ts` 1 excess, `test/viewer-graph.test.ts`
+  decreased 11 → 0), ZERO diagnostics in any file of this unit (the one probe typing error was
+  fixed before this run); `corepack pnpm run lint` — the same 10 entries across the 7 pre-existing
+  files, ZERO in any changed file.
+
+Scratch cleanup: the verifier's `/tmp/verify-put-3077459-Xc7SDT`, `/tmp/verify-final-QXQYQt` and
+`/tmp/verify-recheck-pYaei1` were removed; `/tmp/verify-putprovider-2899869` did not exist. No other
+`/tmp/verify-*` directory was touched.
+
+T3 keeps `Status: done` and `Commit: pending close-out` until the real SHA exists. FAILED: the
+pre-existing lint baseline (7 files / 10 entries) and the two pre-existing `typecheck:tests` base
+entries, all unchanged by this unit. SKIPPED: none. UNPROVEN: nothing — T4 remains open.

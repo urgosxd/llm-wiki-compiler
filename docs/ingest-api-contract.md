@@ -1875,6 +1875,16 @@ One provider failure is deliberately NOT this refusal: `LlmBudgetExhaustedError`
 error middleware's `502 {"detail": "<fixed sentence>"}` (`packages/llmwiki-kg/ts/src/server.ts`,
 `handleError`), so the same error has one shape across the KG surface.
 
+**Server-side log for an uncontrolled `5xx`.** Every response the KG terminal error middleware
+(`handleError`) answers with `status >= 500` — the opaque `500 text/plain` and the budget `502`
+alike — also writes ONE sanitised line to stderr, and nothing to the response: one JSON object per
+line carrying `event` (`http_error`), `method`, `path` (the route path only, never the query
+string), `status`, `errorName`, a scrubbed `message` bounded to 200 characters and a scrubbed
+`stack` bounded to 400, each marked with `…` when truncated (`stack: null` when the thrown value
+carries none). No request body, header, authorization value, token or credential-bearing URL is
+ever logged, every free-text field passes the repository's single scrubber `redactEnvSecrets`, and
+the write cannot throw back into the request.
+
 **Same content is a no-op.** If the replacement bytes hash to the document's current `source_hash`,
 the answer is `200` with nothing written, `chunks` equal to the current stored chunk count,
 `retiredEdges: []`, `wikiSourceUpdated: false` and `wikiSource: "unchanged"`. No chunk row, no

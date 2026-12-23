@@ -1610,7 +1610,7 @@
               }
             },
             "500": {
-              "description": "An internal fault (a storage write failure, or a provider fault the route does not map; `LlmBudgetExhaustedError` answers 502 with a JSON detail, and the mapped provider stage answers 503 provider_unavailable). Fatal for the caller. This surface has no empty-body fallback: its errors answer JSON.",
+              "description": "An internal fault (a storage write failure, or a provider fault the route does not map; `LlmBudgetExhaustedError` answers 502 with a JSON detail, and the mapped provider stage answers 503 provider_unavailable). Fatal for the caller. This surface has no empty-body fallback: its errors answer JSON. The same terminal error middleware also writes ONE sanitised JSON line to stderr per response it answers with status >= 500 - event, method, query-free path, status, errorName and a scrubbed truncated message and stack - and never a request body, header, token or credential-bearing URL.",
               "x-client-action": "fatal"
             },
             "503": {
