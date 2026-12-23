@@ -17,9 +17,21 @@
  * way `accept_finding` does: a refusal is a real answer, not a failed call. But a caller writing a
  * verdict over HTTP needs to tell "recorded" from "already recorded by someone else" from "no such
  * finding" without parsing prose, so this route maps the payload's `reason` onto a status —
- * **200** recorded, **404** no such Stack or finding, **409** a verdict already stands. The BODY is
+ * **200** recorded, **404** no such Stack or finding, **409** a verdict already stands or the
+ * finding names no refutable relationship side (`no_refutable_claim`), **422** an argument refusal
+ * decided against the row (`not_an_affected_relationship`, `refuted_by_required`). The BODY is
  * the payload in every case except the refusals, which answer this router's own `{detail}` envelope
  * carrying the tool's own sentence, so the two transports state the same fact in the same words.
+ *
+ * The deliberate mapping is by what the refusal depends on: a refusal about ARGUMENTS the row's
+ * sides decide (`not_an_affected_relationship`, `refuted_by_required`) answers **422**, because the
+ * body named something this finding cannot accept; a refusal about the ROW'S STATE
+ * (`already_resolved`, `no_refutable_claim`) answers **409**, because the request was well formed
+ * against what stands. Every refusal message carries its code verbatim.
+ *
+ * The body of a resolve call is `{status, reason?, actor?, refutedBy?}`: `reason` and `actor` are
+ * required non-blank only when `status` is `refuted` (the existing six statuses accept and ignore
+ * them), and `refutedBy` names which relationship sides to retire.
  *
  * The one ARGUMENT error a URL or a JSON body can carry — a blank path id, a `status` outside the
  * vocabulary — is refused **422** before the domain is consulted, on the axis that carried it.
@@ -57,14 +69,36 @@ import {
 import { toolPayload } from "./tool-payload.js";
 
 /**
- * The request body of the resolve route: one `status`, and nothing else.
+ * The request body of the resolve route: the verdict, and for a refutation its ground and sides.
  *
  * The enum IS the closed vocabulary from the store, so a body listing a status this package cannot
  * record is refused as Pydantic's `literal_error` on `["body", "status"]` — naming the values it
  * expected — instead of reaching a statement. `reported` is not a member for the reason the store
  * states: it is the state before a verdict, so resolving a row back to it is a reset, not a verdict.
+ *
+ * `reason` and `actor` are required non-blank only when `status` is `refuted`, and `refutedBy` is an
+ * optional array of relationship-id strings; every other status accepts and ignores them exactly as
+ * it always has. The refinement runs on the `body` axis, so a blank ground answers this router's
+ * existing 422 envelope.
  */
-const ResolutionBody = z.object({ status: z.enum(RESOLUTION_STATUSES) });
+const nonBlankText = (field: string, value: string | undefined, ctx: z.RefinementCtx): void => {
+  if (value === undefined || value.trim() === "") {
+    ctx.addIssue({ code: "custom", path: [field], message: `${field} must not be blank` });
+  }
+};
+
+const ResolutionBody = z
+  .object({
+    status: z.enum(RESOLUTION_STATUSES),
+    reason: z.string().optional(),
+    actor: z.string().optional(),
+    refutedBy: z.array(z.string()).optional(),
+  })
+  .superRefine((body, ctx) => {
+    if (body.status !== "refuted") return;
+    nonBlankText("reason", body.reason, ctx);
+    nonBlankText("actor", body.actor, ctx);
+  });
 
 /** The HTTP status one refusal `reason` earns, or `undefined` for a recorded verdict.
  *
@@ -81,9 +115,15 @@ function refusalStatus(reason: string): number | undefined {
     case "finding_not_found":
       return 404;
     case "already_resolved":
+    case "no_refutable_claim":
       return 409;
-    default:
+    case "not_an_affected_relationship":
+    case "refuted_by_required":
+      return 422;
+    case "resolved":
       return undefined;
+    default:
+      throw new Error(`unknown resolution refusal code '${reason}'`);
   }
 }
 
@@ -145,11 +185,16 @@ export async function resolveStackContradiction(
   const body = await admittedBody(res, tx, stackId, ResolutionBody, rawBody);
   if (body === undefined) return;
 
+  const args: Record<string, unknown> = {
+    stackId,
+    findingId: findingId.value,
+    status: body.status,
+  };
+  if (body.reason !== undefined) args["reason"] = body.reason;
+  if (body.actor !== undefined) args["actor"] = body.actor;
+  if (body.refutedBy !== undefined) args["refutedBy"] = body.refutedBy;
   const answer = toolPayload(
-    await resolveContradiction(
-      { stackId, findingId: findingId.value, status: body.status },
-      { database: tx },
-    ),
+    await resolveContradiction(args, { database: tx }),
   ) as ResolutionAnswer;
   sendResolutionAnswer(res, answer, refusalStatus);
 }

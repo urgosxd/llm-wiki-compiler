@@ -16,10 +16,11 @@
  *
  * `list_contradictions` must not be mistaken for `list_findings` (derived, re-computable lint
  * findings) and `resolve_contradiction` must not be mistaken for `accept_finding` (a decision about
- * a finding the lint derives) NOR for a repair: it records a status and an instant and changes
- * nothing about the graph. A client that read `supersede` as "apply the supersession" would report
- * a graph change that never happened, so the field list and the sentence about what is not touched
- * are the contract, in the description, before the first call.
+ * a finding the lint derives). Six of the seven verdicts record a status and an instant and change
+ * nothing about the graph; `refuted` is the one that applies something — it retires the named
+ * relationship side(s) through the event log and leaves an open HIGH block open. The field list and
+ * the sentences about which verdict applies what are the contract, in the description, before the
+ * first call.
  */
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
@@ -40,7 +41,8 @@ import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
  * The last sentence separates the empty answer from a refusal, as `list_findings` does.
  */
 const LIST_CONTRADICTIONS_DESCRIPTION =
-  "List the contradiction findings one AKS Knowledge Stack has STORED, as a JSON array of rows: findingId, rule, threat, tier, class, subject, message, evidenceFingerprint, status, resolvedAt, runs, firstSeenAt and lastSeenAt." +
+  "List the contradiction findings one AKS Knowledge Stack has STORED, as a JSON array of rows: findingId, rule, threat, tier, class, subject, message, evidenceFingerprint, status, resolvedAt, runs, firstSeenAt, lastSeenAt, documentId, affectedRelationshipIds and refutedRelationshipIds." +
+  " affectedRelationshipIds are all the finding's affected relationship ids, and refutedRelationshipIds the subset currently retired (retired_at set); both are empty arrays when none, and documentId is null when the assessment carried no document." +
   " Both shapes come from one table - an edge pair as class relationship and a node as class entity - and nothing is re-judged: no LLM call is made and nothing is written." +
   " An empty array means no assessment stored a contradiction for this Stack, which is a successful answer. " +
   REQUIRED_STACK_DESCRIPTION;
@@ -59,9 +61,19 @@ const RESOLVE_CONTRADICTION_DESCRIPTION =
   "Record a human's verdict about one contradiction finding a Stack has STORED: status is one of " +
   RESOLUTION_STATUSES.join(", ") +
   "." +
-  " It writes only that status and the instant it was recorded, and it records a decision rather than" +
+  " Six of those verdicts write only that status and the instant they were recorded, and they record a decision rather than" +
   " applying one: no entity, no relationship and no version is deleted, rewritten or re-versioned," +
   " so supersede and reject_claim name what a human decided and change nothing by themselves." +
+  " The seventh, refuted, APPLIES the refutation: reason and actor are then required non-blank, and" +
+  " the named relationship side(s) are retired by appending EdgeRetired to the event log with ONE" +
+  " ResolutionRecorded carrying decision rejected, the reason and the actor. refutedBy is an optional" +
+  " array of relationship ids naming which of the finding's affected sides to retire: one affected" +
+  " side defaults to itself, two or more require refutedBy (refuted_by_required), an id that is not" +
+  " an affected side is refused (not_an_affected_relationship), and a finding whose affected rows" +
+  " name no relationship side is refused (no_refutable_claim). An edge already retired is left" +
+  " alone while the finding and the resolution are still recorded, and an open HIGH contradiction" +
+  " block is NOT closed by a refutation. The answer carries the finding's status and" +
+  " refutedRelationshipIds." +
   " A finding that no row of the Stack carries is refused, and so is one a human already resolved" +
   " - the first verdict stands, because a recorded decision is not overwritten by a later call." +
   " No LLM call is made. " +
@@ -176,6 +188,26 @@ export const CONTRADICTION_TOOLS: readonly Tool[] = [
           type: "string",
           description: `The verdict to record. One of ${RESOLUTION_STATUSES.join(", ")}.`,
           enum: [...RESOLUTION_STATUSES],
+        },
+        reason: {
+          type: "string",
+          description:
+            "Required, non-blank when status is refuted: WHY the claim was refuted. Ignored for the" +
+            " other six verdicts. Appended with the log events and kept in the log only.",
+        },
+        actor: {
+          type: "string",
+          description:
+            "Required, non-blank when status is refuted: WHO supplied the refutation, as you state" +
+            " it (provided, not verified). Ignored for the other six verdicts; log only.",
+        },
+        refutedBy: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Optional when status is refuted: the relationship ids (ontology_relationships.id) to" +
+            " retire, a subset of the finding's affected relationship sides. Defaults to the single" +
+            " side when exactly one is affected; required when two or more are.",
         },
       },
       required: ["stackId", "findingId", "status"],
