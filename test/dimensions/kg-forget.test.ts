@@ -185,14 +185,27 @@ it.skipIf(!reachable)("is idempotent, because a reconciler retries", async () =>
 }, 30_000);
 
 it.skipIf(!reachable)(
-  "closes every generation of a source, not just the newest",
+  "closes every row a source owns, however many versions of it exist",
   async () => {
     const source = `https://forget.test/${randomUUID()}.md`;
-    // Two bodies mean two different `source_hash` values, so two rows. Forgetting the source must
-    // close both, or stale text stays served behind the newest generation.
+    // A CHANGED BODY IS THE SAME DOCUMENT: a document row is addressed by `(stack_id, storage_path)`,
+    // so re-registering one source updates the row its path addresses and no second row appears.
     const first = await seedDocument(source, "first revision");
     const second = await seedDocument(source, "second revision");
-    expect((await tracesOf(source)).docs).toBe(2);
+    expect(second).toBe(first);
+    // The source can still OWN more than one row — a superseded generation is legal and older stacks
+    // hold the pair — so one is seeded directly, which is what "every row the source owns" means now.
+    await db.execute(
+      `insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash,
+         superseded_at, superseded_by)
+       values ('${stackId}', 'Doc', '${source}', 5, '${source}', now(), 'probe')`,
+    );
+    expect(await tracesOf(source)).toEqual({
+      docs: 2,
+      docsClosed: 0,
+      contributions: 1,
+      contributionsClosed: 0,
+    });
 
     await db.transaction((tx) => forgetDocumentRows(tx, stackId, source));
 
@@ -200,12 +213,12 @@ it.skipIf(!reachable)(
     const served = await servedEntities();
     expect(served.sources).not.toContain(first);
     expect(served.sources).not.toContain(second);
-    // Both generations present and closed, and both of their attributions with them.
+    // Every row the source owns is present and closed, and so is its attribution.
     expect(await tracesOf(source)).toEqual({
       docs: 2,
       docsClosed: 2,
-      contributions: 2,
-      contributionsClosed: 2,
+      contributions: 1,
+      contributionsClosed: 1,
     });
   },
   30_000,

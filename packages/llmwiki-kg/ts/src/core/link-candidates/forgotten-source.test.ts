@@ -41,9 +41,8 @@ function sourceOf(slug: string, label: string): string {
 /**
  * Register one document row under its own source identity.
  *
- * Hand-written rather than `registerDocumentRow`, because that function is content-addressed per
- * (source, body) and two documents of one fixture Stack must be two ROWS: the case is about one of
- * them leaving while the other stays.
+ * Hand-written rather than `registerDocumentRow`, because this fixture wants a digest of its own
+ * choosing rather than the one that writer computes over the source identity and the body.
  */
 async function addDocument(client: Sql, stackId: string, source: string): Promise<string> {
   const documentId = randomUUID();

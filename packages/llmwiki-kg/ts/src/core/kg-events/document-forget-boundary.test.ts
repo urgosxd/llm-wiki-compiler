@@ -209,8 +209,8 @@ it.skipIf(skipped)(
       )[0]?.confidence,
     );
     await forget(stackId, documentSourceOf(stackId, LEAVING.label));
-    // The same bytes come back: `registerDocumentRow` revives the row (clears `forgotten_at`), the
-    // attribution is re-opened, and the entity upsert re-opens the node.
+    // The same source comes back: `registerDocumentRow` addresses that row by its path and revives
+    // it (clears `forgotten_at`), the attribution is re-opened, and the entity upsert re-opens the node.
     await driver.writeDocument(stackId, LEAVING);
 
     const state = await foldedLog(context.url, stackId);

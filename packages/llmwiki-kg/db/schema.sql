@@ -777,9 +777,9 @@ alter table ontology_relationships add column if not exists superseded_at timest
 alter table ontology_relationships add column if not exists superseded_by text;
 alter table ontology_relationships add column if not exists superseded_reason text;
 
--- Serve the current-row filter and as-of reads. Neither is unique: one current row per
--- `storage_path` is the engine's job once it marks rows, and a uniqueness rule here would
--- reject the second version the ingest path legally writes before anything is superseded.
+-- Serve the current-row filter and as-of reads. Neither is unique: the writer addresses one
+-- live row per `storage_path` by ordering, and a uniqueness rule here would still reject the
+-- two-row residue older stacks hold before anything was superseded.
 create index if not exists idx_docs_current on stack_documents (stack_id, storage_path) where superseded_at is null;
 create index if not exists idx_rels_current on ontology_relationships (stack_id) where superseded_at is null;
 

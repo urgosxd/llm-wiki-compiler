@@ -78,8 +78,9 @@ const PINNED_SCOPE_STATEMENT =
   "document row's does too, since a DocumentSuperseded event states it and the command that " +
   "appends it writes superseded_at and superseded_by on stack_documents in the same " +
   "transaction from that event's instant, while superseded_reason is never written on either " +
-  "table because the why lives in the log, and this axis reads no designation at all; " +
-  "identity is content-addressed by unique_hash_per_stack (db/schema.sql:75), storage_path " +
+  "table because the why lives in the log, and this axis reads no designation at all; a document " +
+  "row is ADDRESSED by (stack_id, storage_path), and unique_hash_per_stack (db/schema.sql:75) " +
+  "is the only uniqueness the schema carries — on the digest, not the address — so storage_path " +
   "is not unique, nothing forbids two never-superseded rows being designated current at " +
   "once, and the current-row indexes are partial and non-unique (db/schema.sql:783-784), so " +
   "a predicate saying this evidence was produced before the document's current version " +

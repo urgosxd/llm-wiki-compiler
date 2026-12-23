@@ -169,8 +169,13 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * is the read-only `GET /stacks/:stackId/relationships` route, which names the `superseded_at` /
  * `superseded_by` designation in its comments to say that its filter never touches those columns.
  * It serves the marks and writes nothing, and it is not a hit of any write rule.
+ *
+ * The document-identity rule adds one READER: `core/document-consolidation.ts` names `superseded_at`
+ * only to READ it — the path-addressed lookup that finds the row a source addresses and refuses one
+ * that is superseded — and never writes the mark.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
+  "core/document-consolidation.ts",
   "core/health/report.ts",
   "core/health/staleness.ts",
   "core/kg-events/canonical.ts",

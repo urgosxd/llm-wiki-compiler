@@ -19,9 +19,10 @@
  * `db/schema.sql:773-778`) and a null `superseded_at` is what current means; a relationship row's
  * supersession has a writer (the single projector, from an `EdgeSuperseded` event) and so does a
  * document row's (the command that appends a `DocumentSuperseded` event, in the same transaction),
- * but a mark is written only when a caller states one. Document
- * identity is content-addressed (`unique_hash_per_stack` on `(stack_id, source_hash)`,
- * `db/schema.sql:75`), `storage_path` carries no unique constraint, and the current-row indexes
+ * but a mark is written only when a caller states one. A document
+ * row is ADDRESSED by `(stack_id, storage_path)`, `unique_hash_per_stack` on
+ * `(stack_id, source_hash)` at `db/schema.sql:75` is the only uniqueness the schema carries,
+ * `storage_path` carries no unique constraint, and the current-row indexes
  * are partial and non-unique (`db/schema.sql:783-784`), so "this evidence was produced before the
  * document's current version" still has no predicate to express it. The version hash of the input
  * IS reachable (`kg_evidence.document_id` at `db/schema.sql:694` joins to

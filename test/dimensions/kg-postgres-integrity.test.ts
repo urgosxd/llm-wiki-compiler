@@ -20,7 +20,7 @@
  * they never touch an operator's data.
  */
 import { afterAll, describe, expect, it } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { registerDocumentRow } from "@repo/kg";
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";
 import { consolidateEntityRows, consolidateRelationshipRows } from "@repo/kg";
@@ -71,15 +71,24 @@ describe("the graph dimension satisfies Postgres's own constraints", () => {
     expect((counted[0] as { n: number }).n).toBe(1);
   }, 30_000);
 
-  it.skipIf(!reachable)("treats a changed body as a different document, so the graph holds current text", async () => {
+  it.skipIf(!reachable)("treats a changed body as the SAME document, and stores the current text", async () => {
     const before = await db.transaction((tx) => registerDocumentRow(tx, REGISTRATION));
-    const after = await db.transaction((tx) =>
-      registerDocumentRow(tx, { ...REGISTRATION, body: "Entirely different content." }),
-    );
+    const changed = { ...REGISTRATION, body: "Entirely different content." };
+    const after = await db.transaction((tx) => registerDocumentRow(tx, changed));
 
-    // Content change means a new row: chunks and entities must not accumulate
-    // under one id as though the old text were still current.
-    expect(after).not.toBe(before);
+    // A document row is ADDRESSED by `(stack_id, storage_path)`, so a changed body updates the row
+    // its path addresses instead of forking a new one: the graph holds the current text under ONE id.
+    expect(after).toBe(before);
+    const rows = await db.execute(
+      `select source_hash, size_bytes from stack_documents
+        where stack_id = '${stackId}' and storage_path = '${REGISTRATION.source}'`,
+    );
+    expect(rows).toHaveLength(1);
+    const row = rows[0] as { source_hash: string; size_bytes: number };
+    expect(row.source_hash).toBe(
+      createHash("sha256").update(changed.source).update("\u0000").update(changed.body).digest("hex"),
+    );
+    expect(row.size_bytes).toBe(Buffer.byteLength(changed.body, "utf-8"));
   }, 30_000);
 
   it.skipIf(!reachable)("rolls the document row back when consolidation fails inside the same transaction", async () => {

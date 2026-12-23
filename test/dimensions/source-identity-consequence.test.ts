@@ -9,7 +9,7 @@
  * `primary key (stack_id, source_identity)`. That is documented intent:
  * `SOURCES_CONTRACT.md:58` calls `source` the "Source identity (URL, file path, or
  * any stable producer-chosen URI). Used for re-ingest idempotency", and
- * `docs/ingest-api-contract.md:1319` says the stored string is kept "verbatim ...
+ * `docs/ingest-api-contract.md:1449` says the stored string is kept "verbatim ...
  * Never recomposed from a base URL, never URL-encoded, never trimmed".
  *
  * `source-documents-store.test.ts` pins the idempotent direction (one identity,

@@ -156,8 +156,9 @@ export async function detachDocumentAttributions(
  * statement's transaction, because the Manager's condition for extending the vocabulary a second time
  * is that the mark and the fact are inseparable. A writer that marks a document without stating it is
  * the defect, and `shadow-diff-validity.test.ts` measures it going red. What this function does NOT own
- * is the other direction: the CLEARING of `forgotten_at` is REVIVAL — `registerDocumentRow`'s upsert
- * and `routes/documents/upload.ts` clear it when the same bytes come back — and the log states that
+ * is the other direction: the CLEARING of `forgotten_at` is REVIVAL — the UPDATE `registerDocumentRow`
+ * performs on the row a source path addresses, and `routes/documents/upload.ts`, clear it when that
+ * source comes back — and the log states that
  * fact one grain up, as the `DocumentAttached` a re-ingest emits for the subjects the document states
  * (which the fold reads as "this document is a source again"). One writer for the departure, a
  * separate statement and a separate fact for the return; neither is a mark without its fact.

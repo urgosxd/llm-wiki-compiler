@@ -504,22 +504,45 @@ export interface DocumentRegistration {
  * graph dimension could never write anything. This closes that gap with the same
  * SQL shape the upload handler uses.
  *
- * IDEMPOTENT ON CONTENT, BY CONSTRUCTION. `stack_documents` carries
- * `unique_hash_per_stack` on `(stack_id, source_hash)`, so re-registering identical
- * content resolves to the SAME row via `on conflict ... do update` and `returning`.
- * The caller therefore never invents an id — Postgres owns it — and a re-ingest
- * cannot fork a second document for unchanged bytes.
+ * ADDRESSED BY `(stack_id, storage_path)`, NOT BY THE DIGEST. A compiler-registered
+ * document stores its source identity in `storage_path`, so that pair names the document this
+ * registration IS. A row already there is UPDATED IN PLACE — the caller never invents an id,
+ * Postgres owns it, and a re-ingest of one source cannot fork a second document at one path.
+ * Nothing is addressed by `source_hash` any more: the digest is a content-derived column, kept
+ * and healed by the ordinary write, so a row written by an older formula is still found by its
+ * path and updated without a migration or a backfill (forward-only).
  *
- * `source_hash` covers the source identity AND the body: a source whose content
- * changed is a different document, which is what lets the graph hold the current
- * text rather than accumulating stale chunks under one id. A soft delete keys off
- * `source` instead, so `forget` can find every generation of a removed source.
+ * THE UPDATE WRITES EXACTLY WHAT AN INSERT OF THE SAME INPUT WOULD: `source_hash`, `size_bytes`,
+ * `content_type`, `truncated`, `original_length`, `filename` and `forgotten_at`. `ingested_at` is
+ * left alone — it is the row's own ingestion stamp, not a content-derived column — and so is
+ * `storage_path`, which already holds the identity being addressed.
  *
- * RE-REGISTERING REVIVES A FORGOTTEN ROW (S21e): the `do update` clears `forgotten_at`, because the
- * same bytes are back and the row that carries them is the row this source IS — inserting a second
- * one would collide on `unique_hash_per_stack` anyway. Revival is the pattern the graph half already
- * uses (`entityUpdateSql` clears `retired_at`), and without it a forgotten source could never be
- * re-ingested: the document surface would 404 its id and the graph would attribute nothing to it.
+ * THE BRANCHES THIS DECIDES, each pinned by `core/document-identity-registration.test.ts`:
+ *
+ * - **No row at that path.** INSERT, exactly as before.
+ * - **One live row there** (`superseded_at is null`). UPDATE it. A row a forget closed
+ *   (`forgotten_at is not null`) is REVIVED by the same statement, which clears `forgotten_at`:
+ *   the same source is back and the row that carries it is the row this source IS. Revival is
+ *   the pattern the graph half already uses (`entityUpdateSql` clears `retired_at`), and without
+ *   it a forgotten source could never be re-ingested: the document surface would 404 its id and
+ *   the graph would attribute nothing to it.
+ * - **More than one live row there.** Legal in the schema (`idx_docs_current` is not unique) and
+ *   exactly the residue the old hash addressing left behind, so this does not refuse: it picks
+ *   deterministically — newest `ingested_at` first, then the smaller `id` — and never leaves the
+ *   pick to the planner.
+ * - **Only superseded rows there** (`superseded_at is not null`). REFUSED, never resurrected: the
+ *   write throws `already_superseded: <documentId>` before any statement that could write, so the
+ *   whole transaction rolls back and nothing lands. The message leads with the token the PUT
+ *   surface already publishes (`ReplaceRefusalCode`), because the ingest surface has no `code`
+ *   member to carry it and the refusal reaches a caller as the compile's error text.
+ * - **The digest this write would store belongs to ANOTHER row.** REFUSED, for the same reason
+ *   the PUT's `hashHolder` refuses: `unique_hash_per_stack` covers every row of the Stack,
+ *   forgotten and superseded ones included, and a raw `23505` escaping into the compile's error is
+ *   the defect that check exists to remove. The message leads with the published `hash_conflict`
+ *   token: `hash_conflict: <existingDocumentId>`.
+ *
+ * Both refusals are raised as an error named `DocumentRegistrationRefusal` carrying the published
+ * token as `code` and the document it is about as `documentId`.
  *
  * ## Why this binds the tenant like its two siblings
  *
@@ -538,6 +561,8 @@ export interface DocumentRegistration {
  * @param tx - Transaction that will also carry the consolidation writes.
  * @param registration - Source identity, body, and title.
  * @returns The document row's id.
+ * @throws A `DocumentRegistrationRefusal` when the addressed row is superseded, or when another
+ *   row already holds the digest this registration would store.
  */
 export async function registerDocumentRow(
   tx: DatabaseHandle,
@@ -552,22 +577,35 @@ export async function registerDocumentRow(
     .update("\u0000")
     .update(registration.body)
     .digest("hex");
-  const rows = await tx.execute<{ id: string }>(sql`
-    insert into stack_documents (
-      stack_id, filename, storage_path, size_bytes, content_type, source_hash
-    )
-    values (
-      ${registration.stackId}, ${registration.title}, ${registration.source},
-      ${Buffer.byteLength(registration.body, "utf8")}, 'text/markdown', ${sourceHash}
-    )
-    on conflict on constraint unique_hash_per_stack
-    do update set filename = excluded.filename, forgotten_at = null
-    returning id
+  // One statement decides the address: the live row wins over any superseded one, and among
+  // equals the newest ingestion wins, then the smaller id (no bare unordered `limit 1`).
+  const [held] = await tx.execute<{ id: string; superseded: boolean }>(sql`
+    select id, superseded_at is not null as superseded from stack_documents
+    where stack_id = ${registration.stackId} and storage_path = ${registration.source}
+    order by superseded_at is not null, ingested_at desc, id limit 1
   `);
+  if (held?.superseded === true) throw Object.assign(new Error(`already_superseded: ${held.id}`), {
+    name: "DocumentRegistrationRefusal", code: "already_superseded", documentId: held.id });
+  const [rival] = await tx.execute<{ id: string }>(sql`
+    select id from stack_documents where stack_id = ${registration.stackId}
+      and source_hash = ${sourceHash} and id is distinct from ${held?.id ?? null}::uuid
+    order by id limit 1
+  `);
+  if (rival !== undefined) throw Object.assign(new Error(`hash_conflict: ${rival.id}`), {
+    name: "DocumentRegistrationRefusal", code: "hash_conflict", documentId: rival.id });
+  const sizeBytes = Buffer.byteLength(registration.body, "utf8");
+  const rows = held === undefined
+    ? await tx.execute<{ id: string }>(sql`
+        insert into stack_documents (stack_id, filename, storage_path, size_bytes, content_type, source_hash)
+        values (${registration.stackId}, ${registration.title}, ${registration.source},
+          ${sizeBytes}, 'text/markdown', ${sourceHash}) returning id`)
+    : await tx.execute<{ id: string }>(sql`
+        update stack_documents set source_hash = ${sourceHash}, size_bytes = ${sizeBytes},
+          content_type = 'text/markdown', truncated = false, original_length = null,
+          filename = ${registration.title}, forgotten_at = null
+        where id = ${held.id}::uuid and stack_id = ${registration.stackId} returning id`);
   const row = rows[0];
-  if (row === undefined) {
-    throw new Error("insert into stack_documents returned no row");
-  }
+  if (row === undefined) throw new Error("registerDocumentRow returned no row");
   return row.id;
 }
 

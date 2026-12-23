@@ -947,6 +947,40 @@ the ingest service's `holdForReview` (`packages/wiki/src/services/ingest/service
 the coordinator nor a verdict fold. So a `retract: true` answer never carries `pending` and never a
 `res_` token (S5): there is nothing a client could be handed and unable to honour.
 
+### 5.1.2 What an ingest writes: the document is addressed by its source identity
+
+`Provenance: read from code`
+
+A compiled ingest registers **one `stack_documents` row per source identity** and addresses it by
+`(stack_id, storage_path)`, the identity being the source string verbatim (`registerDocumentRow`,
+`packages/llmwiki-kg/ts/src/core/document-consolidation.ts:567`). Re-ingesting the SAME source
+therefore updates that row in place — `source_hash`, `size_bytes`, `content_type`, `truncated`,
+`original_length` and `filename` become what an insert of the same input would have written, and
+`ingested_at` and `storage_path` are left alone. It does not insert a second document, so a
+re-ingest cannot fork a second row at one path.
+
+`source_hash` is a **content-derived column, not the identity**, and its preimage still differs
+between the producers that write it: the compiler hashes `source | NUL | body`, while upload (§6) and
+`PUT` (§6.3) hash the raw bytes. Neither digest addresses anything.
+
+The branches:
+
+- **A forgotten row** at that path (`forgotten_at is not null`) is revived by the same UPDATE, which
+  clears the mark — re-ingesting a retracted source is how a source comes back.
+- **A superseded row** at that path (`superseded_at is not null`) is never resurrected: the write
+  throws before any statement that could write, the whole compile transaction rolls back, and the
+  caller reads a message leading with the token the `PUT` surface already publishes —
+  `already_superseded: <documentId>`. This surface has no `code` member to carry it, so the refusal
+  reaches a client as the compile's own error text (§9.3).
+- **A digest that already belongs to ANOTHER row** of the Stack — forgotten and superseded rows
+  included, because `unique(stack_id, source_hash)` covers every row — is refused the same way, with
+  a message leading `hash_conflict: <existingDocumentId>`. A raw `23505` never escapes into that
+  text.
+- **More than one live row** at that path is legal residue (see §5.10); the newest `ingested_at`
+  wins, then the smaller `id`, so the pick is deterministic.
+- **A row carrying an older formula's digest** is still found by its path and healed by the ordinary
+  write. There is no migration and no backfill.
+
 ### 5.2 `POST /api/compile`
 
 `Provenance: read from code`
@@ -1487,13 +1521,16 @@ and found no row naming that Stack — but a caller assembling a path to delete 
 proof that the Stack exists.
 
 A second one, and the sharper: **`storage_path` is NOT unique.** The only uniqueness
-`stack_documents` carries is `(stack_id, source_hash)`, so two document rows of one Stack can hold
-the SAME `storagePath` — reachable through the real writer, because re-registering one source with a
-changed body is a new `source_hash` under the unchanged string. This read then answers TWO entries
-carrying that one path, and `DELETE /stacks/:stackId/sources/:identity` refuses it with
-`409 ambiguous_source` (a pre-existing rule of the removal route, unchanged here). So a published
-`storagePath` is not a promise that a delete will succeed: it names every row that shares it, and
-the removal route takes no document id, so no request can delete one of them alone.
+`stack_documents` carries is `(stack_id, source_hash)`, and the current-row index
+`idx_docs_current` is not unique either, so two document rows of one Stack can hold the SAME
+`storagePath`. The compiler's own write no longer produces that state — it addresses a document by
+`(stack_id, storage_path)` and updates the row in place (§5.1.2), so re-ingesting one source with a
+changed body no longer mints a second row under the unchanged string — but a Stack written before
+that rule still holds the pair, and the schema still permits it. Where such a pair exists this read
+answers TWO entries carrying that one path, and `DELETE /stacks/:stackId/sources/:identity` refuses
+it with `409 ambiguous_source` (a pre-existing rule of the removal route, unchanged here). So a
+published `storagePath` is not a promise that a delete will succeed: it names every row that shares
+it, and the removal route takes no document id, so no request can delete one of them alone.
 
 **Claiming.** `GET` on exactly this path, with NO query string, and nothing else. `POST` and `PUT` on
 the same path, a trailing slash, a further segment after `sources`

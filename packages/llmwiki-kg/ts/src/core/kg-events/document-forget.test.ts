@@ -241,8 +241,8 @@ describe("the RETURN of a document is the flip's decision, measured rather than 
       await forget(stackId, source);
       expect((await onlyDocument(stackId)).forgotten).toBe(true);
 
-      // The same bytes come back through the shipped path: `registerDocumentRow`'s `do update` is
-      // the revival, and it is a FACT the log has no kind for.
+      // The same source comes back through the shipped path: the UPDATE `registerDocumentRow`
+      // performs on the row its path addresses is the revival, and it is a FACT the log has no kind for.
       await driver.writeDocument(stackId, EMPTY_SOURCE);
 
       // The table says the document is a source again...

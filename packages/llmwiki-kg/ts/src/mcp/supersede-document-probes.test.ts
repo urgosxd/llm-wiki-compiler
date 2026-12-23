@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { createEventStore } from "@repo/foundation/graph-events";
 
@@ -32,6 +33,7 @@ import { createKgEmitter } from "../core/kg-events/emitter.js";
 import { canonicalJson, cloneKgState, keyedGraphOf } from "../core/kg-events/index.js";
 import { edge, foldedLog, node } from "../core/kg-events/shadow-emission-harness.js";
 import { bindCallerStack } from "../core/stack_resolver.js";
+import type { Database } from "../db.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { freshDatabaseUrl } from "../schema-open-classification-harness.js";
 import { withKgAxisFixture, type KgAxisFixture } from "../testing/kg-axis-suite.js";
@@ -53,8 +55,14 @@ interface TwoVersions {
 }
 
 /**
- * Register TWO versions of one source — the original and the corrected body — each stating its own
+ * Seed TWO versions of one source — the original and the corrected body — each stating its own
  * claims, so the owner's scenario (both versions live at once) is the starting fixture.
+ *
+ * The original comes through the shipped `registerDocumentRow`, which addresses a document by
+ * `(stack_id, storage_path)` and would therefore UPDATE the row a second call addresses. The
+ * corrected version is seeded with SQL instead, because two live rows at one path is the legal
+ * state the schema allows (`idx_docs_current` is not unique) and precisely what a second version
+ * leaves behind; nothing in the supersession act under test depends on how the pair arrived.
  */
 async function seedTwoVersions(fixture: KgAxisFixture): Promise<TwoVersions> {
   const stackId = fixture.stackId;
@@ -73,12 +81,7 @@ async function seedTwoVersions(fixture: KgAxisFixture): Promise<TwoVersions> {
       [edge("Alpha", "Beta", "RELATES_TO", { polarity: "positive", modality: "asserted" })],
       names,
     );
-    const correctedId = await registerDocumentRow(tx, {
-      source,
-      stackId,
-      body: "the corrected body",
-      title: "doc.md",
-    });
+    const correctedId = await seedSecondVersion(tx, stackId, source, "the corrected body");
     const other = await consolidateEntityRows(tx, stackId, correctedId, [
       node("Alpha"),
       node("Gamma"),
@@ -91,6 +94,25 @@ async function seedTwoVersions(fixture: KgAxisFixture): Promise<TwoVersions> {
     );
     return { originalId, correctedId };
   });
+}
+
+/** One further live version of the same source at the same path, seeded with SQL. */
+async function seedSecondVersion(
+  tx: Database,
+  stackId: string,
+  source: string,
+  body: string,
+): Promise<string> {
+  const digest = createHash("sha256").update(source).update("\u0000").update(body).digest("hex");
+  const rows = await tx.execute<{ id: string }>(sql`
+    insert into stack_documents (stack_id, filename, storage_path, size_bytes, content_type, source_hash)
+    values (${stackId}, 'doc.md', ${source}, ${Buffer.byteLength(body, "utf8")}, 'text/markdown',
+      ${digest})
+    returning id
+  `);
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error("seeding the second version returned no row");
+  return id;
 }
 
 /** Every event one Stack's log holds, in log order, read through the shared store. */

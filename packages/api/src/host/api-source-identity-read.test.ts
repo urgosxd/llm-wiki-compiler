@@ -84,8 +84,10 @@ const CROSS_STACK = "notes/b-only.md";
 /**
  * One identity TWO document rows can hold, because `storage_path` is not unique.
  *
- * The only uniqueness `stack_documents` carries is `(stack_id, source_hash)`, so re-registering one
- * source with a changed body leaves two rows under the unchanged string.
+ * The only uniqueness `stack_documents` carries is `(stack_id, source_hash)`, and neither it nor the
+ * current-row index forbids a second row at one path. The compiler's write addresses a document by
+ * `(stack_id, storage_path)` now, so it no longer produces the pair — a Stack written before that
+ * rule still holds it, which is what this fixture seeds.
  */
 const AMBIGUOUS = "notes/dup.md";
 
