@@ -14,10 +14,11 @@
  *
  * ## Why the document identity is derived from its LABEL
  *
- * `registerDocumentRow` is idempotent on `(source, body)` through `unique_hash_per_stack`, so two
- * writes carrying one label resolve to ONE `stack_documents` row. That is how a REPLAY is staged: a
- * repeated label is the same document stating itself again, and a different label is another source
- * corroborating.
+ * `registerDocumentRow` ADDRESSES a document by `(stack_id, storage_path)`, and this harness stores
+ * the label in that path (`kg-shadow/<stackId>/<label>.md`), so two writes carrying one label
+ * resolve to ONE `stack_documents` row — the second one updates the first. That is how a REPLAY is
+ * staged: a repeated label is the same document stating itself again, and a different label is
+ * another source corroborating.
  *
  * ## Why the conflicts live here and not in `emitter.ts`
  *

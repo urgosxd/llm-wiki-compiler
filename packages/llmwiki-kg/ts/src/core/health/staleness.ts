@@ -26,9 +26,10 @@
  * states a document row's and the command that appends it writes the mark in the same transaction
  * from the event's instant. Neither is DERIVED — a mark is written only when a caller states one —
  * and this axis reads no designation at all, so a `storage_path` may hold two never-superseded rows
- * and nothing here can say which is current. Identity is content-addressed by `unique_hash_per_stack`
- * on `(stack_id, source_hash)` (`db/schema.sql:75`), and `idx_docs_current` / `idx_rels_current`
- * are partial, non-unique indexes over `superseded_at is null` (`db/schema.sql:783-784`): they
+ * and nothing here can say which is current. A document row is ADDRESSED by `(stack_id, storage_path)`,
+ * and `unique_hash_per_stack` on `(stack_id, source_hash)` (`db/schema.sql:75`) is the digest's only
+ * uniqueness; `idx_docs_current` / `idx_rels_current` are partial, non-unique indexes over
+ * `superseded_at is null` (`db/schema.sql:783-784`): they
  * narrow the current-row filter and never choose among the rows one path has. "This evidence was
  * produced before the document's current version" therefore still has no predicate to express
  * it, and the axis refuses to guess which version is current.
@@ -123,8 +124,9 @@ export const STALENESS_REASON =
   "is written only when a caller states it and nothing derives one, so this axis reads no " +
   "designation at all, and a predicate saying this evidence was produced before the document's " +
   "current version still cannot be written — the join in hand says which version was extracted, " +
-  "never which version is current. Document identity is content-addressed — unique_hash_per_stack " +
-  "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
+  "never which version is current. A document row is ADDRESSED by (stack_id, storage_path), and " +
+  "unique_hash_per_stack is the only uniqueness the schema carries — on (stack_id, source_hash), " +
+  "the digest and not the address (db/schema.sql:75) — while storage_path carries " +
   "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
   "over superseded_at is null (db/schema.sql:783-784), which narrow the current-row filter and " +
   "nothing forbids two never-superseded rows being designated current at once. The " +

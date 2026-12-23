@@ -220,7 +220,7 @@ export function sendDocumentNotFound(res: Response, params: IngestParams): void 
  * an ingest whose document has left the Stack must answer the baseline's `404` rather than compile
  * the closed text: compiling it would corroborate served rows from a source that is no longer a
  * source. This is the READ half of the revival rule — the caller that wants the source back
- * re-registers it, and `registerDocumentRow` clears the mark on the same bytes.
+ * re-registers it, and `registerDocumentRow` clears the mark on the row its path addresses.
  */
 export async function findDocument(
   tx: Database,
