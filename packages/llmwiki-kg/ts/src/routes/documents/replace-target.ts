@@ -18,10 +18,19 @@
  * `<UPLOAD_DIR>/<stackId>/<documentId>` plus at most one `.<suffix>` segment: its extensions are
  * compared by `normalizeExtension` (lowercase, `md` == `markdown`), an extensionless upload document
  * accepts `.md`/`.markdown`, and `storage_path` is never rewritten. Class II is a source/text
- * document whose path is the source identity (never under `UPLOAD_DIR`); this task keeps today's
- * refusal for it (`409 extension_mismatch`) and carries its class on `ReplacementTarget` so the
- * next task can branch without re-deriving the shape. Any path that fits neither class falls into
- * Class II, never into an upload this route may write bytes to.
+ * document whose path is the source identity (never under `UPLOAD_DIR`): only `.md`/`.markdown`
+ * (lowercase, `md` == `markdown`) is accepted, any other extension answers `409 extension_mismatch`
+ * with a class-specific detail, and its content lives in the live `wiki.source_documents` row — so
+ * an accepted write additionally requires a live matching row (the injected read-only probe), or
+ * it is refused `409 source_not_updatable` before any provider call. Any path that fits neither
+ * class falls into Class II, never into an upload this route may write bytes to.
+ *
+ * ## Why the Class II live-row probe runs here and only for an accepted write
+ *
+ * The probe reads the wiki corpus inside this writes-nothing transaction and only AFTER the
+ * extension and hash checks: a same-hash replacement is a 200 no-op with nothing to persist (the
+ * probe does not apply), a hash collision is still `hash_conflict`, and a missing live row is the
+ * last refusal before `ready` — so a refused Class II replacement never reaches the provider.
  *
  * ## Why the hash conflict reads rows a forgotten document still holds
  *
@@ -43,7 +52,9 @@ import type { DocumentClass, StorageClassification } from "../../core/files.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
 import type { ReplacementPreparation } from "./replace-request.js";
+import { sourceNotUpdatableRefusal } from "./replace-error.js";
 import type { ReplaceRefusal } from "./replace-error.js";
+import type { WikiSourceProbe } from "./replace-wiki-source.js";
 
 /** A replacement that passed every check and may now cost a provider call. */
 export interface ReplacementTarget {
@@ -163,20 +174,17 @@ async function hashHolder(
   return rows[0]?.id;
 }
 
-/** The fixed 409 sentence an incompatible extension answers. */
+/** The fixed 409 sentence a Class I upload's incompatible extension answers. */
 const EXTENSION_MISMATCH_DETAIL =
   "Replacement file extension does not match the stored document extension";
 
+/** The fixed 409 sentence a Class II source replacement's incompatible extension answers. */
+const SOURCE_EXTENSION_MISMATCH_DETAIL =
+  "A source document holds no upload path: only a .md or .markdown replacement can be applied";
+
 /** The `409 extension_mismatch` both document classes answer for an incompatible replacement. */
-function extensionRefusal(): TargetResolution {
-  return {
-    kind: "refusal",
-    refusal: {
-      status: 409,
-      code: "extension_mismatch",
-      detail: EXTENSION_MISMATCH_DETAIL,
-    },
-  };
+function extensionRefusal(detail: string): TargetResolution {
+  return { kind: "refusal", refusal: { status: 409, code: "extension_mismatch", detail } };
 }
 
 /** The `409 already_superseded` a frozen target answers. */
@@ -193,7 +201,8 @@ function supersededRefusal(documentId: string): TargetResolution {
 
 /**
  * The extension rule: Class I compares canonical extensions (with markdown accepted against an
- * extensionless upload); Class II is still refused here, with T7 owning its own branch.
+ * extensionless upload); Class II accepts markdown only (both `.md`/`.markdown` normalise to `md`)
+ * and refuses every other extension with its own detail.
  *
  * @param classification - The target row's class and canonical stored extension.
  * @param file - The uploaded replacement, for its filename's extension.
@@ -203,12 +212,14 @@ function extensionRefusalFor(
   classification: StorageClassification,
   file: { readonly filename: string },
 ): TargetResolution | undefined {
-  if (classification.documentClass === "source") return extensionRefusal();
   const filename = file.filename === "" ? "unknown" : file.filename;
   const uploadExtension = normalizeExtension(fileExtension(filename));
+  if (classification.documentClass === "source") {
+    return uploadExtension === "md" ? undefined : extensionRefusal(SOURCE_EXTENSION_MISMATCH_DETAIL);
+  }
   if (uploadExtension === classification.storedExtension) return undefined;
   if (classification.storedExtension === "" && uploadExtension === "md") return undefined;
-  return extensionRefusal();
+  return extensionRefusal(EXTENSION_MISMATCH_DETAIL);
 }
 
 /** Builds the ready target carrying the row's class and canonical stored extension. */
@@ -242,6 +253,7 @@ async function hashOutcome(
   row: TargetRow,
   file: { readonly data: Uint8Array },
   classification: StorageClassification,
+  probe: WikiSourceProbe,
 ): Promise<TargetResolution> {
   const sourceHash = computeSha256(file.data);
   if (sourceHash === row.source_hash) {
@@ -263,6 +275,13 @@ async function hashOutcome(
       },
     };
   }
+  // Class II persists its content in the wiki corpus, never at `storage_path`. The same-hash no-op
+  // above returned first (nothing to persist), so only an accepted write consults the probe.
+  if (classification.documentClass === "source") {
+    if (!(await probe(tx, row.stack_id, row.storage_path))) {
+      return { kind: "refusal", refusal: sourceNotUpdatableRefusal(row.id) };
+    }
+  }
   return { kind: "ready", target: replacementTarget(row, sourceHash, classification) };
 }
 
@@ -272,15 +291,18 @@ async function hashOutcome(
  * Order, matching the upload route's measured order where the two overlap: the Stack first (an
  * oversized upload to an unknown Stack is a 404), then the byte bounds, then the document, then the
  * supersession mark, then the extension, then the content hash — where an identical hash is a no-op
- * and a hash another document holds is a refusal naming that document.
+ * and a hash another document holds is a refusal naming that document — and, last, the Class II
+ * live-wiki-row probe for an accepted write.
  *
  * @param tx - A read transaction on the request's own path.
  * @param prepared - The parsed request.
+ * @param probe - The read-only wiki-corpus probe injected for Class II targets.
  * @returns The refusal, the no-op answer, or the target to replace.
  */
 export async function resolveTarget(
   tx: Database,
   prepared: ReplacementPreparation & { readonly kind: "ready" },
+  probe: WikiSourceProbe,
 ): Promise<TargetResolution> {
   const { stackId, documentId, file } = prepared.prepared;
   if (await stackMissing(tx, stackId)) {
@@ -298,5 +320,5 @@ export async function resolveTarget(
   const classification = classifyStoragePath(row.storage_path, stackId, documentId);
   const extensionRefused = extensionRefusalFor(classification, file);
   if (extensionRefused !== undefined) return extensionRefused;
-  return await hashOutcome(tx, row, file, classification);
+  return await hashOutcome(tx, row, file, classification, probe);
 }

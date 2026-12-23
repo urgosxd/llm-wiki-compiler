@@ -36,6 +36,38 @@ import { parseFrontmatterStatus } from "../../utils/markdown.js";
 import { hashSourceContent, stableSourceContent } from "./source-documents-store.js";
 
 /**
+ * Whether a LIVE corpus row matches one document's identity, the read-only half of the bridge.
+ *
+ * A Class II (source/text) replacement has nowhere but this corpus row to persist its bytes, so the
+ * KG replacement route probes here inside its READ transaction — before any provider call or write
+ * — and refuses `409 source_not_updatable` when no live row matches. The predicate is the same one
+ * the update below uses: `stack_id` plus `source_identity = the document's storage_path`, with
+ * `retracted_at is null` so a retracted row is NOT a live place to persist a replacement (reviving
+ * it is the ingest door's job). The tenant binding is issued on the caller's transaction for the
+ * same reason it is below: the table carries forced row-level security and `bindStack` sets a
+ * transaction-LOCAL GUC.
+ *
+ * @param tx - The caller's read transaction; the probe writes nothing.
+ * @param stackId - The Stack that owns the document and its corpus row.
+ * @param sourceIdentity - The document's `storage_path`, which IS the corpus `source_identity`.
+ * @returns `true` when a live matching row exists, `false` otherwise.
+ */
+export async function hasLiveSourceDocument(
+  tx: DatabaseHandle,
+  stackId: string,
+  sourceIdentity: string,
+): Promise<boolean> {
+  await bindStack(tx, stackId);
+  const rows = await tx.execute<{ source_identity: string }>(sql`
+    select source_identity from wiki.source_documents
+    where stack_id = ${stackId} and source_identity = ${sourceIdentity}
+      and retracted_at is null
+    limit 1
+  `);
+  return rows.length > 0;
+}
+
+/**
  * Rewrites a LIVE corpus row's content, in the caller's transaction, and reports whether it did.
  *
  * The predicate is the correspondence the API already publishes: `stack_id` plus

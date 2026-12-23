@@ -112,7 +112,7 @@ inventing.
 | T4 | S6, S7 | gentle-ai-worker | done | ad22d8720b0506c066a6e68bdea7bddcea6d6f01 |
 | T5 | S1-S8 | gentle-ai-verify | done | verification-only — verdict and verified head b62bd3e3e7fa0d8a4e94a595009394b02f3083c3 (no source commit of its own) |
 | T6 | S2, S7 | gentle-ai-worker | done | <pending close-out> |
-| T7 | S2, S7 | gentle-ai-worker | pending | — |
+| T7 | S2, S7 | gentle-ai-worker | done | Commit: pending close-out |
 | T8 | S1-S8 | gentle-ai-verify | pending | — |
 | T9 | S2, S7 | gentle-ai-worker | pending | — |
 
@@ -554,3 +554,91 @@ Next step: `T7 | S2, S7 | gentle-ai-worker | pending` — Class II acceptance (`
 only, custom detail), `409 source_not_updatable` when no live wiki corpus row exists, no
 `fs.write` on `storage_path` for Class II, and the Class II branch carried by
 `ReplacementTarget.documentClass`.
+
+**L8 — T7 (S2 as amended by L7, Class II half; S7, S8) closed: the Class II source-document branch.**
+
+Convention: skills loaded before repository work — `engineering-architecture` and `local-docs`
+(`paths-injected`); `local-docs` required reading `docs/AGENTS.md` and `docs/README.md` before
+touching `docs/`. Durable rules recorded here: (1) Class II accepts ONLY markdown —
+`normalizeExtension(fileExtension(filename)) === "md"` (covers `.md`/`.MD`/`.markdown`/`.MARKDOWN`)
+— and every other extension answers `409 extension_mismatch` with the verbatim Class II detail
+`A source document holds no upload path: only a .md or .markdown replacement can be applied`; the
+Class I detail stays unchanged; (2) the Class II refusal order is stack/document existence →
+`already_superseded` → extension → `hash_conflict` → same-hash 200 no-op → live-wiki-row probe
+(`409 source_not_updatable`), all inside the writes-nothing read transaction; (3) the port gains an
+ADDITIVE read-only `WikiSourceProbe` dependency defaulting to always-false (`noWikiCorpusRow` in
+`replace-wiki-source.ts`), implemented by `hasLiveSourceDocument` beside
+`updateSourceDocumentContent` (`packages/wiki/src/dimensions/wiki/source-document-content.ts:55`,
+same subpath export, same `bindStack` GUC binding, plain SELECT on `wiki.source_documents` by
+`stack_id` + `source_identity` + `retracted_at is null`) and injected in
+`packages/api/src/host/server.ts:587`; (4) `writeReplacement` writes bytes to disk ONLY when
+`target.documentClass === "upload"`, so Class II never performs `fs.write` on `storage_path`
+(confirmed: the sole `writeBytesToStorage` call in `replace-write.ts` is now line 160 inside
+`finishReplacement` behind `if (write.target.documentClass === "upload")`; the old call was
+`replace-write.ts:173` at the end of `writeReplacement`; every earlier step — `persistChunks`,
+`deleteSurplusChunks`, `forgetExtractedChunkLedger` (uses `storage_path` only as the ledger source
+key, no disk read), `declareReplacement`, `reconcileDocumentAttributions`, `updateDocumentContent`
+— works from in-memory bytes and the transaction); (5) Class II persistence is the live
+`wiki.source_documents` update (`content`, `content_hash`, `size_bytes`, `changed_at`,
+`fenced_blocks` via the updater), on success `wikiSource: "updated"` / `wikiSourceUpdated: true`,
+and `not_linked` stays a Class I outcome only; (6) belt-and-braces: if the write transaction's
+Class II update returns `false`, `writeReplacement` throws the typed `SourceNotUpdatableError`
+inside the transaction so the transaction ROLLS BACK, and `replace.ts` maps it to the same
+`409 source_not_updatable`; (7) a same-hash Class II replacement is the existing `200 no-op` with
+`wikiSource: "unchanged"` and does not consult the probe (nothing to persist); a deployment with no
+wiki corpus refuses Class II honestly with `source_not_updatable`.
+
+Files: `packages/llmwiki-kg/ts/src/routes/documents/replace-target.ts`, `replace-write.ts`,
+`replace-wiki-source.ts`, `replace-error.ts`, `replace.ts`, `router.ts`, `replace-harness.ts`
+(`tenantRows` exported for reuse, no fixture added there),
+`replace-source-document.test.ts` (new, 13 cases),
+`packages/wiki/src/dimensions/wiki/source-document-content.ts`,
+`packages/api/src/host/server.ts`, `docs/ingest-api-contract.md` (§6.3),
+`docs/openapi/ingest.openapi.json` (enum + CLASS II prose + refreshed anchors
+`router.ts:105` and `replace-error.ts:91`).
+
+Covered S#: S2 (as amended by L7, Class II half), S7, S8. PRESERVE: Class I suites unchanged.
+
+Evidence, all observed on this branch (path `$HOME/.nvm/versions/node/v24.21.0/bin` first):
+- RED: `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/routes/documents/replace-source-document.test.ts`
+  → `1 failed (1)` file, `13 failed (13)` tests before implementation (Class II `.md`/`.MD`/
+  `.markdown` answered the old generic 409, refusals lacked the Class II detail and
+  `source_not_updatable`, and no probe was consulted).
+- GREEN: focused seven suites (`replace-source-document.test.ts replace-extension.test.ts
+  replace.test.ts replace-probes.test.ts replace-wiki-source.test.ts replace-reconcile.test.ts
+  replace-method.test.ts`) → `7 passed (7)` files, `66 passed (66)` tests (13 + 8 + 15 + 9 + 14 + 6
+  + 1), exit 0.
+- Parity + mutation + census: `packages/api/src/parity/openapi-ingest`,
+  `test/no-generic-graph-mutation.test.ts`,
+  `packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts` → `11 passed (11)` files,
+  `79 passed (79)` tests, exit 0.
+- `corepack pnpm exec tsc --noEmit` → exit 0; `corepack pnpm run typecheck:kg` → 841 files checked,
+  0 diagnostics, no regression, exit 0; `corepack pnpm run typecheck:foundation` → exit 0;
+  `corepack pnpm run build` → exit 0.
+- `corepack pnpm run typecheck:tests` → exit 1 on the same two BASE entries only
+  (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`), no entry
+  in a changed file.
+- `corepack pnpm run lint` → exit 1 with the same 10 pre-existing violations in the same 7
+  untouched files and 0 in changed files (a first run measured the new suite at 521 lines; it was
+  compacted to 354 code lines and the untouched-violation list is unchanged).
+- `FALLOW_BASE=3dca1bd3 corepack pnpm run fallow:kg` → exit 0, `0 dead-code, 0 complexity, 0
+  duplication introduced` (first run measured one unused export and four clone groups —
+  `tenantRows` reused from `replace-harness.ts`, the block insert unified in `placeBlock`, and a
+  repeated refusal block extracted as `expectRefusedBeforeProvider`). `FALLOW_BASE=3dca1bd3
+  corepack pnpm run fallow:ci` → exit 0, `0 dead-code, 0 complexity, 0 duplication introduced`.
+
+Risk: item 1 (an accepted Class II replacement retires stale subjects irreversibly in the
+append-only `graph_events` log and overwrites the live wiki corpus row's content and derived
+`wiki.fenced_blocks` in the same transaction; a missing live row is refused before any provider
+call, and a row vanishing between probe and write rolls the whole transaction back).
+
+Follow-up (independent verifier probes) — added
+`packages/wiki/src/dimensions/wiki/source-document-probes.test.ts` (6 cases over the production
+`hasLiveSourceDocument`: live, absent, other identity, other stack, retracted + updater agreement,
+writes nothing) and `packages/api/src/host/documents-replace-class2-probes.test.ts` (7 cases
+through the real `createGraphApp()` with the real probe and updater: `.md`, `.MD`, `.pdf`,
+no live row, retracted row, same-hash no-op, `hash_conflict` before the probe); combined run
+`2 passed (2)` files, `13 passed (13)` tests. Also corrected the `createDocumentsRouter` citation in
+`docs/ingest-api-contract.md` from `routes/documents/router.ts:87-110` to the verified range
+`84-114` (no other prose changed; `router.ts` was not edited, so no OpenAPI anchor moved). T7 stays
+done, `Commit: pending close-out`.

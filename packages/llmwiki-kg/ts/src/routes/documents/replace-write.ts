@@ -2,8 +2,18 @@
  * @file packages/llmwiki-kg/ts/src/routes/documents/replace-write.ts
  * @description Step 4: the replacement's single write transaction — chunks in place, surplus chunk
  * rows deleted, the source's chunk-reuse ledger forgotten, the new content's subjects declared, the
- * stale ones reconciled, the row's content-derived columns updated and the bytes written to the path
- * the document already owned.
+ * stale ones reconciled, the row's content-derived columns updated and, for a Class I upload
+ * document ONLY, the bytes written to the path it already owned.
+ *
+ * ## Why Class II never writes bytes to `storage_path`
+ *
+ * A Class II (source/text) document's `storage_path` is a source identity, not a file: writing the
+ * replacement bytes there would create a stray file beside a value that must stay byte-identical
+ * (`wiki.source_documents.source_identity = stack_documents.storage_path`). Its bytes are used in
+ * memory for the chunk, extraction and reconciliation steps above, and persisted into the live wiki
+ * corpus row by `wikiSourceUpdate`. If that update reports `false` (the row vanished after the read
+ * transaction's probe), the typed error thrown below rolls the WHOLE transaction back so the route
+ * answers the same `409 source_not_updatable` and nothing changes.
  *
  * ## Why one transaction for all of it
  *
@@ -12,12 +22,12 @@
  * half-way through would leave the document neither its old self nor its new one. Everything below
  * runs on the caller's transaction, so a failure anywhere rolls the whole act back.
  *
- * ## Why the bytes are written LAST
+ * ## Why the Class I bytes are written LAST
  *
- * The filesystem is not part of the transaction. Writing the file last means a database failure
- * cannot leave new bytes behind on disk with the old row beside them; the one window that remains is
- * a COMMIT that fails after the file landed, which no ordering removes without a rename dance and
- * which the risk line of this task records rather than hides.
+ * The filesystem is not part of the transaction. Writing the file last (and ONLY for `"upload"`)
+ * means a database failure cannot leave new bytes behind on disk with the old row beside them; the
+ * one window that remains is a COMMIT that fails after the file landed, which no ordering removes
+ * without a rename dance and which the risk line of this task records rather than hides.
  *
  * ## Why the ledger is forgotten whole for this source
  *
@@ -38,6 +48,7 @@ import type { Database } from "../../db.js";
 import { persistChunks } from "../ingest/compile-chunks.js";
 import type { ReplacementExtraction } from "../ingest/replace-extraction.js";
 import { declareReplacement } from "../ingest/replace-extraction.js";
+import { SourceNotUpdatableError } from "./replace-error.js";
 import type { ReplacementTarget } from "./replace-target.js";
 import type { WikiSourceOutcome, WikiSourceUpdate } from "./replace-wiki-source.js";
 
@@ -133,12 +144,34 @@ async function updateDocumentContent(tx: Database, write: ReplacementWrite): Pro
 }
 
 /**
+ * Finishes the act after the corpus update: Class I writes the file and keeps the tri-state true;
+ * Class II writes NO file and requires the corpus update to have landed.
+ *
+ * @param write - The checked target, the replacement bytes and the corpus update's answer.
+ * @param wikiUpdated - Whether a live wiki corpus row was rewritten.
+ * @returns The `wikiSource` the 200 body publishes.
+ * @throws SourceNotUpdatableError when a Class II corpus row vanished before the write.
+ */
+async function finishReplacement(
+  write: ReplacementWrite,
+  wikiUpdated: boolean,
+): Promise<WikiSourceOutcome> {
+  if (write.target.documentClass === "upload") {
+    await writeBytesToStorage(write.file.data, write.target.storagePath);
+    return wikiUpdated ? "updated" : "not_linked";
+  }
+  if (!wikiUpdated) throw new SourceNotUpdatableError(write.target.documentId);
+  return "updated";
+}
+
+/**
  * The write stage: one transaction, one act.
  *
  * @param tx - Transaction the runner opened for the write.
  * @param write - The checked target, the replacement bytes and the new content's extraction.
  * @returns The stored chunk count and the relationships this replacement retired.
- * @throws When the target document is no longer replaceable by the time the write runs.
+ * @throws When the target document is no longer replaceable by the time the write runs, or when a
+ *   Class II document's live wiki corpus row vanished between the read probe and the write.
  */
 export async function writeReplacement(
   tx: Database,
@@ -170,10 +203,6 @@ export async function writeReplacement(
     target.storagePath,
     write.content,
   );
-  await writeBytesToStorage(write.file.data, target.storagePath);
-  return {
-    chunks: chunks.length,
-    retiredEdges: reconciled.retiredEdges,
-    wikiSource: wikiUpdated ? "updated" : "not_linked",
-  };
+  const wikiSource = await finishReplacement(write, wikiUpdated);
+  return { chunks: chunks.length, retiredEdges: reconciled.retiredEdges, wikiSource };
 }

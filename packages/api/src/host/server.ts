@@ -65,7 +65,7 @@ import { listenOn } from "@repo/wiki/http-listen";
 import type { AddressInfo } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp } from "@repo/kg/server";
-import { updateSourceDocumentContent } from "@repo/wiki/dimensions-source-document-content";
+import { hasLiveSourceDocument, updateSourceDocumentContent } from "@repo/wiki/dimensions-source-document-content";
 
 /** The graph sub-app type, derived so this module needs no direct express import. */
 type GraphApp = ReturnType<typeof createApp>;
@@ -579,12 +579,12 @@ export interface HostHandle {
  * The ONE collaborator injected here is the wiki-corpus bridge. This file is the
  * composition root for it because `packages/api` is the only package allowed to
  * name both dimensions: the KG replacement route declares the port
- * (`WikiSourceUpdate`) and never imports the wiki, the wiki dimension owns the
- * statement that rewrites its corpus row in the replacement's own transaction
- * (`updateSourceDocumentContent`), and joining them is what an API host is for.
+ * (`WikiSourceUpdate` + `WikiSourceProbe`) and never imports the wiki, the wiki
+ * dimension owns the corpus write (`updateSourceDocumentContent`) and read probe
+ * (`hasLiveSourceDocument`), and joining them is what an API host is for.
  */
 function createGraphApp(): GraphApp {
-  return createApp({ wikiSourceUpdate: updateSourceDocumentContent });
+  return createApp({ wikiSourceUpdate: updateSourceDocumentContent, wikiSourceProbe: hasLiveSourceDocument });
 }
 
 /**
