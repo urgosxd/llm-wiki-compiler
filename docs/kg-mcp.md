@@ -155,7 +155,7 @@ the nine that do not say why.
 | `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-484` is its whole schema) | — | takes a Stack, a mode and an optional `confirm`, never a class: its three modes operate on stored rows, and none of them selects by verdict |
 | `list_contradictions` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/tools.ts`) | — | reads the contradiction rows, not graph rows: an entity finding and a relationship finding are both `kg_contradiction_findings` rows, and the table carries no verdict to narrow |
 | `list_contradiction_verdicts` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the contradiction EVALUATIONS, not graph rows: one row per candidate the engine was billed for, a withheld one included, and `kg_contradiction_verdicts` carries no graph verdict to narrow |
-| `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
+| `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId`, `status`, and the optional `reason`, `actor` and `refutedBy`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | six statuses record only a status and an instant on one `kg_contradiction_findings` row and touch no graph row; `refuted` retires the named relationship edge(s) by appending `EdgeRetired` events and one `ResolutionRecorded` to the event log, so it applies something without returning rows to narrow |
 | `list_contradiction_blocks` | absent (its whole schema is `stackId` and an optional `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the QUARANTINE rows, not graph rows: a block records that acting on a judgement was suspended, and `kg_contradiction_blocks` carries no graph verdict to narrow |
 | `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | appends a `ResolutionRecorded` event and derives one `kg_contradiction_blocks` row from the fold, not a graph row: no `ontology_entities` or `ontology_relationships` row changes and there are no rows to narrow |
 | `contradiction_veracity` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-veracity.ts`) | — | counts the contradiction EVALUATIONS, not graph rows: `kg_contradiction_verdicts` carries no graph verdict to narrow, and a parameter that hid a class would subtract rows from a population it states |
@@ -820,7 +820,17 @@ client filters on `class` and `rule` instead of choosing a tool.
 
 **Every column the row holds is served**, in the store's own order: `stackId`, `findingId`, `rule`,
 `threat`, `tier`, `class`, `subject`, `message`, `confidence`, `classification`, `severityBand`,
-`explanation`, `evidenceFingerprint`, `status`, `resolvedAt`, `runs`, `firstSeenAt`, `lastSeenAt`.
+`explanation`, `evidenceFingerprint`, `status`, `resolvedAt`, `runs`, `firstSeenAt`, `lastSeenAt`, then
+the three keys appended after `lastSeenAt`: `documentId`, `affectedRelationshipIds` and
+`refutedRelationshipIds` — the last two derived rather than columns of this table. `documentId` is
+the persisted `kg_contradiction_findings.document_id`, a string or `null` — `null` means the write
+carried no provenance, never `""` and never an omitted key. `affectedRelationshipIds` is EVERY relationship side the finding names
+(`kg_contradiction_affected_rows` with `row_kind = 'relationship'`, with no retired filter), and
+`refutedRelationshipIds` is the subset of those whose `ontology_relationships.retired_at` is not
+null. Both arrays are sorted in code units and are `[]` when the finding names none — `[]` means
+none, never "not measured" — so `refutedRelationshipIds` is always a subset of
+`affectedRelationshipIds`. A caller offering which side to refute reads `affectedRelationshipIds`;
+a caller showing what was retired reads `refutedRelationshipIds`.
 Nothing is invented: `confidence`, `classification`, `severityBand` and `explanation` are the model's
 own answer and the assessor's deterministic sentence about it, stored in the four nullable columns
 `migration_contradiction_judgement.sql` adds — they were dropped before persistence until S3, which
@@ -846,8 +856,9 @@ record now carries the judgement on `byDimension.kg.contradictions`
 (`docs/ingest-lint-contract.md`): one UNCAPPED question per `HIGH`, each with its `kgf:` finding id
 and, while the block is open, the `res_` token `resolve_contradiction_block` takes; and the
 non-grave judgements capped at 1000 with `omittedCount` beside them. Nothing about RESOLUTION moved:
-there is still no HTTP route and no job action, and the two MCP tools above are still the only way
-to answer a finding or close a block. The rows are the SAME `kg_contradiction_findings` rows this
+there is still no job action, and the two tools above — each with its own HTTP twin — are still the
+only way to answer a finding or close a block. The rows are the SAME `kg_contradiction_findings`
+rows this
 tool reads — the assessment persists them before the job record is built — so a client that has a
 job and a client that has `list_contradictions` are looking at one store.
 
@@ -1031,27 +1042,82 @@ never collapse into one answer. No LLM call is made on either transport and noth
 #### `resolve_contradiction`: the verdict a human records
 
 `resolve_contradiction` records a human's decision about **one stored contradiction finding**: a
-`status` and the instant, and nothing else (`packages/llmwiki-kg/ts/src/mcp/resolve-contradiction.ts`
-is the handler, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` its registry entry, and
+`status` and the instant, plus — for the `refuted` verdict only — the ground and the relationship
+sides it retires (`packages/llmwiki-kg/ts/src/mcp/resolve-contradiction.ts` is the handler,
+`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` its registry entry, and
 `packages/llmwiki-kg/ts/src/mcp/dispatch.ts` its dispatch arm). Its HTTP twin is
 `POST /stacks/:stackId/contradictions/:findingId/resolve`
-(`packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts`), and both go through ONE writer,
-`resolveContradictionFinding` (`packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts`).
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts`), and both go through ONE writer of the
+finding row, `resolveContradictionFinding`
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts`); the `refuted` verdict's act is
+`refuteContradictionFinding` (`packages/llmwiki-kg/ts/src/core/lint/contradiction-refutation.ts`),
+which flips the row with that same function and then appends the events.
 
 **The statuses are a closed union, not a database constraint.**
 `reported | keep_both | mark_disputed | supersede | reject_claim | request_more_evidence |
-human_review` is the column's vocabulary (`ContradictionFindingStatus`), and only the SIX verdicts
-are accepted as a resolution: `reported` names the state before any human decided, so resolving a
-row back to it is refused. The table carries no `check` constraint on purpose — a new one over live
-rows is a migration failure waiting for the first value an older derivation left behind — so the
-union is enforced by the type system and by the two boundaries that parse a caller's input: an MCP
-`status` outside the six is an argument error, and an HTTP body naming one is a `422` on
+human_review | refuted` is the column's vocabulary (`ContradictionFindingStatus`), and only the
+SEVEN verdicts are accepted as a resolution: `reported` names the state before any human decided, so
+resolving a row back to it is refused. The table carries no `check` constraint on purpose — a new one
+over live rows is a migration failure waiting for the first value an older derivation left behind —
+so the union is enforced by the type system and by the two boundaries that parse a caller's input:
+an MCP `status` outside the seven is an argument error, and an HTTP body naming one is a `422` on
 `["body", "status"]`.
 
-**It records a decision; it never applies one.** No entity, no relationship and no version is
-deleted, rewritten or re-versioned by this call: `supersede` and `reject_claim` are names for what a
-human decided, and the graph is untouched. A client that read `supersede` as "apply the
-supersession" would report a repair that never happened.
+**The body is `{status, reason?, actor?, refutedBy?}`, and its requirement is conditional on the
+verdict.** `reason` and `actor` are REQUIRED non-blank strings when `status` is `refuted`; for the
+other six verdicts they stay optional and are ignored exactly as before, and a missing or blank one
+is an argument error over MCP (`isError` set, `Error: '<field>' must be provided.` / `must be a
+string.` / `must not be blank.`) and the route's existing `422` validation envelope on
+`["body", "reason"]` or `["body", "actor"]` over HTTP. `refutedBy` is an optional array of
+relationship ids (`ontology_relationships.id`, uuid text), deduplicated, and every id must be one of
+the finding's affected relationship sides (`kg_contradiction_affected_rows` where
+`row_kind = 'relationship'`): omitted, it defaults to the single affected side when the finding names
+exactly one; a finding with two relationship sides requires `refutedBy`, and a `refutedBy` supplied
+but empty after deduplication is refused too.
+
+**Six statuses record a decision and never apply it.** `keep_both`, `mark_disputed`, `supersede`,
+`reject_claim`, `request_more_evidence` and `human_review` write the status and the instant on the
+finding row and nothing else: no entity, no relationship and no version is deleted, rewritten or
+re-versioned by them, no event is appended, and the graph is untouched. A client that read
+`supersede` as "apply the supersession" would report a repair that never happened.
+
+**`refuted` is the one verdict that applies something, in ONE transaction.** The finding row is
+read, its affected relationship sides are derived and `refutedBy` is validated BEFORE anything is
+written, so a refused call changes nothing. Then, in one transaction: the finding flips to `refuted`
+with `resolved_at` under the same `status = 'reported'` predicate; for each effective relationship id
+the stored edge identity (`from`, `to`, `type`, `polarity`, `modality`) is read from
+`ontology_relationships` — a read, never a write — and when its `retired_at` is null ONE
+`EdgeRetired` is appended through `edgeRetirement` and the KG emitter with the body's `reason` and
+`actor`, then `projectStack` projects the mark so the retired edge is no longer served while its row
+still exists; and ONE `ResolutionRecorded` is appended through `appendResolutionRecorded`
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-store.ts`) with the finding's
+affected rows as `sides`, `decision: "rejected"`, the `reason` and the `actor`. There is no direct
+CRUD on `ontology_*`, `graph_events` stays append-only, no row is deleted and no migration was
+added.
+
+**An already-retired edge is idempotent; an already-refuted finding is not.** An affected edge that
+already carries `retired_at` gets NO second `EdgeRetired`, while the finding is still refuted and
+the `ResolutionRecorded` is still appended, because the decision itself is a fact the log did not
+hold yet. A finding that is already `refuted` answers `already_resolved` (`409`) like any other
+standing verdict: the first verdict stands.
+
+**A HIGH block is NOT auto-closed by a refutation.** The act never calls `projectResolution` and
+never writes `kg_contradiction_blocks`: an open block on the same finding stays open, and the rows it
+withholds stay withheld, until someone answers it through `resolve_contradiction_block`. The
+historical evidence of a refutation is the event log (`EdgeRetired` plus `ResolutionRecorded`) and
+the finding's own `status` and `resolved_at`.
+
+**Refusals carry their code verbatim, and the HTTP status follows what the refusal depends on.**
+`404` `stack_not_found` and `finding_not_found`; `409` `already_resolved` and `no_refutable_claim` (a
+`refuted` verdict on a finding whose affected rows name zero relationship sides would leave a
+refutation with no retired edge); `422` body shape (unknown `status`, a missing or blank `reason` or
+`actor` when `refuted`, a malformed `refutedBy`) and the two domain refusals decided against the
+row's sides: `not_an_affected_relationship` (a `refutedBy` id — including a non-uuid string — that is
+not an affected side) and `refuted_by_required` (two or more relationship sides with `refutedBy`
+omitted, or empty after deduplication). Over HTTP a refusal body stays the router's `{detail:
+message}` envelope and the message contains the code verbatim; over MCP a domain refusal is a payload
+with `isError` unset and `reason` equal to the code, while an argument error is an `isError`
+`errorResult`.
 
 **A second resolution is refused, and the first verdict stands.** Only a row still in `reported`
 can be resolved — the transition rule lives in the `UPDATE`'s own predicate
@@ -1062,18 +1128,24 @@ can reconstruct. An id no row carries answers `finding_not_found`; both refusals
 `detail`. A recorded verdict answers `200` with the payload itself, exactly as the two transports
 serve it.
 
+**The answer shape is the same on both transports and grew one key.** `{ outcome, findingId,
+status, reason, resolvedAt, message, refutedRelationshipIds }` — today's six keys unchanged and
+`refutedRelationshipIds` appended LAST on every answer, carrying the stored finding's derived
+retired subset when a row exists and `[]` when no row carries the id. `status` carries the row's
+current status (`"refuted"` after the act) or `null`.
+
 **No `resolved_by`, and the absence is a decision.** Nothing on either transport authenticates an
 ACTOR: the HTTP surface checks a shared API key (`packages/llmwiki-kg/ts/src/auth.ts`), which names
 no person, and MCP carries no caller identity at all. A `text` column filled from the request would
 hold whatever a client typed and would read later as evidence of who decided, which these surfaces
 cannot establish. The column arrives when actor identity does.
 
-The ANSWER still records an actor, and it records it as PROVIDED, NOT VERIFIED. Answering a block
-appends a `ResolutionRecorded` event carrying the pair the finding named, the decision, the reason,
-the instant and the caller-supplied `actor` (S2, Q4) — the actor is a label the caller states, kept
-in the append-only log and never in a column, and the log records who SAID they acted without
-being able to prove it. The stamp is unchanged: still no `resolved_by` column, still no
-authenticated identity on either transport.
+The ANSWER still records an actor, and it records it as PROVIDED, NOT VERIFIED. Answering a block —
+and refuting a claim — appends a `ResolutionRecorded` event carrying the rows the finding named, the
+decision, the reason, the instant and the caller-supplied `actor` (S2, Q4) — the actor is a label
+the caller states, kept in the append-only log and never in a column, and the log records who SAID
+they acted without being able to prove it. The stamp is unchanged: still no `resolved_by` column,
+still no authenticated identity on either transport.
 
 **The policy is not consulted here, and it never will be by itself.**
 `proposeResolution` (`packages/llmwiki-kg/ts/src/core/lint/contradiction-policy.ts`) is a pure,

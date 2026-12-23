@@ -589,3 +589,56 @@ A refusal payload is `{ outcome: "refused", documentId, reason, message }` — a
 `already_superseded`) are the only ones the tool answers. `document_not_found` covers an absent row,
 a forgotten row (`forgotten_at is not null`) and a `documentId` that is not a uuid, which is
 answered before any query so raw SQL never leaks as an internal error.
+
+## A refuted finding names its retired edges, and a refusal never closes a block
+
+`list_contradictions` and its HTTP twin `GET /stacks/:stackId/contradictions` serve the finding DTO
+with three keys APPENDED after `lastSeenAt`: `documentId`, `affectedRelationshipIds` and
+`refutedRelationshipIds`. Do not reorder them, do not drop them when empty, and do not re-derive
+them per reader: one store read (`readContradictionFindings` in
+`core/lint/contradiction-store.ts`) produces all three, and the two arrays are derived by ONE
+statement per read call — never one query per finding.
+
+`documentId` is the persisted `kg_contradiction_findings.document_id` verbatim — a string or `null`.
+`null` means the write carried NO provenance, and it is never `""` and never an omitted key. Do not
+"helpfully" fall back to `""` or to the first affected document: no provenance is a real state the
+assessment can be in.
+
+The two arrays carry two different questions and must not be collapsed. `affectedRelationshipIds` is
+EVERY relationship side the finding names (`kg_contradiction_affected_rows` where
+`row_kind = 'relationship'`, with NO retired filter); `refutedRelationshipIds` is the subset of
+those whose `ontology_relationships.retired_at` is not null. Both are sorted by code unit and are
+`[]` when none — `[]` means "none", never "not measured", which is why the key is present on every
+row rather than omitted. A consumer offering which side to refute reads `affectedRelationshipIds`;
+one showing what was retired reads `refutedRelationshipIds`.
+
+`resolve_contradiction` and `POST /stacks/:stackId/contradictions/:findingId/resolve` accept
+`{ status, reason?, actor?, refutedBy? }`. `reason` and `actor` are REQUIRED non-blank ONLY when
+`status` is `refuted`; for the other six statuses they stay optional and ignored, and that asymmetry
+is deliberate — the log is the only place they live. A missing or blank one when `refuted` is a
+refusal that changes nothing: over MCP an `isError` argument error (`Error: '<field>' must be
+provided.` / `must be a string.` / `must not be blank.`), over HTTP the route's `422` validation
+envelope on `["body", "reason"]` or `["body", "actor"]`.
+
+A refusal is never a partial write, and its HTTP status follows what the refusal depends on. `404`
+`stack_not_found` and `finding_not_found`; `409` `already_resolved` and `no_refutable_claim` (a
+`refuted` verdict on a finding whose affected rows name zero relationship sides — a refutation with
+no retired edge cannot stand); `422` body shape (unknown `status`, a missing or blank `reason` or
+`actor` when `refuted`, a `refutedBy` that is not an array of strings) and the two domain refusals
+decided against the row's sides (`not_an_affected_relationship`, `refuted_by_required`). The split
+is deliberate: row-dependent argument refusals answer `422`, state refusals answer `409`. Over HTTP the body
+stays the router's `{detail: message}` envelope and the message contains the code verbatim; over MCP
+a domain refusal is a payload with `isError` unset and `reason` equal to the code, while an argument
+error is an `isError` `errorResult`.
+
+The resolve answer is `{ outcome, findingId, status, reason, resolvedAt, message,
+refutedRelationshipIds }`: today's six keys unchanged and `refutedRelationshipIds` LAST on EVERY
+answer — the stored finding's derived retired subset when a row exists, `[]` when no row carries the
+id. Do not make it conditional on a recorded verdict: a refusal about a row that exists carries that
+row's retired subset too.
+
+Refuting a claim NEVER closes an open `HIGH` block. The `refuted` act does not call
+`projectResolution` and never writes `kg_contradiction_blocks`: an open block on the same finding
+stays open — and its rows stay withheld — until someone answers it through
+`resolve_contradiction_block`. The historical evidence of a refutation is the event log (`EdgeRetired`
+plus one `ResolutionRecorded` with decision `rejected`) and the finding's own `status`/`resolved_at`.

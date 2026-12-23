@@ -424,17 +424,23 @@ the public builder `resolutionRecorded` (`core/kg-events/emissions.ts`). That bu
 refuses a blank finding id, reason, actor or side row id, or a side count other than one or two,
 naming the missing part.
 
-**The block answer is the producer (T5).** `resolveContradictionBlock`
-(`core/lint/contradiction-quarantine-store.ts`) appends one `ResolutionRecorded` event through
-`createKgEmitter` — the sides derived from `kg_contradiction_affected_rows` for the block's finding,
-the decision, the reason, the actor and the envelope's `occurredAt` — folds it through the
-projector's own `recordResolution` arm, and projects the folded resolution onto
+**The block answer and the refutation are the producers (T5).** Both append through ONE helper,
+`appendResolutionRecorded` (`core/lint/contradiction-quarantine-store.ts`), which builds the payload
+with `resolutionRecorded` — the sides derived from `kg_contradiction_affected_rows` for the finding,
+the decision, the reason, the actor and the envelope's `occurredAt` — and appends it through
+`createKgEmitter`. `resolveContradictionBlock` (same file) then folds the event through the
+projector's own `recordResolution` arm and projects the folded resolution onto
 `kg_contradiction_blocks`: `status` is the recorded decision and `resolved_at` is the recorded
 instant, one-way where the block is still `open`. So `justified` lifts the quarantine through the
-unchanged predicate and `rejected` keeps the hold, with no second decision mechanism. The reason and
-the actor stay in the log only: `note` is never written, `graph_events` is append-only, and no row of
-`ontology_entities` or `ontology_relationships` is touched. The block answer adds NO MCP tool, NO
-graph-mutation operation, and no `schema.sql` edit: there is still no `resolved_by` column.
+unchanged predicate and `rejected` keeps the hold, with no second decision mechanism. The `refuted`
+verdict (`core/lint/contradiction-refutation.ts`) appends ONE `ResolutionRecorded` with decision
+`rejected` beside its `EdgeRetired` events, and it never calls `projectResolution`: a refutation
+writes no `kg_contradiction_blocks` row and leaves an open block open, so the log is the evidence.
+The reason and the actor stay in the log only: `note` is never written, `graph_events` is
+append-only, and neither producer issues a write of its own to a row of `ontology_entities` or
+`ontology_relationships` (the refutation's edge marks arrive through `EdgeRetired` and the single
+projector). The block answer adds NO MCP tool, NO graph-mutation operation, and no `schema.sql` edit:
+there is still no `resolved_by` column.
 
 Because it is produced, `ResolutionRecorded` left `UNPRODUCED_KINDS` (`writer-inventory.ts`). It is
 NOT a row of `WRITER_INVENTORY`: that inventory measures writers of the four projection tables and
