@@ -11,14 +11,17 @@
  * the checks run in a transaction that writes nothing and the handler stops before the provider is
  * called. A refused replacement therefore costs no embedding, no extraction call and no disk write.
  *
- * ## Why the extension check is the storage path itself
+ * ## Why the extension check reads the stored path's shape (two classes, S2 as amended)
  *
- * The kept path is `<UPLOAD_DIR>/<stackId>/<documentId><ext>` and `getStoragePath` is the one
- * derivation that produced the stored value at upload. Re-deriving the path for the replacement's
- * filename and comparing it to `storage_path` is therefore the exact question S2 asks — "would this
- * filename move the path?" — with no second definition of what an extension is. A filename whose
- * extension differs answers `409 extension_mismatch`; the stored bytes are never written at a new
- * path and the old path is never moved.
+ * `stack_documents.storage_path` distinguishes two classes of document, and this route treats them
+ * differently from the extension refusal onward. Class I is an upload document whose path is
+ * `<UPLOAD_DIR>/<stackId>/<documentId>` plus at most one `.<suffix>` segment: its extensions are
+ * compared by `normalizeExtension` (lowercase, `md` == `markdown`), an extensionless upload document
+ * accepts `.md`/`.markdown`, and `storage_path` is never rewritten. Class II is a source/text
+ * document whose path is the source identity (never under `UPLOAD_DIR`); this task keeps today's
+ * refusal for it (`409 extension_mismatch`) and carries its class on `ReplacementTarget` so the
+ * next task can branch without re-deriving the shape. Any path that fits neither class falls into
+ * Class II, never into an upload this route may write bytes to.
  *
  * ## Why the hash conflict reads rows a forgotten document still holds
  *
@@ -29,7 +32,14 @@
  */
 import { sql } from "drizzle-orm";
 
-import { MAX_UPLOAD_BYTES, computeSha256, getStoragePath } from "../../core/files.js";
+import {
+  MAX_UPLOAD_BYTES,
+  classifyStoragePath,
+  computeSha256,
+  fileExtension,
+  normalizeExtension,
+} from "../../core/files.js";
+import type { DocumentClass, StorageClassification } from "../../core/files.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
 import type { ReplacementPreparation } from "./replace-request.js";
@@ -47,6 +57,10 @@ export interface ReplacementTarget {
   readonly ontology: unknown;
   /** The SHA-256 of the replacement bytes, computed once here. */
   readonly sourceHash: string;
+  /** Which document class the stored path shape identifies: Class I `"upload"`, otherwise `"source"`. */
+  readonly documentClass: DocumentClass;
+  /** The canonical stored extension of a Class I row; empty for an extensionless upload or Class II. */
+  readonly storedExtension: string;
 }
 
 /** What step 2 answered: a refusal, the same-hash no-op, or the target to replace. */
@@ -149,44 +163,70 @@ async function hashHolder(
   return rows[0]?.id;
 }
 
+/** The fixed 409 sentence an incompatible extension answers. */
+const EXTENSION_MISMATCH_DETAIL =
+  "Replacement file extension does not match the stored document extension";
+
+/** The `409 extension_mismatch` both document classes answer for an incompatible replacement. */
+function extensionRefusal(): TargetResolution {
+  return {
+    kind: "refusal",
+    refusal: {
+      status: 409,
+      code: "extension_mismatch",
+      detail: EXTENSION_MISMATCH_DETAIL,
+    },
+  };
+}
+
+/** The `409 already_superseded` a frozen target answers. */
+function supersededRefusal(documentId: string): TargetResolution {
+  return {
+    kind: "refusal",
+    refusal: {
+      status: 409,
+      code: "already_superseded",
+      detail: `Document ${documentId} is already superseded`,
+    },
+  };
+}
+
 /**
- * The refusals the document's own state answers, in the order S2 lists them.
+ * The extension rule: Class I compares canonical extensions (with markdown accepted against an
+ * extensionless upload); Class II is still refused here, with T7 owning its own branch.
  *
- * @param row - The target row, or `undefined` when this Stack holds none.
- * @param stackId - The Stack the path named.
- * @param documentId - The document the path named.
+ * @param classification - The target row's class and canonical stored extension.
  * @param file - The uploaded replacement, for its filename's extension.
- * @returns The refusal, or `undefined` when the document may be replaced.
+ * @returns The refusal, or `undefined` when the extension is compatible.
  */
-function documentRefusal(
-  row: TargetRow | undefined,
-  stackId: string,
-  documentId: string,
+function extensionRefusalFor(
+  classification: StorageClassification,
   file: { readonly filename: string },
 ): TargetResolution | undefined {
-  if (row === undefined || row.forgotten) return documentMissing(stackId, documentId);
-  if (row.superseded) {
-    return {
-      kind: "refusal",
-      refusal: {
-        status: 409,
-        code: "already_superseded",
-        detail: `Document ${documentId} is already superseded`,
-      },
-    };
-  }
+  if (classification.documentClass === "source") return extensionRefusal();
   const filename = file.filename === "" ? "unknown" : file.filename;
-  if (getStoragePath(stackId, documentId, filename) !== row.storage_path) {
-    return {
-      kind: "refusal",
-      refusal: {
-        status: 409,
-        code: "extension_mismatch",
-        detail: "Replacement file extension does not match the stored document extension",
-      },
-    };
-  }
-  return undefined;
+  const uploadExtension = normalizeExtension(fileExtension(filename));
+  if (uploadExtension === classification.storedExtension) return undefined;
+  if (classification.storedExtension === "" && uploadExtension === "md") return undefined;
+  return extensionRefusal();
+}
+
+/** Builds the ready target carrying the row's class and canonical stored extension. */
+function replacementTarget(
+  row: TargetRow,
+  sourceHash: string,
+  classification: StorageClassification,
+): ReplacementTarget {
+  return {
+    stackId: row.stack_id,
+    documentId: row.id,
+    storagePath: row.storage_path,
+    stackName: row.stack_name,
+    ontology: row.stack_ontology,
+    sourceHash,
+    documentClass: classification.documentClass,
+    storedExtension: classification.storedExtension,
+  };
 }
 
 /**
@@ -201,6 +241,7 @@ async function hashOutcome(
   tx: Database,
   row: TargetRow,
   file: { readonly data: Uint8Array },
+  classification: StorageClassification,
 ): Promise<TargetResolution> {
   const sourceHash = computeSha256(file.data);
   if (sourceHash === row.source_hash) {
@@ -222,17 +263,7 @@ async function hashOutcome(
       },
     };
   }
-  return {
-    kind: "ready",
-    target: {
-      stackId: row.stack_id,
-      documentId: row.id,
-      storagePath: row.storage_path,
-      stackName: row.stack_name,
-      ontology: row.stack_ontology,
-      sourceHash,
-    },
-  };
+  return { kind: "ready", target: replacementTarget(row, sourceHash, classification) };
 }
 
 /**
@@ -262,5 +293,10 @@ export async function resolveTarget(
   if (bounds !== undefined) return { kind: "refusal", refusal: bounds };
   await bindCallerStack(tx, stackId, null);
   const row = await targetRow(tx, stackId, documentId);
-  return documentRefusal(row, stackId, documentId, file) ?? (await hashOutcome(tx, row as TargetRow, file));
+  if (row === undefined || row.forgotten) return documentMissing(stackId, documentId);
+  if (row.superseded) return supersededRefusal(documentId);
+  const classification = classifyStoragePath(row.storage_path, stackId, documentId);
+  const extensionRefused = extensionRefusalFor(classification, file);
+  if (extensionRefused !== undefined) return extensionRefused;
+  return await hashOutcome(tx, row, file, classification);
 }

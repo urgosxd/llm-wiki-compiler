@@ -19,7 +19,7 @@
  * | Limits + Starlette detail strings | `files/constants.ts` |
  * | Shapes a parsed form takes | `files/types.ts` |
  * | SHA-256 of an upload | `files/hashing.ts` |
- * | Storage paths + writing to disk | `files/storage.ts` |
+ * | Storage paths, document classes + extensions, writing to disk | `files/storage.ts` |
  * | Truncation detection + UTF-8 probing | `files/truncation.ts` |
  * | Whether ingest can read these bytes | `files/text-signal.ts` |
  * | Header/Content-Type parameter parsing | `files/headers.ts` |
@@ -70,7 +70,14 @@ export type { UploadedFile, UploadFormResult } from "./files/types.js";
 
 export { computeSha256 } from "./files/hashing.js";
 
-export { getStoragePath, writeBytesToStorage } from "./files/storage.js";
+export {
+  classifyStoragePath,
+  fileExtension,
+  getStoragePath,
+  normalizeExtension,
+  writeBytesToStorage,
+} from "./files/storage.js";
+export type { DocumentClass, StorageClassification } from "./files/storage.js";
 
 export { checkTruncation, tryDecodeAsText } from "./files/truncation.js";
 export type { TruncationCheck } from "./files/truncation.js";

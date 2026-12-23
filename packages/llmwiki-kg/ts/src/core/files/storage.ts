@@ -1,6 +1,7 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/files/storage.ts
- * @description Storage-path derivation and writing an upload to disk.
+ * @description Storage-path derivation, document-class classification, extension normalisation and
+ * writing an upload to disk.
  *
  * Split out of `core/files.ts` as its own unit because it is the only part of
  * the upload core that touches the filesystem and the Python `PurePosixPath`
@@ -59,6 +60,75 @@ export function getStoragePath(
   filename: string,
 ): string {
   return `${UPLOAD_DIR}/${stackId}/${documentId}${posixSuffix(filename)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Extensions and document classes
+// ---------------------------------------------------------------------------
+
+/**
+ * Canonical form of one extension for comparison: lowercase, leading dot optional, and
+ * `markdown` folded to `md`. Returns `""` for an absent extension.
+ *
+ * @param extension - An extension with or without its leading dot, in any case.
+ * @returns The canonical extension without a dot (`"md"`, `"txt"`, …), or `""`.
+ */
+export function normalizeExtension(extension: string): string {
+  const bare = extension.startsWith(".") ? extension.slice(1) : extension;
+  const lower = bare.toLowerCase();
+  return lower === "markdown" ? "md" : lower;
+}
+
+/**
+ * The extension of a filename as `posixSuffix` derives it: its leading dot included, raw case, or
+ * `""` when the filename has none. Normalise it with {@link normalizeExtension} before comparing.
+ *
+ * @param filename - The original upload filename.
+ * @returns The raw suffix (for example `".MD"`), or `""`.
+ */
+export function fileExtension(filename: string): string {
+  return posixSuffix(filename);
+}
+
+/** Which of the two stored-document classes a `storage_path` shape identifies. */
+export type DocumentClass = "upload" | "source";
+
+/** A stored row's class and its canonical stored extension (empty when it has none). */
+export interface StorageClassification {
+  readonly documentClass: DocumentClass;
+  readonly storedExtension: string;
+}
+
+/**
+ * Classifies a stored document from its `stack_documents.storage_path` shape alone.
+ *
+ * Class I (`"upload"`) is `<UPLOAD_DIR>/<stackId>/<documentId>` optionally followed by ONE `.<suffix>`
+ * segment, whose canonical extension is the stored extension. Class II (`"source"`) is every other
+ * shape — the storage_path is a source identity, never a file a replacement may write — INCLUDING
+ * any future third shape, so a path that merely shares the upload prefix with a subdirectory
+ * remainder is never mistaken for an upload.
+ *
+ * @param storagePath - The stored `stack_documents.storage_path`.
+ * @param stackId - The Stack the saved path is expected to name.
+ * @param documentId - The document the saved path is expected to name.
+ * @returns The row's class and canonical stored extension.
+ */
+export function classifyStoragePath(
+  storagePath: string,
+  stackId: string,
+  documentId: string,
+): StorageClassification {
+  const prefix = `${UPLOAD_DIR}/${stackId}/${documentId}`;
+  if (!storagePath.startsWith(prefix)) {
+    return { documentClass: "source", storedExtension: "" };
+  }
+  const remainder = storagePath.slice(prefix.length);
+  const singleDotSegment =
+    remainder.startsWith(".") && remainder.length > 1 && !remainder.includes("/");
+  if (remainder === "" || singleDotSegment) {
+    return { documentClass: "upload", storedExtension: normalizeExtension(remainder) };
+  }
+  return { documentClass: "source", storedExtension: "" };
 }
 
 /**

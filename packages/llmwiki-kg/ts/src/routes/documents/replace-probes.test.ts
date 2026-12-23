@@ -2,6 +2,8 @@
  * @file packages/llmwiki-kg/ts/src/routes/documents/replace-probes.test.ts
  * @description Independent probes (S2, S3): auth/path-parameter edges, extension case and
  * extensionless documents, hash conflict against a forgotten sibling, non-UTF8 and whitespace.
+ * The two extension cases were updated by T6's S2 amendment (lowercase comparison, extensionless
+ * upload accepting `.md`); every other assertion is untouched.
  *
  * Every case was supplied by the independent verification of T2 and is kept verbatim in substance:
  * only the formatting the repo's function-size limit requires, the typed `wrap` collaborator the
@@ -29,6 +31,7 @@ import {
 import {
   chunkRows,
   cleanReplaceSuite,
+  documentRow,
   freshReplaceApp,
   putFile,
   snapshot,
@@ -96,25 +99,33 @@ it.skipIf(skipReason !== false)("S2: malformed path parameters answer the pydant
   expect(detail.map((d) => d.loc.join("."))).toEqual(["path.stackId", "path.documentId"]);
 });
 
-it.skipIf(skipReason !== false)("S2: a different extension CASE is 409 extension_mismatch", async () => {
+it.skipIf(skipReason !== false)("S2: a different extension CASE is accepted (lowercase)", async () => {
   const target = await uploadedText();
-  const before = await snapshot(target.stackId, target.id, target.storagePath);
+  const before = await documentRow(target.stackId, target.id);
+  setToolResponse([ANSWER]);
   const r = await putFile(app, target.stackId, target.id, "new body\n", "notes.TXT");
-  expect(r.status).toBe(409);
-  expect(r.body).toEqual({
-    detail: "Replacement file extension does not match the stored document extension",
-    code: "extension_mismatch",
-  });
-  expect(await snapshot(target.stackId, target.id, target.storagePath)).toEqual(before);
+  expect(r.status).toBe(200);
+  expect(r.body["retiredEdges"]).toEqual([]);
+  expect((await documentRow(target.stackId, target.id))?.["storage_path"]).toBe(
+    before?.["storage_path"],
+  );
+  expect(await chunkRows(target.stackId, target.id)).toEqual([
+    { chunk_index: 0, content: "new body" },
+  ]);
 });
 
-it.skipIf(skipReason !== false)("S2: an extensionless document keeps its path; .md is refused", async () => {
+it.skipIf(skipReason !== false)("S2: an extensionless document keeps its path and accepts .md", async () => {
   const target = await uploadedText("orig\n", "README");
   setToolResponse([ANSWER]);
   await putFile(app, target.stackId, target.id, "new body\n", "OTHER").expect(200);
-  const bad = await putFile(app, target.stackId, target.id, "third body\n", "x.md");
-  expect(bad.status).toBe(409);
-  expect(bad.body["code"]).toBe("extension_mismatch");
+  const accepted = await putFile(app, target.stackId, target.id, "third body\n", "x.md");
+  expect(accepted.status).toBe(200);
+  expect((await documentRow(target.stackId, target.id))?.["storage_path"]).toBe(
+    target.storagePath,
+  );
+  expect(await chunkRows(target.stackId, target.id)).toEqual([
+    { chunk_index: 0, content: "third body" },
+  ]);
 });
 
 it.skipIf(skipReason !== false)("S2: a hash held by a FORGOTTEN sibling is 409 hash_conflict", async () => {

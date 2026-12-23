@@ -1856,7 +1856,7 @@ adds `"existingDocumentId"`.
 | `404` | `stack_not_found` | `Stack <stackId> not found` | the Stack does not exist (the upload route's sentence) | Nothing |
 | `404` | `document_not_found` | `Document <documentId> not found in Stack <stackId>` | the document does not exist, belongs to another Stack, or is forgotten | Nothing |
 | `409` | `already_superseded` | `Document <documentId> is already superseded` | the target is superseded — a superseded document is frozen; update its replacement instead | Nothing |
-| `409` | `extension_mismatch` | `Replacement file extension does not match the stored document extension` | the replacement filename would move the storage path `<UPLOAD_DIR>/<stackId>/<documentId><ext>`, which is kept | Nothing |
+| `409` | `extension_mismatch` | `Replacement file extension does not match the stored document extension` | the replacement's extension is incompatible with the stored document. For a Class I upload document (`storage_path` = `<UPLOAD_DIR>/<stackId>/<documentId><ext>`, kept identical): extensions compare LOWERCASE with `md` == `markdown`, an extensionless upload document accepts `.md`/`.markdown`, and any non-markdown replacement against an extensionless document or a different extension against a document that has one is refused. A Class II source/text document (`storage_path` = source identity, never under `UPLOAD_DIR`) is a separate class | Nothing |
 | `409` | `hash_conflict` | `Replacement content already belongs to document <existingDocumentId>` (plus `"existingDocumentId"`) | another document of the same Stack already holds these bytes; `unique(stack_id, source_hash)` is never violated | Nothing |
 | `413` | `payload_too_large` | `File exceeds <MAX_UPLOAD_BYTES> byte limit` | the replacement exceeds the upload bound (checked after the Stack, as upload does) | Nothing |
 | `422` | `invalid_file` | `Field required` (absent `file`), `Value error, Expected UploadFile, received: <class 'str'>` (a plain string), or the ingest route's not-UTF-8 / unreadable-DOCX sentence | the `file` field is absent or not a file, or the bytes are neither UTF-8 text nor a readable DOCX | Nothing |
@@ -1871,7 +1871,8 @@ is idempotent.
 
 **An accepted replacement**, in the order it happens:
 
-1. The bytes are written to the SAME `storage_path`; the document keeps its `documentId`, its stored
+1. The bytes are written to the SAME `storage_path` (Class I — an upload document; a Class II source
+   document never writes bytes to `storage_path`); the document keeps its `documentId`, its stored
    `filename` and its path. `source_hash`, `size_bytes`, `content_type`, `truncated` and
    `original_length` are updated in place (`truncated` / `original_length` by the upload route's own
    UTF-8 rule).
