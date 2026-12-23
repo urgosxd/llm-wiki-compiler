@@ -1868,7 +1868,12 @@ adds `"existingDocumentId"`.
 | `413` | `payload_too_large` | `File exceeds <MAX_UPLOAD_BYTES> byte limit` | the replacement exceeds the upload bound (checked after the Stack, as upload does) | Nothing |
 | `422` | `invalid_file` | `Field required` (absent `file`), `Value error, Expected UploadFile, received: <class 'str'>` (a plain string), or the ingest route's not-UTF-8 / unreadable-DOCX sentence | the `file` field is absent or not a file, or the bytes are neither UTF-8 text nor a readable DOCX | Nothing |
 | `422` | — | the pydantic array `{"detail":[{type,loc,msg,input}]}` | a malformed `:stackId` (`loc: ["path","stackId"]`) or `:documentId` (`loc: ["path","documentId"]`) — the shared path-parameter validator every sibling route runs | Nothing |
-| `500` | — | `text/plain` `Internal Server Error` | a provider or storage fault | possibly |
+| `503` | `provider_unavailable` | `Provider is not configured: <VAR_NAME> is empty. Set it and retry.`, `The provider answered HTTP <status>: <cause>.`, or `The provider call failed: <cause>.` | the synchronous provider stage (embeddings, then extraction) is not configured or fails before the write transaction. `<VAR_NAME>` is the NAME of the first required-but-empty provider configuration variable (never its value). The provider's own HTTP status appears as TEXT inside `detail` and is never the HTTP response status. `<cause>` is the provider's message passed through the repository's single scrubber `redactEnvSecrets` — which redacts every configured credential value from the environment plus credentials in header positions, `Bearer` tokens, URL userinfo, query parameters, common vendor token prefixes (`sk-`, `ghp_`, `xox[baprs]-`, `AIza`) and `key=value` / `"key":"value"` assignments — with the endpoint and any absolute URL removed, then truncated to 200 characters plus `…`. Stated limitation: a secret that is neither in the environment nor in one of those shapes is not redacted | Nothing |
+| `500` | — | `text/plain` `Internal Server Error` | a storage fault, or a fault the route does not map (`LlmBudgetExhaustedError` answers `502 {"detail": …}`) | possibly |
+
+One provider failure is deliberately NOT this refusal: `LlmBudgetExhaustedError` keeps the terminal
+error middleware's `502 {"detail": "<fixed sentence>"}` (`packages/llmwiki-kg/ts/src/server.ts`,
+`handleError`), so the same error has one shape across the KG surface.
 
 **Same content is a no-op.** If the replacement bytes hash to the document's current `source_hash`,
 the answer is `200` with nothing written, `chunks` equal to the current stored chunk count,

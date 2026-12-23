@@ -18,24 +18,40 @@
  * So redaction is a function here and every message goes through it, including the
  * messages that already look safe. Defence in depth is cheaper than an audit.
  *
- * ## Three layers, because no single one is sufficient
+ * ## Five layers, because no single one is sufficient
  *
  * - **By value**: every configured secret is replaced wherever it appears, in its raw
  *   form and its URL-encoded form.
  * - **By shape**: any `Bearer <token>` or `authorization: <value>` sequence is
  *   replaced even when the caller has no secret to compare against. A header value
  *   that leaked out of a transport error is still a credential.
+ * - **By vendor token shape**: a value carrying a vendor's own token prefix (`sk-`,
+ *   `ghp_`, `xox?-`, `AIza`) is replaced even when the value is in NO configured
+ *   secret and sits outside any header or URL. A gateway echoes the key it refused,
+ *   and that key can be one this process never configured — a rotated one, or one an
+ *   operator pasted into a proxy — so the by-value layer has nothing to compare
+ *   against. The prefix is matched case-insensitively and behind a
+ *   `(?<![A-Za-z])` lookbehind, so `SK-proj-…` and `prefix_sk-…` are caught while
+ *   `task-management-system` is not.
+ * - **By credential assignment**: a `name=value` or `"name":"value"` assignment
+ *   (`token`, `api_key`, `key`, `secret`, `password`) is replaced wherever neither a
+ *   header rule nor a URL query rule reached, keeping the name so a reader sees
+ *   WHICH credential was quoted.
  * - **By URL position**: the userinfo (`user:pass@`) and the value of a
  *   credential-shaped query parameter (`?token=`, `?api_key=`, `?key=`, ...) are
- *   replaced in any URL. This is the layer that closes the base-URL leak: an operator
- *   who configures `https://user:secret@host/v1?token=secret` puts a credential in a
- *   place that is neither a header nor a value the caller holds, and the URL travels
- *   into `JevFailed.reason`, into the persisted `kg_classification_log.reason`, into
- *   the audit blob and into the evaluation report. The host and path survive on
- *   purpose: the point is to redact the secret, not to hide which endpoint ran.
+ *   replaced in any URL, whatever its scheme, so a `postgres://user:pw@host/db` a
+ *   provider quotes back is covered too. This is the layer that closes the base-URL
+ *   leak: an operator who configures `https://user:secret@host/v1?token=secret`
+ *   puts a credential in a place that is neither a header nor a value the caller
+ *   holds, and the URL travels into `JevFailed.reason`, into the persisted
+ *   `kg_classification_log.reason`, into the audit blob and into the evaluation
+ *   report. The host and path survive on purpose: the point is to redact the
+ *   secret, not to hide which endpoint ran.
  *
  * The merged result is deliberately lossy: an over-redacted message is readable, an
- * under-redacted one is a disclosure.
+ * under-redacted one is a disclosure. **Stated limitation**: the shape rules are
+ * best-effort. A secret that is neither a configured environment value nor in one of
+ * the shapes above is NOT redacted, and no pattern scrubber can promise otherwise.
  */
 
 /** What every redacted span is replaced with. */
@@ -65,6 +81,31 @@ const CREDENTIAL_QUERY_PARAM =
   /([?&](?:token|access_token|api[-_]?key|key|secret)=)[^&\s"'#]*/gi;
 
 /**
+ * A value carrying a vendor's own token prefix, quoted outside any header or URL.
+ *
+ * Case-insensitive (`SK-proj-…` is the same credential a gateway refuses) and predicated
+ * on `(?<![A-Za-z])`, not `\b`: `prefix_sk-…` is caught because `_` is not a letter,
+ * while a word that merely CONTAINS those letters — `task-management-system` holds
+ * `sk-management-system` after an `a` — is still left alone.
+ */
+const VENDOR_TOKEN =
+  /(?<![A-Za-z])(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{8,})/gi;
+
+/**
+ * A credential assigned with `=` where neither a URL query nor a header rule reaches:
+ * `token=...`, `api_key=...`, `password=...`. The name is kept so a reader sees WHICH
+ * credential was quoted, and only its value is replaced.
+ */
+const BARE_CREDENTIAL_ASSIGNMENT = /\b(token|api[_-]?key|key|secret|password)=([^\s"',;}]+)/gi;
+
+/**
+ * A credential assigned in JSON, where the separator is `:` rather than `=`:
+ * `"token":"opaque123secret"`. The name and its quoting survive; only the string value
+ * between the quotes is replaced, so a reader still sees which field carried it.
+ */
+const JSON_CREDENTIAL_ASSIGNMENT = /("(?:token|api[_-]?key|key|secret|password)"\s*:\s*")(?:[^"]*)/gi;
+
+/**
  * Replaces credential-shaped sequences and every supplied secret value.
  *
  * Blank secrets are ignored rather than matched: an empty needle would replace
@@ -79,6 +120,9 @@ export function redactSecrets(text: string, secrets: readonly string[]): string 
   sanitized = sanitized.replace(CREDENTIAL_QUERY_PARAM, `$1${REDACTED}`);
   sanitized = sanitized.replace(BEARER_TOKEN, `$1${REDACTED}`);
   sanitized = sanitized.replace(CREDENTIAL_HEADER, `$1${REDACTED}`);
+  sanitized = sanitized.replace(JSON_CREDENTIAL_ASSIGNMENT, `$1${REDACTED}`);
+  sanitized = sanitized.replace(VENDOR_TOKEN, REDACTED);
+  sanitized = sanitized.replace(BARE_CREDENTIAL_ASSIGNMENT, `$1=${REDACTED}`);
   for (const secret of secrets) {
     const trimmed = secret.trim();
     if (trimmed === "") continue;
