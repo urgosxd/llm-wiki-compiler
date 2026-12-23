@@ -16,8 +16,8 @@ import { deleteDocument } from "./delete.js";
 import { getDocument } from "./get.js";
 import { listDocuments } from "./list.js";
 import { createReplaceHandler } from "./replace.js";
-import { noWikiCorpus } from "./replace-wiki-source.js";
-import type { WikiSourceUpdate } from "./replace-wiki-source.js";
+import { noWikiCorpus, noWikiCorpusRow } from "./replace-wiki-source.js";
+import type { WikiSourceProbe, WikiSourceUpdate } from "./replace-wiki-source.js";
 import { uploadDocument } from "./upload.js";
 
 /** Injectable collaborators, so integration tests can bind their own pool. */
@@ -43,6 +43,15 @@ export interface DocumentsRouterDependencies {
    * to join both dimensions.
    */
   readonly wikiSourceUpdate?: WikiSourceUpdate;
+  /**
+   * How the replacement route checks that a Class II source document has a live wiki corpus row.
+   *
+   * The default is {@link noWikiCorpusRow}, which answers `false`: a deployment with no wiki corpus
+   * has nowhere to persist a Class II source replacement, so the route refuses it with the honest
+   * `409 source_not_updatable` instead of accepting bytes it would drop. The API host composition
+   * root injects the real read-only probe beside the updater.
+   */
+  readonly wikiSourceProbe?: WikiSourceProbe;
 }
 
 const DEFAULT_DEPENDENCIES: DocumentsRouterDependencies = {
@@ -81,6 +90,7 @@ export function createDocumentsRouter(
   // and reading `deps.wikiSourceUpdate` directly would hand the replacement route `undefined`
   // instead of the KG-only default.
   const wikiSourceUpdate = deps.wikiSourceUpdate ?? noWikiCorpus;
+  const wikiSourceProbe = deps.wikiSourceProbe ?? noWikiCorpusRow;
 
   router.use(deps.apiKey);
 
@@ -96,6 +106,7 @@ export function createDocumentsRouter(
     createReplaceHandler({
       run: deps.run ?? withTransaction,
       wikiSourceUpdate,
+      wikiSourceProbe,
     }),
   );
 

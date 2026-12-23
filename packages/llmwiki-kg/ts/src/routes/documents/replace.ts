@@ -11,8 +11,13 @@
  * 3. PROVIDER — the replacement bytes are decoded the way the ingest route decodes a stored file and
  *    then embedded and extracted with NO transaction open (S44).
  * 4. WRITE — one transaction: chunks in place, surplus chunk rows deleted, the source's ledger
- *    forgotten, the new content's subjects declared, the stale ones reconciled, the row updated, the
- *    bytes written to the stored path.
+ *    forgotten, the new content's subjects declared, the stale ones reconciled, the row updated,
+ *    and the bytes written to the stored path ONLY for a Class I upload document. A Class II
+ *    source document never writes to `storage_path`: its bytes are used in memory for the same
+ *    chunk/extract/reconcile act and persisted into the live `wiki.source_documents` row, so its
+ *    200 always reports `wikiSource: "updated"`; when no live row exists (or the injected default
+ *    port answers `false`) the route refuses `409 source_not_updatable` before the provider runs,
+ *    and the same refusal rolls back a write whose corpus row vanished after the probe.
  *
  * ## Why the route opens its own transactions instead of taking `wrap`
  *
@@ -38,11 +43,16 @@ import type { TransactionRunner } from "../../db.js";
 import { DocumentReplaceResponse, type WikiSourceState } from "../../dto.js";
 import type { RetiredEdgeRef } from "../../core/document-reconciliation.js";
 import { sendValidationError } from "./params.js";
-import { sendReplaceRefusal } from "./replace-error.js";
+import {
+  sendReplaceRefusal,
+  sourceNotUpdatableRefusal,
+  SourceNotUpdatableError,
+} from "./replace-error.js";
 import { prepareReplacement } from "./replace-request.js";
 import { resolveTarget } from "./replace-target.js";
 import type { ReplacementTarget } from "./replace-target.js";
-import type { WikiSourceUpdate } from "./replace-wiki-source.js";
+import type { WikiSourceProbe, WikiSourceUpdate } from "./replace-wiki-source.js";
+import type { ReplacementOutcome } from "./replace-write.js";
 import { writeReplacement } from "./replace-write.js";
 
 /** The replacement bytes decoded twice over: the full document text, and the cut extraction text. */
@@ -122,6 +132,36 @@ function sendReplaced(
 }
 
 /**
+ * Runs the write transaction, mapping the belt-and-braces Class II corpus-vanished failure back to
+ * `undefined` (the caller answers the same `409 source_not_updatable`), rethrowing everything else.
+ *
+ * @param run - How this deployment opens the write transaction.
+ * @param target - What the read transaction resolved.
+ * @param file - The validated replacement file.
+ * @param extracted - The provider stage's output.
+ * @param content - The full decoded replacement text.
+ * @param wikiSourceUpdate - The wiki-corpus collaborator the router resolved.
+ * @returns The outcome, or `undefined` when the route must answer `source_not_updatable`.
+ */
+async function writeAccepted(
+  run: TransactionRunner,
+  target: ReplacementTarget,
+  file: UploadedFile,
+  extracted: ReplacementExtraction,
+  content: string,
+  wikiSourceUpdate: WikiSourceUpdate,
+): Promise<ReplacementOutcome | undefined> {
+  try {
+    return await run((tx) =>
+      writeReplacement(tx, { target, file, extracted, content, wikiSourceUpdate }),
+    );
+  } catch (error: unknown) {
+    if (error instanceof SourceNotUpdatableError) return undefined;
+    throw error;
+  }
+}
+
+/**
  * The accepted replacement: decode the bytes, run the provider stage, then the write transaction.
  *
  * @param res - The response.
@@ -140,15 +180,18 @@ async function acceptedReplacement(
   const decoded = await decodedReplacement(res, file.data);
   if (decoded === undefined) return;
   const extracted = await extractFor(target, decoded.extractionText);
-  const outcome = await run((tx) =>
-    writeReplacement(tx, {
-      target,
-      file,
-      extracted,
-      content: decoded.fullText,
-      wikiSourceUpdate,
-    }),
+  const outcome = await writeAccepted(
+    run,
+    target,
+    file,
+    extracted,
+    decoded.fullText,
+    wikiSourceUpdate,
   );
+  if (outcome === undefined) {
+    sendReplaceRefusal(res, sourceNotUpdatableRefusal(target.documentId));
+    return;
+  }
   sendReplaced(
     res,
     target.documentId,
@@ -180,7 +223,7 @@ async function replaceDocument(
     sendReplaceRefusal(res, prepared.refusal);
     return;
   }
-  const resolution = await deps.run((tx) => resolveTarget(tx, prepared));
+  const resolution = await deps.run((tx) => resolveTarget(tx, prepared, deps.wikiSourceProbe));
   if (resolution.kind === "refusal") {
     sendReplaceRefusal(res, resolution.refusal);
     return;
@@ -216,6 +259,12 @@ export interface ReplaceDocumentDependencies {
    * deployment whose schema has no wiki corpus.
    */
   readonly wikiSourceUpdate: WikiSourceUpdate;
+  /**
+   * Read-only probe deciding whether a Class II document has a live wiki corpus row to persist the
+   * replacement into. Resolved by the router: the API host's real probe, or the default that
+   * answers `false` so a deployment with no wiki corpus refuses Class II with `source_not_updatable`.
+   */
+  readonly wikiSourceProbe: WikiSourceProbe;
 }
 
 /**

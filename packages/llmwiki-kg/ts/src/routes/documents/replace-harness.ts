@@ -170,7 +170,7 @@ export async function seedGraph(
  * element type is `Assume<T, Row>`, which no caller can name. Reading through `readonly T[]` keeps
  * the row shape at the call site; this is a TEST fixture, never a production reader.
  */
-async function tenantRows<T extends Record<string, unknown>>(
+export async function tenantRows<T extends Record<string, unknown>>(
   stackId: string,
   query: SQL,
 ): Promise<readonly T[]> {
