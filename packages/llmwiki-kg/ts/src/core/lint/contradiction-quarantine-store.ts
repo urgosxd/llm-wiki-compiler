@@ -103,8 +103,8 @@ import type { AffectedRowInput, AffectedRowKind } from "../contradiction/affecte
 import { resolutionRecorded } from "../kg-events/emissions.js";
 import { createKgEmitter } from "../kg-events/emitter.js";
 import { initialKgState } from "../kg-events/state.js";
-import type { KgResolutionState } from "../kg-events/state.js";
-import type { ResolutionSide } from "../kg-events/vocabulary.js";
+import type { KgGraphState, KgResolutionState } from "../kg-events/state.js";
+import type { ResolutionDecision, ResolutionSide } from "../kg-events/vocabulary.js";
 import { bindTenant } from "../stack_resolver.js";
 import { compareText } from "./findings.js";
 
@@ -396,17 +396,17 @@ async function lockedBlock(
 }
 
 /**
- * The sides of one resolution: the stored rows the block's finding named, in a stable order.
+ * The sides of one resolution: the stored rows the finding named, in a stable order.
  *
  * Ordered by kind then row id in code units after the read, so one stored pair states its sides in
  * the same order on every host — the same rule the block listing follows for its own rows.
  *
  * @param tx - The caller's transaction, tenant already bound.
  * @param stackId - The Stack the finding belongs to.
- * @param findingId - The `kgf:` id of the finding the block holds.
+ * @param findingId - The `kgf:` id of the finding whose affected rows are read.
  * @returns Every affected row as a side, sorted; one for a node finding, two for a pair.
  */
-async function blockSides(
+export async function findingResolutionSides(
   tx: Database,
   stackId: string,
   findingId: string,
@@ -457,6 +457,45 @@ async function projectResolution(
   return asStoredBlock(written);
 }
 
+/** The parts one `ResolutionRecorded` append states: the finding, its sides, the verdict and ground. */
+export interface ResolutionRecordInput {
+  /** The `kgf:` finding the decision is about. */
+  readonly findingId: string;
+  /** The stored rows the finding names: one side or two, as `resolutionRecorded` requires. */
+  readonly sides: readonly ResolutionSide[];
+  /** The verdict the decision records. */
+  readonly decision: ResolutionDecision;
+  /** The REASON, free text, log only. */
+  readonly reason: string;
+  /** The ACTOR as the caller supplied it — PROVIDED, NOT VERIFIED (Q1); log only. */
+  readonly actor: string;
+}
+
+/**
+ * Append ONE `ResolutionRecorded` event through the event log, folded by the projector's own arm.
+ *
+ * One act, one record: the event is the evidence, and the reason and actor live in the log only.
+ * The fold starts from the initial state because the caller reads the folded resolution for the
+ * event it just stated; the projector's `emitAndApply` applies the appended fact through the same
+ * arm a replay uses. This is the ONE producer of the kind this module is pinned for
+ * (`kg-events/writer-inventory.ts`), which is why it lives here and not in a sibling store.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack the event belongs to.
+ * @param input - The finding, its sides, the decision, the reason and the actor.
+ * @returns The folded state carrying the resolution the event recorded.
+ */
+export async function appendResolutionRecorded(
+  tx: Database,
+  stackId: string,
+  input: ResolutionRecordInput,
+): Promise<KgGraphState> {
+  const payload = resolutionRecorded(input);
+  const instant = new Date();
+  const emitter = createKgEmitter(tx, stackId, { clock: () => instant });
+  return await emitter.emitAndApply(initialKgState(), payload);
+}
+
 /**
  * Answer one open block: append the resolution event, fold it, and derive the block row from it.
  *
@@ -489,7 +528,7 @@ export async function resolveContradictionBlock(
   if (block === undefined) return { kind: "absent" };
   if (block.status !== OPEN_STATUS) return { kind: "already_resolved", block };
 
-  const sides = await blockSides(tx, stackId, block.findingId);
+  const sides = await findingResolutionSides(tx, stackId, block.findingId);
   if (sides.length < 1 || sides.length > 2) {
     return {
       kind: "unanswerable",
@@ -499,16 +538,13 @@ export async function resolveContradictionBlock(
         `${String(sides.length)} affected rows, and a resolution records one or two sides.`,
     };
   }
-  const payload = resolutionRecorded({
+  const state = await appendResolutionRecorded(tx, stackId, {
     findingId: block.findingId,
     sides,
     decision: resolution,
     reason,
     actor,
   });
-  const instant = new Date();
-  const emitter = createKgEmitter(tx, stackId, { clock: () => instant });
-  const state = await emitter.emitAndApply(initialKgState(), payload);
   const folded = state.resolutions.get(block.findingId);
   if (folded === undefined) {
     throw new Error(`the resolution of block '${token}' folded to no record`);

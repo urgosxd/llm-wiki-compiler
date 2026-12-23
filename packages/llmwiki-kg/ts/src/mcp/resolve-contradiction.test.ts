@@ -19,12 +19,20 @@
 import { describe, expect, it } from "vitest";
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { sql } from "drizzle-orm";
+import { createEventStore } from "@repo/foundation/graph-events";
 
 import { contradictionEvidenceFingerprint } from "../core/lint/contradiction-evidence.js";
 import {
   persistContradictionFindings,
 } from "../core/lint/contradiction-store.js";
 import type { ContradictionFindingInput } from "../core/lint/contradiction-store.js";
+import {
+  consolidateEntityRows,
+  consolidateRelationshipRowsDetailed,
+  registerDocumentRow,
+} from "../core/document-consolidation.js";
+import { edge, node } from "../core/kg-events/shadow-emission-harness.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { withKgAxisFixture, type KgAxisFixture } from "../testing/kg-axis-suite.js";
 
@@ -177,6 +185,191 @@ describe("the vocabulary, enforced where the argument arrives", () => {
       const rows = await servedRows(client, fixture.stackId);
       expect(rows[0]?.["status"]).toBe("reported");
       expect(rows[0]?.["resolvedAt"]).toBeNull();
+    });
+  });
+});
+
+/** The ground every accepted refutation states. */
+const GROUND = { reason: "a newer source contradicts this edge", actor: "reviewer@example.test" };
+
+/** A second affected side no live edge carries, for the two-sided refusal cases. */
+const OTHER_SIDE = "88888888-8888-4888-8888-888888888888";
+
+/** One live edge this suite refutes, and the document it came from. */
+interface SeededEdge {
+  readonly documentId: string;
+  readonly edgeId: string;
+}
+
+/** Seed one live edge through the real consolidation pass, answering its row id. */
+async function seedEdge(fixture: KgAxisFixture): Promise<SeededEdge> {
+  return await fixture.db.transaction(async (tx) => {
+    const documentId = await registerDocumentRow(tx, {
+      stackId: fixture.stackId,
+      source: `kg-refute-mcp/${fixture.stackId}/doc.md`,
+      body: "the body",
+      title: "doc.md",
+    });
+    const nodes = [node("Alpha"), node("Beta")];
+    const names = await consolidateEntityRows(tx, fixture.stackId, documentId, nodes);
+    const claims = [edge("Alpha", "Beta", "RELATES_TO", { polarity: "positive", modality: "asserted" })];
+    await consolidateRelationshipRowsDetailed(tx, fixture.stackId, claims, names);
+    const found = await tx.execute<{ id: string }>(sql`
+      select id from ontology_relationships where stack_id = ${fixture.stackId}`);
+    return { documentId, edgeId: found.at(0)?.id ?? "" };
+  });
+}
+
+/** Store one finding through the real write path, with its document and affected rows. */
+async function seedFinding(
+  fixture: KgAxisFixture,
+  finding: ContradictionFindingInput,
+  documentId: string,
+): Promise<void> {
+  await fixture.db.transaction(async (tx) => {
+    await persistContradictionFindings(
+      tx,
+      fixture.stackId,
+      [finding],
+      fingerprint(fixture.stackId),
+      documentId,
+    );
+  });
+}
+
+/** Ask the resolver through the connected client with an arbitrary argument record. */
+async function callResolve(client: Client, args: Record<string, unknown>): Promise<Answer> {
+  return payloadOf(await client.callTool({ name: "resolve_contradiction", arguments: args })) as Answer;
+}
+
+/** Seed one live edge with a one-sided finding, then connect a client the tool answers through. */
+async function connectRefuteClient(
+  fixture: KgAxisFixture,
+  slug: string,
+): Promise<{ readonly client: Client; readonly edgeId: string; readonly close: () => Promise<void> }> {
+  const { edgeId, documentId } = await seedEdge(fixture);
+  const affectedRows = [{ kind: "relationship" as const, rowId: edgeId }];
+  await seedFinding(fixture, { ...FINDING, threat: "MEDIUM", affectedRows }, documentId);
+  const mcp = await connectMcpClient({ database: fixture.db }, slug);
+  return { client: mcp.client, edgeId, close: async () => await mcp.close() };
+}
+
+describe("refuting a finding through the tool", () => {
+  it("retires the single relationship side and answers with refutedRelationshipIds", async () => {
+    await withKgAxisFixture("mcp-refute-one-side", async (fixture) => {
+      const { client, edgeId, close } = await connectRefuteClient(fixture, "mcp-refute-one-side");
+      try {
+        const answer = await callResolve(client, {
+          stackId: fixture.stackId,
+          findingId: FINDING.id,
+          status: "refuted",
+          ...GROUND,
+        });
+        expect(answer["outcome"]).toBe("resolved");
+        expect(answer["status"]).toBe("refuted");
+        expect(answer["refutedRelationshipIds"]).toEqual([edgeId]);
+        const rows = await servedRows(client, fixture.stackId);
+        expect(rows[0]?.["status"]).toBe("refuted");
+        const log = await createEventStore(fixture.db).readFrom<Record<string, unknown>>(
+          fixture.stackId,
+          "kg",
+          "0",
+        );
+        expect(log.filter((entry) => entry.eventType === "EdgeRetired")).toHaveLength(1);
+        expect(log.filter((entry) => entry.eventType === "ResolutionRecorded")).toHaveLength(1);
+      } finally {
+        await close();
+      }
+    });
+  });
+});
+
+describe("the domain refusals of a refutation through the tool", () => {
+  it("refuses the domain cases as payloads with isError unset, changing nothing", async () => {
+    await withKgAxisFixture("mcp-refute-refusals", async (fixture) => {
+      const { edgeId, documentId } = await seedEdge(fixture);
+      const affectedRows = [
+        { kind: "relationship" as const, rowId: edgeId },
+        { kind: "relationship" as const, rowId: OTHER_SIDE },
+      ];
+      await seedFinding(fixture, { ...FINDING, threat: "MEDIUM", affectedRows }, documentId);
+      const mcp = await connectMcpClient({ database: fixture.db }, "mcp-refute-refusals");
+      try {
+        const base = { stackId: fixture.stackId, findingId: FINDING.id, status: "refuted", ...GROUND };
+        const omitted = await mcp.client.callTool({ name: "resolve_contradiction", arguments: base });
+        expect(omitted.isError).toBeUndefined();
+        expect(payloadOf(omitted)).toMatchObject({
+          outcome: "refused",
+          reason: "refuted_by_required",
+          status: "reported",
+          resolvedAt: null,
+        });
+        const foreign = await callResolve(mcp.client, {
+          ...base,
+          refutedBy: ["99999999-9999-4999-8999-999999999999"],
+        });
+        expect(foreign["outcome"]).toBe("refused");
+        expect(foreign["reason"]).toBe("not_an_affected_relationship");
+        expect(String(foreign["message"])).toContain("not_an_affected_relationship");
+        const rows = await servedRows(mcp.client, fixture.stackId);
+        expect(rows[0]?.["status"]).toBe("reported");
+        expect(rows[0]?.["refutedRelationshipIds"]).toEqual([]);
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
+describe("refuting a finding with no relationship affected row", () => {
+  it("refuses no_refutable_claim as a payload with isError unset", async () => {
+    await withKgAxisFixture("mcp-refute-no-claim", async (fixture) => {
+      const { documentId } = await seedEdge(fixture);
+      const affectedRows = [{ kind: "entity" as const, rowId: "66666666-6666-4666-8666-666666666666" }];
+      await seedFinding(fixture, { ...FINDING, threat: "MEDIUM", affectedRows }, documentId);
+      const mcp = await connectMcpClient({ database: fixture.db }, "mcp-refute-no-claim");
+      try {
+        const answer = await callResolve(mcp.client, {
+          stackId: fixture.stackId,
+          findingId: FINDING.id,
+          status: "refuted",
+          ...GROUND,
+        });
+        expect(answer["outcome"]).toBe("refused");
+        expect(answer["reason"]).toBe("no_refutable_claim");
+        expect(String(answer["message"])).toContain("no_refutable_claim");
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
+describe("the refuted argument boundary on MCP", () => {
+  it("refuses missing or blank reason/actor and malformed refutedBy as error results", async () => {
+    await withKgAxisFixture("mcp-refute-args", async (fixture) => {
+      const { client, close } = await connectRefuteClient(fixture, "mcp-refute-args");
+      try {
+        const base = { stackId: fixture.stackId, findingId: FINDING.id, status: "refuted" };
+        const calls: readonly (readonly [Record<string, unknown>, string])[] = [
+          [{ ...base, actor: GROUND.actor }, "'reason' must be provided."],
+          [{ ...base, reason: "  ", actor: GROUND.actor }, "'reason' must not be blank."],
+          [{ ...base, reason: GROUND.reason }, "'actor' must be provided."],
+          [{ ...base, reason: GROUND.reason, actor: " " }, "'actor' must not be blank."],
+          [{ ...base, ...GROUND, refutedBy: "nope" }, "'refutedBy' must be an array."],
+          [{ ...base, ...GROUND, refutedBy: [7] }, "'refutedBy' must contain only strings."],
+        ];
+        for (const [call, expected] of calls) {
+          const answer = await client.callTool({ name: "resolve_contradiction", arguments: call });
+          expect(answer.isError).toBe(true);
+          expect(textOf(answer)).toContain(expected);
+        }
+        const rows = await servedRows(client, fixture.stackId);
+        expect(rows[0]?.["status"]).toBe("reported");
+        expect(rows[0]?.["resolvedAt"]).toBeNull();
+      } finally {
+        await close();
+      }
     });
   });
 });

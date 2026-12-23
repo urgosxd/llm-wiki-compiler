@@ -36,6 +36,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../core/extraction-provider-env.js";
 
 import request from "supertest";
+import type { Express } from "express";
 
 import {
   disableEngine,
@@ -102,6 +103,10 @@ const ROW_KEYS = [
   "runs",
   "firstSeenAt",
   "lastSeenAt",
+  // The document provenance and the relationship sides (S5): additive keys after `lastSeenAt`.
+  "documentId",
+  "affectedRelationshipIds",
+  "refutedRelationshipIds",
 ];
 
 /** One triplet, with each endpoint's class spelled as the extraction model spells it. */
@@ -164,21 +169,57 @@ function requiredRow(
  * Ingest and compile one document with the engine on, so the table holds the compile's own rows.
  *
  * @param extraction - The scripted extraction answer, used for both calls.
- * @returns The Stack the rows landed on.
+ * @returns The Stack the rows landed on and the document they came from.
  */
-async function compiledStack(extraction: FixtureExtraction): Promise<string> {
+async function compiledStack(extraction: FixtureExtraction): Promise<CompiledStack> {
   const app = buildApp();
   const stackId = await createStack();
   const documentId = await createDocument(stackId, BODY);
+  await submitFixture(app, ingestUrl(stackId, documentId), extraction);
+  await compileFixture(app, compileUrl(stackId, documentId), extraction);
+  return { stackId, documentId };
+}
+
+/** One compiled fixture's Stack and the document the compile attributed the rows to. */
+interface CompiledStack {
+  readonly stackId: string;
+  readonly documentId: string;
+}
+
+/** Submit the fixture document, expecting the ingest to accept it. */
+async function submitFixture(
+  app: Express,
+  url: string,
+  extraction: FixtureExtraction,
+): Promise<void> {
   setToolResponse([extraction]);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  await request(app).post(url).expect(200);
+}
+
+/** Compile the fixture document with the engine on, accepting 200 or a contradiction withhold. */
+async function compileFixture(
+  app: Express,
+  url: string,
+  extraction: FixtureExtraction,
+): Promise<void> {
   enableEngineTransport();
   setToolResponse([extraction]);
+  const compiled = await request(app).post(url);
   // The compile REFUSES a grave judgement (`409 compile_withheld_by_contradiction`) and stores
   // every row of it, so the rows below exist either way; what this helper needs is the rows.
-  const compiled = await request(app).post(compileUrl(stackId, documentId));
   expect([200, 409]).toContain(compiled.status);
-  return stackId;
+}
+
+/** One compiled fixture's served rows and the relationship-class row every case reads. */
+async function servedEdgeOf(): Promise<{
+  readonly stackId: string;
+  readonly rows: ReadonlyArray<Record<string, unknown>>;
+  readonly edge: Record<string, unknown>;
+}> {
+  const { stackId } = await compiledStack(collidingAnswer());
+  const rows = await rowsOverMcp(stackId);
+  const edge = requiredRow(rows, (row) => row["class"] === "relationship");
+  return { stackId, rows, edge };
 }
 
 /**
@@ -211,9 +252,7 @@ afterEach(async () => {
 
 describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () => {
   it("serves every column a persisted finding holds, for one Stack", async () => {
-    const stackId = await compiledStack(collidingAnswer());
-    const rows = await rowsOverMcp(stackId);
-    const edge = requiredRow(rows, (row) => row["class"] === "relationship");
+    const { stackId, edge } = await servedEdgeOf();
     expect(Object.keys(edge)).toEqual(ROW_KEYS);
     expect(edge["stackId"]).toBe(stackId);
     expect(edge["rule"]).toBe(KG_SEMANTIC_CONTRADICTION_RULE);
@@ -229,9 +268,7 @@ describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () =>
   });
 
   it("serves the judgement the model answered, not a severity the rule wrote over it", async () => {
-    const stackId = await compiledStack(collidingAnswer());
-    const rows = await rowsOverMcp(stackId);
-    const edge = requiredRow(rows, (row) => row["class"] === "relationship");
+    const { edge } = await servedEdgeOf();
 
     // The scripted answer: `direct_contradiction`, band `severe`, confidence 0.9 — so the
     // judgement implies the same HIGH this rule used to write unconditionally. The point of the
@@ -243,7 +280,7 @@ describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () =>
   });
 
   it("serves the node shape too: one entity row carrying its own rule", async () => {
-    const stackId = await compiledStack(collidingAnswer());
+    const { stackId } = await compiledStack(collidingAnswer());
     const nodes = (await rowsOverMcp(stackId)).filter((row) => row["class"] === "entity");
     expect(nodes).toHaveLength(1);
     const node = requiredRow(nodes, () => true);
@@ -251,7 +288,20 @@ describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () =>
     expect(node["threat"]).toBe("HIGH");
     expect(String(node["subject"])).toContain("política de retención");
   });
+});
 
+describe.skipIf(skipReason !== false)("the additive DTO keys the reader derives", () => {
+  it("serves documentId and the relationship-side lists of a finding", async () => {
+    const { stackId, documentId } = await compiledStack(collidingAnswer());
+    const rows = await rowsOverMcp(stackId);
+    const edge = requiredRow(rows, (row) => row["class"] === "relationship");
+    expect(edge["documentId"]).toBe(documentId);
+    expect((edge["affectedRelationshipIds"] as string[]).length).toBe(2);
+    expect(edge["refutedRelationshipIds"]).toEqual([]);
+    const node = requiredRow(rows, (row) => row["class"] === "entity");
+    expect(node["affectedRelationshipIds"]).toEqual([]);
+    expect(node["refutedRelationshipIds"]).toEqual([]);
+  });
 });
 
 describe.skipIf(skipReason !== false)("the contradiction reader's Stack boundary", () => {
@@ -268,7 +318,7 @@ describe.skipIf(skipReason !== false)("the contradiction reader's Stack boundary
   });
 
   it("never serves one Stack's rows to another", async () => {
-    const populated = await compiledStack(collidingAnswer());
+    const { stackId: populated } = await compiledStack(collidingAnswer());
     const quiet = await createStack();
     expect((await rowsOverMcp(populated)).length).toBeGreaterThan(0);
     expect(await rowsOverMcp(quiet)).toEqual([]);

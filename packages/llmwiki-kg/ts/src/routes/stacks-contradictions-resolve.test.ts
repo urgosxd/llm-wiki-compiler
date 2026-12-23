@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import express from "express";
 import type { Express } from "express";
 import request from "supertest";
+import { createEventStore } from "@repo/foundation/graph-events";
 
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
@@ -83,6 +84,31 @@ async function seed(fixture: KgAxisFixture, findings: readonly ContradictionFind
 /** The route under test, spelled once so a rename cannot leave a case calling a dead path. */
 function resolvePath(stackId: string, findingId: string): string {
   return `/stacks/${stackId}/contradictions/${findingId}/resolve`;
+}
+
+/** POST one body to the resolve route of the finding under test. */
+async function postFinding(
+  fixture: KgAxisFixture,
+  body: Record<string, unknown>,
+): Promise<request.Response> {
+  return await request(appFor(fixture.db))
+    .post(resolvePath(fixture.stackId, FINDING.id))
+    .send(body);
+}
+
+/** Assert the router's 422 envelope names one axis. */
+function expectBodyRefusal(response: request.Response, loc: readonly (string | number)[]): void {
+  expect(response.status).toBe(422);
+  const detail = (response.body as { detail: readonly { loc: unknown }[] }).detail;
+  expect(detail[0]?.loc).toEqual(loc);
+}
+
+/** The finding rows of the fixture Stack, as the table holds them. */
+async function findingRows(
+  fixture: KgAxisFixture,
+): Promise<readonly { status: string; resolved_at: string | null }[]> {
+  return await fixture.client<{ status: string; resolved_at: string | null }[]>`
+    select status, resolved_at from kg_contradiction_findings where stack_id = ${fixture.stackId}`;
 }
 
 /**
@@ -173,17 +199,104 @@ describe("POST /stacks/:stackId/contradictions/:findingId/resolve — the body b
   it("answers 422 on the body axis for a status outside the vocabulary, writing nothing", async () => {
     await withKgAxisFixture("contradiction-resolve-http-422", async (fixture) => {
       await seed(fixture, [FINDING]);
-      const app = appFor(fixture.db);
-      const response = await request(app)
-        .post(resolvePath(fixture.stackId, FINDING.id))
-        .send({ status: "accepted" });
+      const response = await postFinding(fixture, { status: "accepted" });
+      expectBodyRefusal(response, ["body", "status"]);
+      expect(await findingRows(fixture)).toEqual([{ status: "reported", resolved_at: null }]);
+    });
+  });
+});
 
-      expect(response.status).toBe(422);
-      const detail = (response.body as { detail: readonly { loc: unknown }[] }).detail;
-      expect(detail[0]?.loc).toEqual(["body", "status"]);
-      const rows = await fixture.client<{ status: string; resolved_at: string | null }[]>`
-        select status, resolved_at from kg_contradiction_findings where stack_id = ${fixture.stackId}`;
-      expect(rows).toEqual([{ status: "reported", resolved_at: null }]);
+describe("a refuted verdict that already stands", () => {
+  it("answers 409 already_resolved and appends no second event", async () => {
+    await withKgAxisFixture("contradiction-resolve-refuted-twice", async (fixture) => {
+      const rows = [{ kind: "relationship" as const, rowId: "44444444-4444-4444-8444-444444444444" }];
+      const finding = { ...FINDING, threat: "MEDIUM" as const, affectedRows: rows };
+      await seed(fixture, [finding]);
+      const first = { status: "refuted", reason: "why", actor: "a" };
+      await postFinding(fixture, first).then((response) => expect(response.status).toBe(200));
+
+      const second = await postFinding(fixture, { status: "refuted", reason: "again", actor: "b" });
+      expect(second.status).toBe(409);
+      expect(second.body).toEqual({
+        detail: `Finding '${FINDING.id}' is already resolved as refuted`,
+      });
+      const events = await createEventStore(fixture.db).readFrom(fixture.stackId, "kg", "0");
+      expect(events.filter((entry) => entry.eventType === "ResolutionRecorded")).toHaveLength(1);
+      expect(await findingRows(fixture)).toEqual([
+        { status: "refuted", resolved_at: expect.any(String) as string },
+      ]);
+    });
+  });
+});
+
+/** The body shapes a `refuted` verdict refuses on the `body` axis, with the field they name. */
+const REFUTED_BODY_REFUSALS: readonly (readonly [string, string, Record<string, unknown>])[] = [
+  ["a missing reason", "reason", { status: "refuted", actor: "reviewer@example.test" }],
+  ["a blank reason", "reason", { status: "refuted", reason: "  ", actor: "reviewer@example.test" }],
+  ["a non-string reason", "reason", { status: "refuted", reason: 7, actor: "reviewer@example.test" }],
+  ["a missing actor", "actor", { status: "refuted", reason: "why" }],
+  ["a blank actor", "actor", { status: "refuted", reason: "why", actor: " " }],
+  [
+    "a malformed refutedBy",
+    "refutedBy",
+    { status: "refuted", reason: "why", actor: "a", refutedBy: "nope" },
+  ],
+];
+
+describe("the refuted body boundary", () => {
+  it.each(REFUTED_BODY_REFUSALS)(
+    "answers 422 on the body axis for %s, writing nothing",
+    async (slug, field, body) => {
+      const name = `refute-body-${slug.replaceAll(" ", "-").toLowerCase()}`;
+      await withKgAxisFixture(name, async (fixture) => {
+        await seed(fixture, [FINDING]);
+        expectBodyRefusal(await postFinding(fixture, body), ["body", field]);
+        expect(await findingRows(fixture)).toEqual([{ status: "reported", resolved_at: null }]);
+      });
+    },
+  );
+
+  it("answers 422 on the body axis for a non-string refutedBy element", async () => {
+    await withKgAxisFixture("refute-body-element", async (fixture) => {
+      await seed(fixture, [FINDING]);
+      const body = { status: "refuted", reason: "why", actor: "a", refutedBy: [7] };
+      expectBodyRefusal(await postFinding(fixture, body), ["body", "refutedBy", 0]);
+    });
+  });
+});
+
+/** The six verdicts that stay record-only, in the store's own order. */
+const RECORD_ONLY_STATUSES = [
+  "keep_both",
+  "mark_disputed",
+  "supersede",
+  "reject_claim",
+  "request_more_evidence",
+  "human_review",
+] as const;
+
+describe("the six record-only verdicts keep their exact behaviour", () => {
+  it("writes only status and resolved_at, appending no event and changing no graph row", async () => {
+    await withKgAxisFixture("resolve-record-only-six", async (fixture) => {
+      const findings = RECORD_ONLY_STATUSES.map((_, index) => ({
+        ...FINDING,
+        threat: "MEDIUM" as const,
+        id: `kgf:${(index + 1).toString(16).padStart(16, "0")}`,
+      }));
+      await seed(fixture, findings);
+      const app = appFor(fixture.db);
+      for (const [index, status] of RECORD_ONLY_STATUSES.entries()) {
+        const id = findings[index]?.id ?? "";
+        await request(app).post(resolvePath(fixture.stackId, id)).send({ status }).expect(200);
+      }
+      const rows = await findingRows(fixture);
+      expect(rows.map((row) => row.status).sort()).toEqual([...RECORD_ONLY_STATUSES].sort());
+      expect(rows.every((row) => row.resolved_at !== null)).toBe(true);
+      const events = await createEventStore(fixture.db).readFrom(fixture.stackId, "kg", "0");
+      expect(events).toEqual([]);
+      const graph = await fixture.client`
+        select 1 from ontology_relationships where stack_id = ${fixture.stackId}`;
+      expect(graph).toHaveLength(0);
     });
   });
 });

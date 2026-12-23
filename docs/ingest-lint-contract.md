@@ -1226,7 +1226,7 @@ reported, omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
   The guarantee "this job says whether the algorithm ran" covers records written from the commit that
   added `status` on.
 - **The job SHOWS; it does not resolve.** Resolution stays where it was: `resolve_contradiction` and
-  `resolve_contradiction_block` over MCP, with no HTTP route and no job action.
+  `resolve_contradiction_block` over MCP and their HTTP twins, with no job action.
 - **The cost is paid ONCE per ingest.** The assessment bills a vendor at the compile, outside any
   transaction (`compile-lint.ts:21`), and every reader after that reads the rows it stored. Moving
   the VISIBILITY to this record therefore adds no billed call to any read path.

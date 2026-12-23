@@ -1,16 +1,28 @@
 /**
  * @file packages/llmwiki-kg/ts/src/mcp/resolve-contradiction.ts
  * @description `resolve_contradiction`: record the verdict a human reached about one STORED
- * contradiction finding, or answer the three named refusals and write nothing.
+ * contradiction finding, or answer the named refusals and write nothing.
  *
- * ## What it records, and what it never applies
+ * ## What it records, and what it applies
  *
- * One status and one instant, on one row of `kg_contradiction_findings`. Nothing else: the statuses
- * `supersede` and `reject_claim` are names for a decision a human reached, and this surface does not
- * delete, rewrite or re-version a single entity or relationship — the store's own module comment
- * says it in those words, because a status named `supersede` that changes nothing is exactly the
- * kind of name that lies later. A caller that read this as "apply the supersession" would believe
- * the graph moved when only a verdict was recorded.
+ * Six of the seven statuses write one status and one instant, on one row of
+ * `kg_contradiction_findings`, and change no graph row: `supersede` and `reject_claim` are names for a
+ * decision a human reached, and this surface does not delete, rewrite or re-version a single entity
+ * or relationship for them.
+ *
+ * `refuted` is the one verdict that applies something: the finding is flipped by the same store
+ * function and the named relationship edge(s) are retired by APPENDING `EdgeRetired` through the
+ * event log, with ONE `ResolutionRecorded` carrying the decision (`rejected`), the reason and the
+ * actor (`core/lint/contradiction-refutation.ts`). The edge stays a row and the HIGH block stays
+ * open: refuting a claim is not answering a quarantine block.
+ *
+ * ## Why the body carries `reason`, `actor` and `refutedBy`
+ *
+ * `reason` and `actor` are required non-blank for `refuted` and optional (and ignored) for the other
+ * six, because the log is the only place they live. `refutedBy` names which of the finding's
+ * relationship sides to retire: one side defaults to itself, two or more require the caller to name
+ * them, and an id that is not one of the affected sides is refused
+ * `not_an_affected_relationship`. A finding with no relationship side is refused `no_refutable_claim`.
  *
  * ## Why it does not recompute anything, unlike `accept_finding`
  *
@@ -40,6 +52,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { resolveStackAuthority } from "../core/stack-authority.js";
+import { refuteContradictionFinding } from "../core/lint/contradiction-refutation.js";
 import {
   resolutionStatusOf,
   resolveContradictionFinding,
@@ -95,13 +108,21 @@ interface ResolutionPayload {
   readonly resolvedAt: string | null;
   /** One sentence naming what happened, in the caller's own vocabulary. */
   readonly message: string;
+  /** The finding's relationship sides currently retired, sorted; `[]` when there is no row. */
+  readonly refutedRelationshipIds: readonly string[];
 }
 
-/** What a well-formed call asks for: the three values this surface reads, and nothing else. */
+/** What a well-formed call asks for: the values this surface reads, and nothing else. */
 interface ResolutionRequest {
   readonly stackId: string;
   readonly findingId: string;
   readonly status: ContradictionResolutionStatus;
+  /** Required non-blank when `status` is `refuted`; ignored for every other verdict. */
+  readonly reason?: string | undefined;
+  /** Required non-blank when `status` is `refuted`; ignored for every other verdict. */
+  readonly actor?: string | undefined;
+  /** Which relationship sides to retire; ignored for every verdict but `refuted`. */
+  readonly refutedBy?: readonly string[] | undefined;
 }
 
 /** The payload for a Stack id nothing carries, carrying the resolver's own sentence. */
@@ -113,6 +134,7 @@ function stackAbsent(findingId: string, detail: string): ResolutionPayload {
     reason: STACK_NOT_FOUND,
     resolvedAt: null,
     message: detail,
+    refutedRelationshipIds: [],
   };
 }
 
@@ -125,6 +147,7 @@ function findingAbsent(findingId: string): ResolutionPayload {
     reason: FINDING_NOT_FOUND,
     resolvedAt: null,
     message: `Finding '${findingId}' not found`,
+    refutedRelationshipIds: [],
   };
 }
 
@@ -137,6 +160,7 @@ function alreadyResolved(finding: StoredContradictionFinding): ResolutionPayload
     reason: ALREADY_RESOLVED,
     resolvedAt: finding.resolvedAt,
     message: `Finding '${finding.findingId}' is already resolved as ${finding.status}`,
+    refutedRelationshipIds: finding.refutedRelationshipIds ?? [],
   };
 }
 
@@ -149,6 +173,24 @@ function recorded(finding: StoredContradictionFinding): ResolutionPayload {
     reason: RESOLVED,
     resolvedAt: finding.resolvedAt,
     message: `Finding '${finding.findingId}' recorded as ${finding.status}`,
+    refutedRelationshipIds: finding.refutedRelationshipIds ?? [],
+  };
+}
+
+/** The payload for a refutation the domain refused, carrying the row as it stands. */
+function refusedRefutation(
+  finding: StoredContradictionFinding,
+  code: string,
+  message: string,
+): ResolutionPayload {
+  return {
+    outcome: "refused",
+    findingId: finding.findingId,
+    status: finding.status,
+    reason: code,
+    resolvedAt: finding.resolvedAt,
+    message,
+    refutedRelationshipIds: finding.refutedRelationshipIds ?? [],
   };
 }
 
@@ -165,6 +207,7 @@ async function resolveInTransaction(
 ): Promise<ResolutionPayload> {
   const resolved = await resolveStackAuthority(tx, { stackId: request.stackId });
   if (!resolved.ok) return stackAbsent(request.findingId, resolved.error.body.detail);
+  if (request.status === "refuted") return await refuteInTransaction(tx, request);
 
   const outcome = await resolveContradictionFinding(
     tx,
@@ -179,6 +222,35 @@ async function resolveInTransaction(
       return alreadyResolved(outcome.finding);
     case "absent":
       return findingAbsent(request.findingId);
+  }
+}
+
+/**
+ * Run the `refuted` act in the caller's transaction and map its outcome onto the payload.
+ *
+ * @param tx - The transaction the act runs in.
+ * @param request - The validated refutation call.
+ * @returns The recorded/refused payload carrying the row as the act left it.
+ */
+async function refuteInTransaction(
+  tx: Database,
+  request: ResolutionRequest,
+): Promise<ResolutionPayload> {
+  const outcome = await refuteContradictionFinding(tx, request.stackId, {
+    findingId: request.findingId,
+    reason: request.reason ?? "",
+    actor: request.actor ?? "",
+    refutedBy: request.refutedBy,
+  });
+  switch (outcome.kind) {
+    case "refuted":
+      return recorded(outcome.finding);
+    case "already_resolved":
+      return alreadyResolved(outcome.finding);
+    case "absent":
+      return findingAbsent(request.findingId);
+    case "refused":
+      return refusedRefutation(outcome.finding, outcome.code, outcome.message);
   }
 }
 
@@ -219,7 +291,8 @@ function checkedFindingId(
  * The validated call, or the argument refusal to answer with.
  *
  * Runs AFTER the Stack authority check the runner owns, in the order this tool has always answered
- * its refusals in: the status, then the finding id.
+ * its refusals in: the status, then the finding id, then — for `refuted` only — the required ground
+ * and the optional `refutedBy`. The other six verdicts keep accepting a body without them.
  *
  * @param args - The tool arguments.
  * @param stackId - The resolved Stack id.
@@ -233,13 +306,69 @@ function resolutionRequest(
   if ("refusal" in status) return status;
   const findingId = checkedFindingId(args);
   if ("refusal" in findingId) return findingId;
-  return { request: { stackId, findingId: findingId.findingId, status: status.status } };
+  if (status.status !== "refuted") {
+    return { request: { stackId, findingId: findingId.findingId, status: status.status } };
+  }
+  const reason = checkedText(args, "reason");
+  if ("refusal" in reason) return reason;
+  const actor = checkedText(args, "actor");
+  if ("refusal" in actor) return actor;
+  const refutedBy = checkedRefutedBy(args);
+  if ("refusal" in refutedBy) return refutedBy;
+  return {
+    request: {
+      stackId,
+      findingId: findingId.findingId,
+      status: status.status,
+      reason: reason.value,
+      actor: actor.value,
+      refutedBy: refutedBy.refutedBy,
+    },
+  };
+}
+
+/**
+ * One required non-blank text argument, or the refusal to answer with.
+ *
+ * @param args - The tool arguments.
+ * @param field - The argument name.
+ * @returns The value, or the refusal text.
+ */
+function checkedText(
+  args: Record<string, unknown>,
+  field: "reason" | "actor",
+): { readonly value: string } | { readonly refusal: string } {
+  if (!Object.hasOwn(args, field)) return { refusal: `Error: '${field}' must be provided.` };
+  const value = args[field];
+  if (typeof value !== "string") return { refusal: `Error: '${field}' must be a string.` };
+  return value.trim() === ""
+    ? { refusal: `Error: '${field}' must not be blank.` }
+    : { value };
+}
+
+/**
+ * The optional `refutedBy` argument, or the refusal to answer with.
+ *
+ * @param args - The tool arguments.
+ * @returns The ids as sent (absent stays absent), or the refusal text.
+ */
+function checkedRefutedBy(
+  args: Record<string, unknown>,
+): { readonly refutedBy: readonly string[] | undefined } | { readonly refusal: string } {
+  if (!Object.hasOwn(args, "refutedBy")) return { refutedBy: undefined };
+  const value = args["refutedBy"];
+  if (!Array.isArray(value)) return { refusal: "Error: 'refutedBy' must be an array." };
+  if (!value.every((entry) => typeof entry === "string")) {
+    return { refusal: "Error: 'refutedBy' must contain only strings." };
+  }
+  return { refutedBy: value as readonly string[] };
 }
 
 /**
  * Record one human verdict about one stored contradiction finding.
  *
- * @param args - The tool arguments: `stackId`, `findingId`, `status`.
+ * @param args - The tool arguments: `stackId`, `findingId`, `status` and, for `refuted`, `reason`,
+ *   `actor` and the optional `refutedBy`.
  * @param dependencies - Where the write goes through; the package's pool when none is injected.
  * @returns The answer as one JSON text block, or an argument refusal marked `isError`.
  */

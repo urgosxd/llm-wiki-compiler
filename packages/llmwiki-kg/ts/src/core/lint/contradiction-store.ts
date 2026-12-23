@@ -60,11 +60,15 @@
  * ## A recorded decision, never an applied one
  *
  * {@link resolveContradictionFinding} is the only writer of `status` and `resolved_at`, and those
- * two columns are the ONLY things a resolution writes. The statuses `supersede` and `reject_claim`
- * are names for a verdict a human reached — this unit does not delete, rewrite or re-version a
- * single entity or relationship. That is said here, in the module that writes the column, because a
- * status called `supersede` that changes nothing about the graph is exactly the kind of name that
- * lies later.
+ * two columns are the ONLY things this function writes. Six of the seven verdicts are names for a
+ * decision a human reached — this unit does not delete, rewrite or re-version a single entity or
+ * relationship. That is said here, in the module that writes the column, because a status called
+ * `supersede` that changes nothing about the graph is exactly the kind of name that lies later.
+ *
+ * `refuted` is the exception the rest of the package spells out: the boundary routes it through
+ * `./contradiction-refutation.ts`, which flips the row with this same function and then APPENDS
+ * the edge retirement(s) and the `ResolutionRecorded` through the event log, in the same
+ * transaction, leaving every graph row to the one projector.
  *
  * The vocabulary is a CLOSED TypeScript union and NOT a check constraint: the table carries none
  * today, and a new constraint over live rows is a migration failure waiting for the first
@@ -120,7 +124,7 @@ const STORED_CLASSES: readonly KgFindingClass[] = ["entity", "relationship"];
 const STORED_COLUMNS = sql.raw(
   "stack_id, finding_id, rule, threat, tier, class, subject, message," +
     " confidence, classification, severity_band, explanation," +
-    " evidence_fingerprint, status, resolved_at, runs, first_seen_at, last_seen_at",
+    " evidence_fingerprint, status, resolved_at, runs, first_seen_at, last_seen_at, document_id",
 );
 
 /**
@@ -129,15 +133,19 @@ const STORED_COLUMNS = sql.raw(
  * It is also the ONLY state a resolution may move a row out of, which is what makes a second
  * resolution a refusal instead of a silent overwrite of the first one (D4).
  */
-const REPORTED_STATUS = "reported";
+export const REPORTED_STATUS = "reported";
 
 /**
- * The six verdicts a resolution may record, in the order a client should read them.
+ * The seven verdicts a resolution may record, in the order a client should read them.
  *
  * `reported` is deliberately NOT a member: it names the state before any human decided, not a
  * verdict, so resolving a row back to it is refused rather than recorded. The COLUMN holds it as
  * well — a stored row's `status` stays `string` for the reason the module comment gives — so the
  * vocabulary below is what a resolution may WRITE, not everything the column may contain.
+ *
+ * `refuted` is the one verdict that APPLIES something: it retires the named relationship side(s)
+ * through the event log (`./contradiction-refutation.ts`), where the other six record a decision
+ * and change no graph row.
  *
  * A tuple rather than a `readonly string[]`, so the union below is derived from the same list the
  * boundary parses and the two cannot disagree about a member.
@@ -149,6 +157,7 @@ export const RESOLUTION_STATUSES = [
   "reject_claim",
   "request_more_evidence",
   "human_review",
+  "refuted",
 ] as const;
 
 /** One verdict a resolution records. */
@@ -248,6 +257,23 @@ export interface StoredContradictionFinding {
   readonly firstSeenAt: string;
   /** When an assessment last saw it. */
   readonly lastSeenAt: string;
+  /**
+   * The `stack_documents` row the assessment came from, or `null` when the write held none (S5).
+   *
+   * Declared optional in the type only so a unit literal that predates the field keeps compiling:
+   * {@link asStoredFinding} always sets it, so the served DTO never omits it.
+   */
+  readonly documentId?: string | null | undefined;
+  /**
+   * Every relationship id the finding's affected rows name (`row_kind = 'relationship'`), sorted in
+   * code units; `[]` when the finding names none (S5).
+   */
+  readonly affectedRelationshipIds?: readonly string[] | undefined;
+  /**
+   * The subset of {@link affectedRelationshipIds} whose edge row carries `retired_at`, sorted in
+   * code units; `[]` when none is retired (S5).
+   */
+  readonly refutedRelationshipIds?: readonly string[] | undefined;
 }
 
 /**
@@ -280,6 +306,22 @@ type StoredFindingRow = {
   readonly runs: number;
   readonly first_seen_at: string;
   readonly last_seen_at: string;
+  readonly document_id: string | null;
+};
+
+/** One finding's relationship sides: every affected edge, and the subset already retired. */
+interface FindingRelationshipSides {
+  /** Every `row_kind = 'relationship'` affected row id, sorted in code units. */
+  readonly affectedRelationshipIds: readonly string[];
+  /** The subset whose `ontology_relationships` row carries `retired_at`, sorted in code units. */
+  readonly refutedRelationshipIds: readonly string[];
+}
+
+/** One affected relationship side as the derivation read it. */
+type RelationshipSideRow = {
+  readonly finding_id: string;
+  readonly row_id: string;
+  readonly retired: boolean;
 };
 
 /**
@@ -307,9 +349,13 @@ function storedOneOf<T extends string>(value: string, allowed: readonly T[], col
  * Map one stored row onto the value a caller reads.
  *
  * @param row - The driver's row.
+ * @param sides - The finding's relationship sides, when the caller derived them.
  * @returns The finding as a reader sees it.
  */
-function asStoredFinding(row: StoredFindingRow): StoredContradictionFinding {
+function asStoredFinding(
+  row: StoredFindingRow,
+  sides?: FindingRelationshipSides,
+): StoredContradictionFinding {
   return {
     stackId: row.stack_id,
     findingId: row.finding_id,
@@ -329,6 +375,9 @@ function asStoredFinding(row: StoredFindingRow): StoredContradictionFinding {
     runs: row.runs,
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
+    documentId: row.document_id,
+    affectedRelationshipIds: sides?.affectedRelationshipIds ?? [],
+    refutedRelationshipIds: sides?.refutedRelationshipIds ?? [],
   };
 }
 
@@ -462,6 +511,69 @@ export async function persistContradictionFindings(
 }
 
 /**
+ * Group the derivation's rows into each finding's sides, sorted in code units.
+ *
+ * @param rows - One row per affected relationship side.
+ * @returns Each finding's sides, keyed by finding id.
+ */
+function groupRelationshipSides(
+  rows: readonly RelationshipSideRow[],
+): ReadonlyMap<string, FindingRelationshipSides> {
+  const grouped = new Map<string, { affected: string[]; refuted: string[] }>();
+  for (const row of rows) {
+    const entry = grouped.get(row.finding_id) ?? { affected: [], refuted: [] };
+    entry.affected.push(row.row_id);
+    if (row.retired) entry.refuted.push(row.row_id);
+    grouped.set(row.finding_id, entry);
+  }
+  const answer = new Map<string, FindingRelationshipSides>();
+  for (const [findingId, entry] of grouped) {
+    answer.set(findingId, {
+      affectedRelationshipIds: [...entry.affected].sort(compareText),
+      refutedRelationshipIds: [...entry.refuted].sort(compareText),
+    });
+  }
+  return answer;
+}
+
+/**
+ * Read the relationship sides of one Stack's findings in ONE statement, grouped per finding.
+ *
+ * The left join is what keeps this a single statement per read call: `retired_at` is read only
+ * for `row_kind = 'relationship'` rows, and a side the graph no longer carries counts as not
+ * retired instead of costing a second query.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack whose affected rows are read.
+ * @param findingId - One finding to narrow the read to, or absent for every finding of the Stack.
+ * @returns Each finding's sides, keyed by finding id; a finding with no relationship side is absent.
+ */
+async function readFindingRelationshipSides(
+  tx: Database,
+  stackId: string,
+  findingId?: string,
+): Promise<ReadonlyMap<string, FindingRelationshipSides>> {
+  const rows =
+    findingId === undefined
+      ? await tx.execute<RelationshipSideRow>(sql`
+          select a.finding_id, a.row_id, (rel.retired_at is not null) as retired
+            from kg_contradiction_affected_rows a
+            left join ontology_relationships rel
+              on rel.id = a.row_id and rel.stack_id = a.stack_id
+           where a.stack_id = ${stackId} and a.row_kind = 'relationship'
+        `)
+      : await tx.execute<RelationshipSideRow>(sql`
+          select a.finding_id, a.row_id, (rel.retired_at is not null) as retired
+            from kg_contradiction_affected_rows a
+            left join ontology_relationships rel
+              on rel.id = a.row_id and rel.stack_id = a.stack_id
+           where a.stack_id = ${stackId} and a.finding_id = ${findingId}
+             and a.row_kind = 'relationship'
+        `);
+  return groupRelationshipSides(rows);
+}
+
+/**
  * Read one Stack's stored findings back.
  *
  * Ordered by finding id in CODE UNITS after the read, never by the database's collation and never by
@@ -481,9 +593,34 @@ export async function readContradictionFindings(
     select ${STORED_COLUMNS} from kg_contradiction_findings
     where stack_id = ${stackId}
   `);
+  const sides = await readFindingRelationshipSides(tx, stackId);
   return rows
-    .map(asStoredFinding)
+    .map((row) => asStoredFinding(row, sides.get(row.finding_id)))
     .sort((left, right) => compareText(left.findingId, right.findingId));
+}
+
+/**
+ * Read ONE stored finding back, with its derived relationship sides.
+ *
+ * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
+ * @param stackId - The Stack the finding belongs to.
+ * @param findingId - The `kgf:` id the call named.
+ * @returns The finding as a reader sees it, or `undefined` when no row carries the id.
+ */
+export async function readContradictionFinding(
+  tx: Database,
+  stackId: string,
+  findingId: string,
+): Promise<StoredContradictionFinding | undefined> {
+  await bindTenant(tx, stackId, null);
+  const rows = await tx.execute<StoredFindingRow>(sql`
+    select ${STORED_COLUMNS} from kg_contradiction_findings
+    where stack_id = ${stackId} and finding_id = ${findingId}
+  `);
+  const [row] = rows;
+  if (row === undefined) return undefined;
+  const sides = await readFindingRelationshipSides(tx, stackId, findingId);
+  return asStoredFinding(row, sides.get(findingId));
 }
 
 /**
@@ -557,7 +694,10 @@ export async function resolveContradictionFinding(
     returning ${STORED_COLUMNS}
   `);
   const [written] = updated;
-  if (written !== undefined) return { kind: "resolved", finding: asStoredFinding(written) };
+  if (written !== undefined) {
+    const sides = await readFindingRelationshipSides(tx, stackId, findingId);
+    return { kind: "resolved", finding: asStoredFinding(written, sides.get(findingId)) };
+  }
   // Nothing moved: a concurrent resolution took the row between the read and the update.
   return await resolutionOfMissingRow(tx, stackId, findingId);
 }
@@ -584,9 +724,9 @@ async function resolutionOfMissingRow(
     where stack_id = ${stackId} and finding_id = ${findingId}
   `);
   const [found] = existing;
-  return found === undefined
-    ? { kind: "absent" }
-    : { kind: "already_resolved", finding: asStoredFinding(found) };
+  if (found === undefined) return { kind: "absent" };
+  const sides = await readFindingRelationshipSides(tx, stackId, findingId);
+  return { kind: "already_resolved", finding: asStoredFinding(found, sides.get(findingId)) };
 }
 
 /**

@@ -112,9 +112,11 @@ this page the single closing of the set.
 Two handles are published, and each is answered through its own closed vocabulary:
 
 - **by `findingId`** — the value every question entry carries. Submit one verdict from this closed
-  six: `keep_both`, `mark_disputed`, `supersede`, `reject_claim`, `request_more_evidence`,
-  `human_review`. Surface: `resolve_contradiction` (`POST
-  /stacks/:stackId/contradictions/:findingId/resolve`).
+  seven: `keep_both`, `mark_disputed`, `supersede`, `reject_claim`, `request_more_evidence`,
+  `human_review`, `refuted`. Six record a verdict and change nothing else; `refuted` is the one that
+  applies through the event log — it requires a non-blank `reason` and `actor` and retires the named
+  relationship side(s), named by `refutedBy` when the finding affects more than one. Surface:
+  `resolve_contradiction` (`POST /stacks/:stackId/contradictions/:findingId/resolve`).
 - **by `token`** — the finding's own handle, when it publishes one. Submit one resolution from this
   closed two: `justified`, `rejected`, with a required non-blank `reason` and a required non-blank
   `actor` (the actor is caller-supplied: provided, not verified). Surface:

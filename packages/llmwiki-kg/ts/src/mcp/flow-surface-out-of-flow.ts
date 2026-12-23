@@ -41,8 +41,10 @@ export const CONTRADICTION_SURFACE =
   " those rows is recorded by resolve_contradiction" +
   " (packages/llmwiki-kg/ts/src/mcp/resolve-contradiction.ts) over MCP and by" +
   " POST /stacks/:stackId/contradictions/:findingId/resolve over HTTP, through the store's ONE" +
-  " writer resolveContradictionFinding (same file); it writes the status and the instant and" +
-  " applies nothing to the graph." +
+  " writer resolveContradictionFinding (same file), with the refuted verdict's act in" +
+  " core/lint/contradiction-refutation.ts: six verdicts write only the status and the instant and" +
+  " apply nothing to the graph, while refuted retires the named relationship side(s) by appending" +
+  " EdgeRetired and ResolutionRecorded to the log and leaves an open HIGH block open." +
   " The QUARANTINE the grave ones open is answerable on both transports too: list_contradiction_blocks" +
   " (packages/llmwiki-kg/ts/src/mcp/contradiction-blocks.ts) reads the blocks a HIGH judgement" +
   " opened through readContradictionBlocks" +
