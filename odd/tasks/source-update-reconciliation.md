@@ -34,7 +34,7 @@ Route: `PUT /stacks/:stackId/documents/:documentId`.
     frozen; update its replacement instead).
   - `409` `extension_mismatch` — a replacement whose extension is incompatible with the stored document. TWO CLASSES of document are distinguished by `stack_documents.storage_path`: Class I, an upload document whose storage_path is `<UPLOAD_DIR>/<stackId>/<documentId><ext>`; Class II, a source/text document whose storage_path is the source identity (never under UPLOAD_DIR) with `filename` = title.
     - Class I: extensions compared LOWERCASE with `md` == `markdown`; an upload document with NO extension accepts `.md`/`.markdown`; any non-markdown replacement against an extensionless upload document is 409 `extension_mismatch`; a different extension against a document that has one is 409 `extension_mismatch`; the storage path is kept identical.
-    - Class II: only `.md`/`.markdown` (lowercase, md == markdown) is accepted; any other extension is 409 `extension_mismatch` with a class-specific detail. The replacement bytes are NEVER written to `storage_path` (it is not a file): they are used in memory for re-chunk, re-extraction and reconciliation in the same transaction, and the content is persisted by updating the live `wiki.source_documents` row matched by `source_identity = storage_path` in the SAME transaction, so `wikiSource` is `"updated"`. If there is NO live wiki corpus row, the route answers `409 source_not_updatable` (detail: the source document has no live wiki corpus row to persist the replacement into) and nothing changes.
+    - Class II: only `.md`/`.markdown` (lowercase, md == markdown) is accepted; any other extension is 409 `extension_mismatch` with a class-specific detail. The replacement bytes are NEVER written to `storage_path` (it is not a file): they are used in memory for re-chunk, re-extraction and reconciliation in the same transaction, and the content is persisted by updating the live `wiki.source_documents` row matched by `source_identity = storage_path` in the SAME transaction, so `wikiSource` is `"updated"`. If there is NO live wiki corpus row, the route answers `409 source_not_updatable` (detail: `Source document <documentId> has no live wiki corpus row: the replacement bytes have nowhere to be persisted`) and nothing changes.
     - `409 source_not_updatable` joins the refusal token list; the 200 shape stays `{documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource}`.
   - `409` `hash_conflict` — the new `source_hash` equals the `source_hash` of a DIFFERENT document in the
     same stack; `unique(stack_id, source_hash)` is never violated. The refusal names the conflicting
@@ -107,14 +107,14 @@ inventing.
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S4 | gentle-ai-worker | done | 693ec6b64633e0afcffd6c51a4cbbc2078a45594 |
-| T2 | S2, S3, S4, S7 | gentle-ai-worker | reopened | f71a69de7f3e43ff899379cc05d4f7dffef32b52 (follow-up 5a764d5944e6b192c47834d8957f0e34da157401) (reopened by L7) |
+| T2 | S2, S3, S4, S7 | gentle-ai-worker | done | f71a69de7f3e43ff899379cc05d4f7dffef32b52 (follow-up 5a764d5944e6b192c47834d8957f0e34da157401) (reopened by L7; re-closed by eab03348fe03cd04ff7794509da8dbbf4dd26898 and b21f9c8ecbc256c6e5259bc074adca6d707faea2) |
 | T3 | S5, S7 | gentle-ai-worker | done | 9944b9826cd59474fc9aa83837f9c85ef63acfb9 (follow-up b62bd3e3e7fa0d8a4e94a595009394b02f3083c3) |
 | T4 | S6, S7 | gentle-ai-worker | done | ad22d8720b0506c066a6e68bdea7bddcea6d6f01 |
 | T5 | S1-S8 | gentle-ai-verify | done | verification-only — verdict and verified head b62bd3e3e7fa0d8a4e94a595009394b02f3083c3 (no source commit of its own) |
-| T6 | S2, S7 | gentle-ai-worker | done | <pending close-out> |
-| T7 | S2, S7 | gentle-ai-worker | done | Commit: pending close-out |
-| T8 | S1-S8 | gentle-ai-verify | pending | — |
-| T9 | S2, S7 | gentle-ai-worker | pending | — |
+| T6 | S2, S7 | gentle-ai-worker | done | eab03348fe03cd04ff7794509da8dbbf4dd26898 |
+| T7 | S2, S7 | gentle-ai-worker | done | b21f9c8ecbc256c6e5259bc074adca6d707faea2 |
+| T8 | S1-S8 | gentle-ai-verify | done | verification-only — verdict: no blockers; S2 (Class I+II, amended), S7, S8 MET, S6 restated PARTIALLY MET per L6; verified head b21f9c8ecbc256c6e5259bc074adca6d707faea2 (no source commit of its own) |
+| T9 | S2, S7 | gentle-ai-worker | done | Commit: this commit |
 
 ## Log
 
@@ -642,3 +642,51 @@ no live row, retracted row, same-hash no-op, `hash_conflict` before the probe); 
 `docs/ingest-api-contract.md` from `routes/documents/router.ts:87-110` to the verified range
 `84-114` (no other prose changed; `router.ts` was not edited, so no OpenAPI anchor moved). T7 stays
 done, `Commit: pending close-out`.
+
+**L9 — feature close-out (this work unit).**
+
+Work-unit SHAs on `fix/extension-mismatch-rule`: `eab03348fe03cd04ff7794509da8dbbf4dd26898` —
+`fix(documents): normalise replace-route extension matching for upload documents` (T6); and
+`b21f9c8ecbc256c6e5259bc074adca6d707faea2` — `fix(documents): accept markdown replacement for source
+documents` (T7). Base: `3dca1bd3c0ee4c705863d80185c397136e186bc9`.
+
+Independent final verifier verdict per S#: S2 MET (Class I + Class II, amended), S7 MET, S8 MET;
+S1/S3/S4/S5 restated met; S6 restated PARTIALLY MET per L6 — decision pending, not reopened.
+
+Prose corrections in this close-out: L8/T7 S2 now states the exact `409 source_not_updatable` detail
+string the code emits; `docs/ingest-api-contract.md` and the matching OpenAPI wiki-corpus prose now
+qualify that a retracted matching row answers `not_linked` for a Class I upload document and
+`409 source_not_updatable` for a Class II source document; the OpenAPI route description opener now
+qualifies that writing replacement bytes to `storage_path` is Class I (upload) only. Added the
+verifier's durable final probe suite
+`packages/llmwiki-kg/ts/src/routes/documents/verify-final-probes.test.ts` (6 cases over the amended
+S2, both classes).
+
+Observed gates:
+- `git diff --stat 3dca1bd3..HEAD` → `19 files changed, 1596 insertions(+), 136 deletions(-)` before
+  this close-out commit.
+- Focused 9 suites (`replace-source-document`, `replace-extension`, `replace`, `replace-probes`,
+  `replace-wiki-source`, `replace-reconcile`, `replace-method`, `source-document-probes`,
+  `documents-replace-class2-probes`) → `9 passed (9)` files, `79 passed (79)` tests, exit 0;
+  `verify-final-probes.test.ts` → `1 passed (1)` file, `6 passed (6)` tests, exit 0.
+- Parity + mutation + census (`packages/api/src/parity/openapi-ingest`,
+  `test/no-generic-graph-mutation.test.ts`, `core/health/served-prose-citations.test.ts`) →
+  `11 passed (11)` files, `79 passed (79)` tests, exit 0.
+- `corepack pnpm exec tsc --noEmit` → exit 0.
+- `corepack pnpm run typecheck:kg` → 842 files checked with this close-out's new probe file
+  (841 at the verifier run), 0 diagnostics, no regression, exit 0.
+- `corepack pnpm run typecheck:foundation` → exit 0.
+- `corepack pnpm run build` → exit 0.
+- `corepack pnpm run typecheck:tests` → exit 1 on the same two BASE entries
+  (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`), no entry
+  in a changed/new file.
+- `corepack pnpm run lint` → exit 1 with the base 10 violations in the same 7 untouched files,
+  0 in changed/new files.
+- `FALLOW_BASE=3dca1bd3 corepack pnpm run fallow:kg` → exit 0, `0 dead-code, 0 complexity, 0
+  duplication introduced`; `FALLOW_BASE=3dca1bd3 corepack pnpm run fallow:ci` → exit 0, `0
+  dead-code, 0 complexity, 0 duplication introduced`.
+
+FAILED: none. SKIPPED: none. UNPROVEN: full suite not run (focused suites only); `fallow:ci`'s
+compared-file count is not printed by the runner; the S6 end-to-end clause (`POST /api/compile`
+rewrites the body from the replaced source for the PUT consumer flow) is pending decision per L6;
+push was not performed. Final feature head = this close-out commit.

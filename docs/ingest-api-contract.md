@@ -1833,7 +1833,7 @@ the visible truth of that:
 | `wikiSource` | `wikiSourceUpdated` | what happened |
 | --- | --- | --- |
 | `"updated"` | `true` | a live matching row was found and its content columns were updated in the PUT's own transaction: the document feeds a wiki page and the next compile regenerates the prose from the new bytes |
-| `"not_linked"` | `false` | no live matching row exists, so nothing was written to the wiki corpus — the document lives only in the KG corpus (a document uploaded through `POST /stacks/:stackId/documents` has no wiki row at all) and the prose will not regenerate from it. A RETRACTED matching row is not resurrected: it is neither updated nor re-captured, and it answers `not_linked` |
+| `"not_linked"` | `false` | no live matching row exists, so nothing was written to the wiki corpus — the document lives only in the KG corpus (a document uploaded through `POST /stacks/:stackId/documents` has no wiki row at all) and the prose will not regenerate from it. A RETRACTED matching row is not resurrected: it is neither updated nor re-captured; for a Class I upload document it answers `not_linked`, while for a Class II source document a retracted row answers `409 source_not_updatable` |
 | `"unchanged"` | `false` | the same-hash no-op: nothing was written anywhere, and a matching wiki corpus row is left exactly as it was |
 
 The wiring is injected rather than imported: the replace route takes a `WikiSourceUpdate`
