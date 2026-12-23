@@ -107,6 +107,40 @@ describe("redactSecrets", () => {
   });
 });
 
+describe("redactSecrets: the shape layers", () => {
+  it("redacts a vendor-token-shaped value it was not told about, in any case and glued to a word", () => {
+    const tokens = [
+      "sk-proj-UNKNOWN999",
+      "SK-proj-UNKNOWN999",
+      "prefix_sk-proj-UNKNOWN999",
+      "ghp_abcdefgh1234",
+      "xoxb-1234-abcd-efgh",
+      "AIzaSyA12345678",
+    ];
+    const redacted = redactSecrets(`rejected ${tokens.join(", ")}`, []);
+
+    for (const token of tokens) {
+      expect(redacted).not.toContain(token);
+    }
+    expect(redacted).toContain(REDACTED);
+    expect(redactSecrets("the task-management-system is down", [])).toBe(
+      "the task-management-system is down",
+    );
+  });
+
+  it("redacts a bare credential assignment outside a URL or header", () => {
+    const redacted = redactSecrets("invalid token=abc123secret and password=hunter2pass", []);
+
+    expect(redacted).toBe("invalid token=[REDACTED] and password=[REDACTED]");
+  });
+
+  it("redacts a JSON credential assignment and keeps the name", () => {
+    const redacted = redactSecrets('{"token":"opaque123secret","password":"hunter2pass"}', []);
+
+    expect(redacted).toBe('{"token":"[REDACTED]","password":"[REDACTED]"}');
+  });
+});
+
 describe("redactRequestDescriptor", () => {
   it("returns a stringifiable descriptor whose credential is replaced", () => {
     const descriptor = redactRequestDescriptor({

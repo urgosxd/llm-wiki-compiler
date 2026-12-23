@@ -29,7 +29,8 @@ export type ReplaceRefusalCode =
   | "source_not_updatable"
   | "hash_conflict"
   | "invalid_file"
-  | "payload_too_large";
+  | "payload_too_large"
+  | "provider_unavailable";
 
 /** One refusal: the HTTP status, the machine token, the sentence and, on one code, the rival row. */
 export interface ReplaceRefusal {

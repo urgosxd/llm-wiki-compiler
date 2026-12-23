@@ -97,9 +97,10 @@ function orderBySlot(
  *   entry's `index` when the provider supplies it, because the gateway is not
  *   contractually ordered.
  * @throws {LlmError} when the provider fails, returns a count mismatch, or
- *   returns an entry that is not an array of numbers. A short vector is worse
- *   than a failure: it would be stored, and the pgvector column would reject it
- *   only after the transaction had already begun writing chunks.
+ *   returns an entry that is not an array of numbers. A vector's WIDTH is not judged here: this
+ *   parser answers every consumer, including the host ingest path that reads the chunk TEXTS of a
+ *   1536-wide model and never stores a vector. The width is enforced where a row is written
+ *   (`persistChunks` in `routes/ingest/compile-chunks.ts`), against the storage column's width.
  */
 export async function embedTexts(texts: readonly string[]): Promise<number[][]> {
   if (texts.length === 0) {

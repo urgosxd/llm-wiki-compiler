@@ -106,6 +106,9 @@
 
 import { sql } from "drizzle-orm";
 
+import { LlmError } from "../../core/llm/errors.js";
+import { EMBEDDING_COLUMN_DIMENSIONS } from "../../schema.js";
+
 import {
   extractGraphFromChunks,
   synthesizeEntityDescriptions,
@@ -841,11 +844,51 @@ async function prepareIngest(
 }
 
 /**
+ * The label the width refusal names the column with; also the `LlmError` endpoint the route's
+ * refusal mapping strips, so the client-facing detail names the widths and no column path.
+ */
+const EMBEDDING_COLUMN_LABEL = "document_chunks.embedding";
+
+/**
+ * Refuses any chunk whose vector cannot be stored in `document_chunks.embedding`.
+ *
+ * The width is the column's — {@link EMBEDDING_COLUMN_DIMENSIONS}, the same constant the column
+ * definition itself uses — and NOT `config.EMBEDDING_DIM` (default 1536, which does not move the
+ * column). This is the PERSISTING boundary, so the rule is judged by every writer of a chunk row
+ * and by no consumer that merely embeds text: the host ingest path calls `chunkAndEmbed` for the
+ * chunk TEXTS only and never stores a vector, and a check upstream of here aborted that job over a
+ * width nothing was going to store.
+ *
+ * Thrown as the same status-less `LlmError` the provider stage raises, so the class-II `PUT` still
+ * answers `503 provider_unavailable` and the write fails before the first row is touched.
+ *
+ * @param chunks - The rows about to be written.
+ * @throws {LlmError} when any chunk's embedding width is not the column's.
+ */
+function assertStorableWidths(chunks: readonly ChunkResult[]): void {
+  const expected = EMBEDDING_COLUMN_DIMENSIONS;
+  for (const chunk of chunks) {
+    const width = chunk.embedding.length;
+    if (width !== expected) {
+      throw new LlmError(
+        `${EMBEDDING_COLUMN_LABEL} returned a ${String(width)}-dimensional embedding ` +
+          `where ${String(expected)} were expected`,
+        EMBEDDING_COLUMN_LABEL,
+      );
+    }
+  }
+}
+
+/**
  * Writes every chunk of one document.
  *
  * Split from the chunking itself on purpose: a chunk's text and its embedding come
  * from provider calls, so producing them may not happen inside the transaction that
  * writes them (S44).
+ *
+ * Every vector is judged BEFORE the first upsert: a width the `vector(768)` column cannot store is
+ * refused as a provider-shape fault with zero rows written, instead of failing inside the INSERT
+ * that already began the write.
  *
  * `on conflict (document_id, chunk_index) do update` makes a re-ingest rewrite a
  * chunk in place instead of failing the unique index.
@@ -854,6 +897,7 @@ export async function persistChunks(
   tx: Database,
   chunks: readonly ChunkResult[],
 ): Promise<void> {
+  assertStorableWidths(chunks);
   for (const chunk of chunks) {
     await upsertChunk(tx, chunk);
   }

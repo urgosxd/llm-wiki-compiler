@@ -26,6 +26,7 @@ import type { SQL } from "drizzle-orm";
 import express from "express";
 import type { Express } from "express";
 import request from "supertest";
+import { expect } from "vitest";
 
 import {
   installFetchStub,
@@ -118,6 +119,67 @@ export function putFile(
       filename,
       contentType: "text/plain",
     });
+}
+
+/** One stored document a replacement case aims at: its Stack, its id and its stored path. */
+export interface StoredDocument {
+  /** The Stack the document belongs to. */
+  readonly stackId: string;
+  /** The document's id. */
+  readonly id: string;
+  /** The `storage_path` the stored bytes live at. */
+  readonly storagePath: string;
+}
+
+/** The whole stored world of one document, as every refusal case compares it. */
+function worldOf(target: StoredDocument): Promise<Record<string, unknown>> {
+  return snapshot(target.stackId, target.id, target.storagePath);
+}
+
+/**
+ * The accepted-replacement case: `body` uploaded as `filename` answers `200` with the exact
+ * replacement body, `documentId` named and `sourceHash` over the new bytes (S4).
+ *
+ * @param app - The app under test.
+ * @param target - The document the request aims at.
+ * @param body - The replacement bytes to upload.
+ * @param filename - The uploaded filename; its extension must match the stored one.
+ */
+export async function expectAcceptedReplacement(
+  app: Express,
+  target: StoredDocument,
+  body: string,
+  filename: string,
+): Promise<void> {
+  const response = await putFile(app, target.stackId, target.id, body, filename);
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({
+    documentId: target.id,
+    sourceHash: computeSha256(Buffer.from(body)),
+    chunks: 1,
+    retiredEdges: [],
+    wikiSourceUpdated: false,
+    wikiSource: "not_linked",
+  });
+}
+
+/**
+ * The validation refusal a replacement request carrying NO `file` field answers: `422 invalid_file`,
+ * with the whole stored world of `target` byte-for-byte unchanged (S4).
+ *
+ * @param app - The app under test.
+ * @param target - The document the request aims at.
+ */
+export async function expectMissingFileRefusal(
+  app: Express,
+  target: StoredDocument,
+): Promise<void> {
+  const before = await worldOf(target);
+  const response = await request(app).put(replaceUrl(target.stackId, target.id));
+  const refusal = { detail: "Field required", code: "invalid_file" };
+  expect(response.status).toBe(422);
+  expect(response.body).toEqual(refusal);
+  expect(await worldOf(target)).toEqual(before);
 }
 
 /**

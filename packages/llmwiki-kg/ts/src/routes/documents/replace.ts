@@ -9,7 +9,10 @@
  * 2. READ — every refusal check in a transaction that writes nothing: the Stack, the byte bounds,
  *    the document, its supersession mark, the extension, the same-hash no-op and the hash collision.
  * 3. PROVIDER — the replacement bytes are decoded the way the ingest route decodes a stored file and
- *    then embedded and extracted with NO transaction open (S44).
+ *    then embedded and extracted with NO transaction open (S44). A blank provider configuration is
+ *    refused before the call and a provider failure after it, both as the one
+ *    `503 provider_unavailable` refusal (`provider-failure-refusal.ts`); `LlmBudgetExhaustedError`
+ *    keeps escaping to the terminal error middleware's `502`.
  * 4. WRITE — one transaction: chunks in place, surplus chunk rows deleted, the source's ledger
  *    forgotten, the new content's subjects declared, the stale ones reconciled, the row updated,
  *    and the bytes written to the stored path ONLY for a Class I upload document. A Class II
@@ -49,6 +52,11 @@ import {
   SourceNotUpdatableError,
 } from "./replace-error.js";
 import { prepareReplacement } from "./replace-request.js";
+import {
+  missingProviderEnv,
+  providerConfigRefusal,
+  providerFailureRefusal,
+} from "./provider-failure-refusal.js";
 import { resolveTarget } from "./replace-target.js";
 import type { ReplacementTarget } from "./replace-target.js";
 import type { WikiSourceProbe, WikiSourceUpdate } from "./replace-wiki-source.js";
@@ -90,15 +98,43 @@ async function decodedReplacement(
   };
 }
 
-/** The provider stage, with no transaction open: chunk, embed and extract the new bytes (S44). */
-async function extractFor(target: ReplacementTarget, text: string): Promise<ReplacementExtraction> {
-  return await extractReplacement({
-    stackId: target.stackId,
-    documentId: target.documentId,
-    text,
-    stackName: target.stackName,
-    ontology: target.ontology,
-  });
+/**
+ * The provider stage with no transaction open: chunk, embed and extract the new bytes (S44).
+ *
+ * A blank provider configuration is refused BEFORE the call, and a provider failure is mapped to
+ * the same `503 provider_unavailable` refusal, so neither escapes as a generic 500 nor answers the
+ * client a provider's own status (S1, S2). An error the refusal helper does not name keeps
+ * propagating to Express's error handler, exactly as before.
+ *
+ * @param res - The response a refusal is written to.
+ * @param target - What the read transaction resolved.
+ * @param text - The replacement text the provider sees.
+ * @returns The extraction, or `undefined` once the refusal went out.
+ */
+async function extractFor(
+  res: Response,
+  target: ReplacementTarget,
+  text: string,
+): Promise<ReplacementExtraction | undefined> {
+  const missing = missingProviderEnv();
+  if (missing !== null) {
+    sendReplaceRefusal(res, providerConfigRefusal(missing));
+    return undefined;
+  }
+  try {
+    return await extractReplacement({
+      stackId: target.stackId,
+      documentId: target.documentId,
+      text,
+      stackName: target.stackName,
+      ontology: target.ontology,
+    });
+  } catch (error: unknown) {
+    const refusal = providerFailureRefusal(error);
+    if (refusal === null) throw error;
+    sendReplaceRefusal(res, refusal);
+    return undefined;
+  }
 }
 
 /**
@@ -179,15 +215,19 @@ async function acceptedReplacement(
 ): Promise<void> {
   const decoded = await decodedReplacement(res, file.data);
   if (decoded === undefined) return;
-  const extracted = await extractFor(target, decoded.extractionText);
-  const outcome = await writeAccepted(
-    run,
-    target,
-    file,
-    extracted,
-    decoded.fullText,
-    wikiSourceUpdate,
-  );
+  const extracted = await extractFor(res, target, decoded.extractionText);
+  if (extracted === undefined) return;
+  let outcome: ReplacementOutcome | undefined;
+  try {
+    outcome = await writeAccepted(run, target, file, extracted, decoded.fullText, wikiSourceUpdate);
+  } catch (error: unknown) {
+    // A provider-shape fault the PERSISTING boundary refused (a vector the column cannot store) is
+    // the same refusal the provider stage answers; the transaction rolled back, so nothing is stored.
+    const refusal = providerFailureRefusal(error);
+    if (refusal === null) throw error;
+    sendReplaceRefusal(res, refusal);
+    return;
+  }
   if (outcome === undefined) {
     sendReplaceRefusal(res, sourceNotUpdatableRefusal(target.documentId));
     return;

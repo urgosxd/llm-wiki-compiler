@@ -4,6 +4,7 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { requireApiKey } from "./auth.js";
 import { withRequestTransaction, withTransaction } from "./db.js";
 import { createMethodNotAllowed } from "./http-contract.js";
+import { writeErrorLogLine } from "./core/error-log.js";
 import { BUDGET_EXHAUSTED_DETAIL, BUDGET_EXHAUSTED_STATUS, LlmBudgetExhaustedError } from "./core/llm/errors.js";
 import { createAksRouter } from "./routes/aks.js";
 import type { AksRouterDependencies } from "./routes/aks.js";
@@ -326,8 +327,9 @@ function installFallbacks(app: Express): void {
  * is the one thing an error-shape test cannot afford. It mounts the real handler
  * instead.
  */
-export function handleError(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+export function handleError(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   if (err instanceof LlmBudgetExhaustedError) {
+    writeErrorLogLine({ method: req.method, path: req.path, status: BUDGET_EXHAUSTED_STATUS, error: err });
     res.status(BUDGET_EXHAUSTED_STATUS).json({ detail: BUDGET_EXHAUSTED_DETAIL });
     return;
   }
@@ -335,6 +337,7 @@ export function handleError(err: unknown, _req: Request, res: Response, _next: N
   const status = errorStatus(err);
 
   if (status >= 500) {
+    writeErrorLogLine({ method: req.method, path: req.path, status, error: err });
     res.status(status).type("text/plain").send("Internal Server Error");
     return;
   }
