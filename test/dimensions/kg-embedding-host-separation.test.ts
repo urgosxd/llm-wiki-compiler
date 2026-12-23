@@ -48,9 +48,7 @@ const WIKI_ONLY_ENV: Record<string, string> = {
 
 /** One well-formed embeddings payload, so the call reaches its return path. */
 function embeddingsPayload(): Response {
-  // Storable width only: `schema.ts` declares `document_chunks.embedding` as vector(768).
-  const vector = new Array<number>(768).fill(0.2);
-  return new Response(JSON.stringify({ data: [{ index: 0, embedding: vector }] }), {
+  return new Response(JSON.stringify({ data: [{ index: 0, embedding: [0.1, 0.2] }] }), {
     status: 200,
   });
 }

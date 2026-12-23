@@ -10,7 +10,6 @@
 
 import { config } from "../../config.js";
 import { injectedEmbeddingModel } from "../../embedding-backend.js";
-import { EMBEDDING_COLUMN_DIMENSIONS } from "../../schema.js";
 import { embeddingEndpoint } from "./endpoints.js";
 import { LlmError } from "./errors.js";
 import { asArray, asRecord, postJson } from "./json.js";
@@ -25,31 +24,6 @@ interface EmbeddingEntry {
 function entrySlot(record: Record<string, unknown>, position: number): number {
   const index = record["index"];
   return typeof index === "number" ? index : position;
-}
-
-/**
- * Refuses a vector whose width is not the `document_chunks.embedding` column's width.
- *
- * The width is that column's — {@link EMBEDDING_COLUMN_DIMENSIONS}, the same constant the column
- * definition itself uses — and NOT `config.EMBEDDING_DIM`: the variable defaults to 1536 and does
- * not move the column, so a check reading it accepted a vector Postgres then rejected at the INSERT
- * (the failure this check exists to prevent) while refusing a valid 768-wide one. Judged here, a
- * wrong width is the same status-less {@link LlmError} as the other shape checks beside it — which
- * is what lets the class-II `PUT` answer `503 provider_unavailable` before any transaction opens,
- * instead of turning a provider-shape fault into an opaque `500` from inside the write.
- *
- * @param vector - The validated dense vector.
- * @param endpoint - The endpoint it came from, for the error the middleware maps.
- */
-function assertVectorWidth(vector: readonly number[], endpoint: string): void {
-  const expected = EMBEDDING_COLUMN_DIMENSIONS;
-  if (vector.length !== expected) {
-    throw new LlmError(
-      `${endpoint} returned a ${String(vector.length)}-dimensional embedding ` +
-        `where ${String(expected)} were expected`,
-      endpoint,
-    );
-  }
 }
 
 /** Validates one provider entry into a vector destined for `slot`. */
@@ -80,7 +54,6 @@ function toEmbeddingEntry(
     }
     vector.push(component);
   }
-  assertVectorWidth(vector, endpoint);
   return { slot, vector };
 }
 
@@ -124,9 +97,10 @@ function orderBySlot(
  *   entry's `index` when the provider supplies it, because the gateway is not
  *   contractually ordered.
  * @throws {LlmError} when the provider fails, returns a count mismatch, or
- *   returns an entry that is not an array of numbers of the expected dimension. A vector of any
- *   other width is worse than a failure: Postgres would reject it only after the transaction had
- *   already begun writing chunks, so the width is judged here as a provider-shape fault.
+ *   returns an entry that is not an array of numbers. A vector's WIDTH is not judged here: this
+ *   parser answers every consumer, including the host ingest path that reads the chunk TEXTS of a
+ *   1536-wide model and never stores a vector. The width is enforced where a row is written
+ *   (`persistChunks` in `routes/ingest/compile-chunks.ts`), against the storage column's width.
  */
 export async function embedTexts(texts: readonly string[]): Promise<number[][]> {
   if (texts.length === 0) {

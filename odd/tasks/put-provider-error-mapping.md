@@ -691,3 +691,155 @@ runs and were left alone. `/tmp/put-provider-final-full-suite-1798017835.log` RE
 
 T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
 `typecheck:tests` base entries, both unchanged by this unit. SKIPPED: none. UNPROVEN: nothing new.
+
+**L14 — T4b correction: the vector-width check moved off the shared `embedTexts` onto the persisting
+boundary, and the `test/dimensions` fixtures restored to base.**
+
+T4's verification failed on ONE change-caused blocker: `test/host/ingest-job-lint-payload.test.ts`
+answered `ingest.error: "http://127.0.0.1:…/v1/embeddings returned a 1536-dimensional embedding where
+768 were expected"`. Cause: `core/llm/embeddings.ts` `assertVectorWidth` (called in `toEmbeddingEntry`)
+refused ANY vector ≠ 768, but on the host ingest path
+(`packages/wiki/src/dimensions/kg/index.ts:1017` → `chunkAndEmbed`) the kg dimension reads only the
+chunk TEXTS and never writes a vector row (`packages/wiki/src/dimensions/kg/chunk-reuse.ts:16`), and
+its provider answers 1536-wide vectors because the request carries no `dimensions`. A valid
+pre-existing configuration was aborting a whole ingest job. The check belonged where vectors get
+STORED, not where they are produced. T4 stays OPEN.
+
+**Chosen site and why**: `persistChunks` (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:896`),
+the ONE funnel every `document_chunks` write passes through — `upsertChunk`
+(compile-chunks.ts:917) is module-private and its `insert into document_chunks` (compile-chunks.ts:919)
+is the repository's only statement that stores an embedding. Its two callers are
+`routes/ingest/pipeline.ts:133` and `routes/documents/replace-write.ts:183`; `chunkAndEmbed` is NOT a
+valid site (the host path calls it for texts only). New module-private `assertStorableWidths`
+(compile-chunks.ts:868) runs at the top of `persistChunks`, before the first upsert, and throws the
+SAME status-less `LlmError` naming both widths
+(`document_chunks.embedding returned a N-dimensional embedding where 768 were expected`) against
+`EMBEDDING_COLUMN_DIMENSIONS` from `schema.ts` — no literal, no `config.EMBEDDING_DIM` read. The
+label doubles as the `LlmError` endpoint, so the route's refusal mapping strips it and the client
+detail stays exactly `The provider call failed: returned a 2-dimensional embedding where 768 were
+expected.`
+
+**One deviation to report**: the parent's brief expected the PUT route's EXISTING catch to map the
+boundary's error. It does not: `extractFor`'s catch wraps only the pre-write provider stage, so an
+error thrown by `persistChunks` (inside `run(...)`) escaped to `next(error)` and would have answered
+500. `routes/documents/replace.ts` therefore gained one try/catch around its `writeAccepted` call
+(replace.ts:226) that maps a provider-boundary error through the SAME `providerFailureRefusal` +
+`sendReplaceRefusal`; a non-LlmError (a real Postgres failure) is still rethrown, so no database error
+is relabelled. `replace.ts` was not in this round's named surfaces; without it pin (c) could not hold.
+
+**What else changed**:
+- `core/llm/embeddings.ts`: `assertVectorWidth` and the `schema.js` import removed; `toEmbeddingEntry`
+  accepts any width again; `embedTexts`'s `@throws` prose now says the width is judged where a row is
+  written.
+- `core/llm/embeddings.test.ts`: rewritten to what is still true — a 1536-wide vector is returned
+  UNCHANGED (the regression pin for this blocker), a 768-wide one too, and the neighbouring
+  non-numeric-component refusal kept. The width cases and the column probe moved to the new site's file.
+- NEW `routes/ingest/persist-chunks-width.test.ts` (5 tests, no DB: a transaction double counts the
+  statements): the drizzle column↔constant probe (`getTableConfig(document_chunks).embedding`
+  dimensions = 768 = `EMBEDDING_COLUMN_DIMENSIONS`), a short 2-wide vector refused status-less naming
+  both widths with ZERO statements written, over-long (769) and zero-length refused, and a 768-wide
+  chunk accepted with exactly ONE upsert.
+- `test/dimensions/` RESTORED to base: `git checkout 67587af3284c24285475702794aed1adaab8c5de --
+  test/dimensions/`, and `git diff 67587af3 -- test/dimensions` is empty (the three fixture edits and
+  the `embeddingsPayload` deletion are gone; the shared helper is back).
+  **WRONG, corrected in L15**: `67587af3` already CONTAINED those edits, so that checkout was a NO-OP
+  and `git diff aff9bcf0 -- test/dimensions` stayed at 4 files / 14+ 14−. The restore that actually
+  happened is `git checkout aff9bcf019922e2292519ac2a7f2bf6d0997ad4c -- test/dimensions/` (L15).
+- Verifier probes folded in, both files: `provider-failure-refusal.test.ts` gained the exact-bound
+  cause case (200 chars kept whole, 201 cut with `…`), the HTTP 429 → `503 provider_unavailable` case,
+  and `ProviderUnavailableError([LlmBudgetExhaustedError])` → `null`; `core/error-log.test.ts` gained
+  the exact-bound message/stack case and the thrown-`null` case (`NonError:object`, `message: "null"`,
+  `stack: null`, query stripped). All green on first run.
+
+Observed proof:
+- RED (before `assertStorableWidths` existed): `routes/ingest/persist-chunks-width.test.ts` → `Tests 3
+  failed | 2 passed (5)`, exit 1 — `expected null to be an instance of LlmError` for the short,
+  over-long and zero-length widths (the recorder saw the upsert instead of a refusal).
+- GREEN: same file `Tests 5 passed (5)`; `routes/documents/replace-provider-failure.test.ts`
+  `Tests 10 passed (10)` (the S1(ii) short-vector PUT case unchanged and 503).
+- BLOCKER: `test/host/ingest-job-lint-payload.test.ts` → passed (with `test/dimensions`:
+  `Test Files 105 passed (105); Tests 624 passed (624)`, exit 0).
+- `corepack pnpm exec vitest run --maxWorkers=1 test/dimensions` → `Test Files 104 passed (104); Tests
+  623 passed (623)`, exit 0.
+- Focused set (`core/llm`, `core/error-log*.test.ts`, `core/jev`, `routes/documents`, `routes/ingest`,
+  `routes/aks`, `packages/api/src/parity/openapi-ingest`, `test/no-generic-graph-mutation.test.ts`) →
+  `Test Files 104 passed | 2 skipped (106); Tests 705 passed | 2 skipped (707)`, exit 0 (the two skips
+  are the pre-existing `AKS_TEST_GATEWAY=1`-gated `aks-gateway.test.ts` and `ingest-gateway.test.ts`).
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced … (verdict pass; 11 dead-code, 0 complexity, 2
+  duplication inherited, not counted)`, exit 0, `changed_files_count: 26`; `… fallow:ci` → `Fallow
+  CI: 0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass …)`, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (853 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only.
+
+Cleanup: `docker rm -f llmwiki-identity-pg` (confirmed gone); `/tmp/t4c-probe-OWOKyv`,
+`/tmp/t4c-verify-S6Q5D1` and `/tmp/t4c-*.log` removed; `/tmp/put-provider-T4c-full-suite-20261223-053400.log`
+and `/tmp/put-provider-final-full-suite-1798017835.log` RETAINED.
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: the two `AKS_TEST_GATEWAY`-gated
+suites above (pre-existing). UNPROVEN: nothing — the width rule is now enforced where a vector row is
+written, the host ingest path is untouched and the PUT route still refuses a short vector with 503.
+
+**L15 — T4b final correction: `test/dimensions` restored to the BASE (`aff9bcf0`), and the §6.3 /
+OpenAPI clause about where the width refusal happens made true.**
+
+Independent verification answered NO-GO on one blocker, and the L14 claim behind it was wrong.
+`git checkout 67587af3… -- test/dimensions/` was a NO-OP: that commit ALREADY contained the fixture
+resizes and the `embeddingsPayload` deletion, so `git diff aff9bcf0 -- test/dimensions` still showed
+4 files / 14+ 14−, including a comment in `kg-embedding-backend.test.ts` asserting that `embedTexts`
+refuses other widths — false since the check moved to `persistChunks`. T4 stays OPEN.
+
+What this round did:
+- **Restored `test/dimensions/` to the BASE**: `git checkout aff9bcf019922e2292519ac2a7f2bf6d0997ad4c --
+  test/dimensions/`. `git diff aff9bcf019922e2292519ac2a7f2bf6d0997ad4c -- test/dimensions` is EMPTY
+  (0 lines). The shared `embeddingsPayload` export in `kg-request-capture.ts` is back, the three
+  fixtures are byte-identical to `aff9bcf0`, and the false comment is gone. (The checkout stages the
+  four paths in the index; their content equals the base, so the committed net diff is zero.)
+- L14's restoration bullet is marked WRONG in place (pointing here) rather than silently rewritten.
+- **Contract prose corrected** (only that clause; table and JSON structure intact) in
+  `docs/ingest-api-contract.md` §6.3 and the OpenAPI PUT `503` description: the provider stage is now
+  described as "not configured or fails: the provider call and its transport/parse failures are
+  refused before the write transaction, and a returned embedding of the wrong width is refused at the
+  persist step inside the transaction, which rolls back". The stale clause ("is not configured or
+  fails before the write transaction" / "which runs BEFORE the write transaction") is gone from both
+  files; `docs/openapi/ingest.openapi.json` still parses as OpenAPI 3.1.0 with 14 paths, 26 schemas
+  and PUT responses `200,400,401,404,409,413,422,500,503`.
+- **No verifier probe file was added**: its `t4c-*` probes duplicate coverage this unit already ships
+  — the route-level short-vector `503 provider_unavailable` case in
+  `replace-provider-failure.test.ts`, the width rules in `routes/ingest/persist-chunks-width.test.ts`,
+  and the 500-preservation cases in `core/error-log.test.ts`. A fourth overlapping probe file would
+  also re-create the fallow clone group the gate rejected twice.
+
+Observed proof:
+- `git diff aff9bcf019922e2292519ac2a7f2bf6d0997ad4c -- test/dimensions` → 0 lines (EMPTY).
+- `corepack pnpm exec vitest run --maxWorkers=1 test/dimensions test/host/ingest-job-lint-payload.test.ts`
+  → `Test Files 105 passed (105); Tests 624 passed (624)`, exit 0 (the 104 `test/dimensions` files, 623
+  tests, plus the host blocker).
+- `corepack pnpm exec vitest run --maxWorkers=1 packages/llmwiki-kg/ts/src/routes/documents
+  packages/llmwiki-kg/ts/src/routes/ingest packages/llmwiki-kg/ts/src/core/llm` → `Test Files 70 passed
+  | 1 skipped (71); Tests 439 passed | 1 skipped (440)`, exit 0 (the skip is the pre-existing
+  `AKS_TEST_GATEWAY=1`-gated `ingest-gateway.test.ts`).
+- Same three trees PLUS `packages/api/src/parity/openapi-ingest` and `core/health/served-prose-citations.test.ts`
+  (so the edited prose is checked against every OpenAPI/prose pin) → `Test Files 80 passed | 1 skipped
+  (81); Tests 503 passed | 1 skipped (504)`, exit 0.
+- `docs/openapi/ingest.openapi.json` parses: `3.1.0`, 14 paths, 26 schemas, PUT responses
+  `200,400,401,404,409,413,422,500,503`; `BEFORE the write transaction` no longer occurs in the file.
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced … (verdict pass; 11 dead-code, 0 complexity, 2
+  duplication inherited, not counted)`, exit 0, `changed_files_count: 26`; `… fallow:ci` → `Fallow
+  CI: 0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass …)`, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (853 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only.
+
+Cleanup: `/tmp/t4c-verify-pBSmrh` and `/tmp/t4c-scratch-path-281381.txt` removed;
+`/tmp/put-provider-T4c-full-suite-20261223-053400.log` and
+`/tmp/put-provider-final-full-suite-1798017835.log` RETAINED.
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: the one `AKS_TEST_GATEWAY`-gated
+suite above (pre-existing). UNPROVEN: nothing.

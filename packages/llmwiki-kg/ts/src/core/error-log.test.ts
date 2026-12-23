@@ -120,6 +120,19 @@ describe("formatErrorLogLine: sanitisation and bounds", () => {
     expect(record["message"]).toBe(`${"x".repeat(MAX_LOG_MESSAGE_LENGTH)}…`);
     expect(record["stack"]).toBe(`${"y".repeat(MAX_LOG_STACK_LENGTH)}…`);
   });
+
+  it("keeps a message and stack of exactly the bound uncut and cuts one character more", () => {
+    const atBound = new Error("y".repeat(MAX_LOG_MESSAGE_LENGTH));
+    atBound.stack = "z".repeat(MAX_LOG_STACK_LENGTH);
+    const record = parsed(formatErrorLogLine(baseInput({ error: atBound })));
+    expect(record["message"]).toBe("y".repeat(MAX_LOG_MESSAGE_LENGTH));
+    expect(record["stack"]).toBe("z".repeat(MAX_LOG_STACK_LENGTH));
+    const over = new Error("y".repeat(MAX_LOG_MESSAGE_LENGTH + 1));
+    over.stack = "z".repeat(MAX_LOG_STACK_LENGTH + 1);
+    const cut = parsed(formatErrorLogLine(baseInput({ error: over })));
+    expect(cut["message"]).toBe(`${"y".repeat(MAX_LOG_MESSAGE_LENGTH)}…`);
+    expect(cut["stack"]).toBe(`${"z".repeat(MAX_LOG_STACK_LENGTH)}…`);
+  });
 });
 
 describe("formatErrorLogLine: path and error shape", () => {
@@ -140,6 +153,18 @@ describe("formatErrorLogLine: path and error shape", () => {
     const thrown = parsed(formatErrorLogLine(baseInput({ error: "plain string thrown" })));
     expect(thrown["errorName"]).toBe("NonError:string");
     expect(thrown["stack"]).toBeNull();
+  });
+
+  it("still emits one valid line for a thrown null, with the query stripped from the path", () => {
+    const line = formatErrorLogLine(
+      baseInput({ error: null, path: "/stacks/s/documents/d?token=abc123" }),
+    );
+    const record = parsed(line);
+    expect(record["errorName"]).toBe("NonError:object");
+    expect(record["message"]).toBe("null");
+    expect(record["stack"]).toBeNull();
+    expect(record["path"]).toBe("/stacks/s/documents/d");
+    expect(line).not.toContain("abc123");
   });
 });
 

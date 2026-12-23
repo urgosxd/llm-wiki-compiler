@@ -77,3 +77,14 @@ export function toolCallPayload(): Response {
     { status: 200 },
   );
 }
+
+/**
+ * A well-formed embeddings answer, so an embedding call reaches its return path.
+ *
+ * @returns A 200 response the vendored embeddings reader accepts.
+ */
+export function embeddingsPayload(): Response {
+  return new Response(JSON.stringify({ data: [{ index: 0, embedding: [0.1, 0.2] }] }), {
+    status: 200,
+  });
+}

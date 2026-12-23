@@ -269,3 +269,39 @@ it("S2: a provider 503 is still answered 503 provider_unavailable, not echoed as
     detail: "The provider answered HTTP 503: upstream busy.",
   });
 });
+
+it("S2: a cause of exactly MAX_PROVIDER_CAUSE_LENGTH is kept whole and one character more is cut", () => {
+  const atBound = new LlmError(
+    `${ENDPOINT} request failed: ${"x".repeat(MAX_PROVIDER_CAUSE_LENGTH)}`,
+    ENDPOINT,
+  );
+  expect(providerFailureRefusal(atBound, envOf({}))?.detail).toBe(
+    `The provider call failed: ${"x".repeat(MAX_PROVIDER_CAUSE_LENGTH)}.`,
+  );
+  const over = new LlmError(
+    `${ENDPOINT} request failed: ${"x".repeat(MAX_PROVIDER_CAUSE_LENGTH + 1)}`,
+    ENDPOINT,
+  );
+  expect(providerFailureRefusal(over, envOf({}))?.detail).toBe(
+    `The provider call failed: ${"x".repeat(MAX_PROVIDER_CAUSE_LENGTH)}…`,
+  );
+});
+
+it("S2: a rate-limited provider is answered 503 provider_unavailable, never 429", () => {
+  const refusal = providerFailureRefusal(
+    new LlmError("https://gw/v1 answered 429: rate limited", "https://gw/v1", 429),
+    envOf({}),
+  );
+  expect(refusal).toEqual({
+    status: 503,
+    code: "provider_unavailable",
+    detail: "The provider answered HTTP 429: rate limited.",
+  });
+});
+
+it("S2: an exhausted budget inside a retry wrapper stays the terminal middleware's 502", () => {
+  const exhausted = new ProviderUnavailableError("all failed", [
+    new LlmBudgetExhaustedError(ENDPOINT, 1024),
+  ]);
+  expect(providerFailureRefusal(exhausted, envOf({}))).toBeNull();
+});

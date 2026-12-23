@@ -217,14 +217,17 @@ async function acceptedReplacement(
   if (decoded === undefined) return;
   const extracted = await extractFor(res, target, decoded.extractionText);
   if (extracted === undefined) return;
-  const outcome = await writeAccepted(
-    run,
-    target,
-    file,
-    extracted,
-    decoded.fullText,
-    wikiSourceUpdate,
-  );
+  let outcome: ReplacementOutcome | undefined;
+  try {
+    outcome = await writeAccepted(run, target, file, extracted, decoded.fullText, wikiSourceUpdate);
+  } catch (error: unknown) {
+    // A provider-shape fault the PERSISTING boundary refused (a vector the column cannot store) is
+    // the same refusal the provider stage answers; the transaction rolled back, so nothing is stored.
+    const refusal = providerFailureRefusal(error);
+    if (refusal === null) throw error;
+    sendReplaceRefusal(res, refusal);
+    return;
+  }
   if (outcome === undefined) {
     sendReplaceRefusal(res, sourceNotUpdatableRefusal(target.documentId));
     return;
