@@ -4,37 +4,31 @@
  * not this deployment's embedding dimension is refused as a provider-shape fault, exactly like the
  * other malformed-entry checks beside it.
  *
- * ## Why the width is judged HERE and not by Postgres
+ * ## Why the width is the STORAGE COLUMN'S width and not `EMBEDDING_DIM`
  *
- * The `document_chunks.embedding` column is `vector(768)`, so a provider that answers a shorter or
- * longer vector produced a value the write transaction cannot store. Measured before this rule: the
- * 2-dimension vector reached the INSERT, Postgres rejected it inside the write transaction, and the
- * class-II `PUT` answered the client an opaque `500 text/plain` — a provider-shape fault reported as
- * a server fault, with a chunk write already begun. Judged in the parser, it is the SAME status-less
- * `LlmError` the neighbouring shape checks throw, which the route maps to `503 provider_unavailable`
- * before any transaction opens.
- *
- * ## Why the expected width is read from the resolved config
- *
- * The dimension is a deployment fact, not a literal: `config.EMBEDDING_DIM` is the parser's
- * already-resolved source for it (`config.ts`), which is what the schema comment names. The cases
- * below read that same value instead of spelling 768, so they state the RULE rather than a number.
- *
- * NO DATABASE, NO NETWORK: only `fetch` is stubbed, so the parser is the only thing under test.
- *
- * ## Why one case reloads the modules under a different `EMBEDDING_DIM`
- *
- * Every case above reads the width the process already resolved, which cannot tell a width taken
- * from the environment apart from a literal 768 that happens to agree with it. The
- * `EMBEDDING_DIM=5` case reloads `config.js` and `embeddings.js` under a width that is nobody's
- * default and asserts a 5-component vector is accepted while a 4-component one is refused NAMING 5.
+ * The width the parser refuses against is the one `schema.ts` gives the
+ * `document_chunks.embedding` column, because that is the width Postgres enforces on the INSERT. It
+ * is NOT `config.EMBEDDING_DIM`: that variable's config default is 1536, which does not move the
+ * column, so a check reading it would accept a 1536-wide vector Postgres then rejects — the very
+ * failure the check exists to prevent — while refusing a valid 768-wide one. The default-environment
+ * case below proves the mismatch is real and that the check ignores it; every other case states its
+ * width as {@link COLUMN_WIDTH}, which the schema constant must equal.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getTableConfig } from "drizzle-orm/pg-core";
 
-import { config } from "../../config.js";
 import { embeddingEndpoint } from "./endpoints.js";
 import { LlmError } from "./errors.js";
 import { embedTexts } from "./embeddings.js";
+import { EMBEDDING_COLUMN_DIMENSIONS, documentChunks } from "../../schema.js";
+
+/**
+ * The width the `document_chunks.embedding` column is declared at (`schema.ts`).
+ *
+ * Spelled here on purpose: the cases have to fail if the column's width ever moves, and a constant
+ * imported from the module under test would move with it.
+ */
+const COLUMN_WIDTH = 768;
 
 /** The provider variables the reload case installs, so the parser has an endpoint to fail against. */
 const RELOAD_VARIABLES = [
@@ -66,9 +60,12 @@ function vectorOf(width: number): number[] {
   return new Array<number>(width).fill(0.5);
 }
 
-/** The error `embedTexts` refused with, or rethrows anything it unexpectedly resolved. */
-async function refusalOf(texts: readonly string[]): Promise<LlmError> {
-  const thrown = await embedTexts(texts).then(
+/** The error `embed` refused with, or rethrows anything it unexpectedly resolved. */
+async function refusalFrom(
+  embed: typeof embedTexts,
+  texts: readonly string[],
+): Promise<LlmError> {
+  const thrown = await embed(texts).then(
     (vectors) => {
       throw new Error(`embedTexts resolved with ${String(vectors.length)} vector(s)`);
     },
@@ -78,20 +75,27 @@ async function refusalOf(texts: readonly string[]): Promise<LlmError> {
   return thrown as LlmError;
 }
 
+/** The error the file's own `embedTexts` module refused with. */
+async function refusalOf(texts: readonly string[]): Promise<LlmError> {
+  return await refusalFrom(embedTexts, texts);
+}
+
 /**
- * Loads `config.js` and `embeddings.js` FRESH with `EMBEDDING_DIM=width`, so the width has to come
- * from the environment rather than from a literal that happens to match the default.
+ * Loads `config.js` and `embeddings.js` FRESH under the DEFAULT environment
+ * (`EMBEDDING_DIM` deleted), so the config's own default is what the parser would see.
  */
-async function loadUnderWidth(width: number): Promise<typeof embedTexts> {
+async function loadUnderDefaultEnv(): Promise<{
+  configWidth: number;
+  embedTexts: typeof embedTexts;
+}> {
   vi.resetModules();
-  process.env["EMBEDDING_DIM"] = String(width);
+  delete process.env["EMBEDDING_DIM"];
   process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_EMBEDDINGS_BASE_URL"] = "https://gw.probe.invalid/v1";
+  process.env["GATEWAY_EMBEDDINGS_BASE_URL"] = "https://gw.example/v1";
   process.env["GATEWAY_EMBEDDINGS_API_KEY"] = "probe-key";
   const { config: fresh } = await import("../../config.js");
   const { embedTexts: freshEmbedTexts } = await import("./embeddings.js");
-  expect(fresh.EMBEDDING_DIM).toBe(width);
-  return freshEmbedTexts;
+  return { configWidth: fresh.EMBEDDING_DIM, embedTexts: freshEmbedTexts };
 }
 
 afterEach(() => {
@@ -105,25 +109,23 @@ afterEach(() => {
 
 describe("embedTexts: the vector width", () => {
   it("refuses a SHORT vector with a status-less LlmError naming both widths", async () => {
-    const expected = config.EMBEDDING_DIM;
-    const short = expected - 1;
+    const short = COLUMN_WIDTH - 1;
     stubEmbeddingBody({ data: [{ index: 0, embedding: vectorOf(short) }] });
     const error = await refusalOf(["one chunk"]);
     expect(error.status).toBeUndefined();
     expect(error.endpoint).toBe(embeddingEndpoint().endpoint);
     expect(error.message).toBe(
-      `${error.endpoint} returned a ${String(short)}-dimensional embedding where ${String(expected)} were expected`,
+      `${error.endpoint} returned a ${String(short)}-dimensional embedding where ${String(COLUMN_WIDTH)} were expected`,
     );
   });
 
   it("refuses an OVER-LONG vector the same way", async () => {
-    const expected = config.EMBEDDING_DIM;
-    const long = expected + 1;
+    const long = COLUMN_WIDTH + 1;
     stubEmbeddingBody({ data: [{ index: 0, embedding: vectorOf(long) }] });
     const error = await refusalOf(["one chunk"]);
     expect(error.status).toBeUndefined();
     expect(error.message).toBe(
-      `${error.endpoint} returned a ${String(long)}-dimensional embedding where ${String(expected)} were expected`,
+      `${error.endpoint} returned a ${String(long)}-dimensional embedding where ${String(COLUMN_WIDTH)} were expected`,
     );
   });
 
@@ -135,30 +137,43 @@ describe("embedTexts: the vector width", () => {
       `${error.endpoint} returned a non-numeric embedding component`,
     );
   });
-});
-
-describe("embedTexts: the width comes from the environment, and an empty vector is short", () => {
-  it("honours EMBEDDING_DIM=5: accepts 5, refuses 4 naming 5, status-less", async () => {
-    const embedWithWidth = await loadUnderWidth(5);
-    stubEmbeddingBody({ data: [{ index: 0, embedding: [1, 2, 3, 4, 5] }] });
-    await expect(embedWithWidth(["x"])).resolves.toHaveLength(1);
-    stubEmbeddingBody({ data: [{ index: 0, embedding: [1, 2, 3, 4] }] });
-    const error = await embedWithWidth(["x"]).then(
-      () => null,
-      (thrown: unknown) => thrown as LlmError,
-    );
-    expect(error?.name).toBe("LlmError");
-    expect(error?.status).toBeUndefined();
-    expect(error?.message).toContain("4-dimensional embedding where 5 were expected");
-  });
 
   it("refuses a ZERO-LENGTH vector as a zero-dimensional embedding", async () => {
-    const expected = config.EMBEDDING_DIM;
     stubEmbeddingBody({ data: [{ index: 0, embedding: [] }] });
     const error = await refusalOf(["one chunk"]);
     expect(error.status).toBeUndefined();
     expect(error.message).toContain(
-      `0-dimensional embedding where ${String(expected)} were expected`,
+      `0-dimensional embedding where ${String(COLUMN_WIDTH)} were expected`,
+    );
+  });
+});
+
+describe("embedTexts: the expected width is the storage column's width", () => {
+  it("declares document_chunks.embedding at the width the parser refuses against", () => {
+    const column = getTableConfig(documentChunks).columns.find((c) => c.name === "embedding");
+    // `PgVector` carries the width as its own `dimensions` property, not under `config`.
+    expect((column as unknown as { dimensions?: number } | undefined)?.dimensions).toBe(
+      COLUMN_WIDTH,
+    );
+    expect(EMBEDDING_COLUMN_DIMENSIONS).toBe(COLUMN_WIDTH);
+  });
+
+  it("accepts a 768-wide vector under the DEFAULT environment and refuses a 2-wide one naming 768", async () => {
+    const { configWidth, embedTexts: fresh } = await loadUnderDefaultEnv();
+    // The config default is NOT the column: a check reading it would refuse a storable vector.
+    expect(configWidth).toBe(1536);
+    stubEmbeddingBody({ data: [{ index: 0, embedding: vectorOf(COLUMN_WIDTH) }] });
+    await expect(fresh(["x"])).resolves.toHaveLength(1);
+    stubEmbeddingBody({ data: [{ index: 0, embedding: vectorOf(2) }] });
+    // Shape assertions, not `instanceof`: the reloaded module carries its own class object.
+    const error = await fresh(["x"]).then(
+      () => null,
+      (thrown: unknown) => thrown as { name?: string; status?: unknown; message?: string },
+    );
+    expect(error?.name).toBe("LlmError");
+    expect(error?.status).toBeUndefined();
+    expect(error?.message).toContain(
+      `2-dimensional embedding where ${String(COLUMN_WIDTH)} were expected`,
     );
   });
 });

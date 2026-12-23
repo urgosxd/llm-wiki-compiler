@@ -247,3 +247,25 @@ it("S2 recheck: redacts a JSON credential assignment", () => {
     "opaque123secret",
   );
 });
+
+it("S1(i): names the empty variable for every provider arm and never its value", () => {
+  const configured: NodeJS.ProcessEnv = { ...GATEWAY_ENV, GATEWAY_EMBEDDINGS_API_KEY: "k" };
+  expect(missingProviderEnv(configured)).toBeNull();
+  expect(missingProviderEnv({ ...configured, GATEWAY_EMBEDDINGS_API_KEY: "", GATEWAY_API_KEY: "" }))
+    .toBe("GATEWAY_EMBEDDINGS_API_KEY");
+  expect(missingProviderEnv({ ...configured, GATEWAY_EMBEDDINGS_BASE_URL: "", GATEWAY_URL: "" }))
+    .toBe("GATEWAY_EMBEDDINGS_BASE_URL");
+  expect(missingProviderEnv({ ...configured, GATEWAY_API_KEY: "" })).toBe("GATEWAY_API_KEY");
+});
+
+it("S2: a provider 503 is still answered 503 provider_unavailable, not echoed as a bare status", () => {
+  const refusal = providerFailureRefusal(
+    new LlmError("https://gw/v1 answered 503: upstream busy", "https://gw/v1", 503),
+    envOf({}),
+  );
+  expect(refusal).toEqual({
+    status: 503,
+    code: "provider_unavailable",
+    detail: "The provider answered HTTP 503: upstream busy.",
+  });
+});

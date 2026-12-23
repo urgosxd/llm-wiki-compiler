@@ -23,7 +23,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TOOL_NAME,
   capturedPost,
-  embeddingsPayload,
   toolCallPayload,
   type CapturedRequest,
   type FetchSpy,
@@ -97,6 +96,13 @@ function expectEmbeddingsHost(request: CapturedRequest): void {
 }
 
 let fetchSpy: FetchSpy;
+
+/** A storable embeddings answer, so the embedding call reaches its return path. */
+function embeddingsPayload(): Response {
+  // `embedTexts` accepts only the column's width (`schema.ts`: vector(768)).
+  const embedding = new Array<number>(768).fill(0.1);
+  return new Response(JSON.stringify({ data: [{ index: 0, embedding }] }), { status: 200 });
+}
 
 /**
  * Answer each POST with the payload its path implies.

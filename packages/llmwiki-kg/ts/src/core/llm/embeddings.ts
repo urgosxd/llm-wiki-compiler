@@ -10,6 +10,7 @@
 
 import { config } from "../../config.js";
 import { injectedEmbeddingModel } from "../../embedding-backend.js";
+import { EMBEDDING_COLUMN_DIMENSIONS } from "../../schema.js";
 import { embeddingEndpoint } from "./endpoints.js";
 import { LlmError } from "./errors.js";
 import { asArray, asRecord, postJson } from "./json.js";
@@ -27,20 +28,21 @@ function entrySlot(record: Record<string, unknown>, position: number): number {
 }
 
 /**
- * Refuses a vector whose width is not this deployment's embedding dimension.
+ * Refuses a vector whose width is not the `document_chunks.embedding` column's width.
  *
- * The width is the one the config already resolved (`EMBEDDING_DIM`), never a literal: the
- * `document_chunks.embedding` column is created at that width, so a provider that answers a shorter
- * or longer vector produced a value the write transaction cannot store. Judged here, it is the same
- * status-less {@link LlmError} as the other shape checks beside it — which is what lets the class-II
- * `PUT` answer `503 provider_unavailable` before any transaction opens, instead of letting Postgres
- * reject the INSERT inside one and turn a provider-shape fault into an opaque `500`.
+ * The width is that column's — {@link EMBEDDING_COLUMN_DIMENSIONS}, the same constant the column
+ * definition itself uses — and NOT `config.EMBEDDING_DIM`: the variable defaults to 1536 and does
+ * not move the column, so a check reading it accepted a vector Postgres then rejected at the INSERT
+ * (the failure this check exists to prevent) while refusing a valid 768-wide one. Judged here, a
+ * wrong width is the same status-less {@link LlmError} as the other shape checks beside it — which
+ * is what lets the class-II `PUT` answer `503 provider_unavailable` before any transaction opens,
+ * instead of turning a provider-shape fault into an opaque `500` from inside the write.
  *
  * @param vector - The validated dense vector.
  * @param endpoint - The endpoint it came from, for the error the middleware maps.
  */
 function assertVectorWidth(vector: readonly number[], endpoint: string): void {
-  const expected = config.EMBEDDING_DIM;
+  const expected = EMBEDDING_COLUMN_DIMENSIONS;
   if (vector.length !== expected) {
     throw new LlmError(
       `${endpoint} returned a ${String(vector.length)}-dimensional embedding ` +

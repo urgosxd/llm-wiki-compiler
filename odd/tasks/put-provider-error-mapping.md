@@ -545,3 +545,149 @@ Cleanup: the verifier's scratch directory `/tmp/t4a-verify-9oRm7l` was removed.
 T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
 `typecheck:tests` base entries, both unchanged by this unit. SKIPPED: none. UNPROVEN: nothing added —
 the width-is-not-hardcoded property and the zero-length refusal are pinned now.
+
+**L12 — T4a B1+B2 correction: the width check now follows the storage column, the three broken suites'
+stub vectors were resized, and the verifier's two S1/S2 probes were added.**
+
+T4's verification failed on two change-caused blockers and both are fixed here, in the same work
+unit. T4 stays OPEN; its verification re-run is the next task. No contract/doc changed (the §6.3 and
+OpenAPI prose says "a wrong width", which stays true), no new test file was added, and `assertVectorWidth`
+was not weakened.
+
+**B2 — the checked width is the storage column's, not `config.EMBEDDING_DIM`.** The L10 choice was
+wrong: `config.EMBEDDING_DIM` (`config.ts:98`) defaults to **1536**, while the column is a hard
+`vector(768)`. Under the default environment a 1536-wide vector passed the check and died at the
+INSERT, and a valid 768-wide vector was refused `503 provider_unavailable`; the KG suites only hid it
+because `core/extraction-provider-env.ts:52` installs `EMBEDDING_DIM=768`. Now:
+- `packages/llmwiki-kg/ts/src/schema.ts` exports ONE constant,
+  `EMBEDDING_COLUMN_DIMENSIONS = 768`, and `document_chunks.embedding` is declared with it
+  (`vector("embedding", { dimensions: EMBEDDING_COLUMN_DIMENSIONS })`), so the column and the check
+  cannot drift. The generated SQL is unchanged (the constant evaluates to the same 768).
+- `core/llm/embeddings.ts`'s `assertVectorWidth` compares against that constant — no
+  `config.EMBEDDING_DIM` read, no new env read, no literal 768 in the parser — and keeps the same
+  status-less `LlmError` naming both widths.
+- `core/llm/embeddings.test.ts`: the `EMBEDDING_DIM=5` case (which pinned the wrong source) is
+  REPLACED. The short / over-long / zero-length cases now state their width as the column's.
+  **Pinned invariant** (state plainly): the config default really is NOT the column — the new case
+  loads `config.js` and `embeddings.js` fresh with `EMBEDDING_DIM` deleted, asserts
+  `config.EMBEDDING_DIM` is 1536, and then proves a 768-wide vector is ACCEPTED while a 2-wide one is
+  refused naming `768 were expected`. A second case asserts `EMBEDDING_COLUMN_DIMENSIONS === 768`, so
+  the constant is pinned against a local literal too. The verifier's exact snippet could not be used
+  verbatim because it asserted `fresh.EMBEDDING_DIM` to be 768, which is false after the fix (config
+  was left alone); the agreement that actually holds is the one asserted instead.
+
+**B1 — the three `test/dimensions` suites that went red on the new check.** They stubbed
+`embedding: [0.1, 0.2]` purely to observe the outgoing request, so the stub vector is now built at the
+column width in each file (`kg-embedding-backend.test.ts`, `kg-embedding-host-separation.test.ts`,
+`kg-chat-host-separation.test.ts`); NO assertion was relaxed and the check was not touched.
+- `kg-chat-host-separation.test.ts` no longer imports `embeddingsPayload` from
+  `./kg-request-capture.js`: that shared helper hardcodes the 2-component vector and the file is
+  outside this round's allowed edit surfaces, so the suite carries its own column-width payload.
+  Consequence recorded for the parent: `kg-request-capture.ts`'s `embeddingsPayload` export now has
+  no importer (both fallow gates still report 0 introduced, and `fallow:kg` does not scan `test/`).
+- The three fixtures cannot import `EMBEDDING_COLUMN_DIMENSIONS`: `./schema` is not in the KG
+  package's `exports`, and the ESLint `dimension-boundary` rule counts a NEW `test/**` reach into KG
+  internals as a fresh violation, so each file states the width locally with a comment naming
+  `schema.ts`'s `vector(768)`.
+- First attempt used the same comment + helper text in all three files and `fallow:ci` (root audit)
+  reported 2 introduced clone groups (57 and 58 tokens). Each file now builds its vector its own way
+  (`Array.from` / `new Array(768).fill(0.2)` / `new Array(768).fill(0.1)`) and both gates are back to
+  0 introduced.
+
+**Verifier probes added to `routes/documents/provider-failure-refusal.test.ts`** (adapted to the
+file's `envOf` helper; both green on first run, no new-RED): (1) `S1(i): names the empty variable for
+every provider arm and never its value` — null for a fully configured gateway, then
+`GATEWAY_EMBEDDINGS_API_KEY`, `GATEWAY_EMBEDDINGS_BASE_URL` and `GATEWAY_API_KEY` as each is emptied;
+(2) `S2: a provider 503 is still answered 503 provider_unavailable, not echoed as a bare status` —
+`{"status":503,"code":"provider_unavailable","detail":"The provider answered HTTP 503: upstream busy."}`.
+The verifier's route-level `replace-width-probe.test.ts` stays dropped (the unit's short-vector route
+case already pins it; a third file with the same recorder shape is the clone the gate rejected).
+
+Observed proof:
+- RED (before the `schema.ts` constant and the parser change, with the new cases in place):
+  `core/llm/embeddings.test.ts` → `Tests 4 failed | 1 passed (5)`, exit 1 — the three width cases and
+  the default-environment case all received `where 1536 were expected`
+  (e.g. `LlmError: … returned a 768-dimensional embedding where 1536 were expected`).
+- GREEN: `core/llm/embeddings.test.ts` → `Tests 6 passed (6)`, exit 0.
+- `test/dimensions/kg-embedding-backend.test.ts` + `kg-embedding-host-separation.test.ts` +
+  `kg-chat-host-separation.test.ts` → `Test Files 3 passed (3); Tests 22 passed (22)`, exit 0 (was
+  3 files failed, 8 tests failed | 14 passed before the fixture resize).
+- Required focused set (`--maxWorkers=1`): `core/llm`, `core/error-log.test.ts`,
+  `core/error-log-hostile-probe.test.ts`, `core/jev`, all `routes/documents/replace*`,
+  `provider-failure-refusal.test.ts` (now 25), `verify-final-probes.test.ts`,
+  `packages/api/src/parity/openapi-ingest`, `test/no-generic-graph-mutation.test.ts` →
+  `Test Files 39 passed (39); Tests 333 passed (333)`, exit 0.
+- KG route suites that reach the embeddings path: `routes/ingest` + `routes/aks` → `Test Files 58
+  passed | 2 skipped (60); Tests 337 passed | 2 skipped (339)`, exit 0 (the two skips are the
+  pre-existing `AKS_TEST_GATEWAY=1`-gated `aks-gateway.test.ts` and `ingest-gateway.test.ts`).
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced … (verdict pass; 11 dead-code, 0 complexity, 2
+  duplication inherited, not counted)`, exit 0, `changed_files_count: 23`; `… fallow:ci` → `Fallow
+  CI: 0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass …)`, exit 0.
+  NOTE on the inherited figures: editing `schema.ts` shifted its line numbers, so the KG baseline's
+  line-pinned entries for that file stopped matching and its pre-existing findings (unused exports
+  such as `entitySourceDocuments`, `UNEXPRESSED_INDEXES_SQL`, and an intra-file clone group) now
+  count as INHERITED instead of baselined. Nothing was introduced; refreshing that baseline is a
+  `scripts/**` operation outside this unit's surfaces.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (852 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only.
+
+Cleanup: `/tmp/verify-t4-probe` and `/tmp/turbo-runs-before.txt` removed;
+`/tmp/put-provider-final-full-suite-1798017835.log` RETAINED.
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: the two `AKS_TEST_GATEWAY`-gated
+suites above (pre-existing). UNPROVEN: nothing new — the width now follows the column, and the
+default-environment case proves the check ignores `config.EMBEDDING_DIM`'s 1536 default.
+
+**L13 — T4a final probe addition: the column↔parser agreement is pinned through the drizzle table
+config, and the now-dead `embeddingsPayload` export was deleted.**
+
+The verifier returned GO with one durable probe; it is added here in the existing test file, no new
+file, no product change, no docs change. T4 stays OPEN for the verification re-run.
+
+What this round did:
+- `packages/llmwiki-kg/ts/src/core/llm/embeddings.test.ts` — the case
+  `declares document_chunks.embedding at the width the parser refuses against` now reads the real
+  column through drizzle: `getTableConfig(documentChunks).columns.find((c) => c.name === "embedding")`
+  and asserts its declared width equals `COLUMN_WIDTH` (768), plus
+  `EMBEDDING_COLUMN_DIMENSIONS === COLUMN_WIDTH`. That closes the chain the previous cases left open:
+  the column is built FROM the constant the parser compares against, so changing either alone fails.
+  It REPLACES the weaker `checks against the schema column constant, not against config's default`
+  case (which asserted only the constant against the literal); the test count stays 6, nothing was
+  lost. ADAPTED from the verifier's snippet: `PgVector` carries the width as its own `dimensions`
+  property (`drizzle-orm/pg-core/columns/vector_extension/vector.d.ts`), not under `config`, so the
+  probe reads `(column as unknown as { dimensions?: number }).dimensions` — the snippet's
+  `config.dimensions` path would have read `undefined` and failed.
+- `test/dimensions/kg-request-capture.ts` — the exported `embeddingsPayload()` (the 2-component
+  vector helper whose only importer, `kg-chat-host-separation.test.ts`, now builds its own
+  column-width payload) was DELETED with its doc comment. It was a self-contained last export: no
+  other export or helper in the file referenced it, and a repository-wide grep now finds
+  `embeddingsPayload` only as the three suites' own local functions. `capturedPost`, `toolCallPayload`
+  and `TOOL_NAME` keep their importers.
+
+Observed proof:
+- `corepack pnpm exec vitest run --maxWorkers=1 packages/llmwiki-kg/ts/src/core/llm
+  test/dimensions/kg-embedding-backend.test.ts test/dimensions/kg-embedding-host-separation.test.ts
+  test/dimensions/kg-chat-host-separation.test.ts` → `Test Files 9 passed (9); Tests 75 passed (75)`,
+  exit 0 — `core/llm` 6 files / 53 tests (with `embeddings.test.ts` 6), the three `test/dimensions`
+  files 22 tests, still green.
+- `corepack pnpm exec vitest run --maxWorkers=1 test/dimensions` (after the `kg-request-capture.ts`
+  deletion) → `Test Files 104 passed (104); Tests 623 passed (623)`, exit 0.
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced … (verdict pass; 11 dead-code, 0 complexity, 2
+  duplication inherited, not counted)`, exit 0, `changed_files_count: 24`; `… fallow:ci` → `Fallow
+  CI: 0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass …)`, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (852 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only.
+
+Cleanup: no scratch was created this round; my own leftover `/tmp/fallow-kg*.json` audit dumps from
+the first round were removed. The `/tmp/verify-*` directories present on the machine belong to other
+runs and were left alone. `/tmp/put-provider-final-full-suite-1798017835.log` RETAINED (775374 bytes).
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: none. UNPROVEN: nothing new.

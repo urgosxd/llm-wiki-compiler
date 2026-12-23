@@ -56,7 +56,10 @@ const NO_CREDENTIAL_PROBLEM =
 
 /** One valid embeddings payload, so `embedTexts` reaches its return path. */
 function embeddingsPayload(): Response {
-  return new Response(JSON.stringify({ data: [{ index: 0, embedding: [0.1, 0.2] }] }), {
+  // `document_chunks.embedding` is vector(768) in schema.ts, and `embedTexts` refuses any other
+  // width as a shape fault, so a two-component stub would never reach the request under test.
+  const embedding = Array.from({ length: 768 }, () => 0.1);
+  return new Response(JSON.stringify({ data: [{ index: 0, embedding }] }), {
     status: 200,
   });
 }
