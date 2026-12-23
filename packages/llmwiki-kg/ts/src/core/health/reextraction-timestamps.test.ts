@@ -224,9 +224,10 @@ describe("a re-extraction leaves extracted_at untouched, while corroboration adv
     const first = await runPass(stackId, "src:reextract-corrobate-alpha", BODY);
     const second = await runPass(stackId, "src:reextract-corrobate-beta", BODY);
 
-    // A different body means a different document row, so this pass is new corroboration and
-    // runs the entity update — the instrument sees a column move, which is what makes the
-    // equality assertions of the two cases above evidence rather than a tautology.
+    // A document row is ADDRESSED by `(stack_id, storage_path)`, so a different body alone would be
+    // the SAME row; these two passes name two different sources, which is what makes this pass new
+    // corroboration — the instrument sees a column move, which is what makes the equality assertions
+    // of the two cases above evidence rather than a tautology.
     expect(second.documentId).not.toBe(first.documentId);
     expectCorroborationMovesOnlySeenAt(first.entities, second.entities);
     expect(second.edges[0]?.extracted_at).toBe(first.edges[0]?.extracted_at);

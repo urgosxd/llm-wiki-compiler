@@ -57,9 +57,9 @@ describe.skipIf(skipReason !== false)("an ingest of a forgotten document (live d
   it("answers 404 for the closed row, and the re-registered bytes come back served", async () => {
     const app = createTestApp();
     const stackId = await createStack();
-    // Registered through the PRODUCTION function the compile pipeline calls, so the row's identity
-    // is the content hash that decides a revival — the harness's own `createDocument` writes a
-    // random hash, which would make the second registration a genuinely different document.
+    // Registered through the PRODUCTION function the compile pipeline calls, so the row is the one
+    // ADDRESSED by `(stack_id, storage_path)` — the path address is what decides a revival now, not
+    // the digest the harness's own `createDocument` invents.
     const source = `uploads/${stackId}/forgotten.txt`;
     const documentId = await database().transaction((tx) =>
       registerDocumentRow(tx, { stackId, source, body: BODY, title: "forgotten.txt" }),
