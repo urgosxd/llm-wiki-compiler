@@ -26,7 +26,8 @@ Route: `PUT /stacks/:stackId/documents/:documentId`.
   `stack_not_found` (404), `document_not_found` (404), `already_superseded` (409, matching the existing
   supersede-route word), `extension_mismatch` (409), `source_not_updatable` (409), `hash_conflict` (409),
   `invalid_file` (the 400/422 statuses upload uses for a missing/empty/invalid file) and
-  `payload_too_large` (413):
+  `payload_too_large` (413), and `provider_unavailable` (503 — the provider stage of the class-II PUT is
+  unavailable; contract in `odd/tasks/put-provider-error-mapping.md`):
   - `401` — missing/invalid API key, same as the existing KG routes (the KG guard emits 401 only).
   - `404` `stack_not_found` — the stack does not exist (same error shape as the upload route).
   - `404` `document_not_found` — the document does not exist, belongs to another stack, or is forgotten.
@@ -690,3 +691,11 @@ FAILED: none. SKIPPED: none. UNPROVEN: full suite not run (focused suites only);
 compared-file count is not printed by the runner; the S6 end-to-end clause (`POST /api/compile`
 rewrites the body from the replaced source for the PUT consumer flow) is pending decision per L6;
 push was not performed. Final feature head = this close-out commit.
+
+**L10 — the PUT refusal vocabulary extended by `provider_unavailable` (503).**
+
+`odd/tasks/put-provider-error-mapping.md` T1 (S1-S6 of that document, docs-only) adds `provider_unavailable`
+(503) to the PUT refusal vocabulary and is the owning feature document of that behaviour; this document's
+S2 no longer enumerates a closed token list without it. S2's token enumeration was amended in the same edit
+to name the new token and point at the new document, which is the contract's home; no task row was added
+here, and this document's other specs, its tasks and its earlier log entries are unchanged.
