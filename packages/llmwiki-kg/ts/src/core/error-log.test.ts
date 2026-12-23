@@ -16,9 +16,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NextFunction, Request, Response } from "express";
 
-import { handleError } from "../server.js";
 import {
   BUDGET_EXHAUSTED_DETAIL,
   BUDGET_EXHAUSTED_STATUS,
@@ -26,12 +24,15 @@ import {
   LlmError,
 } from "./llm/errors.js";
 import {
+  ERROR_LOG_EVENT,
   MAX_LOG_MESSAGE_LENGTH,
   MAX_LOG_STACK_LENGTH,
   formatErrorLogLine,
   writeErrorLogLine,
 } from "./error-log.js";
 import type { ErrorLogInput } from "./error-log.js";
+import { runTerminalMiddleware } from "./error-log-harness.js";
+import type { MiddlewareRun } from "./error-log-harness.js";
 
 /** A value that cannot appear in a line unless the secret leaked from the environment. */
 const PLANTED_SECRET = "planted-env-secret";
@@ -58,62 +59,13 @@ function parsed(line: string): Record<string, unknown> {
   return JSON.parse(line) as Record<string, unknown>;
 }
 
-/** What the recorder observed on a fake Express response. */
-interface ResponseState {
-  status: number;
-  kind: string;
-  body: unknown;
-}
-
-/** A minimal Express response recorder, enough for the terminal middleware's calls. */
-function responseRecorder(): { res: Response; state: ResponseState } {
-  const state: ResponseState = { status: 200, kind: "", body: undefined };
-  const res = {
-    status(code: number) {
-      state.status = code;
-      return res;
-    },
-    type(kind: string) {
-      state.kind = kind;
-      return res;
-    },
-    send(body: unknown) {
-      state.kind = `send:${state.kind}`;
-      state.body = body;
-      return res;
-    },
-    json(body: unknown) {
-      state.kind = "json";
-      state.body = body;
-      return res;
-    },
-  };
-  return { res: res as unknown as Response, state };
-}
-
-/** A fake request carrying a body, so a body leak would be observable. */
-function fakeRequest(method: string, path: string, body: unknown): Request {
-  return { method, path, body } as unknown as Request;
-}
-
-/** The pass-through `next` the middleware never calls; wired so a call would be visible. */
-const NO_NEXT = (() => undefined) as NextFunction;
-
-/** Every line a spied `stderr.write` saw, in call order. */
-function stderrLines(calls: readonly unknown[][]): string[] {
-  return calls.map((call) => String(call[0]));
-}
-
 /** Runs the real terminal middleware against a fake request and reports what it did. */
-function driveMiddleware(
-  error: unknown,
-  body: unknown = undefined,
-): { state: ResponseState; lines: string[] } {
-  const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-  const { res, state } = responseRecorder();
-  const req = fakeRequest("PUT", "/stacks/s/documents/d", body);
-  handleError(error, req, res, NO_NEXT);
-  return { state, lines: stderrLines(spy.mock.calls) };
+function driveMiddleware(error: unknown, body: unknown = undefined): MiddlewareRun {
+  return runTerminalMiddleware(error, {
+    method: "PUT",
+    path: "/stacks/s/documents/d",
+    body,
+  });
 }
 
 afterEach(() => {
@@ -134,7 +86,7 @@ describe("formatErrorLogLine: the field contract", () => {
       "message",
       "stack",
     ]);
-    expect(record["event"]).toBe("http_error");
+    expect(record["event"]).toBe(ERROR_LOG_EVENT);
     expect(record["method"]).toBe("PUT");
     expect(record["path"]).toBe("/stacks/s/documents/d");
     expect(record["status"]).toBe(500);
@@ -250,5 +202,37 @@ describe("handleError terminal middleware", () => {
     const { state, lines } = driveMiddleware(new LlmError("provider said no", "https://gw/v1", 401));
     expect(state).toMatchObject({ status: 401, kind: "json", body: { detail: "provider said no" } });
     expect(lines.length).toBe(0);
+  });
+});
+
+describe("handleError: the provider shapes the PUT mapping does not own", () => {
+  it("answers a status-less width LlmError 500 text/plain and echoes no endpoint text", () => {
+    const msg =
+      "https://gw.probe.invalid/secret-path/embeddings returned a 2-dimensional embedding " +
+      "where 768 were expected";
+    const run = runTerminalMiddleware(
+      new LlmError(msg, "https://gw.probe.invalid/secret-path/embeddings"),
+      {
+        method: "POST",
+        path: "/stacks/s/documents",
+        headers: { authorization: "Bearer probeHeaderSecret" },
+      },
+    );
+    expect(run.state.status).toBe(500);
+    expect(run.state.body).toBe("Internal Server Error");
+    expect(JSON.stringify(run.state)).not.toContain("gw.probe.invalid");
+    expect(run.lines).toHaveLength(1);
+    expect(JSON.parse(run.lines[0] ?? "{}")["message"]).toContain("768 were expected");
+  });
+
+  it("keeps the pre-existing sub-500 echo of a provider 401 and logs nothing", () => {
+    const msg = "https://gw.probe.invalid/v1/chat/completions answered 401: bad key";
+    const run = runTerminalMiddleware(
+      new LlmError(msg, "https://gw.probe.invalid/v1/chat/completions", 401),
+      { method: "POST", path: "/stacks/s/documents" },
+    );
+    expect(run.state.status).toBe(401);
+    expect(run.state.body).toEqual({ detail: msg });
+    expect(run.lines).toHaveLength(0);
   });
 });

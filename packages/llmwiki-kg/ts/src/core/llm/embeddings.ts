@@ -26,6 +26,30 @@ function entrySlot(record: Record<string, unknown>, position: number): number {
   return typeof index === "number" ? index : position;
 }
 
+/**
+ * Refuses a vector whose width is not this deployment's embedding dimension.
+ *
+ * The width is the one the config already resolved (`EMBEDDING_DIM`), never a literal: the
+ * `document_chunks.embedding` column is created at that width, so a provider that answers a shorter
+ * or longer vector produced a value the write transaction cannot store. Judged here, it is the same
+ * status-less {@link LlmError} as the other shape checks beside it — which is what lets the class-II
+ * `PUT` answer `503 provider_unavailable` before any transaction opens, instead of letting Postgres
+ * reject the INSERT inside one and turn a provider-shape fault into an opaque `500`.
+ *
+ * @param vector - The validated dense vector.
+ * @param endpoint - The endpoint it came from, for the error the middleware maps.
+ */
+function assertVectorWidth(vector: readonly number[], endpoint: string): void {
+  const expected = config.EMBEDDING_DIM;
+  if (vector.length !== expected) {
+    throw new LlmError(
+      `${endpoint} returned a ${String(vector.length)}-dimensional embedding ` +
+        `where ${String(expected)} were expected`,
+      endpoint,
+    );
+  }
+}
+
 /** Validates one provider entry into a vector destined for `slot`. */
 function toEmbeddingEntry(
   entry: unknown,
@@ -54,6 +78,7 @@ function toEmbeddingEntry(
     }
     vector.push(component);
   }
+  assertVectorWidth(vector, endpoint);
   return { slot, vector };
 }
 
@@ -97,9 +122,9 @@ function orderBySlot(
  *   entry's `index` when the provider supplies it, because the gateway is not
  *   contractually ordered.
  * @throws {LlmError} when the provider fails, returns a count mismatch, or
- *   returns an entry that is not an array of numbers. A short vector is worse
- *   than a failure: it would be stored, and the pgvector column would reject it
- *   only after the transaction had already begun writing chunks.
+ *   returns an entry that is not an array of numbers of the expected dimension. A vector of any
+ *   other width is worse than a failure: Postgres would reject it only after the transaction had
+ *   already begun writing chunks, so the width is judged here as a provider-shape fault.
  */
 export async function embedTexts(texts: readonly string[]): Promise<number[][]> {
   if (texts.length === 0) {

@@ -11,20 +11,28 @@
  * unmapped provider failure looks like. Only the `LlmBudgetExhaustedError` case mounts `handleError`,
  * because that error is the documented exception that KEEPS the terminal middleware's `502`.
  *
- * ## Why two fetch doubles
+ * ## Why three ways to answer the provider
  *
  * The shared stub answers the extraction and embedding calls the accepted cases need. The 401 and
  * transport cases need a response the shared stub cannot express (a provider status with a planted
- * secret in its body, and a request that never completes), so they install their own.
- */
+ * secret in its body, and a request that never completes), so they install their own. The malformed
+ * embedding payload is answered through the harness's `setEmbeddingResponse` seam instead, so the
+ * refusal it pins comes from the EMBEDDING parse and the extraction call still answers normally.
+ * That case answers a SHORT vector: before the width rule existed it reached the write transaction
+ * and the `vector(768)` column answered `500`, which is the failure the case now pins as `503`. */
 import { randomUUID } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 import type { Express } from "express";
-import request from "supertest";
+import type request from "supertest";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { embeddingCalls, setToolFailure, setToolResponse } from "../../core/extraction-harness.js";
+import {
+  embeddingCalls,
+  setEmbeddingResponse,
+  setToolFailure,
+  setToolResponse,
+} from "../../core/extraction-harness.js";
 import { computeSha256 } from "../../core/files.js";
 import { BUDGET_EXHAUSTED_DETAIL } from "../../core/llm/errors.js";
 import { handleError } from "../../server.js";
@@ -41,10 +49,11 @@ import {
   cleanReplaceSuite,
   documentRow,
   edgeRows,
+  expectAcceptedReplacement,
+  expectMissingFileRefusal,
   freshReplaceApp,
   nodeRows,
   putFile,
-  replaceUrl,
   retirementEvents,
   snapshot,
   uploadVia,
@@ -230,6 +239,18 @@ it.skipIf(skipReason !== false)("S1(ii): a provider transport failure answers 50
   });
 });
 
+it.skipIf(skipReason !== false)("S1(ii): a short embedding vector answers 503 provider_unavailable", async () => {
+  const target = await world(app);
+  setEmbeddingResponse(() => ({ data: [{ index: 0, embedding: [1, 2] }] }));
+  const response = await expectRefused(app, target, 503, {
+    detail: "The provider call failed: returned a 2-dimensional embedding where 768 were expected.",
+    code: "provider_unavailable",
+  });
+  expect(response.body.detail.startsWith("The provider call failed: ")).toBe(true);
+  expect(JSON.stringify(response.body)).not.toContain("gateway.invalid");
+  expect(JSON.stringify(response.body)).not.toContain("test-key-not-a-credential");
+});
+
 it.skipIf(skipReason !== false)("S1(iv): LlmBudgetExhaustedError keeps the terminal 502 detail shape", async () => {
   const target = await world(app);
   app.use(handleError);
@@ -244,16 +265,7 @@ it.skipIf(skipReason !== false)("S1(iv): LlmBudgetExhaustedError keeps the termi
 it.skipIf(skipReason !== false)("S4: an accepted replacement still answers the exact 200 body", async () => {
   const target = await world(app);
   setToolResponse([ANSWER]);
-  const response = await putFile(app, target.stackId, target.id, NEW_BODY, "notes.txt");
-  expect(response.status).toBe(200);
-  expect(response.body).toEqual({
-    documentId: target.id,
-    sourceHash: computeSha256(Buffer.from(NEW_BODY)),
-    chunks: 1,
-    retiredEdges: [],
-    wikiSourceUpdated: false,
-    wikiSource: "not_linked",
-  });
+  await expectAcceptedReplacement(app, target, NEW_BODY, "notes.txt");
 });
 
 it.skipIf(skipReason !== false)("S4: a different extension still answers 409 extension_mismatch", async () => {
@@ -285,9 +297,5 @@ it.skipIf(skipReason !== false)("S4: a Class II document with no wiki row still 
 
 it.skipIf(skipReason !== false)("S4: a missing file field still answers 422 invalid_file", async () => {
   const target = await world(app);
-  const before = await snapshot(target.stackId, target.id, target.storagePath);
-  const response = await request(app).put(replaceUrl(target.stackId, target.id));
-  expect(response.status).toBe(422);
-  expect(response.body).toEqual({ detail: "Field required", code: "invalid_file" });
-  expect(await snapshot(target.stackId, target.id, target.storagePath)).toEqual(before);
+  await expectMissingFileRefusal(app, target);
 });

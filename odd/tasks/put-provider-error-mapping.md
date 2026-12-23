@@ -334,3 +334,214 @@ Scratch cleanup: the verifier's `/tmp/verify-put-3077459-Xc7SDT`, `/tmp/verify-f
 T3 keeps `Status: done` and `Commit: pending close-out` until the real SHA exists. FAILED: the
 pre-existing lint baseline (7 files / 10 entries) and the two pre-existing `typecheck:tests` base
 entries, all unchanged by this unit. SKIPPED: none. UNPROVEN: nothing — T4 remains open.
+
+**L9 — T4a correction: the fallow gate's 1 dead export and 5 clone groups removed by extracting
+one shared helper each, plus one malformed-embedding route case pinning S1(ii).**
+
+T4's verification run of `FALLOW_BASE=aff9bcf0 pnpm run fallow:kg` answered verdict FAIL over 15
+compared files with 1 dead-code and 5 duplication findings introduced. This entry records the
+correction; T4 stays OPEN and its verification re-run is the next task. NO PRODUCT FILE CHANGED:
+`core/error-log.ts`, `routes/documents/replace.ts`, `server.ts`, `core/jev/redact.ts`, `scripts/**`,
+the baselines and `docs/` are untouched, so no status, body, log field or scrubber rule moved. T4's
+report is closed for the S6-adjacent fallow blocker and S1(ii) is pinned through the route.
+
+What the correction did:
+- **dead code (1)** — `core/error-log.ts:33` `ERROR_LOG_EVENT` was exported and imported nowhere.
+  Of the two fixes the gate allowed, the export is now CONSUMED: `core/error-log.test.ts` imports it
+  and asserts the emitted `event` equals the constant, while its `writeErrorLogLine` case still
+  asserts the literal `"http_error"`, so the literal stays pinned in one place and the constant in
+  the other.
+- **clone group 1** (121 tokens, `core/error-log-hostile-probe.test.ts:53-75` ↔
+  `core/error-log.test.ts:69-91`) — new `core/error-log-harness.ts` (non-`.test` helper, the
+  `replace-harness.ts` house pattern) holds the fake Express response recorder, the parts-built fake
+  request (`{method, path, body?, headers?, query?}`) and `runTerminalMiddleware` (the spied
+  `stderr.write` + `handleError` run both suites repeated). Only `runTerminalMiddleware` and the two
+  types its signature names are exported, so the harness adds no dead export; both suites keep their
+  own `driveMiddleware`/`drive` wrappers and every assertion.
+- **clone groups 2 and 3** (`provider-failure-refusal.test.ts`, 51 and 65 tokens) — ONE local helper
+  `refusalFor401(message, expected, leaked)` now composes the five `401` cases (the two S2 blocker
+  cases and the three S2 recheck cases), asserting the exact `detail` AND the absent fragment in
+  each; no assertion was dropped or weakened.
+- **clone groups 4 and 5** (`replace-provider-failure.test.ts` ↔ untouched `replace.test.ts`, 61 and
+  124 tokens) — `routes/documents/replace-harness.ts` gained three ADDITIVE exports (`StoredDocument`,
+  `expectAcceptedReplacement` for the exact 200 replacement body, `expectMissingFileRefusal` for the
+  `422 invalid_file` refusal with the stored world unchanged) plus the module-private `worldOf`
+  composition; no existing helper's behaviour changed and `replace.test.ts` was left untouched, so
+  the feature's file no longer shares a >=50-token run with it.
+- **new route case (S1(ii))** — `S1(ii): a malformed embedding payload answers 503
+  provider_unavailable` answers the EMBEDDINGS call through the harness `setEmbeddingResponse` seam
+  with `{ data: [{ index: 0, embedding: [1, "not-a-number"] }] }` (the extraction call still answers
+  normally) and expects `503`, `{"detail":"The provider call failed: returned a non-numeric embedding
+  component.","code":"provider_unavailable"}`, the detail's `The provider call failed: ` prefix, no
+  `gateway.invalid` anywhere in the body and the stored world unchanged.
+
+**Measured finding recorded for T4 — NOT fixed here (no product change is authorised in this unit)**:
+a well-formed but SHORT vector (`{ data: [{ index: 0, embedding: [1, 2] }] }`, the example the T4a
+handoff named) is NOT refused at the provider stage. `core/llm/embeddings.ts` validates an entry's
+shape, not its width, so the 2-dimension vector reaches the write transaction and the
+`document_chunks.embedding vector(768)` insert answers `500` — observed as `expected 500 to be 503`
+before the case was rebuilt on the seam. S1(ii)'s "short embedding vector" half is therefore covered
+only where the payload is malformed in a way `embedTexts` refuses (no `data` array, an entry with no
+`embedding`, a non-numeric component, an out-of-range index, a count mismatch); that is the case now
+pinned, and the width gap is left named for T4 rather than papered over.
+
+Observed proof (all in this worktree, head `8e896cbc` + this unit's uncommitted diff):
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced since
+  aff9bcf019922e2292519ac2a7f2bf6d0997ad4c (verdict pass; 0 dead-code, 0 complexity, 1 duplication
+  inherited, not counted)`, exit 0; the audit report states `changed_files_count: 17`.
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:ci` → the same line,
+  exit 0.
+- the ten focused files T4 named, serially: `Test Files 10 passed (10); Tests 125 passed (125)`, exit
+  0 (of which `replace-provider-failure.test.ts` 10, `provider-failure-refusal.test.ts` 23,
+  `error-log.test.ts` 12, `error-log-hostile-probe.test.ts` 9).
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (851 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only (`packages/wiki/src/ingest/web-error-redaction.test.ts` 1 excess, `test/viewer-graph.test.ts`
+  11 → 0).
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: none. UNPROVEN: the short-vector
+width variant named above — no test in this unit can pin it without a product change.
+
+**L10 — T4a second correction: the short-vector half of S1(ii) closed by ONE dimension check in the
+embedding response parser, RED first, and the container from L9 removed.**
+
+The gap L9 measured was a real spec gap and the product fix it refused to make unprompted is now
+authorised and made. T4 stays OPEN; its verification re-run is the next task. Nothing about the
+refusal envelope, status, truncation, scrubber or 500-log line moved, and no database error is caught
+or relabelled: the `503` still comes only from the provider/parse boundary.
+
+The product fix:
+- `packages/llmwiki-kg/ts/src/core/llm/embeddings.ts` gains ONE private helper `assertVectorWidth`,
+  called from `toEmbeddingEntry` right after the component loop — the same place the other shape
+  checks live (no `data` array, entry with no `embedding`, non-numeric component, out-of-range index,
+  count mismatch). A vector whose length differs from the expected width throws the SAME status-less
+  `LlmError` (`${endpoint} returned a N-dimensional embedding where M were expected`), so the route's
+  existing `providerFailureRefusal` maps it to `503 provider_unavailable` before any transaction
+  opens — no new mapping, no DB-error relabel.
+- **Dimension source (the existing resolver, no literal, no new env read)**: `config.EMBEDDING_DIM`,
+  declared at `packages/llmwiki-kg/ts/src/config.ts:98` (`EMBEDDING_DIM: IntegerFromEnv`) and read
+  through the `config` singleton `src/core/llm/embeddings.ts` ALREADY imports (its `EMBEDDING_MODEL`
+  read is in the same function). The stored column is created at that width
+  (`src/schema.ts:198`, `vector("embedding", { dimensions: 768 })`, whose own comment names
+  `config.EMBEDDING_DIM`), and the suites install `EMBEDDING_DIM=768`
+  (`core/extraction-provider-env.ts:52`), so parser and column agree in every deployment.
+- `embedTexts`'s `@throws` prose updated to say the width is judged here rather than by Postgres.
+
+The tests (RED first, no assertion weakened, no existing case deleted):
+- NEW `packages/llmwiki-kg/ts/src/core/llm/embeddings.test.ts` (3 tests, no DB, no network: only
+  `fetch` is stubbed). NOTE: NO file covered the embedding-shape cases of this module before — the
+  nearest siblings are `core/llm/content-null.test.ts` (the chat parser) and
+  `core/extraction-chunking.test.ts` (`chunkAndEmbed`) — so the case lands in a new sibling file next
+  to `embeddings.ts`, reading `config.EMBEDDING_DIM` instead of spelling 768. Cases: a SHORT vector
+  (RED), an OVER-LONG vector (RED), and the PRESERVE case for the neighbouring non-numeric component
+  check (green at RED).
+- `routes/documents/replace-provider-failure.test.ts`: the L9 characterization case is REPLACED by
+  `S1(ii): a short embedding vector answers 503 provider_unavailable` — the harness
+  `setEmbeddingResponse` seam answers `{ data: [{ index: 0, embedding: [1, 2] }] }` (extraction still
+  answers normally) and the case expects `503`,
+  `{"detail":"The provider call failed: returned a 2-dimensional embedding where 768 were expected.","code":"provider_unavailable"}`,
+  the detail's `The provider call failed: ` prefix, no `gateway.invalid` and no
+  `test-key-not-a-credential` in the body, and the snapshot unchanged (no chunk row, no
+  `graph_events`, no wiki row).
+- **Fixtures resized: NONE.** Every KG fake vector is already 768 wide
+  (`core/extraction-harness.ts:260,315` `EMBEDDING_DIM = 768` + `fakeVector()`;
+  `core/llm/content-null.test.ts:87` derives `QUERY_VECTOR` from `EMBEDDING_DIM`;
+  `routes/quarantine-seams.ts:66` allocates 768). No harness, double or product file needed a fixture
+  edit.
+- **Docs: NO edit needed.** `docs/ingest-api-contract.md` §6.3 and
+  `docs/openapi/ingest.openapi.json` already state that a malformed/short embedding vector is mapped
+  to `503 provider_unavailable`; this round makes the product match that text rather than changing
+  it. `docs/` is untouched, as is every baseline, `scripts/**` and `core/jev/redact.ts`.
+
+Observed proof:
+- RED (before `assertVectorWidth` existed): `core/llm/embeddings.test.ts` → `Tests 2 failed | 1
+  passed (3)`, exit 1, both width cases failing with `embedTexts resolved with 1 vector(s)`;
+  `replace-provider-failure.test.ts -t "short embedding"` → `expected 500 to be 503`, `Tests 1
+  failed | 9 skipped (10)`, exit 1 — the short vector reached the write transaction.
+- GREEN: `core/llm/embeddings.test.ts` + `routes/documents/replace-provider-failure.test.ts` →
+  `Test Files 2 passed (2); Tests 13 passed (13)`, exit 0.
+- Regression sweep (serially, `--maxWorkers=1`) over `packages/llmwiki-kg/ts/src/core/llm`,
+  `src/core/embedding`, the ten replace/refusal/error-log suites of the previous round, `src/core/jev`,
+  `packages/api/src/parity/openapi-ingest` and `test/no-generic-graph-mutation.test.ts` → `Test Files
+  36 passed (36); Tests 310 passed (310)`, exit 0. No fixture turned red.
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced ... (verdict pass; ... 1 duplication inherited,
+  not counted)`, exit 0; the audit report states `changed_files_count: 19`. `… fallow:ci` → the same
+  line, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (852 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only.
+
+Cleanup: the `llmwiki-kg-db-1` container L9 left running was removed (`docker rm -f
+llmwiki-kg-db-1`); `docker ps -a --filter name=llmwiki-kg-db-1` now answers empty. The focused runs
+use the vitest global setup's own testcontainer.
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: none. UNPROVEN: nothing added —
+S1(ii)'s malformed AND short vector halves are both pinned now (the malformed one at unit level, the
+short one at unit level and through the PUT route).
+
+**L11 — T4a probe addition: the independent verifier's probes folded into the EXISTING files, and the
+route-level probe dropped for the duplication gate.**
+
+The verifier returned GO plus a probe suite; this entry adds the subset that proves the things the
+unit's own cases could not, inside files the unit already owns. No product file changed in this
+round (`core/llm/embeddings.ts` is as L10 left it), no new test file was created, no docs changed,
+T4 stays OPEN for the verification re-run.
+
+What was added (adapted to this unit's own helpers and harness signature; every security assertion
+kept):
+- `core/llm/embeddings.test.ts` — the proof that the width is NOT hardcoded: a new `loadUnderWidth(5)`
+  helper (`vi.resetModules()`, `EMBEDDING_DIM=5`, `EMBEDDING_PROVIDER=gateway` plus the two gateway
+  embeddings variables, then a dynamic import of `config.js` and `embeddings.js`, asserting the fresh
+  `config.EMBEDDING_DIM` is 5) and the case "honours EMBEDDING_DIM=5: accepts 5, refuses 4 naming 5,
+  status-less". The file's `afterEach` now also calls `vi.resetModules()` and restores the four
+  variables to the values the file found (captured at load), so the module cache and the environment
+  are back to their original state for every other case. Plus a ZERO-LENGTH vector case: `embedding:
+  []` answers a status-less `LlmError` naming `0-dimensional embedding where <width> were expected`.
+  The two new cases went into their OWN `describe` (the existing width `describe` was already 32 of
+  the 39 allowed lines). The stale `@file` header (`embeddings-unit.test.ts`, the name the file had
+  before the L10 rename) is corrected to `embeddings.test.ts`.
+- `core/error-log.test.ts` — a new `describe` (`handleError: the provider shapes the PUT mapping does
+  not own`) with the two shared-middleware probes, driven through the existing
+  `runTerminalMiddleware(error, parts)` harness: (1) a status-less width `LlmError` answers `500
+  text/plain "Internal Server Error"`, the response carries NO `gw.probe.invalid`, ONE log line is
+  written and its `message` contains `768 were expected`; (2) an `LlmError` WITH a provider `401`
+  keeps its pre-existing sub-500 echo (`{detail: msg}`) and writes ZERO lines.
+- **DROPPED on purpose**: the verifier's route-level `replace-width-probe.test.ts`. The unit's
+  `replace-provider-failure.test.ts` short-vector case already asserts `503`, the exact
+  `The provider call failed: returned a 2-dimensional embedding where 768 were expected.` detail, no
+  endpoint host, no secret and an unchanged snapshot; a third file carrying the same recorder/seed
+  shape is exactly what the fallow duplication gate reported as a clone group before, so no new test
+  file was created.
+
+Observed proof:
+- Also performed: the file's own `@file` header fix is cosmetic (no behaviour).
+- No new-RED: the `EMBEDDING_DIM=5` case, the zero-length case and both middleware probes passed on
+  their FIRST run — the L10 implementation already reads `config.EMBEDDING_DIM` (nothing was
+  hardcoded) and already treats width 0 as short, and `handleError` already answers a status-less
+  error `500 text/plain` while echoing a sub-500 one. Nothing here was made red to look like TDD.
+- `corepack pnpm exec vitest run --maxWorkers=1` over `core/llm`, `core/error-log.test.ts`,
+  `core/error-log-hostile-probe.test.ts`, the replace/refusal suites and
+  `test/no-generic-graph-mutation.test.ts` → `Test Files 16 passed (16); Tests 179 passed (179)`,
+  exit 0 (of which `core/llm/embeddings.test.ts` 5, `core/error-log.test.ts` 14,
+  `core/error-log-hostile-probe.test.ts` 9, `replace-provider-failure.test.ts` 10,
+  `provider-failure-refusal.test.ts` 23).
+- `FALLOW_BASE=aff9bcf019922e2292519ac2a7f2bf6d0997ad4c corepack pnpm run fallow:kg` → `Fallow CI: 0
+  dead-code, 0 complexity, 0 duplication introduced ... (verdict pass; ... 1 duplication inherited,
+  not counted)`, exit 0, with `changed_files_count: 19` in the audit report; `… fallow:ci` → the same
+  line, exit 0.
+- `corepack pnpm exec tsc --noEmit` exit 0; `corepack pnpm run typecheck:kg` exit 0 (852 files, 0
+  diagnostics); `corepack pnpm run lint` → the same 10 entries across the 7 pre-existing files, ZERO
+  in any changed file; `corepack pnpm run typecheck:tests` exit 1 on its two pre-existing base entries
+  only.
+
+Cleanup: the verifier's scratch directory `/tmp/t4a-verify-9oRm7l` was removed.
+
+T4 stays open. FAILED: the pre-existing lint baseline (7 files / 10 entries) and the two pre-existing
+`typecheck:tests` base entries, both unchanged by this unit. SKIPPED: none. UNPROVEN: nothing added —
+the width-is-not-hardcoded property and the zero-length refusal are pinned now.

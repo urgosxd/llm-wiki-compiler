@@ -10,16 +10,17 @@
  * request that carries a body, credential headers and a query string.
  *
  * Adapted to the module's real signatures only: `ErrorLogInput` is passed as an
- * object rather than through `as never`, the response recorder is typed, and the
- * `describe` blocks were split so every function stays under the repository's
- * 40-line limit. No assertion was weakened.
+ * object rather than through `as never`, the response recorder and fake request come
+ * from `error-log-harness.ts` (shared with the contract suite), and the `describe`
+ * blocks were split so every function stays under the repository's 40-line limit. No
+ * assertion was weakened.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NextFunction, Request, Response } from "express";
 
-import { handleError } from "../server.js";
 import { formatErrorLogLine, writeErrorLogLine } from "./error-log.js";
 import type { ErrorLogInput } from "./error-log.js";
+import { runTerminalMiddleware } from "./error-log-harness.js";
+import type { MiddlewareRun } from "./error-log-harness.js";
 
 /** The planted environment secret; a line containing it is a disclosure. */
 const SECRET = "planted-env-secret-9f2";
@@ -42,55 +43,15 @@ function base(overrides: Partial<ErrorLogInput> = {}): ErrorLogInput {
   };
 }
 
-/** What the recorder observed on a fake Express response. */
-interface ResponseState {
-  status: number;
-  kind: string;
-  body: unknown;
-}
-
-/** A minimal Express response recorder, as the terminal middleware drives one. */
-function rec(): { res: Response; state: ResponseState } {
-  const state: ResponseState = { status: 200, kind: "", body: undefined };
-  const res = {
-    status(code: number) {
-      state.status = code;
-      return res;
-    },
-    type(kind: string) {
-      state.kind = kind;
-      return res;
-    },
-    send(body: unknown) {
-      state.kind = `send:${state.kind}`;
-      state.body = body;
-      return res;
-    },
-    json(body: unknown) {
-      state.kind = "json";
-      state.body = body;
-      return res;
-    },
-  };
-  return { res: res as unknown as Response, state };
-}
-
-/** The pass-through `next` the middleware never calls. */
-const NO_NEXT = (() => undefined) as NextFunction;
-
 /** Drives the real middleware with a request carrying a body, headers and a query. */
-function drive(err: unknown, path: string): { state: ResponseState; lines: string[] } {
-  const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-  const { res, state } = rec();
-  const req = {
+function drive(err: unknown, path: string): MiddlewareRun {
+  return runTerminalMiddleware(err, {
     method: "PUT",
     path,
     body: { marker: "body-marker-xyz" },
     headers: { authorization: "Bearer reqHeaderTok555", "x-api-key": "reqApiKey666" },
     query: { token: "queryTok777" },
-  } as unknown as Request;
-  handleError(err, req, res, NO_NEXT);
-  return { state, lines: spy.mock.calls.map((call) => String(call[0])) };
+  });
 }
 
 afterEach(() => {

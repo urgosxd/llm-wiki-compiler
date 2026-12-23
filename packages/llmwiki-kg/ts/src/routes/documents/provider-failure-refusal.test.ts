@@ -39,6 +39,20 @@ function envOf(overrides: Readonly<Record<string, string | undefined>>): NodeJS.
   return { ...GATEWAY_ENV, ...overrides };
 }
 
+/**
+ * The refusal one `401` provider message composes, asserted to leak nothing and answer exactly.
+ *
+ * @param message - What the provider wrote after `answered 401: `.
+ * @param expected - The exact `detail` the refusal must answer.
+ * @param leaked - The fragment of `message` that must NOT survive into the refusal.
+ */
+function refusalFor401(message: string, expected: string, leaked: string): void {
+  const error = new LlmError(`${ENDPOINT} answered 401: ${message}`, ENDPOINT, 401);
+  const refusal = providerFailureRefusal(error, envOf({}));
+  expect(JSON.stringify(refusal)).not.toContain(leaked);
+  expect(refusal?.detail).toBe(expected);
+}
+
 it("missingProviderEnv answers null when both provider sides are configured", () => {
   expect(missingProviderEnv(envOf({}))).toBeNull();
 });
@@ -175,23 +189,19 @@ it("providerFailureRefusal names the empty provider variable when configuration 
 });
 
 it("S2 blocker: redacts a token-shaped secret not present in the environment", () => {
-  const error = new LlmError(
-    `${ENDPOINT} answered 401: Incorrect API key provided: sk-proj-UNKNOWN999. Check your key.`,
-    ENDPOINT,
-    401,
-  );
-  const refusal = providerFailureRefusal(error, envOf({}));
-  expect(JSON.stringify(refusal)).not.toContain("sk-proj-UNKNOWN999");
-  expect(refusal?.detail).toBe(
+  refusalFor401(
+    "Incorrect API key provided: sk-proj-UNKNOWN999. Check your key.",
     "The provider answered HTTP 401: Incorrect API key provided: [REDACTED]. Check your key.",
+    "sk-proj-UNKNOWN999",
   );
 });
 
 it("S2 blocker: redacts a bare token= value outside a URL or header", () => {
-  const error = new LlmError(`${ENDPOINT} answered 401: invalid token=abc123secret`, ENDPOINT, 401);
-  const refusal = providerFailureRefusal(error, envOf({}));
-  expect(JSON.stringify(refusal)).not.toContain("abc123secret");
-  expect(refusal?.detail).toBe("The provider answered HTTP 401: invalid token=[REDACTED].");
+  refusalFor401(
+    "invalid token=abc123secret",
+    "The provider answered HTTP 401: invalid token=[REDACTED].",
+    "abc123secret",
+  );
 });
 
 it("removes a non-HTTP credential-bearing URL from the cause as a whole", () => {
@@ -215,34 +225,25 @@ it("answers a sentence without a dangling period when the provider message is em
 });
 
 it("S2 recheck: redacts an uppercase vendor-token prefix", () => {
-  const error = new LlmError(
-    `${ENDPOINT} answered 401: Incorrect API key: SK-proj-UNKNOWN999`,
-    ENDPOINT,
-    401,
+  refusalFor401(
+    "Incorrect API key: SK-proj-UNKNOWN999",
+    "The provider answered HTTP 401: Incorrect API key: [REDACTED].",
+    "UNKNOWN999",
   );
-  const refusal = providerFailureRefusal(error, envOf({}));
-  expect(JSON.stringify(refusal)).not.toContain("UNKNOWN999");
-  expect(refusal?.detail).toBe("The provider answered HTTP 401: Incorrect API key: [REDACTED].");
 });
 
 it("S2 recheck: redacts a vendor token glued to a word character", () => {
-  const error = new LlmError(
-    `${ENDPOINT} answered 401: bad prefix_sk-proj-UNKNOWN999 here`,
-    ENDPOINT,
-    401,
+  refusalFor401(
+    "bad prefix_sk-proj-UNKNOWN999 here",
+    "The provider answered HTTP 401: bad prefix_[REDACTED] here.",
+    "UNKNOWN999",
   );
-  const refusal = providerFailureRefusal(error, envOf({}));
-  expect(JSON.stringify(refusal)).not.toContain("UNKNOWN999");
-  expect(refusal?.detail).toBe("The provider answered HTTP 401: bad prefix_[REDACTED] here.");
 });
 
 it("S2 recheck: redacts a JSON credential assignment", () => {
-  const error = new LlmError(
-    `${ENDPOINT} answered 401: {"token":"opaque123secret"}`,
-    ENDPOINT,
-    401,
+  refusalFor401(
+    '{"token":"opaque123secret"}',
+    'The provider answered HTTP 401: {"token":"[REDACTED]"}.',
+    "opaque123secret",
   );
-  const refusal = providerFailureRefusal(error, envOf({}));
-  expect(JSON.stringify(refusal)).not.toContain("opaque123secret");
-  expect(refusal?.detail).toBe('The provider answered HTTP 401: {"token":"[REDACTED]"}.');
 });
