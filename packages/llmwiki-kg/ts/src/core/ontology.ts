@@ -41,6 +41,11 @@ import { readFile } from "node:fs/promises";
 import type { OntologyVerdict } from "../schema.js";
 import { parseTriplets, type StandaloneEntity, type Triplet } from "./graph-parse.js";
 import { OntologyError, asRecord, normalizeType, requireName } from "./ontology-declaration.js";
+import {
+  readEntityTypeDescriptions,
+  readRelationshipTypeDescriptions,
+  type TypeDescriptions,
+} from "./ontology-descriptions.js";
 import { readRequirements, type RelationshipRequirement } from "./ontology-requirements.js";
 
 // The error type and the one label rule are declared in `ontology-declaration.ts`, below both this
@@ -122,6 +127,15 @@ export interface Ontology {
    * nothing here can turn an existing Stack red without a human editing its declaration.
    */
   readonly requirements: readonly RelationshipRequirement[];
+  /**
+   * Declared "when to use" guidance per entity type, keyed by normalised type name.
+   *
+   * {@link validateOntology} always populates this (empty when the key was absent); the field is
+   * optional on the interface only so hand-built ontology literals keep typechecking.
+   */
+  readonly entityTypeDescriptions?: TypeDescriptions;
+  /** Declared "when to use" guidance per relationship type, keyed by normalised type name. */
+  readonly relationshipTypeDescriptions?: TypeDescriptions;
 }
 
 /** Why a triplet was turned away. */
@@ -478,6 +492,8 @@ export function validateOntology(input: unknown): Ontology {
     constraintsOf: buildConstraintIndex(constraints),
     acyclicRelationshipTypes: readAcyclicTypes(source, relationshipTypes),
     requirements: readRequirements(source, entityTypes, relationshipTypes),
+    entityTypeDescriptions: readEntityTypeDescriptions(source, entityTypes),
+    relationshipTypeDescriptions: readRelationshipTypeDescriptions(source, relationshipTypes),
   };
 }
 

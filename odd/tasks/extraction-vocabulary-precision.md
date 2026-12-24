@@ -22,7 +22,7 @@ S7. Verbatim, from the assignment "## Docs & gates": "`docs/configuration/stack-
 
 | T# | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 | gentle-ai-worker | pending | pending close-out |
+| T1 | S2 | gentle-ai-worker | done | pending close-out |
 | T2 | S3 | gentle-ai-worker | pending | pending close-out |
 | T3 | S2, S6 | gentle-ai-worker | pending | pending close-out |
 | T4 | S1, S6 | gentle-ai-worker | pending | pending close-out |
@@ -59,3 +59,7 @@ New vocabulary/constraints validate; closed enum schema contains the new types i
 
 ## Report
 Branch + SHAs; the final vocabulary list with constraints and file:line; the conditional default as implemented (where resolved); the alias; the prompt guidance; RED→GREEN; docs; gates; full suite comparison; FAILED/SKIPPED/UNPROVEN; affected contract text. `Risk: item N (reason)`.
+
+L2 (T1 closure, gentle-ai-worker, observed proof): closes T1 (S2 part 1: default vocabulary + description carrier + default constraints only; prompt rendering, conditional contract default and the IS_PART_OF alias stay in T2/T4). Default vocabulary now 21 entity types (adds STATE, PRECONDITION, ORDER) and 28 relationship types (adds CONTAINS, ACTS_IN, CHECKS, MONITORS, SEQUENCES, PRECEDES, CONSTRAINS, DEFINES; TRIGGERS kept), each described in `default-ontology-descriptions.ts`; DEFAULT_CONSTRAINTS adds ACTS_IN, CHECKS, MONITORS, CONSTRAINS, SEQUENCES domains only. Optional `entityTypeDescriptions`/`relationshipTypeDescriptions` read by `ontology-descriptions.ts`, projected onto `Ontology`, validated by `validateOntology` and round-tripped through `toStoredOntology`/`readStackOntology` (absent keys stay absent). Proof: focused vitest 28 passed (3 files), tsc --noEmit / typecheck:kg / typecheck:foundation exit 0, fallow:kg pass (0 introduced), lint 0 violations in changed files (10 pre-existing base findings only). `Commit: pending close-out`.
+
+L3 (T1 follow-up closure, gentle-ai-worker, observed proof): closes T1 after independent verification found two defects, still `Commit: pending close-out`. Fix 1: `ontology-descriptions.ts` now accepts an already-validated `ReadonlyMap` as well as a plain record, so re-validating an `Ontology` (`withDefaultVocabulary`, `toStoredOntology(validateOntology(x))`) keeps descriptions and a caller-built Map with an undeclared type is still refused; added round-trip, Map-projection and idempotence tests. Fix 2: corrected the stale `default_ontology.ts` comment to name the 8 constrained relations and the deliberately unconstrained ones. Durable probe test added at `packages/llmwiki-kg/ts/src/core/default-vocabulary-descriptions.test.ts`. Proof: focused vitest 41 passed (4 files), tsc --noEmit / typecheck:kg (860 files) / typecheck:foundation exit 0, fallow:kg pass (0 introduced), lint 0 violations in changed files (10 pre-existing base findings only).
