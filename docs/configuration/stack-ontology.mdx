@@ -223,7 +223,7 @@ rule independent of the ontology declaration and the type catalog:
 
 1. trim and lower-case;
 2. strip accents through Unicode NFD normalization and removal of combining marks;
-3. strip one leading `estado ` or `status ` prefix only when the remainder is non-empty;
+3. strip leading `estado ` or `status ` prefixes repeatedly while the remainder is non-empty;
 4. map the exact result through a small es/en list — `active`, `activation`, `activar`,
    `become active`, `becomes active`, `status active` → `activo` — and otherwise keep
    the normalized surface.
@@ -234,11 +234,12 @@ they are, unmapped names keep their normalized form, and `activación` folds to
 stores canonically (`activo`), so the canonicalized admission joins that existing
 row; an existing row's `identity_key` is never recalculated or updated.
 
-The stored display spelling keeps the incoming spelling, trimmed, when
-canonicalization changed nothing beyond case (`Alpha` keeps display `Alpha` and
-identity key `alpha`). When accent stripping, a status prefix or the map changed
-the name, the canonical form is stored (`Active` and `estado Activo` store display
-and key `activo`; `José` stores `jose`).
+The stored display spelling folds accents and case in the identity key but never
+rewrites the spelling for those folds alone: only a leading status prefix strip or a
+map hit stores the canonical form. `Comité de Cambios` keeps display
+`Comité de Cambios` with identity key `comite de cambios`, `José` keeps `José` with
+`jose`, `activación` keeps `activación` with `activacion`, and `Alpha` keeps
+`Alpha` with `alpha`; `Active` and `estado Activo` store display and key `activo`.
 
 A pre-existing identity whose stored key predates this canonicalization keeps its
 identity and key verbatim: admission resolves a mention against existing identities

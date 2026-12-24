@@ -13,9 +13,10 @@
  * ## What is folded, and what is not
  *
  * Normalization runs in a fixed order: trim and lowercase, strip Unicode combining marks after NFD
- * decomposition, strip ONE leading `estado ` or `status ` prefix only when a remainder stays, then an
- * exact lookup in the small map. Everything else is passed through in that normalized form, so a bare
- * `status` or `estado` never vanishes and `activación` folds to `activacion`, not to `activo`.
+ * decomposition, strip leading `estado ` or `status ` prefixes repeatedly while a remainder stays,
+ * then an exact lookup in the small map. Everything else is passed through in that normalized form,
+ * so a bare `status` or `estado` never vanishes and `activación` folds to `activacion`, not `activo`.
+ * The stored display keeps accents unless a prefix strip or map hit rewrote the name (D5).
  */
 
 import { CANONICAL_ENTITY_NAMES } from "./default_catalog.js";
@@ -31,14 +32,16 @@ function stripAccents(value: string): string {
   return value.normalize("NFD").replace(COMBINING_MARKS, "");
 }
 
-/** Strip at most one leading status prefix, and only when the remainder is non-empty. */
-function stripStatusPrefix(value: string): string {
-  for (const prefix of STATUS_PREFIXES) {
-    if (!value.startsWith(prefix)) continue;
-    const remainder = value.slice(prefix.length).trim();
-    if (remainder !== "") return remainder;
+/** Strip every leading status prefix while the remainder stays non-empty. */
+function stripStatusPrefixes(value: string): string {
+  let current = value;
+  for (;;) {
+    const prefix = STATUS_PREFIXES.find((candidate) => current.startsWith(candidate));
+    if (prefix === undefined) return current;
+    const remainder = current.slice(prefix.length).trim();
+    if (remainder === "") return current;
+    current = remainder;
   }
-  return value;
 }
 
 /**
@@ -48,25 +51,23 @@ function stripStatusPrefix(value: string): string {
  * @returns The mapped canonical target, or the normalized surface when the map has no entry.
  */
 export function canonicalEntityName(surface: string): string {
-  const normalized = stripStatusPrefix(stripAccents(surface.trim().toLowerCase()));
+  const normalized = stripStatusPrefixes(stripAccents(surface.trim().toLowerCase()));
   if (!Object.hasOwn(CANONICAL_ENTITY_NAMES, normalized)) return normalized;
   return CANONICAL_ENTITY_NAMES[normalized] ?? normalized;
 }
 
 /**
- * The display spelling an entity row stores for one incoming name.
+ * The display spelling an entity row stores for one incoming name under D5.
  *
- * Admission keeps the incoming spelling (trimmed) when canonicalization changed nothing beyond
- * case, and stores the canonical form when accents, a status prefix or the map changed the name.
- * The invariant is `canonicalEntityName(display) === canonicalEntityName(surface)` for every
- * input, and `display.toLowerCase() === canonical` so the log's lowered node name and its
- * canonicalized endpoint references always agree.
+ * Accents and case fold in the identity key but never rewrite the stored display spelling: only a
+ * semantic rewrite (a leading prefix strip or a map hit) stores the canonical target. The invariant
+ * is `canonicalEntityName(display) === canonicalEntityName(surface)` for every input.
  *
  * @param surface - The name as an extractor spelled it.
- * @returns The stored display name.
+ * @returns The stored display name: `surface` when only accents/case fold, else the canonical form.
  */
 export function canonicalEntityDisplayName(surface: string): string {
-  const trimmed = surface.trim();
+  const accented = stripAccents(surface.trim().toLowerCase());
   const canonical = canonicalEntityName(surface);
-  return canonical === trimmed.toLowerCase() ? trimmed : canonical;
+  return canonical === accented ? surface : canonical;
 }

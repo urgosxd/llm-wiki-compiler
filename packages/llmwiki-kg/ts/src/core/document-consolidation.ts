@@ -212,6 +212,31 @@ function admittedEntity(
 }
 
 /**
+ * The name→id map a consolidation pass returns, with raw-name lookup aliases.
+ *
+ * Entries stay the canonical `nameToId` keys (D5); `get` also answers the raw lower-case spelling so
+ * consumers that look a decision or block name up by its source spelling keep resolving it after a
+ * canonicalizing admission.
+ */
+class EntityLookupMap extends Map<string, string> {
+  readonly #aliases = new Map<string, string>();
+
+  recordEntity(canonicalKey: string, rawLower: string, displayLower: string, id: string): void {
+    this.set(canonicalKey, id);
+    this.#aliases.set(rawLower, id);
+    this.#aliases.set(displayLower, id);
+  }
+
+  override get(key: string): string | undefined {
+    return super.get(key) ?? this.#aliases.get(key);
+  }
+
+  override has(key: string): boolean {
+    return super.has(key) || this.#aliases.has(key);
+  }
+}
+
+/**
  * `consolidate_entities` — decide, state and project, returning the name→id map.
  *
  * Reproduced from `app/core/consolidation.py`, including three details that are observable in the
@@ -245,7 +270,7 @@ export async function consolidateEntityRows(
   const extractedByModel = extractionModel();
   let state = await foldedStack(tx, stackId);
 
-  const nameToId = new Map<string, string>();
+  const nameToId = new EntityLookupMap();
   // Keyed by ROW id, so two extractions that fold onto one entity are counted once, and the LAST
   // resolved class wins: that is the class the row ends the pass with.
   const verdictByRow = new Map<string, OntologyVerdict>();
@@ -260,7 +285,7 @@ export async function consolidateEntityRows(
     // is not. The declaration states the SAME value, so the row and its event cannot disagree.
     const rowId = existing?.id ?? kgEvents.declaredRowId();
     const contribution = contributionOf(existing, documentId);
-    nameToId.set(canonicalEntityName(entity.name), rowId);
+    nameToId.recordEntity(canonicalEntityName(entity.name), raw.name.toLowerCase(), entity.name.toLowerCase(), rowId);
     // A replayed mention runs no fact and moves no class, which is why it is not counted (see the
     // `stateEntity` arms): the row's class was decided by an earlier ingest.
     if (existing === undefined || contribution !== "replayed") {

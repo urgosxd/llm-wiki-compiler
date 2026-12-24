@@ -26,13 +26,16 @@ describe("canonicalEntityName — normalization order", () => {
   it("trims, lowercases and strips accents before the map lookup", () => {
     expect(canonicalEntityName("  Active  ")).toBe("activo");
     expect(canonicalEntityName("activación")).toBe("activacion");
+    expect(canonicalEntityName("estado Activación")).toBe("activacion");
     expect(canonicalEntityName("  ESTADO Activo ")).toBe("activo");
   });
 
-  it("strips one leading estado or status prefix only when a remainder remains", () => {
+  it("strips leading estado or status prefixes repeatedly while a remainder remains", () => {
     expect(canonicalEntityName("estado Activo")).toBe("activo");
     expect(canonicalEntityName("status Active")).toBe("activo");
-    expect(canonicalEntityName("estado Estado Activo")).toBe("estado activo");
+    expect(canonicalEntityName("estado Estado Activo")).toBe("activo");
+    expect(canonicalEntityName("status Status Report")).toBe("report");
+    expect(canonicalEntityName("estado estado activo")).toBe("activo");
   });
 
   it("trims the remainder after the single prefix strip", () => {
@@ -61,22 +64,27 @@ describe("canonicalEntityName — no over-folding (S5d)", () => {
   });
 });
 
-describe("canonicalEntityDisplayName — D2 display-name rule", () => {
-  it("keeps the incoming spelling when canonicalization changes only case", () => {
+describe("canonicalEntityDisplayName — D5 display-name rule", () => {
+  it("folds accents and case in the key but keeps accents in the stored display", () => {
     expect(canonicalEntityDisplayName("Alpha")).toBe("Alpha");
-    expect(canonicalEntityDisplayName("  Alpha  ")).toBe("Alpha");
+    expect(canonicalEntityDisplayName("  Alpha  ")).toBe("  Alpha  ");
+    expect(canonicalEntityDisplayName("Comité de Cambios")).toBe("Comité de Cambios");
+    expect(canonicalEntityDisplayName("Política de Retención")).toBe("Política de Retención");
+    expect(canonicalEntityDisplayName("José")).toBe("José");
+    expect(canonicalEntityDisplayName("activación")).toBe("activación");
     expect(canonicalEntityDisplayName("Custom Entity")).toBe("Custom Entity");
   });
 
-  it("stores the canonical form when accents, a prefix or the map changed the name", () => {
+  it("stores the canonical display only when a prefix strip or map hit rewrote the name", () => {
     expect(canonicalEntityDisplayName("Active")).toBe("activo");
     expect(canonicalEntityDisplayName("estado Activo")).toBe("activo");
-    expect(canonicalEntityDisplayName("José")).toBe("jose");
-    expect(canonicalEntityDisplayName("activación")).toBe("activacion");
+    expect(canonicalEntityDisplayName("status Status Report")).toBe("report");
+    expect(canonicalEntityDisplayName("activation")).toBe("activo");
   });
 
   it("satisfies the invariant canonicalEntityName(display) === canonicalEntityName(surface)", () => {
-    for (const surface of ["Alpha", "Active", "José", "estado Activo", "status", "Custom Entity"]) {
+    const surfaces = ["Alpha", "Active", "José", "Comité de Cambios", "estado Activo", "status", "Custom Entity"];
+    for (const surface of surfaces) {
       expect(canonicalEntityName(canonicalEntityDisplayName(surface))).toBe(canonicalEntityName(surface));
     }
   });
@@ -99,6 +107,13 @@ describe("canonicalEntityName — idempotence", () => {
     ];
     for (const surface of surfaces) {
       expect(canonicalEntityName(canonicalEntityName(surface))).toBe(canonicalEntityName(surface));
+    }
+  });
+
+  it("S2 idempotence for doubled prefix", () => {
+    const surfaces = ["estado Estado Activo", "status Status Report", "estado estado activo"];
+    for (const surface of surfaces) {
+      expect(canonicalEntityName(canonicalEntityName(surface)), surface).toBe(canonicalEntityName(surface));
     }
   });
 });

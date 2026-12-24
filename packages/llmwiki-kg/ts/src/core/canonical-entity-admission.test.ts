@@ -11,11 +11,11 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, expect, it } from "vitest";
 
-import { createDatabase } from "../db.js";
-import type { Database } from "../db.js";
+import { createDatabase, type Database } from "../db.js";
 import { FixtureStacks } from "../routes/fixture-tenant.js";
 import { withClient } from "../testing/per-run-database.js";
 import { suiteDatabase } from "../testing/suite-database.js";
+import { canonicalEntityName } from "./catalog/canonical-entity.js";
 import {
   consolidateEntityRows,
   consolidateRelationshipRowsDetailed,
@@ -25,7 +25,6 @@ import type {
   ConsolidationEntity,
   ConsolidationRelationship,
 } from "./document-consolidation.js";
-import { canonicalEntityName } from "./catalog/canonical-entity.js";
 import { createKgEmitter } from "./kg-events/index.js";
 import { ACCEPTED_CLASS } from "./kg-events/vocabulary.js";
 import { bindCallerStack } from "./stack_resolver.js";
@@ -79,17 +78,33 @@ function entityOf(name: string): ConsolidationEntity {
   return { name, type: "STATE", description: "", confidence: 0.7, sourceChunkIndices: [] };
 }
 
-/** The verbatim edge the legacy-log D4 case writes between its two legacy endpoints. */
-function legacyRelationship(): ConsolidationRelationship {
+/** One verbatim edge between two endpoint spellings. */
+function relationshipOf(fromEntityName: string, toEntityName: string): ConsolidationRelationship {
   return {
-    fromEntityName: "Active",
-    toEntityName: "José",
+    fromEntityName,
+    toEntityName,
     type: "RELATES_TO",
     predicate: "Deja sin efecto",
     description: "",
     confidence: 0.7,
     sourceChunkIndices: [],
   };
+}
+
+/** Writes one edge through the public relationship pass and reads the graph back. */
+async function writeEdge(
+  tx: Database,
+  stackId: string,
+  names: ReadonlyMap<string, string>,
+  from: string,
+  to: string,
+): Promise<{
+  outcome: Awaited<ReturnType<typeof consolidateRelationshipRowsDetailed>>;
+  rows: readonly EdgeRow[];
+  entities: readonly EntityRow[];
+}> {
+  const outcome = await consolidateRelationshipRowsDetailed(tx, stackId, [relationshipOf(from, to)], names);
+  return { outcome, rows: await readEdges(tx, stackId), entities: await readEntities(tx, stackId) };
 }
 
 /** Every entity row of `stackId`, ordered by name. */
@@ -162,7 +177,7 @@ it.skipIf(skipped)("pins global accent folding: both activación spellings fold 
     await admitEntities(tx, stackId, "accented", ["activación", "estado Activación"]);
     return await readEntities(tx, stackId);
   });
-  expect(rows.map((row) => [row.name, row.identity_key])).toEqual([["activacion", "activacion"]]);
+  expect(rows.map((row) => [row.name, row.identity_key])).toEqual([["activación", "activacion"]]);
 });
 
 it.skipIf(skipped)("passes unmapped surfaces through normalized, without over-folding (S5d)", async () => {
@@ -178,33 +193,32 @@ it.skipIf(skipped)("passes unmapped surfaces through normalized, without over-fo
   ]);
 });
 
-it.skipIf(skipped)("keeps display case when only case changes and stores canonical display otherwise (D2)", async () => {
+it.skipIf(skipped)("folds accents and case in keys while keeping accent display spelling (D5)", async () => {
   const stackId = await createStack();
   const rows = await inTransaction(async (tx) => {
-    await admitEntities(tx, stackId, "display", ["Alpha", "José", "estado Activo"]);
+    await admitEntities(tx, stackId, "display", [
+      "Alpha",
+      "José",
+      "estado Activo",
+      "Comité de Cambios",
+      "Política de Retención",
+    ]);
     return await readEntities(tx, stackId);
   });
   const byKey = new Map(rows.map((row) => [row.identity_key, row.name]));
+  expect(rows).toHaveLength(5);
   expect(byKey.get("alpha")).toBe("Alpha");
-  expect(byKey.get("jose")).toBe("jose");
+  expect(byKey.get("jose")).toBe("José");
   expect(byKey.get("activo")).toBe("activo");
+  expect(byKey.get("comite de cambios")).toBe("Comité de Cambios");
+  expect(byKey.get("politica de retencion")).toBe("Política de Retención");
 });
 
 it.skipIf(skipped)("canonicalizes edge endpoints while keeping type and predicate verbatim (S5e)", async () => {
   const stackId = await createStack();
   const edges = await inTransaction(async (tx) => {
     const names = await admitEntities(tx, stackId, "edges", ["estado Activo", "Estado Inactivo"]);
-    const relationship: ConsolidationRelationship = {
-      fromEntityName: "estado Activo",
-      toEntityName: "Estado Inactivo",
-      type: "RELATES_TO",
-      predicate: "Deja sin efecto",
-      description: "",
-      confidence: 0.7,
-      sourceChunkIndices: [],
-    };
-    const outcome = await consolidateRelationshipRowsDetailed(tx, stackId, [relationship], names);
-    return { outcome, rows: await readEdges(tx, stackId), entities: await readEntities(tx, stackId) };
+    return await writeEdge(tx, stackId, names, "estado Activo", "Estado Inactivo");
   });
   expect(edges.entities.map((row) => row.name)).toEqual(["activo", "inactivo"]);
   expect(edges.outcome.written).toBe(1);
@@ -233,6 +247,7 @@ it.skipIf(skipped)("does not duplicate a legacy-key row when a canonicalizing re
   expect(observed.rows[0]?.id).toBe(observed.legacyId);
   expect(observed.rows[0]?.identity_key).toBe("active");
   expect(observed.names.get("activo")).toBe(observed.legacyId);
+  expect(observed.names.has("active")).toBe(true);
 });
 
 it.skipIf(skipped)("is idempotent on a re-admission of the same canonicalizing extraction", async () => {
@@ -256,25 +271,15 @@ it.skipIf(skipped)("resolves edge endpoints in preserved case and accented displ
   const stackId = await createStack();
   const edges = await inTransaction(async (tx) => {
     const names = await admitEntities(tx, stackId, "case-edges", ["Alpha", "José"]);
-    const relationship: ConsolidationRelationship = {
-      fromEntityName: "Alpha",
-      toEntityName: "José",
-      type: "RELATES_TO",
-      predicate: "Deja sin efecto",
-      description: "",
-      confidence: 0.7,
-      sourceChunkIndices: [],
-    };
-    const outcome = await consolidateRelationshipRowsDetailed(tx, stackId, [relationship], names);
-    return { outcome, rows: await readEdges(tx, stackId), entities: await readEntities(tx, stackId) };
+    return await writeEdge(tx, stackId, names, "Alpha", "José");
   });
   expect(edges.entities.map((row) => [row.name, row.identity_key]).sort()).toEqual([
     ["Alpha", "alpha"],
-    ["jose", "jose"],
+    ["José", "jose"],
   ]);
   expect(edges.outcome.written).toBe(1);
   expect(edges.rows).toEqual([
-    { type: "RELATES_TO", predicate: "Deja sin efecto", source: "Alpha", target: "jose" },
+    { type: "RELATES_TO", predicate: "Deja sin efecto", source: "Alpha", target: "José" },
   ]);
 });
 
@@ -316,8 +321,7 @@ it.skipIf(skipped)("resolves legacy-named log nodes for edge endpoints under D4"
       });
     }
     const names = await admitEntities(tx, stackId, "legacy-log", ["Active", "José"]);
-    const outcome = await consolidateRelationshipRowsDetailed(tx, stackId, [legacyRelationship()], names);
-    return { outcome, rows: await readEdges(tx, stackId), entities: await readEntities(tx, stackId) };
+    return { names, ...(await writeEdge(tx, stackId, names, "Active", "José")) };
   });
   expect(observed.outcome.written).toBe(1);
   expect(observed.rows).toEqual([
@@ -327,4 +331,6 @@ it.skipIf(skipped)("resolves legacy-named log nodes for edge endpoints under D4"
     ["Active", "active"],
     ["José", "josé"],
   ]);
+  expect(observed.names.get("activo")).toBe(observed.entities.find((row) => row.name === "Active")?.id);
+  expect(observed.names.get("jose")).toBe(observed.entities.find((row) => row.name === "José")?.id);
 });

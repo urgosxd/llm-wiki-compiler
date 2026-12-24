@@ -176,23 +176,6 @@ function declaredEndpointOf(
 }
 
 /**
- * One endpoint NAMED BY THE DOCUMENT — the write path's shape — resolved from the log.
- *
- * @param declared - The log's nodes, keyed by lower-cased name ({@link declaredNodesByName}).
- * @param name - The endpoint as the document spelled it.
- * @param repair - What to do about each deficiency, computed by the caller that can name it.
- * @returns The endpoint's identity and id.
- * @throws {Error} When the log cannot state either, naming the endpoint and the repair.
- */
-export function declaredEndpointByName(
-  declared: ReadonlyMap<string, KgNodeState>,
-  name: string,
-  repair: EndpointRepair = GENESIS_REPAIR,
-): DeclaredEndpoint {
-  return declaredEndpointOf(declared.get(name.toLowerCase()), name, repair);
-}
-
-/**
  * One endpoint resolved by candidate keys in order, then by its D3-winning row id.
  *
  * The canonical key is tried first and the pre-change raw name key second (D4); the row id is the
@@ -221,7 +204,7 @@ export function declaredEndpointByKeys(
 /**
  * One endpoint the BACKFEED's shape resolves: the log declares it, or the caller gets `undefined`.
  *
- * The difference from {@link declaredEndpointByName} is the caller's knowledge, not the log's: the
+ * The difference from {@link declaredEndpointByKeys} is the caller's knowledge, not the log's: the
  * backfeed may be handed a name no row and no event describes — a proposal that relates something the
  * Stack never learned — and its documented behaviour is to SKIP that relationship rather than invent
  * an entity for it. So absence stays `undefined` here. A declaration that states no id is still

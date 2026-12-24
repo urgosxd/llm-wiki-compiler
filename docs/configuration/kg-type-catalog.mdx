@@ -100,13 +100,14 @@ folds in the catalog: no stemming, no plural folding, no accent stripping, no sy
 
 One canonicalization sits outside the catalog document: at extraction admission,
 incoming entity **names** are canonicalized before an identity key is derived. It
-trims and lower-cases, strips accents through Unicode NFD normalization, strips one
-leading `estado ` or `status ` prefix only when a remainder stays, and maps a small
-es/en list (`active`, `activation`, `activar`, `become active`, `becomes active`,
-`status active`) to the already-stored canonical name `activo`. The display spelling
-keeps the incoming spelling (trimmed) when only case differed, and stores the
-canonical form otherwise. That rule is admission-time only, is not part of
-`stacks.type_catalog`, and carries no catalog version bump.
+trims and lower-cases, strips accents through Unicode NFD normalization, strips
+leading `estado ` or `status ` prefixes repeatedly while a remainder stays, and maps
+a small es/en list (`active`, `activation`, `activar`, `become active`,
+`becomes active`, `status active`) to the already-stored canonical name `activo`.
+Accents and case fold in the identity key without rewriting the stored display
+spelling; only a prefix strip or a map hit stores the canonical display form. That
+rule is admission-time only, is not part of `stacks.type_catalog`, and carries no
+catalog version bump.
 
 ## A complete worked example
 
