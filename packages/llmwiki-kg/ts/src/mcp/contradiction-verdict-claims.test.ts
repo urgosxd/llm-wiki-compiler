@@ -59,6 +59,7 @@ import {
 } from "../core/extraction-harness.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { createIngestRouter } from "../routes/ingest.js";
+import { OPEN_QUERY } from "../routes/ingest/ingest-compile-helpers.js";
 import { createStackGraphRouter } from "../routes/stack_graph.js";
 import { createStacksRouter } from "../routes/stacks.js";
 import {
@@ -146,8 +147,9 @@ async function compiled(extraction: FixtureExtraction = citaPair()): Promise<Wor
   setToolResponse([extraction]);
   // A grave judgement would refuse the compile with `409` and still store every row; this suite's
   // answer is tolerable, so `200` is the only status it accepts — a `409` here would mean the block
-  // the graph route obeys had been opened, and the expected ids could not be read at all.
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  // the graph route obeys had been opened, and the expected ids could not be read at all. The
+  // Stack declares no ontology, so the compile names `open` to keep the fixture's free-form types.
+  await request(app).post(compileUrl(stackId, documentId, OPEN_QUERY)).expect(200);
   return { app, stackId, documentId, extraction };
 }
 
@@ -451,7 +453,7 @@ describe.skipIf(skipReason !== false)("the fill is idempotent", () => {
     const { app, stackId, documentId, extraction } = await compiled();
     const first = await rowsOf(stackId);
     setToolResponse([extraction]);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await request(app).post(compileUrl(stackId, documentId, OPEN_QUERY)).expect(200);
     const second = await rowsOf(stackId);
 
     // The same candidates are judged again, so the rows are re-written rather than added.

@@ -10,12 +10,15 @@
  * The host reuses KG's `OntologyContractQuery` and `toFastApiValidationError`, so a literal here
  * would only re-state what the host currently prints; comparing against `parseIngestRequest`
  * itself is what fails when KG's wording or loc moves and the host stops matching it. The
- * divergence case is the exception on purpose: absent is `persist` here and `open` there
- * (`odd/tasks/ingest-ontology-contract.md` L3), and that difference must be a visible assertion.
+ * divergence case is the exception on purpose: absent stays `persist` on the host, while the KG
+ * parser leaves it unresolved and the Stack seam resolves it — `open` for a Stack that declared an
+ * ontology, `strict` for one that declared none (`resolveOntologyContract`). That difference must
+ * be a visible assertion, and so must the resolution the parser no longer performs.
  */
 import type { IncomingMessage, ServerResponse } from "http";
 import { describe, expect, it } from "vitest";
 import { settleOntologyContract } from "./api-ontology-contract.js";
+import { resolveOntologyContract } from "../../../llmwiki-kg/ts/src/routes/ingest/ontology-contract.js";
 import { parseIngestRequest } from "../../../llmwiki-kg/ts/src/routes/ingest/request.js";
 import type { IngestParams, IngestRefusal } from "../../../llmwiki-kg/ts/src/routes/ingest/request.js";
 
@@ -62,10 +65,14 @@ describe("host ontology_contract matches KG (S1/S4d)", () => {
     expect(host("/api/ingest?ontology_contract=bogus&ontology_contract=persist").value).toBe("persist");
   });
 
-  it("documented divergence: absent host=persist, KG=open (S1/S7)", () => {
+  it("documented divergence: absent host=persist, KG resolves open/strict by declaration (S1/S7)", () => {
     expect(host("/api/ingest").value).toBe("persist");
     const k = kg({});
-    expect(k.ok && k.ontologyContract).toBe("open");
+    if (!k.ok) throw new Error("KG refused the empty query");
+    // The parser no longer defaults: the Stack seam decides, declared -> open, undeclared -> strict.
+    expect(k.ontologyContract).toBeUndefined();
+    expect(resolveOntologyContract(k.ontologyContract, true)).toBe("open");
+    expect(resolveOntologyContract(k.ontologyContract, false)).toBe("strict");
   });
 
   it("matches KG for padded, cased and compound invalid values", () => {

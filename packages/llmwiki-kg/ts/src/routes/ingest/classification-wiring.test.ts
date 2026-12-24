@@ -29,13 +29,10 @@ import "../../core/extraction-provider-env.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
+import { createTransactionRunner } from "../../db.js";
 import { parseJevConfig } from "../../core/jev/config.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import {
@@ -50,10 +47,8 @@ import {
   SUPPORT_QUESTION_ID,
 } from "../../core/jev/questions.js";
 import type { JevDecisionRequest, JevDecisionResponse } from "../../core/jev/types.js";
-import { createIngestRouter } from "../ingest.js";
 import { MISSING_RUNNER_MESSAGE } from "./router.js";
 import type { IngestRouterDependencies } from "../ingest.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
 import { toolCalls } from "../../core/extraction-harness.js";
@@ -66,6 +61,12 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  buildWiringApp,
+  createLabeledStack,
+  ingestAndCompile,
+  OPEN_QUERY,
+} from "./ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 
 useDomainPrefix("classify-wiring");
@@ -202,33 +203,12 @@ function installProviderProbe(stackId: string): { readonly moments: string[] } {
 
 /** Builds an app from explicit dependencies, so each wiring can be exercised. */
 function buildApp(overrides: Partial<IngestRouterDependencies>): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = { wrap, apiKey, ...overrides };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildWiringApp(overrides);
 }
 
 /** Creates a Stack with no `type_catalog`, so the default catalog is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Wiring ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Wiring", label);
 }
 
 /** Every candidate row of one Stack, by state. */
@@ -260,9 +240,7 @@ describe.skipIf(skipReason !== false)("ingest without a configured classifier", 
     const stackId = await createStack(app, "disabled");
     const documentId = await createDocument(stackId, BODY);
 
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse([ANSWER]);
-    const response = await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    const response = await ingestAndCompile(app, stackId, documentId, [ANSWER], OPEN_QUERY);
 
     // Nothing is dropped and nothing is invented: the compile produced four
     // candidates and the graph holds four rows, none of them decided.
@@ -290,9 +268,7 @@ describe.skipIf(skipReason !== false)("ingest without a configured classifier", 
     const stackId = await createStack(app, "verified");
     const documentId = await createDocument(stackId, BODY);
 
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse([ANSWER]);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await ingestAndCompile(app, stackId, documentId, [ANSWER], OPEN_QUERY);
 
     const rows = await withFixtureTenant(database(), { stackId }, (tx) =>
       tx.execute<{ verified: boolean; source_kind: string; pipeline: string }>(sql`
@@ -364,7 +340,7 @@ describe.skipIf(skipReason !== false)("ingest classification wiring", () => {
     setToolResponse([ANSWER]);
     const providerProbe = installProviderProbe(stackId);
 
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await request(app).post(compileUrl(stackId, documentId, "?ontology_contract=open")).expect(200);
 
     // One probe per question: three support questions, then three entities and the
     // relation. Every one of them is an external call, so every one of them is a

@@ -45,10 +45,7 @@ import type {
   FixtureExtraction,
   FixtureTriplet,
 } from "../../core/contradiction/contradiction-test-fixtures.js";
-import {
-  disableEngine,
-  enableEngineTransport,
-} from "../../core/contradiction/contradiction-transport-fixtures.js";
+import { disableEngine } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import {
   installFetchStub,
   setToolResponse,
@@ -60,7 +57,6 @@ import { bindCallerStack } from "../../core/stack_resolver.js";
 import { createTransactionRunner } from "../../db.js";
 import { buildApp } from "./compile-verdict-refusal-fixtures.js";
 import {
-  compileUrl,
   createDocument,
   createStack,
   database,
@@ -69,6 +65,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { compileWithEngine } from "./ingest-compile-helpers.js";
 
 useDomainPrefix("contradiction-nodes");
 
@@ -143,25 +140,10 @@ function mildAnswer(): Promise<Response> {
 }
 
 /**
- * Compiles one document through the route with the engine on, and reads the URLs it billed.
- *
- * Both statuses are accepted: a GRAVE judgement answers `409 compile_withheld_by_contradiction` and
- * every row of it is still stored (`compile-contradiction-block.test.ts` pins that), while a
- * tolerable one answers `200`. The cases below are about which ROWS the pass wrote, so they read the
- * table either way and refuse anything that is neither answer.
+ * Compiles one document through the route with the engine on, under the OPEN contract, and
+ * accepts either status (`409` for a GRAVE judgement, `200` for a tolerable one).
  */
-async function compiled(
-  app: Express,
-  world: World,
-  extraction: FixtureExtraction,
-  answer?: () => Promise<Response>,
-): Promise<{ readonly status: number; readonly body: Record<string, unknown>; readonly urls: readonly string[] }> {
-  const urls = answer === undefined ? enableEngineTransport() : enableEngineTransport(answer);
-  setToolResponse([extraction]);
-  const response = await request(app).post(compileUrl(world.stackId, world.documentId));
-  expect([200, 409]).toContain(response.status);
-  return { status: response.status, body: response.body as Record<string, unknown>, urls };
-}
+const compiled = compileWithEngine;
 
 /** The Stack's stored contradiction findings, read through the store's own reader. */
 async function storedFindings(stackId: string): Promise<readonly StoredContradictionFinding[]> {

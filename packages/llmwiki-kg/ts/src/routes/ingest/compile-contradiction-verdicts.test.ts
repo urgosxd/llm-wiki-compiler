@@ -33,10 +33,7 @@ import type {
   FixtureExtraction,
   FixtureTriplet,
 } from "../../core/contradiction/contradiction-test-fixtures.js";
-import {
-  disableEngine,
-  enableEngineTransport,
-} from "../../core/contradiction/contradiction-transport-fixtures.js";
+import { disableEngine } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import type { SystemOneAnswer } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import {
   installFetchStub,
@@ -49,7 +46,6 @@ import type { StoredContradictionVerdict } from "../../core/lint/contradiction-v
 import { createTransactionRunner } from "../../db.js";
 import { buildApp } from "./compile-verdict-refusal-fixtures.js";
 import {
-  compileUrl,
   createDocument,
   createStack,
   database,
@@ -58,6 +54,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { compileWithEngine } from "./ingest-compile-helpers.js";
 
 useDomainPrefix("contradiction-verdicts");
 
@@ -120,24 +117,10 @@ async function ingested(app: Express, extraction: FixtureExtraction): Promise<Wo
 }
 
 /**
- * Compiles one document through the route with the engine on, and reads the URLs it billed.
- *
- * Both statuses are accepted, for the reason `compile-contradiction-nodes.test.ts` states: a GRAVE
- * judgement answers `409` with every row still stored, a tolerable one answers `200`, and these
- * cases are about which VERDICT rows the billed calls wrote.
+ * Compiles one document through the route with the engine on, under the OPEN contract, and
+ * accepts either status (`409` for a GRAVE judgement, `200` for a tolerable one).
  */
-async function compiled(
-  app: Express,
-  world: World,
-  extraction: FixtureExtraction,
-  answer?: SystemOneAnswer,
-): Promise<{ readonly status: number; readonly body: Record<string, unknown>; readonly urls: readonly string[] }> {
-  const urls = answer === undefined ? enableEngineTransport() : enableEngineTransport(answer);
-  setToolResponse([extraction]);
-  const response = await request(app).post(compileUrl(world.stackId, world.documentId));
-  expect([200, 409]).toContain(response.status);
-  return { status: response.status, body: response.body as Record<string, unknown>, urls };
-}
+const compiled = compileWithEngine;
 
 /** The same judgement at a band the model calls tolerable, so the run is not withheld. */
 function mildAnswer(): SystemOneAnswer {

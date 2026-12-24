@@ -139,13 +139,16 @@ export interface IngestParams {
   readonly docId: string;
   readonly synthesizeDescriptions: boolean | null;
   /**
-   * The admission contract for this run: `open` unless the caller asked for one of the
-   * two enforcing contracts, `strict` or `persist`.
+   * The admission contract the caller NAMED, or absent when the request named none.
    *
-   * Resolved here rather than left optional, so the default direction is decided in
-   * ONE place and the pipeline can never run an ambiguous contract.
+   * Kept as the caller's own spelling — never defaulted here — because the default is
+   * CONDITIONAL on the Stack's declaration, which this parser never reads: an absent
+   * value resolves at the seam that holds the Stack's row (`resolveOntologyContract` in
+   * `ontology-contract.ts`), to `open` for a Stack that declared an ontology and to
+   * `strict` for one that declared none. Resolving it there is what keeps the extraction
+   * options and the admission filter on one value.
    */
-  readonly ontologyContract: ExtractionContract;
+  readonly ontologyContract?: ExtractionContract;
 }
 
 /** Why the request was refused, as the entries FastAPI would report. */
@@ -180,7 +183,9 @@ export function parseIngestRequest(req: Request): IngestParams | IngestRefusal {
       stackId: stackId.value,
       docId: docId.value,
       synthesizeDescriptions: query.data.synthesize_descriptions ?? null,
-      ontologyContract: query.data.ontology_contract ?? "open",
+      ...(query.data.ontology_contract === undefined
+        ? {}
+        : { ontologyContract: query.data.ontology_contract }),
     };
   }
 

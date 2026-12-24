@@ -31,13 +31,9 @@ import "../../core/extraction-provider-env.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
 import { parseJevConfig } from "../../core/jev/config.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { choiceAnswer, noulAnswer, vendorResponse } from "../../core/jev/doubles.js";
@@ -47,27 +43,26 @@ import {
   RELATION_CLASSIFICATION_QUESTIONS,
   SUPPORT_QUESTION_ID,
 } from "../../core/jev/questions.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { consolidateBackfeedProposal } from "../../core/consolidation.js";
 import {
   embeddingCalls,
   installFetchStub,
-  setToolResponse,
   toolCalls,
   uninstallFetchStub,
 } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
-  createDocument,
   database,
   deleteFixtureRows,
-  ingestUrl,
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  buildIngestApp,
+  createLabeledStack,
+  ingestAnswerFor,
+  OPEN_QUERY,
+} from "../ingest/ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "../ingest/classify-stage.js";
 
 useDomainPrefix("reclassify");
@@ -153,29 +148,7 @@ interface Holder {
 
 /** Builds an app with the production transaction shape and an injectable classifier. */
 function buildApp(holder: Holder): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    run: createTransactionRunner(database()),
-    decisions: () => holder.current,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildIngestApp({ decisions: () => holder.current });
 }
 
 /** The reclassification endpoint of one Stack. */
@@ -189,12 +162,8 @@ function runtime(steps: readonly JevScriptStep[]): { client: ScriptedJevClient; 
 }
 
 /** Creates a Stack with no `type_catalog`, so the documented default is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Reclassify ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Reclassify", label);
 }
 
 /** Moves the Stack's catalog to {@link SECOND_CATALOG}, so every stored decision is stale. */
@@ -213,11 +182,10 @@ async function bumpCatalog(stackId: string): Promise<void> {
  * candidates a reclassification pass later re-decides.
  */
 async function ingest(app: Express, stackId: string, body: string, payload: unknown): Promise<string> {
-  const documentId = await createDocument(stackId, body);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([payload]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
-  return documentId;
+  // The Stack declares no ontology, so the compile names the OPEN contract: an absent one
+  // would resolve to `strict` and drop the free-form proposals these sweeps re-decide.
+  const ran = await ingestAnswerFor(app, stackId, body, [payload], OPEN_QUERY);
+  return ran.documentId;
 }
 
 /** Every entity row of one Stack, with the columns a reclassification may move. */

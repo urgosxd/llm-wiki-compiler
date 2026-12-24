@@ -126,8 +126,15 @@ describe("blockEntityType — the fence's kind as an entity type", () => {
 });
 
 describe("the widened default ontology", () => {
-  it("declares its sixteen original types, in order, plus CODE and DIAGRAM", () => {
-    expect(boundaryOntology().entityTypes).toEqual([...PRE_EXISTING_TYPES, "CODE", "DIAGRAM"]);
+  it("declares its sixteen original types, in order, plus CODE, DIAGRAM, STATE, PRECONDITION and ORDER", () => {
+    expect(boundaryOntology().entityTypes).toEqual([
+      ...PRE_EXISTING_TYPES,
+      "CODE",
+      "DIAGRAM",
+      "STATE",
+      "PRECONDITION",
+      "ORDER",
+    ]);
   });
 
   it("keeps every pre-existing type admitted, exactly as before", () => {

@@ -97,6 +97,23 @@ export interface StoredOntology {
    * indistinguishable from one that worked.
    */
   readonly acyclicRelationshipTypes: readonly string[];
+  /**
+   * Declared "when to use" guidance per entity type, or absent when none was declared.
+   *
+   * Omitted rather than written as `{}` so a declaration without descriptions serialises
+   * byte for byte as it did before this key existed.
+   */
+  readonly entityTypeDescriptions?: Readonly<Record<string, string>>;
+  /** Declared "when to use" guidance per relationship type, or absent when none was declared. */
+  readonly relationshipTypeDescriptions?: Readonly<Record<string, string>>;
+}
+
+/** Turns a description map into its JSON object form, or nothing when it is empty. */
+function storedDescriptions(
+  descriptions: ReadonlyMap<string, string> | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (descriptions === undefined || descriptions.size === 0) return undefined;
+  return Object.fromEntries(descriptions);
 }
 
 /**
@@ -132,6 +149,8 @@ export function readStackOntology(stored: unknown): Ontology | undefined {
  */
 export function toStoredOntology(declaration: unknown): StoredOntology {
   const ontology = validateOntology(declaration);
+  const entity = storedDescriptions(ontology.entityTypeDescriptions);
+  const relationship = storedDescriptions(ontology.relationshipTypeDescriptions);
   return {
     entityTypes: ontology.entityTypes,
     relationshipTypes: ontology.relationshipTypes,
@@ -142,5 +161,7 @@ export function toStoredOntology(declaration: unknown): StoredOntology {
       ranges: constraint.ranges,
     })),
     acyclicRelationshipTypes: ontology.acyclicRelationshipTypes,
+    ...(entity === undefined ? {} : { entityTypeDescriptions: entity }),
+    ...(relationship === undefined ? {} : { relationshipTypeDescriptions: relationship }),
   };
 }

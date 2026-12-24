@@ -284,23 +284,29 @@ export const INGEST_CONTRACTS = ["open", "strict", "persist"] as const;
  * The three sit on ONE axis — what happens to a triplet the ontology turns away — so
  * every value below names an answer rather than a feature:
  *
- * - absent, or `open` — the DEFAULT, and the behaviour the ingest endpoint has had
- *   since the open contract landed. The Stack's declaration ORIENTS the extraction: a
- *   candidate the catalog does not name is kept with the type and predicate the model
- *   proposed (S1, S7). Nothing is refused, so there is no second class to write.
+ * - absent — the CONDITIONAL default, resolved where the Stack's declaration is known
+ *   (`resolveOntologyContract` in `ontology-contract.ts`) and never here. A Stack that
+ *   DECLARED an ontology resolves to `open`, so it behaves exactly as it did while every
+ *   run defaulted to `open`. A Stack that declared NONE resolves to `strict`, so an
+ *   unconfigured Stack is admitted against the documented default vocabulary instead of
+ *   keeping every candidate the model proposes. The parameter is still optional and the
+ *   enum it accepts is unchanged.
+ * - `open` — the declaration ORIENTS the extraction: a candidate the catalog does not
+ *   name is kept with the type and predicate the model proposed (S1, S7). Nothing is
+ *   refused, so there is no second class to write.
  * - `strict` — the previous pipeline's behaviour, restored as an explicit opt-in. The
- *   declaration is an ADMISSION FILTER: a triplet whose entity type or predicate it
- *   does not name is dropped, counted in the document's `audit.ontology` section, and
+ *   declaration is an ADMISSION FILTER: a triplet whose entity type or predicate it does
+ *   not name is dropped, counted in the document's `audit.ontology` section, and
  *   no `audit.open` section is written because nothing was kept against the catalog.
  * - `persist` — the declaration is enforced exactly as `strict` enforces it, and the
  *   triplet it turns away is KEPT. Both classes are stored with their class, their
  *   reason and the refused type, so the graph answers what the ontology decided instead
  *   of leaving the refusal unreadable. This is the contract the wiki `kg` dimension
- *   already behaves like, which is why it is nameable from this endpoint at all.
+ *   has always behaved like, which is why it is nameable from this endpoint at all.
  *
- * The default is `open` on purpose. Openness is what S1 and S7 require of ingestion, so
- * a closed graph has to be asked for; a default that closed it would silently discard
- * supported knowledge from every Stack that never mentions this parameter.
+ * An explicit value always wins over the conditional default: a declared Stack that wants
+ * a closed graph asks for `ontology_contract=strict`, and an unconfigured Stack that wants
+ * the open path asks for `ontology_contract=open`.
  *
  * Anything else is a 422 in the query section, in the shape FastAPI gives a `Literal`
  * parameter — the endpoint already answers query failures that way.

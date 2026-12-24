@@ -24,28 +24,24 @@ import "../../core/extraction-provider-env.js";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
-import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
+import { installFetchStub, uninstallFetchStub } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
   createDocument,
   database,
   deleteFixtureRows,
-  ingestUrl,
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  buildIngestApp,
+  createLabeledStack,
+  ingestAndCompile as runIngestAndCompile,
+  OPEN_QUERY,
+} from "./ingest-compile-helpers.js";
 
 useDomainPrefix("converge");
 
@@ -69,55 +65,32 @@ function triplet(relation: string): unknown {
 
 /** Builds an app with the production transaction shape and no classifier. */
 function buildApp(): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    decisions: () => undefined,
-    // The compile phase always calls a provider, so it needs the bounded runner.
-    run: createTransactionRunner(database()),
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  return app;
+  return buildIngestApp({ decisions: () => undefined });
 }
 
 /** Creates a Stack with no `type_catalog`, so the documented default is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Converge ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Converge", label);
 }
 
 /**
- * Ingests one document and compiles it, which is the pair that produces the graph.
+ * Ingests one document and compiles it under the OPEN contract.
  *
- * Two phases in one call: ingest stores the document's chunks, and the compile reads
- * them back and is what records evidence, edges and the collision history.
+ * The Stack declares no ontology, so the open contract is what keeps the two spellings of
+ * the free-form verb this suite converges on.
  *
  * @param app - The running app.
  * @param stackId - The Stack that owns the document.
  * @param documentId - The document to ingest and compile.
  * @param answer - What the extraction model answers for that document.
  */
-async function ingestAndCompile(
+function ingestAndCompile(
   app: Express,
   stackId: string,
   documentId: string,
   answer: unknown,
-): Promise<void> {
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([answer]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+) {
+  return runIngestAndCompile(app, stackId, documentId, [answer], OPEN_QUERY);
 }
 
 /** How many evidence rows this Stack holds. */

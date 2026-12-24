@@ -243,6 +243,10 @@ async function statusSummary(source: string, payload: unknown): Promise<string> 
     stackId: statusHarness.stackId,
     stackName: "kg-status-line",
     databaseUrl: testDatabaseUrl(),
+    // These cases count the rows an enforcing run STORES as rejected, which is `persist`'s
+    // answer. The Stack declares no ontology, so the conditional default would be `strict`
+    // and would DROP them; the contract is therefore named explicitly rather than defaulted.
+    contract: "persist",
   });
   const prepared = await statusDimension.prepare(input(source, "Status"));
   await statusDimension.commit(prepared);

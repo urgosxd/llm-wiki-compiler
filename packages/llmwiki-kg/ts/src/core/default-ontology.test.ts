@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 
 import { defaultOntology, DEFAULT_ENTITY_TYPES, DEFAULT_RELATIONSHIP_TYPES } from "./default_ontology.js";
+import { buildToolSchema } from "./graph-prompt.js";
 import { parseTripletsWithOntology } from "./ontology.js";
 
 /** One triplet payload in the shape the tool call actually returns. */
@@ -78,6 +79,11 @@ describe("the default ontology", () => {
       EMPLOYS: ["COMPANY", "PERSON"],
       WORKS_AT: ["PERSON", "COMPANY"],
       OWNS: ["COMPANY", "PRODUCT"],
+      ACTS_IN: ["ROLE", "PROCESS"],
+      CHECKS: ["PERSON", "SYSTEM"],
+      MONITORS: ["SYSTEM", "SYSTEM"],
+      CONSTRAINS: ["REQUIREMENT", "PROCESS"],
+      SEQUENCES: ["ORDER", "PROCESS"],
     };
 
     for (const relationshipType of DEFAULT_RELATIONSHIP_TYPES) {
@@ -191,5 +197,78 @@ describe("the default ontology", () => {
   it("declares no duplicate names within either list", () => {
     expect(new Set(DEFAULT_ENTITY_TYPES).size).toBe(DEFAULT_ENTITY_TYPES.length);
     expect(new Set(DEFAULT_RELATIONSHIP_TYPES).size).toBe(DEFAULT_RELATIONSHIP_TYPES.length);
+  });
+});
+
+describe("the default vocabulary covers the families extracted through open", () => {
+  it("declares the new entity and relationship types", () => {
+    for (const type of ["STATE", "PRECONDITION", "ORDER"]) {
+      expect(DEFAULT_ENTITY_TYPES as readonly string[]).toContain(type);
+    }
+    for (const type of [
+      "CONTAINS",
+      "ACTS_IN",
+      "CHECKS",
+      "MONITORS",
+      "SEQUENCES",
+      "PRECEDES",
+      "TRIGGERS",
+      "CONSTRAINS",
+      "DEFINES",
+    ]) {
+      expect(DEFAULT_RELATIONSHIP_TYPES as readonly string[]).toContain(type);
+    }
+  });
+
+  it("admits every relationship the current data already uses", () => {
+    const ontology = defaultOntology();
+    const current = [
+      ["ROLE", "ACTS_IN", "PROCESS"],
+      ["DOCUMENT", "CONTAINS", "REQUIREMENT"],
+      ["REQUIREMENT", "CONSTRAINS", "PROCESS"],
+      ["DOCUMENT", "DEFINES", "CONCEPT"],
+      ["REQUIREMENT", "PART_OF", "PROCESS"],
+    ] as const;
+
+    for (const [subject, relation, object] of current) {
+      expect(
+        parseTripletsWithOntology(payload(subject, relation, object), ontology).rejected,
+        `${subject} ${relation} ${object} must be admitted`,
+      ).toEqual([]);
+    }
+  });
+});
+
+describe("the default constraints cover the new relationships", () => {
+  it("constrains only the new relationships whose misuse is unambiguous", () => {
+    const ontology = defaultOntology();
+    for (const relation of ["ACTS_IN", "CHECKS", "MONITORS", "CONSTRAINS", "SEQUENCES"]) {
+      expect(ontology.constraintsOf.has(relation), `${relation} must be constrained`).toBe(true);
+    }
+    for (const relation of ["CONTAINS", "PRECEDES", "DEFINES", "PART_OF", "HAS", "IS_A"]) {
+      expect(ontology.constraintsOf.has(relation), `${relation} must stay unconstrained`).toBe(false);
+    }
+    const rejected = parseTripletsWithOntology(
+      payload("TIME", "ACTS_IN", "PROCESS"),
+      ontology,
+    ).rejected;
+    expect(rejected[0]?.reason).toBe("SUBJECT_TYPE_NOT_IN_DOMAIN");
+  });
+});
+
+describe("the default vocabulary reaches the closed enum schema", () => {
+  it("lists the new entity and relationship types in the enum", () => {
+    const schema = buildToolSchema(defaultOntology());
+    const defs = schema.parameters.$defs as unknown as Record<
+      string,
+      { properties: Record<string, { enum?: readonly string[] }> }
+    >;
+    const entityEnum = defs["Entity"]?.properties["type"]?.enum ?? [];
+    const relationEnum = defs["Relation"]?.properties["type"]?.enum ?? [];
+
+    expect(entityEnum).toEqual(expect.arrayContaining(["STATE", "PRECONDITION", "ORDER"]));
+    expect(relationEnum).toEqual(
+      expect.arrayContaining(["CONSTRAINS", "DEFINES", "CONTAINS", "ACTS_IN", "TRIGGERS"]),
+    );
   });
 });

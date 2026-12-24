@@ -613,7 +613,7 @@ package's own object schema (`settleOntologyContract`,
 
 | Parameter | Type | Required | Default | Bounds / validation | Source |
 | --- | --- | --- | --- | --- | --- |
-| `ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"persist"` — today's behaviour, see below | closed enum; a repeated parameter takes the **last** occurrence; any other value, the empty string included, is refused `422` | `api-ontology-contract.ts:59`, `:67`, `:76-79`, `:89-103` |
+| `ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"persist"` — the host's own default, see below | closed enum; a repeated parameter takes the **last** occurrence; any other value, the empty string included, is refused `422` | `api-ontology-contract.ts:59`, `:67`, `:76-79`, `:89-103` |
 
 What the three values do to the extraction:
 
@@ -630,10 +630,12 @@ What the three values do to the extraction:
 `persist`.** The host path enforced the Stack's declaration and kept what it refused before this
 parameter existed, so `persist` IS that behaviour under its name; the 202 body and the job snapshot
 report `persist` when you send no parameter. **This is a deliberate divergence from the graph
-package, whose per-document routes default `open`**
-(`packages/llmwiki-kg/ts/src/routes/ingest/request.ts:183`, §6.1): a changed default would alter
-every existing caller's graph unasked, so "identical to today" wins. Ask for `open` explicitly with
-`?ontology_contract=open`.
+package, whose per-document routes resolve an absent contract conditionally — `open` for a Stack
+that declares an ontology and `strict` for one that declares none**
+(`packages/llmwiki-kg/ts/src/routes/ingest/ontology-contract.ts:50`, §6.1): the host settles the
+contract before any Stack lookup, so it keeps one value for every caller, because a changed default
+would alter every existing caller's graph unasked and "identical to today" wins. Ask for `open`
+explicitly with `?ontology_contract=open`.
 
 **An invalid value answers `422`, and it is the ONE `422` on this mount.** An unknown value or an
 empty one (`?ontology_contract=`) is refused with the graph package's own validation body
@@ -1582,17 +1584,28 @@ export const IngestQuery = z.object({
 | `:stackId` | UUID string | **yes** | — | `pydanticUuid()` — **a non-UUID is `422` `uuid_parsing`** | `models.ts:123` |
 | `:doc_id` | UUID string | **yes** | — | same | `models.ts:126` |
 | `?synthesize_descriptions` | boolean | no | `null` → the Stack's own default | `pydanticBoolean()`: accepts `true`/`false`/`1`/`0`; `""` and `"maybe"` are `422 bool_parsing`; a repeated parameter takes the **last** value | `models.ts:129-140`, `request.ts:64-70` |
-| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section | `models.ts:140-176`, `request.ts:184` |
+| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` when the Stack declares an ontology, `"strict"` when it declares none | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section. The parser leaves an absent value undefined and the contract is resolved where the Stack's declaration is read | `models.ts:140-176`, `request.ts:184`, `ontology-contract.ts:50`, `compile-chunks.ts:476-477` |
 
 **Bound inside a regex/enum, called out:** the two UUID parameters carry an implicit format limit
 (non-UUID → `422`), and `ontology_contract` is a closed enum — there is no free-text value.
 
-**The host route defaults differently — read this before you port a call between the two
-surfaces.** `POST /api/ingest` reads `ontology_contract` with the same spelling, the same three
-values and the same last-occurrence rule, but an absent parameter there settles **`persist`**, not
-`open` (§5.1): `persist` is what the host path already did before the parameter existed, and
-changing the default would break every existing caller unasked. A caller that wants `open` on
-`POST /api/ingest` sends `?ontology_contract=open`.
+**An absent contract resolves conditionally here, and the host route diverges — read this before you
+port a call between the two surfaces.** On the KG routes an omitted `ontology_contract` is resolved
+where the Stack's declaration is read: **`open` for a Stack that declares an ontology, `strict` for
+one that declares none** (`resolveOntologyContract`,
+`packages/llmwiki-kg/ts/src/routes/ingest/ontology-contract.ts:50`, called with the one Stack read
+at `compile-chunks.ts:476-477`; the `kg` dimension resolves the same way). Explicit `open`, `strict`
+and `persist` are unchanged. `POST /api/ingest` reads `ontology_contract` with the same spelling,
+the same three values and the same last-occurrence rule, but an absent parameter there settles
+**`persist`** whatever the Stack declares (§5.1), because the contract is settled before any Stack
+lookup: `persist` is what the host path already did before the parameter existed, and changing the
+default would break every existing caller unasked. A caller that wants `open` on `POST /api/ingest`
+sends `?ontology_contract=open`.
+
+**Pending decision:** `PUT /stacks/:stackId/documents/:documentId` still hardcodes the `open`
+contract (`packages/llmwiki-kg/ts/src/routes/ingest/replace-extraction.ts:86`, §6.3), so the
+conditional default does not cover the document-replacement path for a Stack that declares no
+ontology.
 
 **Success `200`:** `IngestionResult` (`models.ts:33-55`), field order = JSON key order
 (`models.ts:16-20`):
@@ -2136,7 +2149,10 @@ same reason (§5.1.1). The only two outcomes are `200` with the removal applied 
 
 `POST /stacks/:stackId/documents/:doc_id/ingest` has no `async` flag and no job: it runs the two
 short transactions and answers `200` (`packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts:154-172`).
-The KG surface has **no job route at all** (§3.2).
+The KG surface has **no job route at all** (§3.2). Its admission contract also resolves
+conditionally when no `?ontology_contract=` is named — `open` for a Stack that declares an
+ontology, `strict` for one that declares none (§6.1) — while the host's `POST /api/ingest` keeps
+`persist` for every caller (§5.1).
 
 ### 9.3 The job model
 
@@ -2150,8 +2166,9 @@ POST /api/ingest?stackId=<uuid>
 → `202` `IngestJobAccepted` with `jobId` of the form `ing_<ULID>`. The registry
 entry is created at `api.ts:255` (`registry.create(source, new Date(), stackId, ontologyContract)`)
 and the run is detached at `:268`. The entry records the EFFECTIVE `ontologyContract` — `persist`
-when the request named no `?ontology_contract=`, the value you sent otherwise — so the 202, the job
-snapshot and the contract the run obeys are one value.
+when the request named no `?ontology_contract=`, the value you sent otherwise; this is the host
+route, whose divergence from the KG routes' conditional default is deliberate (§5.1) — so the 202,
+the job snapshot and the contract the run obeys are one value.
 
 **Polling.** Two read routes, both on the viewer (so they inherit its origin policy and headers):
 

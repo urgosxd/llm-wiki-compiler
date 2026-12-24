@@ -10,9 +10,11 @@
  *
  * The four behaviours that decide whether closing that gap is safe:
  *
- *   - no declaration means the oracle's two-argument call, so an unconfigured
- *     Stack behaves exactly as it did before this feature existed;
- *   - a stored declaration is loaded and passed, changing what gets extracted;
+ *   - no declaration means the default ontology, enforced under the conditional default
+ *     (`strict`, its enum and its admission filter), so an unconfigured Stack is closed
+ *     against the documented vocabulary instead of keeping every candidate;
+ *   - a stored declaration is loaded and passed, changing what gets extracted, and an
+ *     absent contract on it resolves to `open` — the declared-Stack guarantee;
  *   - an explicit option still wins, because that is how a caller overrides the
  *     database without editing it;
  *   - a malformed declaration fails the run instead of quietly falling back to
@@ -181,6 +183,7 @@ describe("kg dimension ontology wiring", () => {
       expect.anything(),
       "demo",
       expect.objectContaining({ entityTypes: expect.arrayContaining(["COMPANY"]) }),
+      { contract: "strict" },
     );
   });
 
@@ -194,6 +197,7 @@ describe("kg dimension ontology wiring", () => {
         entityTypes: expect.arrayContaining(["COMPANY", "CODE", "DIAGRAM"]),
         relationshipTypes: ["SUPPLIES"],
       }),
+      { contract: "open" },
     );
   });
 
@@ -249,12 +253,15 @@ describe("kg dimension ontology wiring", () => {
     expect(loadOntology).not.toHaveBeenCalled();
     // The override wins as the SOURCE, but it is a Stack too: the floor is merged
     // into it, so an override that omits `CODE`/`DIAGRAM` cannot reject block entities.
+    // An explicitly supplied ontology COUNTS as declared, so an absent contract resolves
+    // to `open` — the declared-ontology half of the conditional default.
     expect(extractGraphFromChunks).toHaveBeenCalledWith(
       expect.anything(),
       "demo",
       expect.objectContaining({
         entityTypes: expect.arrayContaining(["COMPANY", "CODE", "DIAGRAM"]),
       }),
+      { contract: "open" },
     );
   });
 });
@@ -287,6 +294,7 @@ describe("kg dimension default ontology source", () => {
       expect.anything(),
       "demo",
       expect.objectContaining({ entityTypes: expect.arrayContaining(["COMPANY"]) }),
+      { contract: "open" },
     );
   });
 });
@@ -317,21 +325,20 @@ function rowsOf(prepared: { readonly handle: unknown }): SeamRows {
   return prepared.handle as SeamRows;
 }
 
-/** The entity `type` field of the outgoing tool schema, read from a recorded request body. */
-function entityTypeFieldOf(body: unknown): Record<string, unknown> {
+/** The `type` field of one schema slot, read from a recorded request body's `$defs`. */
+function typeFieldOf(body: unknown, slot: "Entity" | "Relation"): Record<string, unknown> {
+  interface Slot {
+    readonly properties?: Record<string, Record<string, unknown>>;
+  }
   interface Schema {
     readonly tools?: readonly {
       readonly function?: {
-        readonly parameters?: {
-          readonly $defs?: {
-            readonly Entity?: { readonly properties?: Record<string, Record<string, unknown>> };
-          };
-        };
+        readonly parameters?: { readonly $defs?: Record<string, Slot> };
       };
     }[];
   }
-  const tools = (body as Schema | undefined)?.tools;
-  return tools?.[0]?.function?.parameters?.$defs?.Entity?.properties?.["type"] ?? {};
+  const defs = (body as Schema | undefined)?.tools?.[0]?.function?.parameters?.$defs;
+  return defs?.[slot]?.properties?.["type"] ?? {};
 }
 
 /**
@@ -373,30 +380,129 @@ function installRealExtractor(): void {
   extractGraphFromChunks.mockImplementation(real);
 }
 
-/** A dimension bound to a declared Stack, driving the real extractor under `contract`. */
-function seamDimension(contract?: "open" | "strict" | "persist") {
+/**
+ * A dimension for one seam case: the stored column `stored` answers with, an optional
+ * explicit override, and an optional contract.
+ */
+function seamDimension(options: {
+  readonly stored?: unknown;
+  readonly explicit?: Parameters<typeof createKgDimension>[0]["ontology"];
+  readonly contract?: Parameters<typeof createKgDimension>[0]["contract"];
+}) {
   return createKgDimension({
     stackId: "s",
     stackName: "demo",
-    ontology: ONTOLOGY,
+    loadOntology: async () => options.stored,
     readExtractedChunkHashes: async () => new Set<string>(),
     describeEmbeddingBackend: () => undefined,
     describeChatBackend: () => CHAT_BACKEND,
-    ...(contract === undefined ? {} : { contract }),
+    ...(options.explicit === undefined ? {} : { ontology: options.explicit }),
+    ...(options.contract === undefined ? {} : { contract: options.contract }),
   });
 }
 
-/** Case (a): absent stays byte-identical to today — three arguments, enforcing path. */
-async function absentContractKeepsToday(): Promise<void> {
+/** Drives one seam case: stubs the model, prepares, and returns the schema body and rows. */
+async function seamRun(dimension: ReturnType<typeof createKgDimension>): Promise<{
+  readonly bodies: unknown[];
+  readonly rows: SeamRows;
+}> {
   const { bodies } = stubModel({ triplets: [OUT_OF_ONTOLOGY] });
+  const rows = rowsOf(await dimension.prepare({ ...INPUT, document: INPUT.body }));
+  return { bodies, rows };
+}
 
-  const rows = rowsOf(await seamDimension().prepare({ ...INPUT, document: INPUT.body }));
+/** The arity of the extractor call and the contract it was handed. */
+function callContractOf(): { readonly arity: number; readonly contract: unknown } {
+  const call = extractGraphFromChunks.mock.calls[0];
+  const options = call?.[3] as { readonly contract?: unknown } | undefined;
+  return { arity: call?.length ?? 0, contract: options?.contract };
+}
 
-  // Call arity is observable to spies: absent stays byte-identical to today, which
-  // is the enforcing path keeping the rows it refused, each with its class.
-  expect(extractGraphFromChunks.mock.calls[0]).toHaveLength(3);
-  expect(bodies).toHaveLength(1);
-  expect(entityTypeFieldOf(bodies[0])["enum"]).toContain("COMPANY");
+/** The rows the OPEN path admits: the model's own wording survives, nothing is refused. */
+function expectOpenRows(rows: SeamRows): void {
+  expect(rows.entities.map((entity) => [entity.name, entity.type])).toEqual([
+    ["Vex", "ALIEN_CONSTRUCT"],
+    ["Nobody", "COMPANY"],
+  ]);
+  expect(rows.rejected).toEqual([]);
+}
+
+/** The rows the STRICT path admits: the refused endpoint and its edge are gone, counted only. */
+function expectStrictRows(rows: SeamRows): void {
+  expect(rows.entities.map((entity) => entity.name)).toEqual(["Nobody"]);
+  expect(rows.relationships).toEqual([]);
+  expect(rows.rejected).toHaveLength(1);
+}
+
+/** Case (a1): a DECLARED ontology with no contract named takes the open path, no enum. */
+async function declaredAbsentContractTakesOpenPath(): Promise<void> {
+  const { bodies, rows } = await seamRun(seamDimension({ stored: ONTOLOGY }));
+
+  expect(callContractOf()).toEqual({ arity: 4, contract: "open" });
+  expect(typeFieldOf(bodies[0], "Entity")["enum"]).toBeUndefined();
+  expectOpenRows(rows);
+  expect(rows.relationships.map((relationship) => relationship.type)).toEqual(["SUPPLIES"]);
+}
+
+/** Case (a2): a Stack with NO ontology and no contract named is strict on the extended default. */
+async function undeclaredAbsentContractIsStrict(): Promise<void> {
+  const { bodies, rows } = await seamRun(seamDimension({ stored: undefined }));
+
+  expect(callContractOf()).toEqual({ arity: 4, contract: "strict" });
+  expect(typeFieldOf(bodies[0], "Entity")["enum"]).toEqual(
+    expect.arrayContaining(["STATE", "PRECONDITION", "ORDER", "COMPANY"]),
+  );
+  expect(typeFieldOf(bodies[0], "Relation")["enum"]).toEqual(
+    expect.arrayContaining(["CONSTRAINS", "DEFINES", "CONTAINS", "ACTS_IN"]),
+  );
+  expectStrictRows(rows);
+}
+
+/** Case (a3): an explicitly supplied ontology counts as declared, so absent resolves to open. */
+async function explicitOntologyAbsentContractTakesOpenPath(): Promise<void> {
+  const { rows } = await seamRun(seamDimension({ explicit: ONTOLOGY }));
+
+  expect(callContractOf()).toEqual({ arity: 4, contract: "open" });
+  // The override is still the SOURCE the extractor is handed, exactly as it was.
+  expect(extractGraphFromChunks.mock.calls[0]?.[2]).toMatchObject({ relationshipTypes: ["SUPPLIES"] });
+  expectOpenRows(rows);
+}
+
+/** Case (b): `strict` removes the refused rows at the seam before anything is written. */
+async function strictRemovesRefusedRows(): Promise<void> {
+  const { rows } = await seamRun(seamDimension({ explicit: ONTOLOGY, contract: "strict" }));
+
+  expect(callContractOf()).toEqual({ arity: 4, contract: "strict" });
+  expectStrictRows(rows);
+}
+
+/** Case (c): `open` really reaches the extractor's open path — no imposed ontology. */
+async function openTakesTheOpenPath(): Promise<void> {
+  const { bodies, rows } = await seamRun(seamDimension({ explicit: ONTOLOGY, contract: "open" }));
+
+  // The catalog oriented the model instead of admitting: the entity type field
+  // carries no `enum` to fall outside of, and the out-of-catalog type reaches the
+  // graph as an admitted row with the wording the model proposed.
+  expect(typeFieldOf(bodies[0], "Entity")["enum"]).toBeUndefined();
+  expectOpenRows(rows);
+  expect(rows.entities.every((entity) => entity.ontologyVerdict === "accepted")).toBe(true);
+}
+
+/** Case (d): an explicit `open` opens a Stack that declares no ontology, as it always did. */
+async function explicitOpenOnUndeclaredStackOpens(): Promise<void> {
+  const { bodies, rows } = await seamRun(seamDimension({ stored: undefined, contract: "open" }));
+
+  expect(callContractOf().contract).toEqual("open");
+  expect(typeFieldOf(bodies[0], "Entity")["enum"]).toBeUndefined();
+  expectOpenRows(rows);
+}
+
+/** Case (e): an explicit `persist` still enforces and KEEPS the refused rows, with their class. */
+async function explicitPersistKeepsRefusedRows(): Promise<void> {
+  const { bodies, rows } = await seamRun(seamDimension({ stored: ONTOLOGY, contract: "persist" }));
+
+  expect(callContractOf().contract).toEqual("persist");
+  expect(typeFieldOf(bodies[0], "Entity")["enum"]).toContain("COMPANY");
   expect(rows.entities).toEqual([
     expect.objectContaining({ name: "Vex", type: "ALIEN_CONSTRUCT", ontologyVerdict: "rejected" }),
     expect.objectContaining({ name: "Nobody", type: "COMPANY", ontologyVerdict: "accepted" }),
@@ -404,40 +510,6 @@ async function absentContractKeepsToday(): Promise<void> {
   expect(rows.relationships).toEqual([
     expect.objectContaining({ type: "SUPPLIES", ontologyVerdict: "rejected" }),
   ]);
-  expect(rows.rejected).toHaveLength(1);
-}
-
-/** Case (b): `strict` removes the refused rows at the seam before anything is written. */
-async function strictRemovesRefusedRows(): Promise<void> {
-  stubModel({ triplets: [OUT_OF_ONTOLOGY] });
-
-  const rows = rowsOf(await seamDimension("strict").prepare({ ...INPUT, document: INPUT.body }));
-
-  expect(extractGraphFromChunks.mock.calls[0]).toHaveLength(4);
-  expect(extractGraphFromChunks.mock.calls[0]?.[3]).toEqual({ contract: "strict" });
-  // The refused endpoint and its edge are gone from the rows this run carries into
-  // the write, while the audit still counts what the ontology turned away.
-  expect(rows.entities.map((entity) => entity.name)).toEqual(["Nobody"]);
-  expect(rows.relationships).toEqual([]);
-  expect(rows.rejected).toHaveLength(1);
-}
-
-/** Case (c): `open` really reaches the extractor's open path — no imposed ontology. */
-async function openTakesTheOpenPath(): Promise<void> {
-  const { bodies } = stubModel({ triplets: [OUT_OF_ONTOLOGY] });
-
-  const rows = rowsOf(await seamDimension("open").prepare({ ...INPUT, document: INPUT.body }));
-
-  // The catalog oriented the model instead of admitting: the entity type field
-  // carries no `enum` to fall outside of, and the out-of-catalog type reaches the
-  // graph as an admitted row with the wording the model proposed.
-  expect(entityTypeFieldOf(bodies[0])["enum"]).toBeUndefined();
-  expect(rows.entities.map((entity) => [entity.name, entity.type])).toEqual([
-    ["Vex", "ALIEN_CONSTRUCT"],
-    ["Nobody", "COMPANY"],
-  ]);
-  expect(rows.entities.every((entity) => entity.ontologyVerdict === "accepted")).toBe(true);
-  expect(rows.rejected).toEqual([]);
 }
 
 describe("kg dimension ontology contract seam", () => {
@@ -453,7 +525,11 @@ describe("kg dimension ontology contract seam", () => {
     vi.unstubAllEnvs();
   });
 
-  it("keeps the three-argument call and today's rows when no contract is named", absentContractKeepsToday);
+  it("takes the open path when the Stack declares an ontology and no contract is named", declaredAbsentContractTakesOpenPath);
+  it("is strict on the extended default when the Stack declares none and no contract is named", undeclaredAbsentContractIsStrict);
+  it("treats an explicitly supplied ontology as declared, so absent resolves to open", explicitOntologyAbsentContractTakesOpenPath);
   it("removes the rows the ontology refused when the contract is strict", strictRemovesRefusedRows);
   it("takes the open path — no imposed ontology — when the contract is open", openTakesTheOpenPath);
+  it("still opens a Stack that declares no ontology when open is named explicitly", explicitOpenOnUndeclaredStackOpens);
+  it("still enforces and keeps the refused rows when persist is named explicitly", explicitPersistKeepsRefusedRows);
 });

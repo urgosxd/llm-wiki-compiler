@@ -311,7 +311,7 @@ describe.skipIf(skipReason !== false)("a repeat compile moves no graph value (S7
     const world = await ingested(app, BODY);
     setCap("5");
     setToolResponse([ANSWER, ANSWER]);
-    await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
+    await request(app).post(compileUrl(world.stackId, world.documentId, "?ontology_contract=open")).expect(200);
     const first = await graphState(world.stackId);
     // The first compile must have written something: a second run that wrote nothing at
     // all would otherwise be indistinguishable from a guard that works.
@@ -319,7 +319,7 @@ describe.skipIf(skipReason !== false)("a repeat compile moves no graph value (S7
     expect(first.relationships.length).toBeGreaterThan(0);
 
     const again = await request(app)
-      .post(compileUrl(world.stackId, world.documentId))
+      .post(compileUrl(world.stackId, world.documentId, "?ontology_contract=open"))
       .expect(200);
     // Still a real run: it read the chunks and answered the compile shape.
     expect(again.body).toHaveProperty("chunks_read");

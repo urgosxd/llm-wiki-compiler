@@ -113,7 +113,6 @@ import {
   extractGraphFromChunks,
   synthesizeEntityDescriptions,
 } from "../../core/extraction.js";
-import { defaultOntology, withDefaultVocabulary } from "../../core/default_ontology.js";
 import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { graphChangeFromCompile } from "../../core/contradiction/changeset.js";
 import { lintCompile } from "../../core/lint/compile-lint.js";
@@ -149,8 +148,10 @@ import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from ".
 import { deriveIdentityKey } from "../../core/identity/key.js";
 import { resolveIdentities } from "../../core/identity/resolve.js";
 import type { KnownIdentity } from "../../core/identity/types.js";
-import { readStackOntology } from "../../core/stack_ontology.js";
-import type { Ontology } from "../../core/ontology.js";
+import {
+  resolveOntologyContract,
+  resolveStackOntology,
+} from "./ontology-contract.js";
 import {
   consolidateEntityRows,
   consolidateRelationshipRowsDetailed,
@@ -164,6 +165,12 @@ import type {
 import type { Database } from "../../db.js";
 import { loadKnownIdentities, toVectorLiteral } from "./request.js";
 import type { DocumentRow, IngestParams } from "./request.js";
+
+/**
+ * Re-exported so the callers of the old seam keep importing it from this module.
+ * The resolver itself lives in `ontology-contract.ts`, beside the contract it feeds.
+ */
+export { ontologyArgument } from "./ontology-contract.js";
 
 /**
  * Presents stored chunks as the `ChunkResult` shape the core extractor declares.
@@ -464,28 +471,31 @@ async function extractAndSynthesize(
   chunks: readonly CompileChunk[],
   document: DocumentRow,
 ): Promise<ProcessedIngest> {
+  // ONE resolution of the Stack's declaration feeds every consumer below: the extractor,
+  // the admission filter and the audit's `declared` flag, so they cannot disagree.
+  const resolved = resolveStackOntology(document.stack_ontology);
+  const contract = resolveOntologyContract(params.ontologyContract, resolved.declared);
   const extracted = await extractGraphFromChunks(
     extractionChunks(chunks),
     document.stack_name,
-    ontologyArgument(document.stack_ontology),
-    extractionOptions(params),
+    resolved.ontology,
+    extractionOptions(contract),
   );
   // Admission is applied HERE, on what the extraction produced, rather than in the
   // extractor: the contract is a property of this request, and this is the seam that
   // turns an extraction into this document's rows.
-  const extraction = admittedExtraction(extracted, params.ontologyContract);
+  const extraction = admittedExtraction(extracted, contract);
   const shouldSynthesize = params.synthesizeDescriptions ?? document.stack_synthesize_default;
   if (shouldSynthesize) {
     await synthesizeEntityDescriptions(extraction, extractionChunks(chunks));
   }
-  const declared = document.stack_ontology !== null && document.stack_ontology !== undefined;
   const extractionAudit = buildExtractionAudit(extraction);
   const openAudit = buildOpenAudit(extraction);
   return {
     chunks,
     extraction,
     shouldSynthesize,
-    ontologyAudit: buildOntologyAudit(declared, extraction.rejected ?? []),
+    ontologyAudit: buildOntologyAudit(resolved.declared, extraction.rejected ?? []),
     ...(extractionAudit === undefined ? {} : { extractionAudit }),
     ...(openAudit === undefined ? {} : { openAudit }),
   };
@@ -553,37 +563,17 @@ export function admittedExtraction(
 /**
  * The admission contract one run asks the extractor for.
  *
- * The DEFAULT is `open`, which is what S1 and S7 require: a candidate the catalog
- * does not name is kept with the type and predicate the model proposed. The `strict`
- * contract — the previous pipeline's behaviour, where the declaration was an
- * admission filter — is still available and is selected explicitly per request
- * through the ingest endpoint's `ontology_contract` query parameter, as is `persist`,
- * which enforces the declaration and stores both classes with their reason. The choice
- * is made here, at admission time, which is the only place it can change what enters
- * the graph.
+ * The value arrives RESOLVED from {@link resolveOntologyContract}: an explicit
+ * `ontology_contract` is taken as given, and an absent one is `open` for a Stack that
+ * declared an ontology and `strict` for one that declared none. Both the extractor and
+ * the admission seam read this one value, so the schema the model is shown and the filter
+ * its answer passes through cannot disagree.
  *
- * @param params - The validated ingest request.
+ * @param contract - The resolved contract for this run.
  * @returns The extraction options for this run.
  */
-function extractionOptions(params: IngestParams): ExtractionOptions {
-  return Object.freeze({ contract: params.ontologyContract });
-}
-
-/**
- * The Stack's ontology, used as ORIENTATION for the extraction prompt.
- *
- * A null column resolves to the documented default rather than to "no vocabulary",
- * and the difference is only what the model is told: a proposal outside it is kept
- * and reported in the document's `audit`, never dropped.
- *
- * @param stored - The Stack's `ontology` column, or null/undefined when unset.
- * @returns Exactly one validated ontology: the declared one, or the default.
- * @throws {OntologyError} When the stored value is present but not a valid declaration.
- */
-export function ontologyArgument(stored: unknown): Ontology {
-  // The floor is applied HERE and not in the reader: the reader answers "what is stored"
-  // and the linters read that answer, while admission is this boundary's question.
-  return withDefaultVocabulary(readStackOntology(stored) ?? defaultOntology());
+function extractionOptions(contract: ExtractionContract): ExtractionOptions {
+  return Object.freeze({ contract });
 }
 
 /**

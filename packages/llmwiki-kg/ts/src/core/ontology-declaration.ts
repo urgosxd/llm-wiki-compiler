@@ -51,6 +51,33 @@ export function normalizeType(raw: string): string {
   return raw.trim().replaceAll(" ", "_").toUpperCase();
 }
 
+/**
+ * Relation labels that name the SAME verb under two spellings, folded once here.
+ *
+ * Single-entry on purpose: `IS_PART_OF` is what a model produces when it reads "A is
+ * part of B", and a declaration listing `PART_OF` refused it as an undeclared type.
+ * The fold is RELATION-ONLY because an entity type may legitimately be spelled
+ * `IS_PART_OF`; folding inside {@link normalizeType} would rename it too.
+ */
+const RELATION_TYPE_ALIASES: ReadonlyMap<string, string> = new Map([["IS_PART_OF", "PART_OF"]]);
+
+/**
+ * Normalises a RELATION label: the shared label rule plus the alias fold.
+ *
+ * This is the ONE place the fold lives, shared by `graph-parse.ts` and the
+ * declaration readers in `ontology.ts`, so a model emission and a declaration
+ * written either way compare equal. The raw predicate is not this function's
+ * business: {@link normalizeType} is still what entity labels use, and the parser
+ * stores the original verb separately.
+ *
+ * @param raw - A relation label as emitted by the model or written in a declaration.
+ * @returns The folded label used for identity.
+ */
+export function normalizeRelationType(raw: string): string {
+  const folded = normalizeType(raw);
+  return RELATION_TYPE_ALIASES.get(folded) ?? folded;
+}
+
 /** Raised for every way an ontology declaration can be wrong. */
 export class OntologyError extends Error {
   constructor(message: string) {
@@ -72,10 +99,32 @@ export class OntologyError extends Error {
  * @throws {OntologyError} When the entry is not a non-empty string.
  */
 export function requireName(entry: unknown, message: string): string {
+  return readName(entry, message, normalizeType);
+}
+
+/**
+ * Reads one declared RELATION name: the same guard as {@link requireName}, with the
+ * alias fold applied, so every relationship list and constraint agrees on identity.
+ *
+ * @param entry - One entry of a relationship declaration list, untrusted.
+ * @param message - What to report when the entry is not a name.
+ * @returns The relation name, folded.
+ * @throws {OntologyError} When the entry is not a non-empty string.
+ */
+export function requireRelationName(entry: unknown, message: string): string {
+  return readName(entry, message, normalizeRelationType);
+}
+
+/** Shared guard behind the two name readers: one rule, two normalisers. */
+function readName(
+  entry: unknown,
+  message: string,
+  normalize: (raw: string) => string,
+): string {
   if (typeof entry !== "string" || entry.trim() === "") {
     throw new OntologyError(message);
   }
-  return normalizeType(entry.trim());
+  return normalize(entry.trim());
 }
 
 /**

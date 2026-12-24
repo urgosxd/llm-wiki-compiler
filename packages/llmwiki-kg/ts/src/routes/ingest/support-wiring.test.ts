@@ -30,13 +30,9 @@ import "../../core/extraction-provider-env.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
 import { parseJevConfig } from "../../core/jev/config.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../../core/jev/doubles.js";
@@ -46,14 +42,10 @@ import {
   SUPPORT_QUESTION_ID,
 } from "../../core/jev/questions.js";
 import { JevProviderError } from "../../core/jev/types.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
 import { MISSING_RUNNER_MESSAGE } from "./wiring.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
-import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
+import { installFetchStub, uninstallFetchStub } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
   createDocument,
   database,
   deleteFixtureRows,
@@ -61,6 +53,13 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  buildIngestApp,
+  buildWrapOnlyApp,
+  createLabeledStack,
+  ingestAnswerFor,
+  OPEN_QUERY,
+} from "./ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 
 useDomainPrefix("support");
@@ -136,39 +135,9 @@ const MISSING_RUNNER_DETAIL =
   "createTransactionRunner(database)` over your pool, or disable classification. " +
   "Refusing to keep a database transaction open across classifier calls (S44).";
 
-/**
- * Builds an app from a wiring that injects only `wrap` — no bounded runner.
- *
- * That combination is what the ingest route has always handled two ways: it runs the
- * handler inside the request transaction when no classifier is configured, and refuses
- * it when one is (S44). Neither shape may change without a test failing here.
- *
- * @param classification - The decision runtime the route would see, or absent.
- * @returns The app, with errors rendered as the route's JSON detail.
- */
+/** Builds the legacy wiring: a request-scoped wrapper and no bounded runner. */
 function wrapOnlyApp(classification?: ClassificationRuntime): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    ...(classification === undefined ? {} : { decisions: () => classification }),
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildWrapOnlyApp(classification);
 }
 
 /** How many `document_chunks` rows one document holds. */
@@ -183,53 +152,24 @@ async function storedChunks(stackId: string, documentId: string): Promise<number
   return rows[0]?.n ?? -1;
 }
 
-/** Builds an app with the production transaction shape over the fixture pool. */
+/** Builds an app with the production transaction shape, classifying with `classification`. */
 function buildApp(classification: ClassificationRuntime): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    run: createTransactionRunner(database()),
-    decisions: () => classification,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildIngestApp({ decisions: () => classification });
 }
 
 /** Creates a Stack with no `type_catalog`, so the default catalog is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Support ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Support", label);
 }
 
 /**
- * Ingests {@link ANSWER} and compiles it, returning the compile response.
+ * Ingests {@link ANSWER} into a fresh document and compiles it under the OPEN contract.
  *
- * The support and classification columns are written by the compile, which is the phase
- * that asks the questions: an ingest alone stores chunks and asks nobody anything.
+ * The Stack declares no ontology, so the open contract is what keeps the free-form proposals
+ * these cases are about; an absent contract would resolve to `strict` and drop them.
  */
-async function ingestAnswer(app: Express, stackId: string) {
-  const documentId = await createDocument(stackId, BODY);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([ANSWER]);
-  return request(app).post(compileUrl(stackId, documentId)).expect(200);
+function ingestAnswer(app: Express, stackId: string) {
+  return ingestAnswerFor(app, stackId, BODY, [ANSWER], OPEN_QUERY);
 }
 
 /** Every entity row of one Stack, with the two decision columns. */

@@ -53,6 +53,10 @@
  * A Stack's policy belongs at the boundary that knows a Stack exists.
  */
 
+import {
+  DEFAULT_ENTITY_TYPE_DESCRIPTIONS,
+  DEFAULT_RELATIONSHIP_TYPE_DESCRIPTIONS,
+} from "./default-ontology-descriptions.js";
 import { validateOntology, type Ontology } from "./ontology.js";
 
 /**
@@ -122,6 +126,9 @@ export const DEFAULT_ENTITY_TYPES = [
   "TIME",
   "CODE",
   "DIAGRAM",
+  "STATE",
+  "PRECONDITION",
+  "ORDER",
 ] as const;
 
 /**
@@ -165,6 +172,14 @@ export const DEFAULT_RELATIONSHIP_TYPES = [
   "LOCATED_IN",
   "IS_A",
   "HAS_ALIAS",
+  "CONTAINS",
+  "ACTS_IN",
+  "CHECKS",
+  "MONITORS",
+  "SEQUENCES",
+  "PRECEDES",
+  "CONSTRAINS",
+  "DEFINES",
 ] as const;
 
 /**
@@ -186,13 +201,12 @@ export const DEFAULT_RELATIONSHIP_TYPES = [
 /**
  * Pair constraints for the default relationships whose misuse is unambiguous.
  *
- * ## Why only three
+ * ## Why only some relationships
  *
  * `relationshipTypes` alone says a verb is *allowed*; it cannot say a year
- * cannot employ a person. Measured before these existed: with the 20-relationship
- * vocabulary and zero constraints, `TIME EMPLOYS PERSON` and
- * `LOCATION ACQUIRES DECISION` were both admitted, so the default was a list of
- * verbs with no semantics at all.
+ * cannot employ a person. Measured before these existed: with an unconstrained
+ * vocabulary, `TIME EMPLOYS PERSON` and `LOCATION ACQUIRES DECISION` were both
+ * admitted, so the default was a list of verbs with no semantics at all.
  *
  * The line drawn here is **unambiguous misuse only**. A constraint that refuses a
  * defensible sentence is worse than a missing one: a rejected triplet also costs
@@ -203,7 +217,7 @@ export const DEFAULT_RELATIONSHIP_TYPES = [
  * a decision, and a guess about which is impossible would be wrong often enough
  * to hurt.
  *
- * ## The three that are safe
+ * ## The ones that are safe
  *
  * - `EMPLOYS`: only an organisation-shaped thing employs; only a person is
  *   employed. `TIME EMPLOYS PERSON` is the nonsense this refuses.
@@ -211,6 +225,12 @@ export const DEFAULT_RELATIONSHIP_TYPES = [
  *   constrained for the same reason.
  * - `OWNS`: ownership needs an owner that can hold title and a thing that can be
  *   held. `DECISION OWNS PERSON` is the nonsense this refuses.
+ * - `ACTS_IN`, `CHECKS`, `MONITORS`: only an actor-shaped thing acts, checks or
+ *   monitors; every range is left open because the thing acted on varies too much.
+ * - `CONSTRAINS`, `SEQUENCES`: only a rule-bearing or planning thing constrains or
+ *   sequences; ranges stay open for the same reason.
+ * - `CONTAINS`, `PRECEDES`, `DEFINES` and `TRIGGERS` stay unconstrained because a
+ *   defensible sentence exists for almost any pair.
  *
  * `TEAM` is admitted as a domain for `EMPLOYS` and `WORKS_AT` because a team does
  * employ people and a person does work in one; excluding it would refuse a true
@@ -224,6 +244,23 @@ const DEFAULT_CONSTRAINTS = [
     domains: ["COMPANY", "ORGANIZATION", "PERSON", "TEAM"],
     ranges: ["PRODUCT", "SYSTEM", "DOCUMENT"],
   },
+  {
+    type: "ACTS_IN",
+    domains: ["PERSON", "ROLE", "TEAM", "ORGANIZATION", "SYSTEM"],
+    ranges: [],
+  },
+  { type: "CHECKS", domains: ["PERSON", "ROLE", "TEAM", "ORGANIZATION", "SYSTEM"], ranges: [] },
+  {
+    type: "MONITORS",
+    domains: ["PERSON", "ROLE", "TEAM", "ORGANIZATION", "SYSTEM"],
+    ranges: [],
+  },
+  {
+    type: "CONSTRAINS",
+    domains: ["REQUIREMENT", "DOCUMENT", "DECISION", "PRECONDITION", "ORDER"],
+    ranges: [],
+  },
+  { type: "SEQUENCES", domains: ["ORDER", "PROCESS", "DOCUMENT", "DECISION"], ranges: [] },
 ] as const;
 
 /**
@@ -234,8 +271,11 @@ const DEFAULT_CONSTRAINTS = [
  * — no `subtypes` — because the hierarchy was measured to change nothing for
  * endpoint admission, and a default should not assert structure nobody asked for.
  *
- * It DOES carry pair constraints, but only for the three relationships where a
- * wrong pair is nonsense rather than unusual. See {@link DEFAULT_CONSTRAINTS}.
+ * It DOES carry pair constraints, but only where misuse is unambiguous:
+ * `EMPLOYS`, `WORKS_AT`, `OWNS`, `ACTS_IN`, `CHECKS`, `MONITORS`, `CONSTRAINS`
+ * and `SEQUENCES` are constrained, while `CONTAINS`, `PRECEDES`, `DEFINES`,
+ * `TRIGGERS`, `PART_OF`, `HAS`, `IS_A` and the remaining relations stay
+ * unconstrained on purpose. See {@link DEFAULT_CONSTRAINTS}.
  *
  * Exposed as a function rather than a frozen constant because `Ontology` carries
  * derived `parentsOf` and `constraintsOf` maps. Sharing one instance across
@@ -253,6 +293,8 @@ export function defaultOntology(): Ontology {
       domains: [...constraint.domains],
       ranges: [...constraint.ranges],
     })),
+    entityTypeDescriptions: { ...DEFAULT_ENTITY_TYPE_DESCRIPTIONS },
+    relationshipTypeDescriptions: { ...DEFAULT_RELATIONSHIP_TYPE_DESCRIPTIONS },
   });
 }
 

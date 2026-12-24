@@ -45,13 +45,13 @@ import {
   uninstallFetchStub,
 } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
   createDocument,
   createStack,
   database,
   ingestUrl,
   stackFingerprint,
 } from "../ingest-harness.js";
+import { compileAndReset } from "./ingest-compile-helpers.js";
 import type { StackFingerprint } from "../ingest-harness.js";
 import { readStackFindings } from "./verdict-gate.js";
 import type { FindingReader } from "./verdict-gate.js";
@@ -197,7 +197,17 @@ export async function ingested(
 }
 
 /**
- * Compiles one document and empties the recording double afterwards.
+ * The contract every compile in this world names, and why it is named.
+ *
+ * These Stacks declare NO ontology, so an absent `ontology_contract` now resolves to `strict`
+ * and would drop the free-form fixture types this world is built from (`document`, `policy`,
+ * `deja sin efecto`). The suites are about refusal and contradiction over those rows, not about
+ * the conditional default, so they ask for the open contract explicitly.
+ */
+const OPEN_COMPILE_QUERY = "?ontology_contract=open";
+
+/**
+ * Compiles one document under the OPEN contract, then empties the recording double.
  *
  * @param app - The app under test.
  * @param stackId - The Stack the document belongs to.
@@ -205,16 +215,13 @@ export async function ingested(
  * @param answer - What the extraction model answers for it.
  * @returns The response, whatever its status.
  */
-export async function compiled(
+export function compiled(
   app: Express,
   stackId: string,
   documentId: string,
   answer: unknown,
 ): Promise<request.Response> {
-  setToolResponse([answer]);
-  const response = await request(app).post(compileUrl(stackId, documentId));
-  resetStub();
-  return response;
+  return compileAndReset(app, stackId, documentId, answer, OPEN_COMPILE_QUERY);
 }
 
 /**

@@ -249,12 +249,13 @@ describe.skipIf(skipReason !== false)("ingest respects a Stack's ontology", () =
     expect(await writtenRelationTypes(stackId)).toEqual(["ACQUIRED", "EMPLOYS"]);
   });
 
-  it("keeps candidates outside the default vocabulary and records the mismatch", async () => {
-    // The declaration orients, it does not filter. An undeclared Stack is judged
-    // against `default_ontology.ts` for orientation only, so the same document
-    // yields every candidate it names — `COMPANY`/`PERSON`/`EMPLOYS` as well as
-    // `ALIEN_CONSTRUCT` and `ACQUIRED` — and the mismatch is reported in the
-    // document's audit instead of being silently discarded.
+  it("closes a Stack that declares none against the default vocabulary", async () => {
+    // The conditional default: an absent contract on a Stack with NO declaration is
+    // `strict`, so the documented default vocabulary is an ADMISSION FILTER rather than
+    // orientation. `COMPANY`, `PERSON` and `EMPLOYS` are in that vocabulary and admitted;
+    // `ALIEN_CONSTRUCT` and `ACQUIRED` are not, so their triplets are refused, counted in
+    // the document's audit and NOT written. The declared half of the same rule is the case
+    // above, which keeps every candidate it names.
     const stackId = await createStackWith(app, domain("plain"));
     const documentId = await createDocument(stackId, BODY);
 
@@ -262,10 +263,16 @@ describe.skipIf(skipReason !== false)("ingest respects a Stack's ontology", () =
       { triplets: [IN_ONTOLOGY, BAD_RELATION, BAD_ENTITY] },
     ]);
 
-    expect(await writtenEntityTypes(stackId)).toEqual(["ALIEN_CONSTRUCT", "COMPANY", "PERSON"]);
-    expect(await writtenRelationTypes(stackId)).toEqual(["ACQUIRED", "EMPLOYS"]);
+    expect(await writtenEntityTypes(stackId)).toEqual(["COMPANY", "PERSON"]);
+    expect(await writtenRelationTypes(stackId)).toEqual(["EMPLOYS"]);
     const audit = (await documentAudit(stackId, documentId)) as Record<string, unknown>;
-    expect(audit["open"]).toMatchObject({ outside_catalog: 2, kinds: ["entity_type", "predicate"] });
+    expect(audit["ontology"]).toMatchObject({
+      enforced: true,
+      declared: false,
+      rejected: 2,
+      reason_codes: ["UNKNOWN_ENTITY_TYPE", "UNKNOWN_RELATIONSHIP_TYPE"],
+    });
+    expect(audit).not.toHaveProperty("open");
   });
 
   it("admits the default vocabulary even though it is not llama_index's", async () => {
@@ -481,11 +488,11 @@ describe.skipIf(skipReason !== false)("ingest records what the ontology rejected
     expect(await writtenEntityTypes(stackId)).toEqual(["ALIEN_CONSTRUCT", "PERSON"]);
   });
 
-  it("records that the default was the orientation when the Stack declares none", async () => {
-    // `declared: false` rather than an absent key, and `enforced: true` rather
-    // than false. The pair distinguishes "oriented by a default the caller never
-    // chose" from "oriented by a declaration they wrote", which is the difference
-    // between our policy being wrong and their config being wrong.
+  it("records that the default was the filter when the Stack declares none", async () => {
+    // `declared: false` rather than an absent key, and `enforced: true` rather than
+    // false. The pair distinguishes "filtered by a default the caller never chose"
+    // from "filtered by a declaration they wrote", which is the difference between
+    // our policy being wrong and their config being wrong.
     const stackId = await createStackWith(app, domain("plain"), undefined);
     const documentId = await createDocument(stackId, BODY);
 
@@ -493,28 +500,17 @@ describe.skipIf(skipReason !== false)("ingest records what the ontology rejected
       { triplets: [IN_ONTOLOGY, BAD_RELATION] },
     ]);
 
-    expect(await documentAudit(stackId, documentId)).toEqual({
-      ontology: {
-        enforced: true,
-        declared: false,
-        rejected: 0,
-        reason_codes: [],
-        samples: [],
-      },
-      // The default ontology declares `COMPANY`, `PERSON` and `EMPLOYS` and not
-      // `ACQUIRED`, so exactly one proposal is outside the orientation. It is
-      // recorded here and stored in the graph either way.
-      open: {
-        outside_catalog: 1,
-        kinds: ["predicate"],
-        samples: [
-          { kind: "predicate", of: "Globex -> Nobody", proposed: "ACQUIRED" },
-        ],
-        structural: 0,
-        truncations: [],
-      },
-      classification: unconfiguredClassification(6),
+    const audit = (await documentAudit(stackId, documentId)) as Record<string, unknown>;
+    // The default ontology declares `COMPANY`, `PERSON` and `EMPLOYS` and not `ACQUIRED`,
+    // so exactly one proposal is refused and nothing outside the vocabulary is stored.
+    expect(audit["ontology"]).toMatchObject({
+      enforced: true,
+      declared: false,
+      rejected: 1,
+      reason_codes: ["UNKNOWN_RELATIONSHIP_TYPE"],
     });
+    expect(audit).not.toHaveProperty("open");
+    expect(await writtenRelationTypes(stackId)).toEqual(["EMPLOYS"]);
   });
 
   it("records a clean run as zero rejections rather than omitting the report", async () => {

@@ -232,12 +232,14 @@ async function viaRoute(contract: string): Promise<string> {
 }
 
 /**
- * Runs the wiki `kg` dimension entry point: the production resolution, no contract named.
+ * Runs the wiki `kg` dimension entry point: the production resolution, with `persist` named.
  *
- * `resolveDimensions` builds `createKgDimension` with no `contract` option — exactly the
- * state the defect is about — and, because no declaration is passed here, the dimension
- * reads the Stack's stored one through the production reader: the same declaration the
- * route enforced, obtained by the same path a compile uses.
+ * The contract is named explicitly because the conditional default resolves an ABSENT contract
+ * on a Stack that declared an ontology to `open`, and this suite pins the `persist` contract
+ * through both entry points — exactly as `viaRoute("persist")` names it on the route. The
+ * declaration is still obtained the production way: no declaration is passed in, so the
+ * dimension reads the Stack's stored one through the production reader, the same declaration
+ * the route enforced.
  *
  * @returns The Stack the run wrote to.
  */
@@ -248,6 +250,7 @@ async function viaDimension(): Promise<string> {
     db: database,
     stackId,
     only: ["kg"],
+    ontologyContract: "persist",
     env: {
       ...process.env,
       LLMWIKI_DIMENSIONS: "kg",

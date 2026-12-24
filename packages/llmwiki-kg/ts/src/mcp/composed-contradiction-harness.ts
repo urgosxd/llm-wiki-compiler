@@ -22,6 +22,13 @@
  * A hand-inserted row would prove the composer can read what a test wrote. The row these suites
  * are about is the one `POST .../compile` persisted with the engine on and the extraction answer
  * scripted, so what a case observes is what an operator's deployment would produce.
+ *
+ * ## Why the compile names `open`
+ *
+ * The Stack declares NO ontology, so an absent `ontology_contract` resolves to `strict` and would
+ * drop the fixture's free-form types (`servicio`, `norma`, `cita`). These suites are about the
+ * composed contradiction finding, not the conditional default, so the compile names the open
+ * contract through the shared {@link OPEN_QUERY}.
  */
 import request from "supertest";
 import { expect } from "vitest";
@@ -31,6 +38,7 @@ import type { FixtureExtraction } from "../core/contradiction/contradiction-test
 import { setToolResponse } from "../core/extraction-harness.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { buildApp } from "../routes/ingest/compile-verdict-refusal-fixtures.js";
+import { OPEN_QUERY } from "../routes/ingest/ingest-compile-helpers.js";
 import {
   compileUrl,
   createDocument,
@@ -99,7 +107,7 @@ export async function compiledStack(): Promise<CompiledStack> {
   setToolResponse([extraction]);
   // The compile REFUSES a grave judgement (`409 compile_withheld_by_contradiction`) and stores
   // every row of it, so the rows below exist either way; what this helper needs is the rows.
-  const compiled = await request(app).post(compileUrl(stackId, documentId));
+  const compiled = await request(app).post(compileUrl(stackId, documentId, OPEN_QUERY));
   expect([200, 409]).toContain(compiled.status);
   return { stackId, engineCalls };
 }

@@ -29,6 +29,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { defaultOntology } from "./default_ontology.js";
 import { DEFAULT_STRICT_EXTRACTION_PROMPT } from "./extraction-prompt.fixture.js";
 import {
   buildExtractionPrompt,
@@ -164,7 +165,9 @@ describe("the open extraction prompt treats the catalog as orientation", () => {
   });
 
   it("pins the default strict prompt byte-for-byte with the absence clause", () => {
-    expect(buildExtractionPrompt("body", 0, "demo")).toBe(DEFAULT_STRICT_EXTRACTION_PROMPT);
+    expect(buildExtractionPrompt("body", 0, "demo", defaultOntology())).toBe(
+      DEFAULT_STRICT_EXTRACTION_PROMPT,
+    );
   });
 });
 

@@ -193,7 +193,7 @@ async function compileRoute(
   const urls = enableEngineTransport(engine ?? severeSystemOne);
   setToolResponse([answer]);
   const response = await request(app)
-    .post(compileUrl(world.stackId, world.documentId))
+    .post(compileUrl(world.stackId, world.documentId, "?ontology_contract=open"))
     .expect(200);
   return { body: response.body as Record<string, unknown>, urls };
 }
@@ -330,7 +330,7 @@ describe.skipIf(skipReason !== false)("a tolerable judgement answers 200 and is 
     const world = await ingested(app, citaPairNoNodeCandidates());
 
     setToolResponse([citaPairNoNodeCandidates()]);
-    const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
+    const response = await request(app).post(compileUrl(world.stackId, world.documentId, "?ontology_contract=open")).expect(200);
 
     expect(response.body.contradiction_assessment).toBe("not-assessed");
     expect(response.body.contradiction_findings).toBe(0);

@@ -39,6 +39,7 @@ import {
   OntologyError,
   asRecord,
   requireName,
+  requireRelationName,
 } from "./ontology-declaration.js";
 
 /**
@@ -114,7 +115,10 @@ function readRequirement(entry: unknown): RelationshipRequirement {
     throw new OntologyError('each entry of "requirements" must be an object');
   }
   const entityType = requireName(record["entityType"], ENTITY_TYPE_MESSAGE);
-  const relationshipType = requireName(record["relationshipType"], RELATIONSHIP_TYPE_MESSAGE);
+  const relationshipType = requireRelationName(
+    record["relationshipType"],
+    RELATIONSHIP_TYPE_MESSAGE,
+  );
   const minCount = readCount(record["minCount"], "minCount");
   if (record["maxCount"] === undefined) {
     return { entityType, relationshipType, minCount };

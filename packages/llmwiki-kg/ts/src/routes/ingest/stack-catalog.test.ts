@@ -31,13 +31,9 @@ import "../../core/extraction-provider-env.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
 import { parseJevConfig } from "../../core/jev/config.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../../core/jev/doubles.js";
@@ -46,13 +42,9 @@ import {
   RELATION_CLASSIFICATION_QUESTIONS,
   SUPPORT_QUESTION_ID,
 } from "../../core/jev/questions.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
-import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
+import { installFetchStub, uninstallFetchStub } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
   createDocument,
   database,
   deleteFixtureRows,
@@ -60,6 +52,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { buildIngestApp, compileWithAnswer, ingestAnswerFor } from "./ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 
 useDomainPrefix("stack-catalog");
@@ -126,32 +119,9 @@ function runtime(): ClassificationRuntime {
   return { client: scriptedJevClient(SCRIPT), config: parseJevConfig({}) };
 }
 
-/** Builds an app with the production transaction shape over the fixture pool. */
+/** Builds an app with the production transaction shape and the scripted classifier. */
 function buildApp(): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const classification = runtime();
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    run: createTransactionRunner(database()),
-    decisions: () => classification,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildIngestApp({ decisions: () => runtime() });
 }
 
 /** Creates a Stack declaring {@link ONTOLOGY} in the LEGACY column only. */
@@ -209,11 +179,8 @@ async function stackColumns(stackId: string) {
  * The catalog is resolved by BOTH phases, but it is the compile that classifies against
  * it, so the decision columns asserted below are the compile's.
  */
-async function ingestAnswer(app: Express, stackId: string) {
-  const documentId = await createDocument(stackId, BODY);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([ANSWER]);
-  return request(app).post(compileUrl(stackId, documentId)).expect(200);
+function ingestAnswer(app: Express, stackId: string) {
+  return ingestAnswerFor(app, stackId, BODY, [ANSWER]);
 }
 
 describe.skipIf(skipReason !== false)("the compile classifies against the Stack's own catalog", () => {
@@ -331,9 +298,8 @@ describe.skipIf(skipReason !== false)("the compile classifies against the Stack'
     // it, so a broken declaration cannot refuse an ingest and is caught by the phase
     // that would have classified against it.
     await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse([ANSWER]);
 
-    const response = await request(app).post(compileUrl(stackId, documentId));
+    const response = await compileWithAnswer(app, stackId, documentId, ANSWER);
 
     // A broken catalog raises with the offending field named. Silently classifying
     // against the default would attribute this Stack's decisions to a vocabulary

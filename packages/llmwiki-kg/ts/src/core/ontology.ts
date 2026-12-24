@@ -40,7 +40,12 @@ import { readFile } from "node:fs/promises";
 
 import type { OntologyVerdict } from "../schema.js";
 import { parseTriplets, type StandaloneEntity, type Triplet } from "./graph-parse.js";
-import { OntologyError, asRecord, normalizeType, requireName } from "./ontology-declaration.js";
+import { OntologyError, asRecord, normalizeRelationType, normalizeType, requireName, requireRelationName } from "./ontology-declaration.js";
+import {
+  readEntityTypeDescriptions,
+  readRelationshipTypeDescriptions,
+  type TypeDescriptions,
+} from "./ontology-descriptions.js";
 import { readRequirements, type RelationshipRequirement } from "./ontology-requirements.js";
 
 // The error type and the one label rule are declared in `ontology-declaration.ts`, below both this
@@ -122,6 +127,15 @@ export interface Ontology {
    * nothing here can turn an existing Stack red without a human editing its declaration.
    */
   readonly requirements: readonly RelationshipRequirement[];
+  /**
+   * Declared "when to use" guidance per entity type, keyed by normalised type name.
+   *
+   * {@link validateOntology} always populates this (empty when the key was absent); the field is
+   * optional on the interface only so hand-built ontology literals keep typechecking.
+   */
+  readonly entityTypeDescriptions?: TypeDescriptions;
+  /** Declared "when to use" guidance per relationship type, keyed by normalised type name. */
+  readonly relationshipTypeDescriptions?: TypeDescriptions;
 }
 
 /** Why a triplet was turned away. */
@@ -228,7 +242,7 @@ export interface OntologyParseResult {
  * no types is a mistake in the declaration, and reporting it at load time beats
  * silently rejecting every triplet of every document.
  */
-function readTypeList(source: Record<string, unknown>, field: string): readonly string[] {
+function readTypeList(source: Record<string, unknown>, field: string, require = requireName): readonly string[] {
   const raw = source[field];
   if (raw === undefined) {
     throw new OntologyError(`ontology is missing required field "${field}"`);
@@ -237,7 +251,7 @@ function readTypeList(source: Record<string, unknown>, field: string): readonly 
     throw new OntologyError(`ontology field "${field}" must be a non-empty array of type names`);
   }
   const names = raw.map((entry) =>
-    requireName(entry, `ontology field "${field}" contains a non-string or empty type name`),
+    require(entry, `ontology field "${field}" contains a non-string or empty type name`),
   );
   const duplicate = names.find((name, index) => names.indexOf(name) !== index);
   if (duplicate !== undefined) {
@@ -285,7 +299,7 @@ function readConstraints(source: Record<string, unknown>): readonly Relationship
       throw new OntologyError('each entry of "relationships" must have a non-empty string "type"');
     }
     return {
-      type: normalizeType(type.trim()),
+      type: normalizeRelationType(type),
       domains: readTypeNameArray(record?.["domains"], "domains"),
       ranges: readTypeNameArray(record?.["ranges"], "ranges"),
     };
@@ -300,16 +314,14 @@ function readConstraints(source: Record<string, unknown>): readonly Relationship
  * is not a type name" is what keeps an error message pointing at the right key.
  */
 function readTypeNameArray(
-  raw: unknown,
-  field: string,
-  owner = `"relationships" field`,
+  raw: unknown, field: string, owner = `"relationships" field`, require = requireName,
 ): readonly string[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     throw new OntologyError(`ontology ${owner} "${field}" must be an array`);
   }
   return raw.map((entry) =>
-    requireName(entry, `ontology ${owner} "${field}" contains a non-string or empty type name`),
+    require(entry, `ontology ${owner} "${field}" contains a non-string or empty type name`),
   );
 }
 
@@ -331,7 +343,9 @@ function readAcyclicTypes(
   source: Record<string, unknown>,
   relationshipTypes: readonly string[],
 ): readonly string[] {
-  const names = readTypeNameArray(source["acyclicRelationshipTypes"], "acyclicRelationshipTypes", "field");
+  const names = readTypeNameArray(
+    source["acyclicRelationshipTypes"], "acyclicRelationshipTypes", "field", requireRelationName,
+  );
   const undeclared = names.find((name) => !relationshipTypes.includes(name));
   if (undeclared !== undefined) {
     throw new OntologyError(
@@ -464,7 +478,7 @@ export function validateOntology(input: unknown): Ontology {
   const source = asRecord(input);
   if (source === undefined) throw new OntologyError("ontology must be a JSON object");
   const entityTypes = readTypeList(source, "entityTypes");
-  const relationshipTypes = readTypeList(source, "relationshipTypes");
+  const relationshipTypes = readTypeList(source, "relationshipTypes", requireRelationName);
   const subtypes = readSubtypes(source);
   const constraints = readConstraints(source);
   assertSubtypesDeclared(subtypes, entityTypes);
@@ -478,6 +492,8 @@ export function validateOntology(input: unknown): Ontology {
     constraintsOf: buildConstraintIndex(constraints),
     acyclicRelationshipTypes: readAcyclicTypes(source, relationshipTypes),
     requirements: readRequirements(source, entityTypes, relationshipTypes),
+    entityTypeDescriptions: readEntityTypeDescriptions(source, entityTypes),
+    relationshipTypeDescriptions: readRelationshipTypeDescriptions(source, relationshipTypes),
   };
 }
 

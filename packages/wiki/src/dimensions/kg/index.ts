@@ -350,11 +350,13 @@ export interface KgDimensionOptions {
   /**
    * How this document's graph extraction treats a candidate the ontology refuses.
    *
-   * Absent is the host's EFFECTIVE contract, `persist`: the declaration is enforced and
-   * every row it refuses is kept carrying its class, which is the path every caller
-   * reached before this option existed. `strict` additionally REMOVES the refused rows
-   * (`admittedExtraction`), and `open` selects the extractor's open contract, where the
-   * declaration orients the model instead of admitting (`graph-extraction.ts:261`).
+   * Absent is the CONDITIONAL default: `open` when a declared ontology is in play (the
+   * Stack declared one, or the caller supplied one through {@link ontology}) and `strict`
+   * when the Stack declared none, so an unconfigured run is admitted against the documented
+   * default vocabulary. `strict` additionally REMOVES the refused rows
+   * (`admittedExtraction`), `open` selects the extractor's open contract where the
+   * declaration orients the model instead of admitting (`graph-extraction.ts:264`), and
+   * `persist` enforces it and KEEPS the refused rows carrying their class.
    */
   readonly contract?: ExtractionContract;
   /**
@@ -428,19 +430,27 @@ export interface KgDimensionOptions {
  * column — that is the reader's honest answer to "what is stored" — so the
  * default is applied here, at the boundary that knows a Stack exists.
  *
+ * The answer carries the admission CONTRACT this run resolved, because the conditional
+ * default turns on whether the Stack declared an ontology: a declared ontology resolves an
+ * absent contract to `open`, and a Stack with none resolves it to `strict`. Explicit values
+ * pass through. One resolution, read once, is what makes the extraction options and the
+ * admission filter read the same decision.
+ *
  * @param options - Stack binding, optional override, optional loader.
- * @returns The ontology to enforce; never `undefined`.
+ * @returns The ontology to enforce and the contract this run admits under; never `undefined`.
  * @throws {OntologyError} When the stored declaration is present but invalid.
  */
-async function resolveOntology(options: KgDimensionOptions): Promise<Ontology> {
+async function resolveOntology(options: KgDimensionOptions): Promise<{ ontology: Ontology; contract: ExtractionContract }> {
   // The default vocabulary is a FLOOR under whatever this Stack resolved, override
   // included: an ontology that omits `CODE`/`DIAGRAM` would reject every block entity,
   // and it would do so silently, since the row is still storable. The floor belongs to
   // ADMISSION, which is why `readStackOntology` stays verbatim and the merge is here.
-  if (options.ontology !== undefined) return withDefaultVocabulary(options.ontology);
+  // An explicitly supplied ontology COUNTS as declared, so absent still resolves to `open`.
+  if (options.ontology !== undefined) return { ontology: withDefaultVocabulary(options.ontology), contract: options.contract ?? "open" };
   const load = options.loadOntology ?? loadStoredOntology;
-  const stored = await load(options.stackId, options.databaseUrl);
-  return withDefaultVocabulary(readStackOntology(stored) ?? defaultOntology());
+  const stored = readStackOntology(await load(options.stackId, options.databaseUrl));
+  const declared = stored === undefined ? "strict" : "open";
+  return { ontology: withDefaultVocabulary(stored ?? defaultOntology()), contract: options.contract ?? declared };
 }
 
 /**
@@ -896,12 +906,14 @@ const REUSE_READER_FROM_LEDGER: ExtractedChunkHashesReader = createLedgerReader(
 /**
  * The extraction this run must pay for: only the chunks whose hash is absent from the ledger.
  *
- * The contract is spread ONLY when the caller named one, so a run that named none calls
- * extraction with exactly the three arguments it always did: call arity is observable to spies.
+ * The contract is always passed: it arrives RESOLVED from the conditional default, so a run
+ * that named none still sends `open` or `strict` explicitly and the extractor's own default
+ * is never what decides this dimension's graph.
  *
  * @param pending - Chunks this source has not been extracted for yet.
  * @param options - Stack binding, for the name the prompt is contextualised with.
  * @param ontology - The declaration to enforce.
+ * @param contract - The resolved admission contract for this run.
  * @param chatBackend - The override to install around the call alone.
  * @returns The model's answer, or the empty extraction a fully-reused run carries.
  */
@@ -909,11 +921,12 @@ async function extractPendingChunks(
   pending: readonly ChunkResult[],
   options: KgDimensionOptions,
   ontology: Ontology,
+  contract: ExtractionContract,
   chatBackend: ChatBackendDescriptor | undefined,
 ): Promise<ExtractionOutcome> {
   if (pending.length === 0) return NO_CHUNKS_EXTRACTED;
   return await withChatBackend(chatBackend, () =>
-    extractGraphFromChunks(pending, options.stackName, ontology, ...(options.contract === undefined ? [] : [{ contract: options.contract }])),
+    extractGraphFromChunks(pending, options.stackName, ontology, { contract }),
   );
 }
 
@@ -1003,8 +1016,10 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       const chunkLabel = sourceLabel(input.source);
       // Resolved BEFORE embedding: a malformed declaration should fail the run
       // before the expensive half spends a provider call, and it must fail rather
-      // than degrade to permissive extraction.
-      const ontology = await resolveOntology(options);
+      // than degrade to permissive extraction. The same call resolves the admission
+      // contract — explicit, or `open`/`strict` by whether the Stack declared one —
+      // so the extraction options and the admission seam below read one decision.
+      const { ontology, contract } = await resolveOntology(options);
       // THE MONEY DOOR, and the only place where "refused" is still free: the cap and
       // the detect-only answer are both decided here, before a single request leaves the
       // process. See {@link beforeProviderSpend}.
@@ -1030,20 +1045,13 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       // Installed around this call alone, exactly as before: the override decides the
       // extraction endpoint, credential and model, and is cleared again even when
       // extraction throws. A fully-reused run installs nothing.
-      const extraction = await extractPendingChunks(
-        pendingChunks,
-        options,
-        ontology,
-        backends.chat.backend,
-      );
+      const extraction = await extractPendingChunks(pendingChunks, options, ontology, contract, backends.chat.backend);
       // Admission is applied HERE, on what the extraction produced, rather than in the
       // extractor: `strict` is the ONE contract that removes a row, and this is the seam
       // that turns an extraction into this document's rows — the same shared rule the
-      // graph's own ingest route applies, never a second copy of it. Absent reads as
-      // `persist` on purpose: that is the contract every caller of this dimension already
-      // ran under (the enforcing path keeping what it refuses), so no unnamed option
-      // moves a graph.
-      const admitted = admittedExtraction(extraction, options.contract ?? "persist");
+      // graph's own ingest route applies, never a second copy of it. The value is the one
+      // resolved above, so the filter cannot disagree with the schema the model was shown.
+      const admitted = admittedExtraction(extraction, contract);
       const handle: KgHandle = {
         documentId: chunkLabel,
         registration: { source: input.source, body: input.body, title: input.title },

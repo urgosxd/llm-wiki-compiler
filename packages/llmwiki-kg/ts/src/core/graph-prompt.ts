@@ -10,7 +10,7 @@
  */
 
 import type { ToolDefinition } from "./llm_clients.js";
-import type { Ontology } from "./ontology.js";
+import { parseTripletsWithOntology, type Ontology } from "./ontology.js";
 
 // ===========================================================================
 // STEP 5: GRAPH EXTRACTION
@@ -443,13 +443,109 @@ const ABSENCE_CLAUSE =
   "When the text states no polarity or modality force, answer null for polarity and modality " +
   "together instead of rounding to positive/asserted. ";
 
-const EXTRACTION_PROMPT =
+const EXTRACTION_PROMPT_HEAD =
   "Given the following text, extract the knowledge graph according to the provided schema. " +
-  ABSENCE_CLAUSE +
+  ABSENCE_CLAUSE;
+
+const EXTRACTION_PROMPT_TAIL =
   "Try to limit to the output {max_triplets_per_chunk} extracted triplets\n" +
   "-------\n" +
   "{text}\n" +
   "-------\n";
+
+const EXTRACTION_PROMPT = EXTRACTION_PROMPT_HEAD + EXTRACTION_PROMPT_TAIL;
+
+/** One concrete example triple, rendered only when the ontology admits it. */
+interface PromptExample {
+  readonly subjectType: string;
+  readonly subjectName: string;
+  readonly relationType: string;
+  readonly objectType: string;
+  readonly objectName: string;
+}
+
+/**
+ * Concrete triples that illustrate the default vocabulary's newer families.
+ * Each is rendered only for an ontology that declares every type it uses and
+ * admits it, so the prompt never shows an example its own schema would refuse.
+ */
+const PROMPT_EXAMPLES: readonly PromptExample[] = [
+  { subjectType: "REQUIREMENT", subjectName: "RetentionPolicy", relationType: "CONSTRAINS", objectType: "PROCESS", objectName: "AuditLogging" },
+  { subjectType: "DOCUMENT", subjectName: "Runbook", relationType: "DEFINES", objectType: "PROCESS", objectName: "Recovery" },
+  { subjectType: "PERSON", subjectName: "Ada", relationType: "ACTS_IN", objectType: "PROCESS", objectName: "Deployment" },
+  { subjectType: "ROLE", subjectName: "Reviewer", relationType: "CHECKS", objectType: "STATE", objectName: "Active" },
+  { subjectType: "SYSTEM", subjectName: "Agent", relationType: "MONITORS", objectType: "STATE", objectName: "Active" },
+  { subjectType: "ORDER", subjectName: "WorkOrder", relationType: "SEQUENCES", objectType: "PROCESS", objectName: "Deployment" },
+  { subjectType: "EVENT", subjectName: "Backup", relationType: "PRECEDES", objectType: "EVENT", objectName: "Deployment" },
+  { subjectType: "EVENT", subjectName: "Alert", relationType: "TRIGGERS", objectType: "STATE", objectName: "Locked" },
+  { subjectType: "DOCUMENT", subjectName: "Runbook", relationType: "CONTAINS", objectType: "ORDER", objectName: "WorkOrder" },
+];
+
+/** Renders one `- TYPE: sentence` line per declared type that carries a description. */
+function describedLines(
+  declared: readonly string[],
+  descriptions: ReadonlyMap<string, string> | undefined,
+): string {
+  if (descriptions === undefined) return "";
+  return declared
+    .filter((type) => descriptions.has(type))
+    .map((type) => `- ${type}: ${descriptions.get(type) ?? ""}\n`).join("");
+}
+
+/** Whether the ontology declares every type the example names. */
+function declaresExample(ontology: Ontology, example: PromptExample): boolean {
+  const { entityTypes, relationshipTypes } = ontology;
+  return entityTypes.includes(example.subjectType) &&
+    relationshipTypes.includes(example.relationType) &&
+    entityTypes.includes(example.objectType);
+}
+
+/** Admits one example through the ontology's own admission path. */
+function admitsExample(ontology: Ontology, example: PromptExample): boolean {
+  const payload = JSON.stringify({
+    triplets: [
+      {
+        subject: { type: example.subjectType, name: example.subjectName },
+        relation: { type: example.relationType },
+        object: { type: example.objectType, name: example.objectName },
+      },
+    ],
+  });
+  return parseTripletsWithOntology(payload, ontology).triplets.length === 1;
+}
+
+/** The examples block for one ontology, or empty when none of them fits. */
+function exampleBlock(ontology: Ontology): string {
+  const lines = PROMPT_EXAMPLES.filter(
+    (example) => declaresExample(ontology, example) && admitsExample(ontology, example),
+  ).map(
+    (example) =>
+      `- ${example.subjectType} ${example.subjectName} ${example.relationType} ` +
+      `${example.objectType} ${example.objectName}\n`,
+  );
+  if (lines.length === 0) return "";
+  return (
+    "Examples (each line is SUBJECT_TYPE SubjectName RELATION OBJECT_TYPE ObjectName):\n" +
+    lines.join("")
+  );
+}
+
+/** The type guidance block for one ontology, or empty when it carries no descriptions. */
+function typeGuidance(ontology: Ontology | undefined): string {
+  if (ontology === undefined) return "";
+  const entities = describedLines(ontology.entityTypes, ontology.entityTypeDescriptions);
+  const relations = describedLines(
+    ontology.relationshipTypes,
+    ontology.relationshipTypeDescriptions,
+  );
+  if (entities === "" && relations === "") return "";
+  const entityBlock = entities === "" ? "" : `Entity types:\n${entities}`;
+  const relationBlock = relations === "" ? "" : `Relationship types:\n${relations}`;
+  return (
+    "Type guidance (when to use each declared type):\n" + entityBlock +
+    relationBlock + exampleBlock(ontology)
+  );
+}
 
 /**
  * The per-chunk triplet budget, `max_triplets_per_chunk=20` from
@@ -563,15 +659,13 @@ export function buildExtractionPrompt(
   chunkContent: string,
   chunkIndex: number,
   stackName: string,
-  // Accepted so a caller can pass one extraction context object without
-  // branching on whether an ontology is configured. The prompt text itself has
-  // no ontology placeholder: the type constraint reaches the model through the
-  // tool schema, so threading it here would change the oracle's bytes for no
-  // gain.
-  _ontology?: Ontology,
+  ontology?: Ontology,
   options: TripletBudgetOptions = {},
 ): string {
-  return renderPrompt(EXTRACTION_PROMPT, nodeContent(chunkContent, chunkIndex, stackName), "", options);
+  const guidance = typeGuidance(ontology);
+  const template =
+    guidance === "" ? EXTRACTION_PROMPT : EXTRACTION_PROMPT_HEAD + guidance + EXTRACTION_PROMPT_TAIL;
+  return renderPrompt(template, nodeContent(chunkContent, chunkIndex, stackName), "", options);
 }
 
 /**

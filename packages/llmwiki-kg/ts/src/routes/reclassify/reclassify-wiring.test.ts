@@ -24,13 +24,9 @@ import "../../core/extraction-provider-env.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
 import { parseJevConfig } from "../../core/jev/config.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { choiceAnswer, noulAnswer, ScriptedJevClient, vendorResponse } from "../../core/jev/doubles.js";
@@ -41,20 +37,20 @@ import {
 } from "../../core/jev/questions.js";
 import { JevProviderError } from "../../core/jev/types.js";
 import type { JevDecisionRequest, JevDecisionResponse } from "../../core/jev/types.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
-import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
+import { installFetchStub, uninstallFetchStub } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
-  createDocument,
   database,
   deleteFixtureRows,
-  ingestUrl,
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  buildIngestApp,
+  createLabeledStack,
+  ingestAnswerFor,
+  OPEN_QUERY,
+} from "../ingest/ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "../ingest/classify-stage.js";
 
 useDomainPrefix("reclassify-wiring");
@@ -141,29 +137,7 @@ interface Holder {
 
 /** Builds an app with the production transaction shape and an injectable classifier. */
 function buildApp(holder: Holder): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    run: createTransactionRunner(database()),
-    decisions: () => holder.current,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildIngestApp({ decisions: () => holder.current });
 }
 
 /** Builds a runtime over a scripted client, so the test can read its requests. */
@@ -172,20 +146,18 @@ function runtime(steps: readonly JevScriptStep[]): ClassificationRuntime {
 }
 
 /** Creates a Stack with no `type_catalog`, so the documented default is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Wiring ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Wiring", label);
 }
 
-/** Ingests {@link ANSWER} into a fresh document, then compiles it. */
+/**
+ * Ingests {@link ANSWER} into a fresh document, then compiles it under the OPEN contract.
+ *
+ * The Stack declares no ontology, so the open contract is what keeps the free-form proposals
+ * this suite's sweeps re-decide.
+ */
 async function ingestAnswer(app: Express, stackId: string): Promise<void> {
-  const documentId = await createDocument(stackId, BODY);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([ANSWER]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  await ingestAnswerFor(app, stackId, BODY, [ANSWER], OPEN_QUERY);
 }
 
 /** Moves the Stack's catalog to {@link SECOND_CATALOG}, so every stored decision is stale. */

@@ -57,6 +57,7 @@ import {
 } from "../core/lint/semantic-contradiction.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { buildApp } from "../routes/ingest/compile-verdict-refusal-fixtures.js";
+import { OPEN_QUERY } from "../routes/ingest/ingest-compile-helpers.js";
 import {
   compileUrl,
   createDocument,
@@ -176,7 +177,9 @@ async function compiledStack(extraction: FixtureExtraction): Promise<CompiledSta
   const stackId = await createStack();
   const documentId = await createDocument(stackId, BODY);
   await submitFixture(app, ingestUrl(stackId, documentId), extraction);
-  await compileFixture(app, compileUrl(stackId, documentId), extraction);
+  // The Stack declares no ontology, so the conditional default would be `strict` and drop the
+  // fixture's free-form types; this suite reads contradictions over them, so it names `open`.
+  await compileFixture(app, compileUrl(stackId, documentId, OPEN_QUERY), extraction);
   return { stackId, documentId };
 }
 
