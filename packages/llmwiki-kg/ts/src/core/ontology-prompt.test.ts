@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { defaultOntology } from "./default_ontology.js";
 import { DEFAULT_STRICT_EXTRACTION_PROMPT } from "./extraction-prompt.fixture.js";
 import { buildExtractionPrompt, buildToolSchema, KG_TOOL } from "./graph-prompt.js";
 import { validateOntology } from "./ontology.js";
@@ -47,7 +48,9 @@ describe("default rendering is unchanged", () => {
     // Pinned on purpose. A refactor of the renderer that moves a byte of the
     // model's input should show up here as a deliberate edit, never as an
     // incidental one. The shared literal lives in `extraction-prompt.fixture.ts`.
-    expect(buildExtractionPrompt("body", 0, "demo")).toBe(DEFAULT_STRICT_EXTRACTION_PROMPT);
+    expect(buildExtractionPrompt("body", 0, "demo", defaultOntology())).toBe(
+      DEFAULT_STRICT_EXTRACTION_PROMPT,
+    );
   });
 });
 
@@ -100,8 +103,23 @@ describe("an ontology changes only the type lists", () => {
     expect(type).not.toHaveProperty("enum");
   });
 
-  it("keeps the extraction prompt independent of the ontology", () => {
+  it("keeps the extraction prompt identical for an ontology carrying no descriptions", () => {
     expect(buildExtractionPrompt("body", 0, "demo", ONTOLOGY)).toBe(
+      buildExtractionPrompt("body", 0, "demo"),
+    );
+  });
+});
+
+describe("descriptions change the prompt", () => {
+  it("changes the prompt once the ontology carries descriptions", () => {
+    const described = validateOntology({
+      entityTypes: ["COMPANY", "PERSON"],
+      relationshipTypes: ["SUPPLIES", "EMPLOYS"],
+      entityTypeDescriptions: { COMPANY: "A business that sells things." },
+      relationshipTypeDescriptions: { EMPLOYS: "A company hires a person." },
+    });
+
+    expect(buildExtractionPrompt("body", 0, "demo", described)).not.toBe(
       buildExtractionPrompt("body", 0, "demo"),
     );
   });

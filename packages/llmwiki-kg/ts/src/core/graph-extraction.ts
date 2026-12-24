@@ -264,7 +264,7 @@ async function chunkTriplets(
   if (options.contract === "open" && ontology !== undefined) {
     return openChunkTriplets(chunk, stackName, ontology, options);
   }
-  const prompt = buildExtractionPrompt(chunk.content, chunk.chunkIndex, stackName);
+  const prompt = buildExtractionPrompt(chunk.content, chunk.chunkIndex, stackName, ontology);
   // Built once, outside the retry: every attempt advertises the same schema, and
   // the client-side validator reads its `enum`s from this very object, so the
   // schema checked here is the one the model was shown.
