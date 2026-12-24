@@ -156,6 +156,21 @@ const ENTITY_ALIASES = [
   { alias: "application", canonical: "System" },
 ] as const;
 
+/**
+ * The es/en surface forms extraction admission folds into an already-stored canonical entity name.
+ *
+ * This map is not part of the catalog document: `parseTypeCatalog` does not read it and it carries
+ * no version, so changing it never bumps `DEFAULT_CATALOG_VERSION`.
+ */
+export const CANONICAL_ENTITY_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  active: "activo",
+  activation: "activo",
+  activar: "activo",
+  "become active": "activo",
+  "becomes active": "activo",
+  "status active": "activo",
+});
+
 /** Predicates that normalize to a canonical relation of the default catalog. */
 const RELATION_ALIASES = [
   { alias: "performs", canonical: "executes" },

@@ -39,6 +39,7 @@
  * happen to agree, and the day they don't, the entity forks silently.
  */
 
+import { canonicalEntityName } from "../catalog/canonical-entity.js";
 import { normalizeCatalogName } from "../catalog/names.js";
 import { deriveIdentityKey, isDisambiguatedIdentityKey } from "./key.js";
 import type {
@@ -104,10 +105,28 @@ function matched(ref: string, identity: KnownIdentity, via: MatchedIdentity["mat
 }
 
 /**
+ * An exact identity-key match, when the Stack already holds that key.
+ *
+ * @param ref - The mention being resolved.
+ * @param known - Identities the Stack holds.
+ * @param key - The key to look for.
+ * @returns The matched outcome, or `undefined` when no identity carries the key.
+ */
+function exactMatch(
+  ref: string,
+  known: readonly KnownIdentity[],
+  key: string,
+): MatchedIdentity | undefined {
+  const exact = known.find((identity) => identity.identityKey === key);
+  return exact === undefined ? undefined : matched(ref, exact, "identity_key");
+}
+
+/**
  * Resolves a mention that carries no usable disambiguator.
  *
  * Alias link, then exact key, then folded name, then "is this name already
- * claimed"; anything but an unambiguous answer stays undecided.
+ * claimed"; anything but an unambiguous answer stays undecided. D3 gives a
+ * pre-existing raw-key identity precedence over the canonical derived key.
  *
  * @param mention - The bare mention.
  * @param known - Identities the Stack holds.
@@ -128,14 +147,18 @@ function resolveBareMention(
     return matched(mention.ref, aliasTarget, "alias");
   }
 
-  const rawKey = deriveIdentityKey({ name: mention.name });
-  const exact = known.find((identity) => identity.identityKey === rawKey);
-  if (exact !== undefined) {
-    return matched(mention.ref, exact, "identity_key");
-  }
+  const rawMatch = exactMatch(mention.ref, known, deriveIdentityKey({ name: mention.name }));
+  if (rawMatch !== undefined) return rawMatch;
+  const canonicalName = canonicalEntityName(mention.name);
+  const canonicalKey = deriveIdentityKey({ name: canonicalName });
+  const canonicalMatch = exactMatch(mention.ref, known, canonicalKey);
+  if (canonicalMatch !== undefined) return canonicalMatch;
 
-  const folded = normalizeCatalogName(mention.name);
-  const sameName = known.filter((identity) => normalizeCatalogName(identity.name) === folded);
+  const foldedNames = new Set([
+    normalizeCatalogName(mention.name),
+    normalizeCatalogName(canonicalName),
+  ]);
+  const sameName = known.filter((identity) => foldedNames.has(normalizeCatalogName(identity.name)));
   const bares = sameName.filter((identity) => !isDisambiguatedIdentityKey(identity.identityKey));
   const bare = bares[0];
   if (bares.length === 1 && bare !== undefined) {
@@ -144,7 +167,7 @@ function resolveBareMention(
   if (bares.length > 1 || sameName.length > 0) {
     return { status: "undecided", ref: mention.ref, reason: "insufficient_context" };
   }
-  return { status: "new", ref: mention.ref, identityKey: rawKey };
+  return { status: "new", ref: mention.ref, identityKey: canonicalKey };
 }
 
 /**
@@ -166,11 +189,11 @@ function resolveMention(
   // A disambiguated mention is matched by its exact key only. Name folding here
   // would attach it to a homonym, and an alias link here would let an abbreviation
   // override the context the source actually provided.
-  const key = deriveIdentityKey(mention);
-  const exact = known.find((identity) => identity.identityKey === key);
-  if (exact !== undefined) {
-    return matched(mention.ref, exact, "identity_key");
-  }
+  const rawMatch = exactMatch(mention.ref, known, deriveIdentityKey(mention));
+  if (rawMatch !== undefined) return rawMatch;
+  const key = deriveIdentityKey({ ...mention, name: canonicalEntityName(mention.name) });
+  const exact = exactMatch(mention.ref, known, key);
+  if (exact !== undefined) return exact;
   return { status: "new", ref: mention.ref, identityKey: key };
 }
 

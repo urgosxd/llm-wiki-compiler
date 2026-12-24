@@ -113,6 +113,7 @@ import {
   extractGraphFromChunks,
   synthesizeEntityDescriptions,
 } from "../../core/extraction.js";
+import { canonicalEntityName } from "../../core/catalog/canonical-entity.js";
 import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { graphChangeFromCompile } from "../../core/contradiction/changeset.js";
 import { lintCompile } from "../../core/lint/compile-lint.js";
@@ -576,6 +577,12 @@ function extractionOptions(contract: ExtractionContract): ExtractionOptions {
   return Object.freeze({ contract });
 }
 
+/** The key an existing identity holds for the raw name derivation, when one matches (D3). */
+function existingRawKey(name: string, known: readonly KnownIdentity[]): string | undefined {
+  const rawKey = deriveIdentityKey({ name });
+  return known.find((identity) => identity.identityKey === rawKey)?.identityKey;
+}
+
 /**
  * Identity resolution: one key per extracted mention.
  *
@@ -583,7 +590,8 @@ function extractionOptions(contract: ExtractionContract): ExtractionOptions {
  * row instead of opening a sibling (S28, S43). An `undecided` mention — a name the
  * Stack holds under more than one key — falls back to its own bare name key rather
  * than to a guess: the pipeline has no mention-context evidence to disambiguate
- * with, and inventing an anchor would fork an identity out of nothing.
+ * with, and inventing an anchor would fork an identity out of nothing. Under D3 the
+ * fallback also honours a pre-existing raw-key identity before minting a canonical key.
  *
  * @param extraction - The folded extraction result.
  * @param known - Every identity the Stack already holds.
@@ -604,7 +612,8 @@ export function resolveIdentityKeys(
     keys.set(
       normalizeCatalogName(entity.name),
       resolution === undefined || resolution.status === "undecided"
-        ? deriveIdentityKey({ name: entity.name })
+        ? (existingRawKey(entity.name, known) ??
+          deriveIdentityKey({ name: canonicalEntityName(entity.name) }))
         : resolution.identityKey,
     );
   });
