@@ -158,17 +158,19 @@ still match through their label, so human-verified facts keep answering exactly 
 before. Rows that carry a recorded `pending` decision do not, because their stored
 `type` is an extractor proposal and not a classification.
 
-**(c) Enforcing the Stack's declared vocabulary at admission is a query parameter.**
-The `kg` dimension enforces the declaration when no contract is named, and keeps the
-triplets it refuses. Over HTTP, `POST /stacks/:stackId/documents/:docId/ingest` runs
-the `open` contract unless it is given `?ontology_contract=`, which accepts three
-values. `open` takes no verdict from the declaration and refuses nothing, so a narrow
+**(c) Enforcing the Stack's declared vocabulary at admission is a query parameter, and
+an omitted one resolves conditionally.** `POST /stacks/:stackId/documents/:docId/ingest`
+takes `?ontology_contract=`, which accepts three values; when it is omitted the
+contract is resolved from the Stack's declaration - `open` for a Stack that declares an
+ontology, `strict` for a Stack that declares none - and the `kg` dimension resolves the
+same way, so a dimension run with no contract named obeys the same conditional default.
+`open` takes no verdict from the declaration and refuses nothing, so a narrow
 declaration does not close the graph. `strict` runs the enforcing classifier and drops
 the triplet it refuses. `persist` runs that same classifier, refuses nothing, and
 stores both classes, each refused row carrying its class, its reason — one of
 `UNKNOWN_ENTITY_TYPE`, `UNKNOWN_RELATIONSHIP_TYPE`, `SUBJECT_TYPE_NOT_IN_DOMAIN` or
-`OBJECT_TYPE_NOT_IN_RANGE` — and the offending type, which is what the dimension
-already does. See
+`OBJECT_TYPE_NOT_IN_RANGE` — and the offending type. The host `POST /api/ingest` stays
+`persist` with no parameter named. See
 [Stack ontology](/configuration/stack-ontology#choosing-the-admission-contract).
 
 **(d) Relation classification metadata is not on the AKS wire.** The AKS relationship

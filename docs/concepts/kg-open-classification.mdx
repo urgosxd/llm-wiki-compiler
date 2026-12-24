@@ -92,12 +92,13 @@ Two rules follow, and the code enforces both:
 `POST /stacks/:stackId/documents/:docId/ingest` runs these stages in this order
 (`packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts`):
 
-1. **Extract candidates.** Chunk, embed, and extract under the contract the caller
-   named: `open` — the default, taken when `?ontology_contract=` is omitted — discovers
-   names, proposed types and predicates whether or not the catalog declares them,
-   while `strict` and `persist` run the enforcing classifier over those same candidates
-   and differ only in what they do with the triplets it turns away
+1. **Extract candidates.** Chunk, embed, and extract under the resolved admission
+   contract: an omitted `?ontology_contract=` resolves to `open` for a Stack that
+   declares an ontology and to `strict` for a Stack that declares none
    ([Stack ontology](/configuration/stack-ontology#choosing-the-admission-contract)).
+   `open` discovers names, proposed types and predicates whether or not the declaration
+   names them, while `strict` and `persist` run the enforcing classifier over those same
+   candidates and differ only in what they do with the triplets it turns away.
    Entities with no relations are admitted either way.
 2. **Verify evidence.** Each quoted span is located in the stored chunk with
    character offsets, and an unlocatable quote is recorded with null offsets rather

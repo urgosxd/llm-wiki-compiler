@@ -70,6 +70,8 @@ belongs to neither of them.
 | `subtypes` | No | `child IS_A parent` edges between declared entity types |
 | `relationships` | No | Pair constraints: which entity types one relationship may connect |
 | `acyclicRelationshipTypes` | No | Relationship types the declaration asserts acyclic, each one a name in `relationshipTypes` |
+| `entityTypeDescriptions` | No | Object mapping a declared entity type name to a non-empty description: when to use that type |
+| `relationshipTypeDescriptions` | No | Object mapping a declared relationship type name to a non-empty description: when to use that relationship |
 
 Type names are normalised before they are stored: spaces become underscores and
 the result is upper-cased, so `organic organization` is stored as
@@ -77,6 +79,13 @@ the result is upper-cased, so `organic organization` is stored as
 refused, and an empty `entityTypes` or `relationshipTypes` list is refused too -
 it would admit nothing, which is a mistake in the declaration rather than a
 working ontology.
+
+Relationship names carry one alias fold on top of that rule: `IS_PART_OF` is
+stored as `PART_OF` wherever a relationship name is written - in
+`relationshipTypes`, in a constraint's `type`, in a requirement, and as a key of
+`relationshipTypeDescriptions`. The raw predicate the extractor read is preserved
+on the stored triplet; `PART_OF` is the only fold, and entity type names are never
+folded.
 
 A pair constraint is `{ "type", "domains", "ranges" }`, where only `type` is
 required:
@@ -113,6 +122,15 @@ unknown, never acyclic, so a Stack that declares nothing here gets a refusal fro
 `A10` instead of a clean zero - an empty list is the default, not permission. A
 superseded relationship is a retracted claim rather than a live edge, so it never
 participates in a cycle.
+
+`entityTypeDescriptions` and `relationshipTypeDescriptions` are optional. Each is
+an object mapping a type name you declared to one non-empty sentence saying when
+that type applies; every name must appear in the matching declared list. They are
+the vocabulary policy a strict extraction reads, described under
+[what a declared Stack gains from `strict`](#what-a-declared-stack-gains-from-strict).
+A declaration that omits both keys is stored and echoed exactly as written - the
+keys are omitted rather than written as empty objects, so a declaration written
+before they existed serialises byte-identically to before.
 
 ## Create a Stack with a declaration
 
@@ -163,8 +181,9 @@ curl -X PATCH http://localhost:8000/stacks/$STACK_ID \
 ```
 
 `PATCH` is partial. A field you omit keeps its current value, while an explicit
-`null` clears the declaration, which returns the Stack to the default ontology at
-the next ingest. The updatable fields are `name`, `description`, `scope`,
+`null` clears the declaration, which returns the Stack to the default ontology -
+and, with no `ontology_contract` named, to the `strict` default - at the next
+ingest. The updatable fields are `name`, `description`, `scope`,
 `compilation_strategy`, `synthesize_descriptions`, and `ontology`. The path
 parameter is the Stack `uuid`; `GET /stacks` lists them.
 
@@ -176,8 +195,9 @@ parameter is the Stack `uuid`; `GET /stacks` lists them.
 
 ## What ingest does with the declaration
 
-Under the endpoint's default `open` contract, extraction is **oriented** by the
-declaration, not filtered by it. The `entityTypes` and `relationshipTypes` lists reach
+Under the `open` contract - what an absent `ontology_contract` resolves to when the
+Stack declares an ontology - extraction is **oriented** by the declaration, not
+filtered by it. The `entityTypes` and `relationshipTypes` lists reach
 the model inside the extraction tool schema, and the prompt presents them as the
 vocabulary this Stack already uses. What comes back is not then checked against them
 for admission:
@@ -211,13 +231,17 @@ lost them.
 
 ### Choosing the admission contract
 
-**A narrow declaration does not close the graph by default, and the contract is a
-query parameter.** `POST /stacks/:stackId/documents/:docId/ingest` takes
-`?ontology_contract=`, which accepts three values:
+**The contract is a query parameter, and an omitted one resolves conditionally.**
+`POST /stacks/:stackId/documents/:docId/ingest` takes `?ontology_contract=`, which
+accepts three values. When you omit it, the contract is resolved where the Stack's
+declaration is read: **`open` for a Stack that declares an ontology, `strict` for a
+Stack that declares none.** The `kg` dimension resolves the same way, so a dimension
+run with no contract named obeys the same conditional default.
 
 | `ontology_contract` | What happens to a triplet the declaration turns away |
 | --- | --- |
-| `open`, or omitted | Nothing. No ontology verdict is taken, nothing is refused, and every extracted triplet is stored. This is the default |
+| omitted | Resolved from the Stack's declaration: `open` when the Stack declares an ontology, `strict` when it declares none |
+| `open` | Nothing. No ontology verdict is taken, nothing is refused, and every extracted triplet is stored |
 | `strict` | The enforcing classifier runs and the refused triplet is **dropped**, so it produces no row |
 | `persist` | The enforcing classifier runs, nothing is refused, and both classes are stored |
 
@@ -225,11 +249,15 @@ A refused row under `persist` carries its class, its reason and the type that ca
 it. The reason is one of `UNKNOWN_ENTITY_TYPE`, `UNKNOWN_RELATIONSHIP_TYPE`,
 `SUBJECT_TYPE_NOT_IN_DOMAIN` or `OBJECT_TYPE_NOT_IN_RANGE`.
 
-**`persist` is the contract the `kg` dimension already runs.** A dimension run with no
-contract named enforces the declaration and keeps what it refuses, so the same
-document and the same ontology produce the same class counts through the dimension and
-through this endpoint with `ontology_contract=persist`. That equivalence is why the
-value exists; `open` and `strict` behave exactly as they always did.
+**`persist` is the contract the host `/api/ingest` runs.** A host ingest with an absent
+`?ontology_contract=` enforces the Stack's declaration and keeps what it refuses, and
+that value is settled before any Stack lookup, so it reports `persist` whatever the
+Stack declares. The `kg` dimension instead follows the conditional default above. The
+same document and the same ontology therefore produce the same class counts through a
+dimension run named `persist`, through this endpoint with
+`ontology_contract=persist`, and through the host route with no parameter. That
+equivalence is why the value exists; explicit `open` and `strict` behave exactly as
+they always did.
 
 The document's `audit.ontology` section still counts the triplets the declaration
 turned away, with its `reason_codes` and up to five `samples` naming the
@@ -237,14 +265,91 @@ turned away, with its `reason_codes` and up to five `samples` naming the
 marks the endpoint that carries the refused type, so the rejected-row count is read
 from the audit together with the endpoints, never from the audit alone.
 
+### What a declared Stack gains from `strict`
+
+**A declared Stack stays open unless you ask for `strict`.** Send
+`?ontology_contract=strict` on the document ingest, or set `contract: "strict"` on a
+dimension run, and three things change for that run:
+
+- **The tool schema becomes a closed enum.** The extraction tool the model fills in
+  carries your `entityTypes` and `relationshipTypes` as an enum, so a proposal outside
+  the declaration is refused before any row is written. Under `open` the same lists
+  are orientation only.
+- **The prompt carries when-to-use guidance.** When the declaration describes types,
+  the strict prompt renders a *Type guidance (when to use each declared type)* block
+  with one `- TYPE: sentence` line per described entity and relationship type, plus an
+  *Examples* block of triplets the declaration itself admits. Descriptions reach the
+  prompt; the tool schema enum carries names only. A declaration without descriptions
+  renders the prompt exactly as before. The `open` path gains no guidance.
+- **The pair constraints are enforced at admission.** A triplet whose subject type is
+  outside the relationship's `domains` or whose object type is outside its `ranges` is
+  refused and dropped, and so is one naming an undeclared type.
+
+With no declaration stored the strict enum is the default vocabulary below. At any
+point `?ontology_contract=open` on the same Stack returns it to orientation-only
+extraction, and `?ontology_contract=persist` stores both classes instead of dropping
+the refused one.
+
+### A declared Stack closed by default: a future decision, not implemented
+
+A declared Stack still runs `open` when no contract is named; closing it by default
+(option A) is recorded as a future decision and is **not** today's behaviour. If it
+lands, every declared Stack begins refusing and dropping triplets its declaration
+turns away on the next run with no parameter changed, so it needs migration notes
+before it ships:
+
+- every declared Stack must be checked for extraction candidates that sit outside its
+  declaration today - under `open` those rows exist, and under a closed default they
+  would stop being written;
+- a Stack that wants the current behaviour must be able to name it, so
+  `?ontology_contract=open` has to stay accepted permanently, and a job created before
+  the change keeps the contract it was created under;
+- the default vocabulary and its constraints must be re-checked against the corpora
+  that will flip, because a constraint that refuses a defensible sentence costs both
+  endpoints of that triplet;
+- the change would be announced per release with the list of refusal reasons a caller
+  can newly receive.
+
 ## When no declaration is stored
 
-An unconfigured Stack extracts against the default ontology: 16 entity types
-(`COMPANY`, `PERSON`, `ORGANIZATION`, `TEAM`, `ROLE`, `PRODUCT`, `TECHNOLOGY`,
-`SYSTEM`, `PROCESS`, `DOCUMENT`, `REQUIREMENT`, `DECISION`, `CONCEPT`, `EVENT`,
-`LOCATION`, `TIME`), 20 relationship types, three constrained pairs (`EMPLOYS`,
-`WORKS_AT`, `OWNS`) and no subtypes. That default is orientation only, and it also
-holds for classification when neither `type_catalog` nor `ontology` is set.
+An unconfigured Stack extracts against the default ontology and, with no
+`ontology_contract` named, runs **`strict`** against it: the default vocabulary is the
+closed enum the extractor sees, the prompt renders its when-to-use guidance, and a
+triplet outside it or against a constraint is dropped. The same default also holds for
+classification when neither `type_catalog` nor `ontology` is set.
+
+The default vocabulary is 21 entity types and 28 relationship types:
+
+| Kind | Count | Names |
+| --- | --- | --- |
+| Entity types | 21 | `COMPANY`, `PERSON`, `ORGANIZATION`, `TEAM`, `ROLE`, `PRODUCT`, `TECHNOLOGY`, `SYSTEM`, `PROCESS`, `DOCUMENT`, `REQUIREMENT`, `DECISION`, `CONCEPT`, `EVENT`, `LOCATION`, `TIME`, `CODE`, `DIAGRAM`, `STATE`, `PRECONDITION`, `ORDER` |
+| Relationship types | 28 | `EMPLOYS`, `WORKS_AT`, `OWNS`, `GOVERNS`, `PART_OF`, `HAS`, `USES`, `USED_FOR`, `USED_BY`, `WORKED_ON`, `DEPENDS_ON`, `PRODUCES`, `REQUIRES`, `TRIGGERS`, `SUPPLIES`, `ACQUIRES`, `DOCUMENTS`, `LOCATED_IN`, `IS_A`, `HAS_ALIAS`, `CONTAINS`, `ACTS_IN`, `CHECKS`, `MONITORS`, `SEQUENCES`, `PRECEDES`, `CONSTRAINS`, `DEFINES` |
+
+Eight of the 28 relationships carry a pair constraint on the subject side;
+every range is left open unless the row says otherwise:
+
+| Relationship | Domains | Ranges |
+| --- | --- | --- |
+| `EMPLOYS` | `COMPANY`, `ORGANIZATION`, `TEAM` | `PERSON` |
+| `WORKS_AT` | `PERSON` | `COMPANY`, `ORGANIZATION`, `TEAM` |
+| `OWNS` | `COMPANY`, `ORGANIZATION`, `PERSON`, `TEAM` | `PRODUCT`, `SYSTEM`, `DOCUMENT` |
+| `ACTS_IN` | `PERSON`, `ROLE`, `TEAM`, `ORGANIZATION`, `SYSTEM` | any |
+| `CHECKS` | `PERSON`, `ROLE`, `TEAM`, `ORGANIZATION`, `SYSTEM` | any |
+| `MONITORS` | `PERSON`, `ROLE`, `TEAM`, `ORGANIZATION`, `SYSTEM` | any |
+| `CONSTRAINS` | `REQUIREMENT`, `DOCUMENT`, `DECISION`, `PRECONDITION`, `ORDER` | any |
+| `SEQUENCES` | `ORDER`, `PROCESS`, `DOCUMENT`, `DECISION` | any |
+
+The remaining 20 relationships are deliberately unconstrained. `PART_OF`, `HAS` and
+`IS_A` are genuine-structural only - a component inside a whole, a whole holding what
+it owns, a subtype - and their default descriptions say so; `PART_OF` also folds the
+`IS_PART_OF` alias on the way in. `CONTAINS`, `PRECEDES`, `DEFINES`, `TRIGGERS`,
+`GOVERNS`, `USES`, `USED_FOR`, `USED_BY`, `WORKED_ON`, `DEPENDS_ON`, `PRODUCES`,
+`REQUIRES`, `SUPPLIES`, `ACQUIRES`, `DOCUMENTS`, `LOCATED_IN` and `HAS_ALIAS` stay
+open because a defensible sentence exists for almost any pair.
+
+The default carries no subtypes, and every one of its types has a when-to-use
+description, so a strict run against it renders the same guidance block a declared
+Stack does when it describes its types.
 
 Declaring your own ontology replaces that orientation entirely. Because a Stack that
 has an ontology and no `type_catalog` is classified against a catalog **derived from
@@ -255,9 +360,11 @@ of rejected ones.
 ## Verify it took effect
 
 `GET /stacks/:stackId` returns the stored declaration exactly as it was written:
-type names normalised, `subtypes`, `relationships` and `acyclicRelationshipTypes`
-always present (empty lists when you declared none), and `null` when the Stack has
-none:
+type names normalised (relationship names with `IS_PART_OF` folded onto `PART_OF`),
+`subtypes`, `relationships` and `acyclicRelationshipTypes` always present (empty lists
+when you declared none), `entityTypeDescriptions` and `relationshipTypeDescriptions`
+echoed when you declared them and absent when you did not, and the whole field `null`
+when the Stack has none:
 
 ```bash
 curl -sS http://localhost:8000/stacks/$STACK_ID -H "X-API-Key: $AKS_API_KEY"
@@ -265,8 +372,11 @@ curl -sS http://localhost:8000/stacks/$STACK_ID -H "X-API-Key: $AKS_API_KEY"
 
 Ingest reads the same row on every run: the `kg` dimension resolves the Stack's
 declaration from `stacks.ontology`, falls back to the default when the column is
-`null`, and hands the result to extraction. A library caller that passes an
-ontology explicitly overrides the stored one for that run.
+`null`, and hands the result to extraction. That one read also settles an absent
+`ontology_contract`: `open` when the row carried a declaration, `strict` when it fell
+back to the default. A library caller that passes an ontology explicitly overrides the
+stored one for that run, and that ontology counts as declared, so an absent contract
+resolves to `open`.
 
 ## Refused declarations
 
@@ -315,6 +425,12 @@ or type:
 | Constraint naming an undeclared entity type | `ontology "relationships" domains references "TEAM", which is not declared in "entityTypes"` |
 | `acyclicRelationshipTypes` not a list | `ontology field "acyclicRelationshipTypes" must be an array` |
 | Acyclic name not declared as a relationship type | `ontology "acyclicRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"` |
+| `entityTypeDescriptions` not an object | `ontology field "entityTypeDescriptions" must be an object mapping type names to descriptions` |
+| `relationshipTypeDescriptions` not an object | `ontology field "relationshipTypeDescriptions" must be an object mapping type names to descriptions` |
+| Description key normalises to nothing | `each entry of "entityTypeDescriptions" must name a type` - and the same message naming `"relationshipTypeDescriptions"` |
+| Description value not a non-empty string | `each entry of "entityTypeDescriptions" must have a non-empty string description` - and the same message naming `"relationshipTypeDescriptions"` |
+| Same type described twice | `ontology "entityTypeDescriptions" describes "COMPANY" more than once` - and the same message naming `"relationshipTypeDescriptions"` |
+| Description of an undeclared type | `ontology "entityTypeDescriptions" describes "STARTUP", which is not declared in "entityTypes"` - and the twin naming `"relationshipTypeDescriptions"` and `"relationshipTypes"` |
 | Declaration is not a JSON object | Refused by the body's shape check before ontology validation runs, so this entry is a `dict_type` rather than a `value_error`: `{"type":"dict_type","msg":"Input should be a valid dictionary","loc":["body","ontology"]}` |
 
 `ontology must be a JSON object` is not reachable over HTTP. The shape check has
@@ -326,10 +442,10 @@ validator, so that message only appears when library code calls
 
 To state it once, because it is the mistake this page exists to prevent:
 
-- Entity types, relationship types, pair constraints, subtype edges, and acyclic
-  relationship types come from the Stack's `ontology` column, written through
-  `POST /stacks` and `PATCH /stacks/:stackId`. There is no variable, flag, or
-  project file that sets them.
+- Entity types, relationship types, pair constraints, subtype edges, acyclic
+  relationship types, and the optional type descriptions come from the Stack's
+  `ontology` column, written through `POST /stacks` and `PATCH /stacks/:stackId`.
+  There is no variable, flag, or project file that sets them.
 - `LLMWIKI_DIMENSIONS` selects which dimensions an ingest writes. It does not
   configure what those dimensions extract, and setting it is what activates the
   `kg` dimension in the first place:
