@@ -45,6 +45,7 @@ import {
 } from "../core/extraction-harness.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { buildApp } from "../routes/ingest/compile-verdict-refusal-fixtures.js";
+import { OPEN_QUERY } from "../routes/ingest/ingest-compile-helpers.js";
 import {
   compileUrl,
   createDocument,
@@ -133,8 +134,9 @@ async function compiledStack(confidence = 0.9): Promise<{ stackId: string; docum
   enableEngineTransport(systemOne(confidence));
   setToolResponse([extraction]);
   // The compile REFUSES a grave judgement (`409 compile_withheld_by_contradiction`) and stores
-  // every row of it, so the rows below exist either way; what this helper needs is the rows.
-  const compiled = await request(app).post(compileUrl(stackId, documentId));
+  // every row of it, so the rows below exist either way; what this helper needs is the rows. The
+  // Stack declares no ontology, so the compile names `open` to keep the fixture's free-form types.
+  const compiled = await request(app).post(compileUrl(stackId, documentId, OPEN_QUERY));
   expect([200, 409]).toContain(compiled.status);
   return { stackId, documentId };
 }

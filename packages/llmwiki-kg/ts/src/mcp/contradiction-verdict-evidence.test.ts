@@ -60,6 +60,7 @@ import {
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { createDocumentsRouter } from "../routes/documents.js";
 import { createIngestRouter } from "../routes/ingest.js";
+import { OPEN_QUERY } from "../routes/ingest/ingest-compile-helpers.js";
 import { createStacksRouter } from "../routes/stacks.js";
 import {
   compileUrl,
@@ -160,7 +161,9 @@ async function ingestAndCompile(
   await request(app).post(ingestUrl(stackId, documentId)).expect(200);
   enableEngineTransport(mildAnswer());
   setToolResponse([extraction]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  // The Stack declares no ontology, so the conditional default would be `strict` and drop the
+  // fixture's free-form types; this suite reads claim evidence over them, so it names `open`.
+  await request(app).post(compileUrl(stackId, documentId, OPEN_QUERY)).expect(200);
 }
 
 /**
