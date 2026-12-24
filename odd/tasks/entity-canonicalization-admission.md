@@ -1,7 +1,7 @@
 # Feature: entity canonicalization at extraction admission
 
 Branch: `feat/entity-canonicalization-admission` · Base: `main` @ `45f3c0bd6698f828ada51903bf6323df42e5cc0b`
-Status: in progress
+Status: complete (verified at a8dd62ee6cde46fa56844b71986cf02d8937027f)
 
 ## Specs
 
@@ -22,11 +22,11 @@ S5. Tests (RED -> GREEN), deterministic, public interface only:
 
 ## Tasks
 
-- T1 (S1-S5) Route: gentle-ai-worker. Author this feature document. Status: done (observed proof in L2). Commit: pending close-out.
-- T2 (S1-S5) Route: gentle-ai-worker. Implement `canonicalEntityName` + catalog map + admission seams (`compile-chunks.ts`/`resolve.ts`, `declaredIdentityKey`, entity and endpoint names), RED -> GREEN tests (a)-(e), and doc updates (`docs/configuration/kg-type-catalog.mdx`, `docs/configuration/stack-ontology.mdx`). Status: done (observed proof in L3-L5). Commit: pending close-out.
-- T3 (S1-S5) Route: gentle-ai-verify. Independent verification: gates, full suite vs base `45f3c0bd`, per-S verdict. Verification-only (no source commit).
-- T4 (S1-S5) Route: gentle-ai-worker. Close-out: fill every `Commit:` with the real SHA, record verdicts in `## Log`. Commit: pending close-out.
-- T5 (S1-S5) Route: gentle-ai-worker. Fix slice for T3 blockers: D5 display rule, idempotent prefix stripping, remove unused declaredEndpointByName, de-duplicate admission tests, commit verifier probes. Status: done (observed proof in L6). Commit: pending close-out.
+- T1 (S1-S5) Route: gentle-ai-worker. Author this feature document. Status: done (observed proof in L2). Commit: c5113631f4b598902a0c54355f65064184a3d055.
+- T2 (S1-S5) Route: gentle-ai-worker. Implement `canonicalEntityName` + catalog map + admission seams (`compile-chunks.ts`/`resolve.ts`, `declaredIdentityKey`, entity and endpoint names), RED -> GREEN tests (a)-(e), and doc updates (`docs/configuration/kg-type-catalog.mdx`, `docs/configuration/stack-ontology.mdx`). Status: done (observed proof in L3-L5). Commit: 783a5cd634f4d74c447628c480b103c7a4f854d2.
+- T3 (S1-S5) Route: gentle-ai-verify. Independent verification: gates, full suite vs base `45f3c0bd`, per-S verdict. Verification-only (no source commit). Status: done; Verdict: S1-S5 met; Verified head: a8dd62ee6cde46fa56844b71986cf02d8937027f; Verification-only (no source commit).
+- T4 (S1-S5) Route: gentle-ai-worker. Close-out: fill every `Commit:` with the real SHA, record verdicts in `## Log`. Status: done; Commit: this commit.
+- T5 (S1-S5) Route: gentle-ai-worker. Fix slice for T3 blockers: D5 display rule, idempotent prefix stripping, remove unused declaredEndpointByName, de-duplicate admission tests, commit verifier probes. Status: done (observed proof in L6). Commit: a8dd62ee6cde46fa56844b71986cf02d8937027f.
 
 ## Log
 
@@ -128,3 +128,11 @@ Blocker 3 — `fallow:kg` exit 1 (1 dead-code + 2 duplication introduced)
 Observed fix evidence: D5 display rule implemented in `canonicalEntityDisplayName` and repeated prefix stripping in `canonicalEntityName`; pure and admission D5/idempotence assertions plus the verifier probes committed to `core/catalog/canonical-entity.test.ts` and `core/canonical-entity-admission.test.ts`. RED before D5: focused 3 files -> 7 failed / 18 passed of 25; GREEN after: 3 files / 25 tests passed (pure 13, existing-identity 1, admission 11). The first 17-file re-run still showed 17 failures because `persistClassification` looks decision names up by raw lower-case spelling while the canonical map key is accent-folded; added `EntityLookupMap` in `document-consolidation.ts` (entries remain canonical; `get` falls back to raw/display lower aliases) so the 11 full-suite files plus the 6 earlier files pass: 17 files / 122 tests passed, 0 failed. `core` suite: 231 test files / 1881 tests passed, 0 failed; `test/no-generic-graph-mutation.test.ts`: 1 file / 15 tests passed; `tsc --noEmit`, `typecheck:kg` (869 files, 0 diagnostics), `typecheck:foundation` exit 0; `lint` exit 1 with only the 9 pre-existing max-lines keys and no new violation; `FALLOW_BASE=45f3c0bd pnpm run fallow:kg` exit 0 (0 dead-code, 0 complexity, 0 duplication introduced) after removing `declaredEndpointByName` (`grep` confirms no consumer remains) and de-duplicating the admission tests; `FALLOW_BASE=45f3c0bd pnpm run fallow:ci` exit 0. Docs `stack-ontology.mdx` and `kg-type-catalog.mdx` updated to D5 and repeated prefix stripping. No path outside the allowed edit surfaces was touched; no commit made by this worker.
 
 **L7** — T5 advisories closed: `docs/concepts/kg-open-classification.mdx` now states leading `estado `/`status ` prefixes are removed repeatedly while a remainder stays; `EntityLookupMap.has` now mirrors `get` (`super.has(key) || aliases.has(key)`), pinned by `expect(observed.names.has("active")).toBe(true)` in the D3 admission case. Re-verification after the closure: focused 3 files / 25 tests passed; `core` suite 231 test files / 1881 tests passed; `tsc --noEmit` exit 0; `typecheck:kg` 869 files / 0 diagnostics exit 0; `lint` exit 1 with only the 9 pre-existing max-lines keys; `FALLOW_BASE=45f3c0bd pnpm run fallow:kg` exit 0 with 0 introduced. No commit made by this worker.
+
+**L8** — T3 re-verification and T4 close-out on `feat/entity-canonicalization-admission`, base `45f3c0bd6698f828ada51903bf6323df42e5cc0b`, verified head `a8dd62ee6cde46fa56844b71986cf02d8937027f`.
+
+- Independent verifier verdict (`gentle-ai-verify`, not the implementer): S1 met, S2 met, S3 met, S4 met, S5(a) met, S5(b) met, S5(c) met, S5(d) met, S5(e) met; D3 met, D4 met, D5 met; D2 display branch superseded by D5 (history preserved in L3).
+- Gates (exit): `tsc --noEmit` 0; `typecheck:tests` 1 (the two known pre-existing base entries: `packages/wiki/src/ingest/web-error-redaction.test.ts` 1 diagnostic exceeds baseline 0, and `test/viewer-graph.test.ts` diagnostics decreased from 11 to 0; both files untouched by this feature); `typecheck:kg` 0 (869 files, 0 diagnostics); `typecheck:foundation` 0; `lint` 1 (exactly the 9 pre-existing max-lines keys, no new key); `FALLOW_BASE=45f3c0bd fallow:ci` 0 (0 introduced); `FALLOW_BASE=45f3c0bd fallow:kg` 0 (0 introduced, non-vacuous, dupes baseline untouched); `build` 0.
+- Full suite (`corepack pnpm exec turbo run test --filter=//`, detached, live pgvector:pg16 container, `LLMWIKI_TEST_ALLOW_NO_DATABASE` never set): exit 0, `Tasks: 1 successful, 1 total`, 13m26s; Test Files 1449 passed | 4 skipped (1453); Tests 10451 passed | 5 skipped (10456); 0 failed. Base `45f3c0bd`: Test Files 1446 passed | 4 skipped (1450); Tests 10426 passed | 5 skipped (10431); 0 failed — delta exactly +3 files / +25 tests (the feature's tests). Run dir: `/tmp/entity-canonicalization-t3-run/` (`full-suite-t3b.log`); log path for focus runs in the same dir (`focused-3-t3b.log`).
+- FAILED: none. SKIPPED: the 4 pre-existing files / 5 tests identical to base (`test/fixtures/hatch-worker-env-probe.test.ts` 1, `routes/aks-gateway.test.ts` 1, `routes/ingest-gateway.test.ts` 1, `routes/pages-gateway.test.ts` 2). PENDING: none.
+- Work-unit commits: T1 `c5113631f4b598902a0c54355f65064184a3d055`; T2 `783a5cd634f4d74c447628c480b103c7a4f854d2`; T5 `a8dd62ee6cde46fa56844b71986cf02d8937027f`; T4 this commit. Branch not pushed.
