@@ -103,8 +103,12 @@ Two rules follow, and the code enforces both:
 2. **Verify evidence.** Each quoted span is located in the stored chunk with
    character offsets, and an unlocatable quote is recorded with null offsets rather
    than dropped.
-3. **Resolve identities.** Known identity keys come in, and one key per mention goes
-   out. Homonyms are kept apart rather than merged; the
+3. **Resolve identities.** Incoming entity names are canonicalized first — trim,
+   lower-case, accent stripping, leading `estado `/`status ` prefixes removed
+   repeatedly while a remainder stays, and a small es/en map to an already-stored
+   canonical name ([Stack ontology](/configuration/stack-ontology#entity-name-canonicalization-at-admission)).
+   Known identity keys come in, and one key per mention goes out. Homonyms are kept
+   apart rather than merged; a matched identity keeps its stored key verbatim. The
    [migration runbook](/guides/kg-classification-migration#the-cost-of-keeping-homonyms-apart)
    records what a row that lost a migration-time collision keeps, and what it stops
    receiving.

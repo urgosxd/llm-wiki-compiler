@@ -216,6 +216,46 @@ the classifier is asked against is decided in this order — the Stack's
 `type_catalog`, then a catalog derived from this `ontology` column, then the
 documented default. See [KG type catalog](/configuration/kg-type-catalog).
 
+## Entity-name canonicalization at admission
+
+Before an identity key is derived, an incoming entity name is canonicalized by a
+rule independent of the ontology declaration and the type catalog:
+
+1. trim and lower-case;
+2. strip accents through Unicode NFD normalization and removal of combining marks;
+3. strip leading `estado ` or `status ` prefixes repeatedly while the remainder is non-empty;
+4. map the exact result through a small es/en list — `active`, `activation`, `activar`,
+   `become active`, `becomes active`, `status active` → `activo` — and otherwise keep
+   the normalized surface.
+
+The rule is idempotent and deliberately narrow: bare `status` and `estado` stay as
+they are, unmapped names keep their normalized form, and `activación` folds to
+`activacion`, not to `activo`. A mapped target is always a name the graph already
+stores canonically (`activo`), so the canonicalized admission joins that existing
+row; an existing row's `identity_key` is never recalculated or updated.
+
+The stored display spelling folds accents and case in the identity key but never
+rewrites the spelling for those folds alone: only a leading status prefix strip or a
+map hit stores the canonical form. `Comité de Cambios` keeps display
+`Comité de Cambios` with identity key `comite de cambios`, `José` keeps `José` with
+`jose`, `activación` keeps `activación` with `activacion`, and `Alpha` keeps
+`Alpha` with `alpha`; `Active` and `estado Activo` store display and key `activo`.
+
+A pre-existing identity whose stored key predates this canonicalization keeps its
+identity and key verbatim: admission resolves a mention against existing identities
+with the raw name derivation first (`Active` matches a legacy `active` row, `José`
+matches `josé`), and only when no raw-key identity matches does the canonical derived
+key apply, including joining an already-stored canonical row such as `activo`.
+
+Relationship endpoint resolution against the event log accepts the endpoint's
+canonical key first and its raw pre-change name key as a fallback; when both nodes
+exist, the one the entity admission resolved to wins. An endpoint is refused only
+when no declared log node matches either key.
+
+Relationship endpoint names (`fromEntityName` and `toEntityName`) canonicalize with
+the entity, because they name entities. A relationship's `type` and `predicate` are
+never canonicalized: the verb stays byte-for-byte what the source said.
+
 The run reports what it saw outside the vocabulary rather than hiding it. The
 document's `audit` blob carries an `open` section with `outside_catalog` (how many
 candidates fell outside), `kinds` of mismatch, up to five `samples`, a `structural`

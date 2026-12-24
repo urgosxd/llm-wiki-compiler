@@ -95,8 +95,19 @@ or `inverse`; constraints are always declared in canonical reading order, so
 
 Names are compared after one normalization — trim, collapse whitespace and hyphen
 runs to `_`, lower-case — so `Role`, `role` and `Role ` are one name. Nothing else
-folds: no stemming, no plural folding, no accent stripping, no synonyms.
+folds in the catalog: no stemming, no plural folding, no accent stripping, no synonyms.
 `Processes` does not resolve to `Process` unless the catalog declares that alias.
+
+One canonicalization sits outside the catalog document: at extraction admission,
+incoming entity **names** are canonicalized before an identity key is derived. It
+trims and lower-cases, strips accents through Unicode NFD normalization, strips
+leading `estado ` or `status ` prefixes repeatedly while a remainder stays, and maps
+a small es/en list (`active`, `activation`, `activar`, `become active`,
+`becomes active`, `status active`) to the already-stored canonical name `activo`.
+Accents and case fold in the identity key without rewriting the stored display
+spelling; only a prefix strip or a map hit stores the canonical display form. That
+rule is admission-time only, is not part of `stacks.type_catalog`, and carries no
+catalog version bump.
 
 ## A complete worked example
 
@@ -274,7 +285,8 @@ declaration that cannot be honoured is refused with a message naming the field:
 
 Bump `version` whenever you change anything in the document, including an alias you
 only add. Stored decisions record the version they were produced under, which is how a
-later sweep finds the rows a vocabulary change invalidated:
+later sweep finds the rows a vocabulary change invalidated. Entity-name
+canonicalization at admission is not part of the document and does not bump it:
 
 1. Write the new `stacks.type_catalog`.
 2. Run [`POST /stacks/:stackId/reclassify`](/configuration/kg-classification#reclassify-stored-rows)

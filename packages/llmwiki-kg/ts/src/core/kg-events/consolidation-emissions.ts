@@ -38,12 +38,13 @@
 import type { DatabaseHandle } from "@repo/foundation";
 import { sql } from "drizzle-orm";
 
+import { canonicalEntityName } from "../catalog/canonical-entity.js";
 import { deriveIdentityKey } from "../identity/key.js";
 import { forceColumnsOf } from "../relationship-edge-slot.js";
 import type { SupportBearingNames } from "../graph-support.js";
 import type { ConsolidationEntity, ConsolidationRelationship } from "../document-consolidation.js";
 import {
-  declaredEndpointByName,
+  declaredEndpointByKeys,
   declaredNodesByName,
   foldedStack,
 } from "./declared-ids.js";
@@ -66,16 +67,21 @@ import type { DeclarationFacts, EdgeClaim } from "./vocabulary.js";
  * names no identity — which is how the trigger always read it too.
  *
  * @param entity - One extracted entity, with the key its caller resolved if it resolved one.
+ * @param existingKeys - Keys the Stack already holds; a raw-key match takes precedence under D3.
  * @returns The key the row must carry, and the key its `NodeDeclared` states.
  */
-export function declaredIdentityKey(entity: {
-  readonly name: string;
-  readonly identityKey?: string;
-}): string {
+export function declaredIdentityKey(
+  entity: {
+    readonly name: string;
+    readonly identityKey?: string;
+  },
+  existingKeys?: { readonly has: (key: string) => boolean },
+): string {
   const supplied = entity.identityKey;
-  return supplied === undefined || supplied.trim() === ""
-    ? deriveIdentityKey({ name: entity.name })
-    : supplied;
+  if (supplied !== undefined && supplied.trim() !== "") return supplied;
+  const rawKey = deriveIdentityKey({ name: entity.name });
+  if (existingKeys?.has(rawKey) === true) return rawKey;
+  return deriveIdentityKey({ name: canonicalEntityName(entity.name) });
 }
 
 /**
@@ -237,12 +243,12 @@ export async function declaredEndpoints(
   relationships: readonly ConsolidationRelationship[],
   known: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, DeclaredEndpoint>> {
-  // Lower-cased key → the way the DOCUMENT spelled it, kept so a refusal quotes an actionable name
-  // rather than the folded key it was looked up by.
+  // Canonical endpoint key → the way the DOCUMENT spelled it, kept so a refusal quotes an actionable
+  // name rather than the canonical key it was looked up by.
   const spelled = new Map<string, string>();
   for (const relationship of relationships) {
     for (const name of [relationship.fromEntityName, relationship.toEntityName]) {
-      const key = name.toLowerCase();
+      const key = canonicalEntityName(name);
       if (!spelled.has(key)) spelled.set(key, name);
     }
   }
@@ -253,9 +259,36 @@ export async function declaredEndpoints(
   for (const [key, name] of inScope) {
     const entityId = known.get(key) ?? "";
     const repair = await repairFor(tx, stackId, entityId);
-    resolved.set(key, declaredEndpointByName(declared, name, repair));
+    const keys = endpointLookupKeys(declared, key, name, entityId);
+    resolved.set(key, declaredEndpointByKeys(declared, keys, entityId, name, repair));
   }
   return resolved;
+}
+
+/**
+ * Candidate log keys for one endpoint: canonical first, raw pre-change name key second (D4).
+ *
+ * When both keys name a declared node, the node whose id is the D3-winning entity is tried first.
+ *
+ * @param declared - The log's nodes, keyed by lower-cased display name.
+ * @param canonicalKey - Canonical endpoint key.
+ * @param name - The endpoint as the document spelled it.
+ * @param entityId - The row id the entity pass resolved for this endpoint.
+ * @returns Candidate keys in lookup order.
+ */
+function endpointLookupKeys(
+  declared: ReadonlyMap<string, KgNodeState>,
+  canonicalKey: string,
+  name: string,
+  entityId: string,
+): readonly string[] {
+  const rawKey = deriveIdentityKey({ name });
+  if (rawKey === canonicalKey) return [canonicalKey];
+  const canonicalNode = declared.get(canonicalKey);
+  const rawNode = declared.get(rawKey);
+  return rawNode?.id === entityId && canonicalNode?.id !== entityId
+    ? [rawKey, canonicalKey]
+    : [canonicalKey, rawKey];
 }
 
 /**

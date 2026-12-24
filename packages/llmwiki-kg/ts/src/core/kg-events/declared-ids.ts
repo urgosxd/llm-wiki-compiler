@@ -176,26 +176,35 @@ function declaredEndpointOf(
 }
 
 /**
- * One endpoint NAMED BY THE DOCUMENT — the write path's shape — resolved from the log.
+ * One endpoint resolved by candidate keys in order, then by its D3-winning row id.
  *
- * @param declared - The log's nodes, keyed by lower-cased name ({@link declaredNodesByName}).
- * @param name - The endpoint as the document spelled it.
- * @param repair - What to do about each deficiency, computed by the caller that can name it.
+ * The canonical key is tried first and the pre-change raw name key second (D4); the row id is the
+ * last resort so an endpoint an entity admission resolved under D3 never refuses merely because the
+ * log declares it under a legacy spelling. A missing match still refuses by the document's spelling.
+ *
+ * @param declared - The log's nodes, keyed by lower-cased display name.
+ * @param keys - Candidate keys in priority order.
+ * @param entityId - The row id the entity pass resolved for this endpoint.
+ * @param endpoint - The endpoint as the document spelled it, quoted on refusal.
+ * @param repair - What to do about each deficiency.
  * @returns The endpoint's identity and id.
- * @throws {Error} When the log cannot state either, naming the endpoint and the repair.
  */
-export function declaredEndpointByName(
+export function declaredEndpointByKeys(
   declared: ReadonlyMap<string, KgNodeState>,
-  name: string,
+  keys: readonly string[],
+  entityId: string,
+  endpoint: string,
   repair: EndpointRepair = GENESIS_REPAIR,
 ): DeclaredEndpoint {
-  return declaredEndpointOf(declared.get(name.toLowerCase()), name, repair);
+  const matched = keys.map((key) => declared.get(key)).find((node) => node !== undefined);
+  const node = matched ?? [...declared.values()].find((candidate) => candidate.id === entityId);
+  return declaredEndpointOf(node, endpoint, repair);
 }
 
 /**
  * One endpoint the BACKFEED's shape resolves: the log declares it, or the caller gets `undefined`.
  *
- * The difference from {@link declaredEndpointByName} is the caller's knowledge, not the log's: the
+ * The difference from {@link declaredEndpointByKeys} is the caller's knowledge, not the log's: the
  * backfeed may be handed a name no row and no event describes — a proposal that relates something the
  * Stack never learned — and its documented behaviour is to SKIP that relationship rather than invent
  * an entity for it. So absence stays `undefined` here. A declaration that states no id is still

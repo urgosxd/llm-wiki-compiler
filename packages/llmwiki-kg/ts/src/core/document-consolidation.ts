@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
 import { forceColumnsOf } from "./relationship-edge-slot.js";
+import { canonicalEntityDisplayName, canonicalEntityName } from "./catalog/canonical-entity.js";
 import * as kgEvents from "./kg-events/index.js";
 import { mergedClass } from "./kg-events/merges.js";
 import { foldedStack } from "./kg-events/declared-ids.js";
@@ -194,6 +195,48 @@ function noteRefusal(
 }
 
 /**
+ * One incoming entity with its stored display spelling and D3-selected identity key.
+ *
+ * @param raw - The entity as the extraction spelled it.
+ * @param existingKeys - Keys the Stack already holds; a raw-key match takes precedence under D3.
+ * @returns The entity to declare and the identity key its row carries.
+ */
+function admittedEntity(
+  raw: ConsolidationEntity,
+  existingKeys: { readonly has: (key: string) => boolean },
+): { readonly entity: ConsolidationEntity; readonly identityKey: string } {
+  return {
+    entity: { ...raw, name: canonicalEntityDisplayName(raw.name) },
+    identityKey: kgEvents.declaredIdentityKey(raw, existingKeys),
+  };
+}
+
+/**
+ * The name→id map a consolidation pass returns, with raw-name lookup aliases.
+ *
+ * Entries stay the canonical `nameToId` keys (D5); `get` also answers the raw lower-case spelling so
+ * consumers that look a decision or block name up by its source spelling keep resolving it after a
+ * canonicalizing admission.
+ */
+class EntityLookupMap extends Map<string, string> {
+  readonly #aliases = new Map<string, string>();
+
+  recordEntity(canonicalKey: string, rawLower: string, displayLower: string, id: string): void {
+    this.set(canonicalKey, id);
+    this.#aliases.set(rawLower, id);
+    this.#aliases.set(displayLower, id);
+  }
+
+  override get(key: string): string | undefined {
+    return super.get(key) ?? this.#aliases.get(key);
+  }
+
+  override has(key: string): boolean {
+    return super.has(key) || this.#aliases.has(key);
+  }
+}
+
+/**
  * `consolidate_entities` — decide, state and project, returning the name→id map.
  *
  * Reproduced from `app/core/consolidation.py`, including three details that are observable in the
@@ -227,22 +270,22 @@ export async function consolidateEntityRows(
   const extractedByModel = extractionModel();
   let state = await foldedStack(tx, stackId);
 
-  const nameToId = new Map<string, string>();
+  const nameToId = new EntityLookupMap();
   // Keyed by ROW id, so two extractions that fold onto one entity are counted once, and the LAST
   // resolved class wins: that is the class the row ends the pass with.
   const verdictByRow = new Map<string, OntologyVerdict>();
   // Also keyed by ROW id, and for the same reason: identities, not assertions.
   const disagreedIds = new Set<string>();
 
-  for (const entity of extracted) {
-    const identityKey = kgEvents.declaredIdentityKey(entity);
+  for (const raw of extracted) {
+    const { entity, identityKey } = admittedEntity(raw, state.nodes);
     const existing = state.nodes.get(identityKey);
     noteRefusal(existing, entity.ontologyVerdict, disagreedIds);
     // ONE derivation of this row's address (S26): minted when the row is new, the declared one when it
     // is not. The declaration states the SAME value, so the row and its event cannot disagree.
     const rowId = existing?.id ?? kgEvents.declaredRowId();
     const contribution = contributionOf(existing, documentId);
-    nameToId.set(entity.name.toLowerCase(), rowId);
+    nameToId.recordEntity(canonicalEntityName(entity.name), raw.name.toLowerCase(), entity.name.toLowerCase(), rowId);
     // A replayed mention runs no fact and moves no class, which is why it is not counted (see the
     // `stateEntity` arms): the row's class was decided by an earlier ingest.
     if (existing === undefined || contribution !== "replayed") {
@@ -445,8 +488,8 @@ export async function consolidateRelationshipRowsDetailed(
   const documentId = nameToId.documentId;
 
   for (const relationship of extracted) {
-    const from = endpoints.get(relationship.fromEntityName.toLowerCase());
-    const to = endpoints.get(relationship.toEntityName.toLowerCase());
+    const from = endpoints.get(canonicalEntityName(relationship.fromEntityName));
+    const to = endpoints.get(canonicalEntityName(relationship.toEntityName));
     // An endpoint the extraction never emitted is not in the map at all, and the edge is SKIPPED —
     // never invented, which is the behaviour `consolidate_relationships` has always had.
     if (from === undefined || to === undefined) continue;
