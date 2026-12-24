@@ -25,7 +25,12 @@
  * without reading this source.
  */
 
-import { OntologyError, asRecord, normalizeType } from "./ontology-declaration.js";
+import {
+  OntologyError,
+  asRecord,
+  normalizeRelationType,
+  normalizeType,
+} from "./ontology-declaration.js";
 
 /** A validated description map, keyed by normalised type name. */
 export type TypeDescriptions = ReadonlyMap<string, string>;
@@ -41,7 +46,12 @@ export function readEntityTypeDescriptions(
   source: Record<string, unknown>,
   entityTypes: readonly string[],
 ): TypeDescriptions {
-  return readDescriptions(source, { field: "entityTypeDescriptions", declaredField: "entityTypes" }, entityTypes);
+  return readDescriptions(
+    source,
+    { field: "entityTypeDescriptions", declaredField: "entityTypes" },
+    entityTypes,
+    normalizeType,
+  );
 }
 
 /** Reads the optional `relationshipTypeDescriptions` map. */
@@ -53,6 +63,7 @@ export function readRelationshipTypeDescriptions(
     source,
     { field: "relationshipTypeDescriptions", declaredField: "relationshipTypes" },
     relationshipTypes,
+    normalizeRelationType,
   );
 }
 
@@ -70,12 +81,13 @@ function readDescriptions(
   source: Record<string, unknown>,
   names: DescriptionField,
   declared: readonly string[],
+  normalize: (raw: string) => string,
 ): TypeDescriptions {
   const entries = readDescriptionEntries(source, names);
   if (entries === undefined) return new Map();
   const descriptions = new Map<string, string>();
   for (const [rawType, rawDescription] of entries) {
-    const entry = readDescriptionEntry(rawType, rawDescription, names);
+    const entry = readDescriptionEntry(rawType, rawDescription, names, normalize);
     if (descriptions.has(entry.type)) {
       throw new OntologyError(`ontology "${names.field}" describes "${entry.type}" more than once`);
     }
@@ -124,8 +136,9 @@ function readDescriptionEntry(
   rawType: unknown,
   rawDescription: unknown,
   names: DescriptionField,
+  normalize: (raw: string) => string,
 ): { readonly type: string; readonly description: string } {
-  const type = typeof rawType === "string" ? normalizeType(rawType) : "";
+  const type = typeof rawType === "string" ? normalize(rawType) : "";
   if (type === "") {
     throw new OntologyError(`each entry of "${names.field}" must name a type`);
   }

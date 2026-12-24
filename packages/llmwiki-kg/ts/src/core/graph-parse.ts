@@ -14,35 +14,24 @@
 
 import { UnadmittedForceError, claimForceOf } from "./claim-force.js";
 import type { Modality, Polarity } from "./claim-force.js";
+import { normalizeRelationType, normalizeType } from "./ontology-declaration.js";
 
 /**
- * Normalises a relation label the way llama_index's `validate` does, plus a trim.
+ * Normalises an ENTITY type the way llama_index's `validate` does, plus a trim.
  *
  * `type.trim().replaceAll(" ", "_").toUpperCase()` — every internal space becomes
  * one underscore and nothing is collapsed, so `"used for"` becomes `USED_FOR`.
- * Consolidation lowercases it again when writing, which is why the stored value
- * is `used_for`.
- *
  * The trim is the one place this module knowingly departs from the oracle: `validate`
  * does not trim, so `" used_for"` becomes `_USED_FOR`, a label no declaration can
  * match, and the triplet is then rejected for a verb the ontology does declare.
- * Padding around a label carries no meaning in the source document, so dropping it
- * can only recover the triplet the model meant.
- */
-function normalizeRelationType(raw: string): string {
-  return raw.trim().replaceAll(" ", "_").toUpperCase();
-}
-
-/**
- * Normalises an entity type the same way, per the same `validate` block.
  *
- * Includes the same deliberate trim: `" company"`, `"company "`, and
- * `" company "` all resolve to `COMPANY`, and {@link normalizeType} in
- * `ontology.ts` applies the identical rule so a padded DECLARATION matches a
- * padded emission instead of reading as an undeclared type on either side.
+ * The rule comes from `ontology-declaration.ts` rather than a private copy, so a
+ * padded DECLARATION matches a padded emission on either side. Deliberately NOT
+ * the relation normaliser: its `IS_PART_OF -> PART_OF` alias fold must never
+ * rewrite an entity type spelled `IS_PART_OF`.
  */
 function normalizeEntityType(raw: string): string {
-  return raw.trim().replaceAll(" ", "_").toUpperCase();
+  return normalizeType(raw);
 }
 
 export interface Triplet {
