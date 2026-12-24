@@ -224,11 +224,13 @@ describe("the kg dimension adapter", () => {
     // The third argument is the ontology in force: the Stack's own declaration
     // when it has one, the documented default otherwise. Either way extraction is
     // never called with only the name, which is how an undeclared Stack used to
-    // reach the parser with nothing to check against.
+    // reach the parser with nothing to check against. The fourth is the contract the
+    // conditional default resolved — this Stack declared none, so it is `strict`.
     expect(extractGraphFromChunks).toHaveBeenCalledWith(
       expect.anything(),
       "Stack One",
       expect.objectContaining({ entityTypes: expect.any(Array) }),
+      { contract: "strict" },
     );
   });
 

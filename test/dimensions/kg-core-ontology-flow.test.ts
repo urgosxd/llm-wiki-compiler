@@ -174,13 +174,15 @@ describe("kg dimension without an ontology", () => {
       describeEmbeddingBackend: () => undefined,
     }).prepare(INPUT);
 
-    // Exactly three arguments, the third being the default ontology. This used to
-    // assert a two-argument call, which is the behaviour that made an undeclared
-    // Stack's `type` column a free-text field.
+    // Exactly four arguments, the third being the default ontology and the fourth the
+    // contract the conditional default resolved: this Stack declared none, so extraction
+    // is `strict`. This used to assert a two-argument call, which is the behaviour that
+    // made an undeclared Stack's `type` column a free-text field.
     expect(extractGraphFromChunks).toHaveBeenCalledWith(
       [CHUNK],
       "demo",
       expect.objectContaining({ entityTypes: expect.arrayContaining(["COMPANY"]) }),
+      { contract: "strict" },
     );
   });
 });

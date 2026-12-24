@@ -50,6 +50,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "./ingest-harness.js";
+import { ingestAndCompile } from "./ingest/ingest-compile-helpers.js";
 
 useDomainPrefix("e2e");
 
@@ -259,14 +260,12 @@ describe.skipIf(skipReason !== false)("ingest to query, end to end", () => {
     expect(single.body).toMatchObject({ name: "Acme", type: "COMPANY" });
   });
 
-  it("keeps out-of-default-vocabulary candidates when the Stack declares no ontology", async () => {
-    // The declaration orients, it does not filter. An undeclared Stack is judged
-    // against `default_ontology.ts` for orientation only, so the same document
-    // yields every candidate it names: `ALIEN_CONSTRUCT` is in no vocabulary at
-    // all and still enters the graph under the type the model proposed.
-    //
-    // `ACQUIRED` is deliberately IN the default and `ALIEN_CONSTRUCT` is not, so
-    // this control cannot pass merely because the gate went back to being total.
+  it("closes a Stack that declares no ontology against the default vocabulary", async () => {
+    // The conditional default: with NO declaration stored an absent contract is `strict`, so
+    // the default vocabulary is an ADMISSION FILTER rather than orientation. `COMPANY`,
+    // `PERSON` and `EMPLOYS` are in it and admitted; `ALIEN_CONSTRUCT` exists in no
+    // vocabulary at all, so its triplet is refused and never enters the graph. The declared
+    // half of the same rule is the case above, which keeps every candidate byte-identically.
     const stackId = await createStack(undefined);
     await ingest(stackId, [ACME_ADA, OUT_OF_DEFAULT]).then((r) =>
       expect(r.status).toBe(200),
@@ -276,7 +275,6 @@ describe.skipIf(skipReason !== false)("ingest to query, end to end", () => {
       { name: "Acme", type: "COMPANY" },
       { name: "Ada Lovelace", type: "PERSON" },
       { name: "Nobody", type: "PERSON" },
-      { name: "Vex", type: "ALIEN_CONSTRUCT" },
     ]);
   });
 
@@ -346,13 +344,9 @@ describe.skipIf(skipReason !== false)("ingest to query, end to end", () => {
     const documentId = await createDocument(stackId, BODY);
     const answer = [{ triplets: [ACME_ADA] }];
 
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse(answer);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await ingestAndCompile(app, stackId, documentId, answer);
     const before = await queriedEntities();
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse(answer);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await ingestAndCompile(app, stackId, documentId, answer);
 
     expect(await queriedEntities()).toEqual(before);
     expect(before).toHaveLength(2);
