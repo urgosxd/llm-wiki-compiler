@@ -18,6 +18,7 @@ import { COMPILE_RESPONSE_KEYS, RESPONSE_KEYS, useDomainPrefix } from "./ingest-
 import type { Express } from "express";
 import { installFetchStub, uninstallFetchStub } from "../core/extraction-harness.js";
 import { UNKNOWN_UUID, createDocument, createStack, createTestApp, deleteFixtureRows, ingestThenCompile, ingestUrl, skipReason, stackSnapshot } from "./ingest-harness.js";
+import { ingestAndCompile, OPEN_QUERY } from "./ingest/ingest-compile-helpers.js";
 
 // This file owns its own domain namespace: the split suites run in parallel
 // against one database and the cleanup deletes by prefix.
@@ -122,7 +123,9 @@ describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", ()
       const stackId = await createStack();
       const documentId = await createDocument(stackId, BODY);
 
-      const compiled = await ingestThenCompile(app, stackId, documentId, [ANSWER]);
+      // The Stack declares no ontology, so this case names the OPEN contract: its fixture
+      // answer is the free-form `deja sin efecto` triplet, which `strict` would drop.
+      const compiled = await ingestAndCompile(app, stackId, documentId, [ANSWER], OPEN_QUERY);
 
       expect(Object.keys(compiled.body)).toEqual([...COMPILE_RESPONSE_KEYS]);
       expect(compiled.body.extraction_pending).toBe(false);

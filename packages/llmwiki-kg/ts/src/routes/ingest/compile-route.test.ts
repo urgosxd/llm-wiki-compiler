@@ -77,9 +77,9 @@ const ANSWER = {
   entities: [{ type: "role", name: "coordinador" }],
 };
 
-/** The compile route's URL, mirroring {@link ingestUrl}. */
-function compileUrl(stackId: string, documentId: string): string {
-  return `/stacks/${stackId}/documents/${documentId}/compile`;
+/** The compile route's URL, mirroring {@link ingestUrl} — query overrides included. */
+function compileUrl(stackId: string, documentId: string, query = ""): string {
+  return `/stacks/${stackId}/documents/${documentId}/compile${query}`;
 }
 
 /**
@@ -257,8 +257,11 @@ describe.skipIf(skipReason !== false)("compile extracts the stored chunks (S2)",
     expect(storedChunks).toBeGreaterThan(0);
 
     setToolResponse([ANSWER]);
+    // The Stack declares no ontology, so an absent contract would be `strict` and would
+    // drop the fixture's free-form `deja sin efecto` edge. This case is about the compile
+    // route reading stored chunks and writing the graph, so it asks for `open` explicitly.
     const response = await request(app)
-      .post(compileUrl(stackId, documentId))
+      .post(compileUrl(stackId, documentId, "?ontology_contract=open"))
       .expect(200);
 
     // The compile response is its own shape: it creates no chunks, so it reports the ones

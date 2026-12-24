@@ -44,6 +44,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { ingestAndCompile, OPEN_QUERY } from "./ingest-compile-helpers.js";
 import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../../core/jev/doubles.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
@@ -159,6 +160,17 @@ describe.skipIf(skipReason !== false)("the audit reports whether a classifier is
     return String(created.body.id);
   }
 
+  /**
+   * Creates a Stack, ingests one document whose answer is a single out-of-catalog triplet and
+   * compiles it with the given compile query.
+   */
+  async function compileOutsideCatalog(app: Express, label: string, query = "") {
+    const stackId = await createStack(app, label);
+    const documentId = await createDocument(stackId, BODY);
+    await ingestAndCompile(app, stackId, documentId, [{ triplets: [OUTSIDE_CATALOG] }], query);
+    return { stackId, documentId };
+  }
+
   beforeEach(async () => {
     await deleteFixtureRows();
     installFetchStub();
@@ -171,14 +183,9 @@ describe.skipIf(skipReason !== false)("the audit reports whether a classifier is
 
   it("publishes configured:false and the type-filter consequence when no credential exists", async () => {
     const app = buildApp(() => undefined);
-    const stackId = await createStack(app, "unconfigured");
-    const documentId = await createDocument(stackId, BODY);
-
     // Ingest stores the chunks; the compile is the phase that leaves candidates
     // undecided, so it is the phase whose audit section is asserted.
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse([{ triplets: [OUTSIDE_CATALOG] }]);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    const { stackId, documentId } = await compileOutsideCatalog(app, "unconfigured");
 
     const classification = (await auditOf(app, stackId, documentId))["classification"];
     expect(classification).toMatchObject({
@@ -194,12 +201,7 @@ describe.skipIf(skipReason !== false)("the audit reports whether a classifier is
 
   it("warns, with a code and the consequence, when candidates were left unclassified", async () => {
     const app = buildApp(() => undefined);
-    const stackId = await createStack(app, "warning");
-    const documentId = await createDocument(stackId, BODY);
-
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse([{ triplets: [OUTSIDE_CATALOG] }]);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    const { stackId, documentId } = await compileOutsideCatalog(app, "warning", OPEN_QUERY);
 
     const classification = (await auditOf(app, stackId, documentId))["classification"] as {
       warnings: Array<{ code: string; message: string }>;

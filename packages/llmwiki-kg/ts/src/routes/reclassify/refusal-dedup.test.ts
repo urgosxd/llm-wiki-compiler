@@ -49,8 +49,13 @@ import { MISSING_RUNNER_MESSAGE } from "../ingest/wiring.js";
 import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { consolidateBackfeedProposal } from "../../core/consolidation.js";
-import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
-import { compileUrl, createDocument, database, deleteFixtureRows, ingestUrl, skipReason, useDomainPrefix } from "../ingest-harness.js";
+import { installFetchStub, uninstallFetchStub } from "../../core/extraction-harness.js";
+import { database, deleteFixtureRows, skipReason, useDomainPrefix } from "../ingest-harness.js";
+import {
+  createLabeledStack,
+  ingestAnswerFor,
+  OPEN_QUERY,
+} from "../ingest/ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "../ingest/classify-stage.js";
 
 useDomainPrefix("refusal");
@@ -151,12 +156,8 @@ function runtime(steps: readonly JevScriptStep[]): {
 }
 
 /** Creates a Stack with no `type_catalog`, so the documented default is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Refusal ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Refusal", label);
 }
 
 /** Holds the Stack at a catalog version, so the next sweep decides under a new one. */
@@ -206,10 +207,9 @@ async function verifyRow(stackId: string, name: string): Promise<void> {
  * produced, which is the only shape in which the question can arise at all.
  */
 async function ingest(app: Express, stackId: string): Promise<void> {
-  const documentId = await createDocument(stackId, BODY);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([ANSWER]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  // The Stack declares no ontology, so the compile names the OPEN contract: an absent one
+  // would resolve to `strict` and drop the free-form proposals these sweeps re-decide.
+  await ingestAnswerFor(app, stackId, BODY, [ANSWER], OPEN_QUERY);
 }
 
 /** Every classification-log row of one Stack, oldest first. */

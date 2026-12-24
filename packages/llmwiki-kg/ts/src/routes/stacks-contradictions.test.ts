@@ -29,7 +29,6 @@ import { parseConfig } from "../config.js";
 import { createRequestTransactionWrapper, createTransactionRunner } from "../db.js";
 import {
   disableEngine,
-  enableEngineTransport,
 } from "../core/contradiction/contradiction-transport-fixtures.js";
 import { citaPairNoNodeCandidates } from "../core/contradiction/contradiction-test-fixtures.js";
 import {
@@ -42,7 +41,6 @@ import { payloadOf } from "../mcp-harness.js";
 import { createIngestRouter } from "./ingest.js";
 import { createStacksRouter } from "./stacks.js";
 import {
-  compileUrl,
   createDocument,
   createStack,
   database,
@@ -51,6 +49,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "./ingest-harness.js";
+import { compileWithEngine } from "./ingest/ingest-compile-helpers.js";
 
 useDomainPrefix("contradiction-reader-http");
 
@@ -86,12 +85,11 @@ async function compiledStack(app: Express): Promise<string> {
   const documentId = await createDocument(stackId, BODY);
   setToolResponse([extraction]);
   await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  enableEngineTransport();
-  setToolResponse([extraction]);
   // The compile REFUSES a grave judgement (`409 compile_withheld_by_contradiction`) and stores
-  // every row of it, so the rows below exist either way; what this helper needs is the rows.
-  const compiled = await request(app).post(compileUrl(stackId, documentId));
-  expect([200, 409]).toContain(compiled.status);
+  // every row of it, so the rows below exist either way; what this helper needs is the rows. It
+  // names the OPEN contract because the Stack declares no ontology and the fixture extraction is
+  // free-form.
+  await compileWithEngine(app, { stackId, documentId }, extraction);
   return stackId;
 }
 

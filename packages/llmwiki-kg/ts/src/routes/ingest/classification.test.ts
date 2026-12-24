@@ -32,13 +32,10 @@ import "../../core/extraction-provider-env.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner, normalizeTimestamptz } from "../../db.js";
+import { normalizeTimestamptz } from "../../db.js";
 import { parseJevConfig } from "../../core/jev/config.js";
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../../core/jev/doubles.js";
@@ -47,9 +44,6 @@ import {
   RELATION_CLASSIFICATION_QUESTIONS,
   SUPPORT_QUESTION_ID,
 } from "../../core/jev/questions.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import { createStacksRouter } from "../stacks.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
 import {
@@ -61,6 +55,12 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  buildIngestApp,
+  createLabeledStack,
+  ingestAnswerFor,
+  OPEN_QUERY,
+} from "./ingest-compile-helpers.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 
 useDomainPrefix("classify");
@@ -151,54 +151,25 @@ function runtime(steps: readonly JevScriptStep[] = SCRIPT): ClassificationRuntim
   return { client: scriptedJevClient(steps), config: parseJevConfig({}) };
 }
 
-/** Builds an app with the production transaction shape over the fixture pool. */
+/** Builds an app with the production transaction shape, classifying with `classification`. */
 function buildApp(classification: ClassificationRuntime): Express {
-  const wrap = createRequestTransactionWrapper(database());
-  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
-  const deps: IngestRouterDependencies = {
-    wrap,
-    apiKey,
-    run: createTransactionRunner(database()),
-    decisions: () => classification,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use("/stacks", createStacksRouter({ wrap, apiKey }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use(
-    (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ detail: message });
-    },
-  );
-  return app;
+  return buildIngestApp({ decisions: () => classification });
 }
 
 /** Creates a Stack with no `type_catalog`, so the default catalog is in force. */
-async function createStack(app: Express, label: string): Promise<string> {
-  const created = await request(app)
-    .post("/stacks")
-    .send({ name: `Classify ${label}`, domain: `${label}-${Date.now().toString(36)}` })
-    .expect(201);
-  return String(created.body.id);
+function createStack(app: Express, label: string): Promise<string> {
+  return createLabeledStack(app, "Classify", label);
 }
 
 /**
- * Ingests {@link ANSWER} into a fresh document, compiles it, and returns the response.
+ * Ingests {@link ANSWER} into a fresh document, compiles it under the OPEN contract and returns
+ * both.
  *
- * Ingest stores the document's chunks; the COMPILE is the phase that extracts and
- * classifies, so it is the phase every assertion in this file reads.
+ * The Stack declares no ontology, so the open contract is what keeps the free-form proposals this
+ * suite classifies; an absent contract would resolve to `strict` and drop them.
  */
-async function ingestAnswer(app: Express, stackId: string) {
-  const documentId = await createDocument(stackId, BODY);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse([ANSWER]);
-  const response = await request(app).post(compileUrl(stackId, documentId)).expect(200);
-  return { documentId, response };
+function ingestAnswer(app: Express, stackId: string) {
+  return ingestAnswerFor(app, stackId, BODY, [ANSWER], OPEN_QUERY);
 }
 
 /** Every entity row of one Stack, with the classification columns. */
@@ -478,7 +449,7 @@ describe.skipIf(skipReason !== false)("ingest records evidence and classificatio
     const answer = [ANSWER];
     await request(app).post(ingestUrl(stackId, documentId)).expect(200);
     setToolResponse(answer);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await request(app).post(compileUrl(stackId, documentId, "?ontology_contract=open")).expect(200);
     const before = await entityRows(stackId);
 
     // A re-ingest rewrites the chunks and forms nothing of its own: the rows the

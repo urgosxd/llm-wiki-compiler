@@ -214,7 +214,7 @@ describe.skipIf(skipReason !== false)("compile admits a run exactly at the cap (
     setToolResponse(Array.from({ length: cap }, () => ANSWER));
 
     const response = await request(app)
-      .post(compileUrl(world.stackId, world.documentId))
+      .post(compileUrl(world.stackId, world.documentId, "?ontology_contract=open"))
       .expect(200);
 
     // The boundary is INCLUSIVE: the cap is a maximum, not a strict bound.

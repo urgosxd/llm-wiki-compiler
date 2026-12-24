@@ -69,6 +69,7 @@ import {
   stackFingerprint,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { compileWithAnswer, OPEN_QUERY } from "./ingest-compile-helpers.js";
 import { readStackFindings, verdictRefusalDetail } from "./verdict-gate.js";
 import type { FindingReader } from "./verdict-gate.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
@@ -371,11 +372,15 @@ describe.skipIf(skipReason !== false)("PRESERVE: a clean document still writes i
     const app = buildApp();
     const world = await ingested(app, BODY);
     const before = await stackFingerprint(world.stackId);
-    setToolResponse([ANSWER]);
 
-    const response = await request(app)
-      .post(compileUrl(world.stackId, world.documentId))
-      .expect(200);
+    const response = await compileWithAnswer(
+      app,
+      world.stackId,
+      world.documentId,
+      ANSWER,
+      OPEN_QUERY,
+    );
+    expect(response.status).toBe(200);
 
     expect(response.body).toMatchObject({
       document_id: world.documentId,
@@ -394,11 +399,9 @@ describe.skipIf(skipReason !== false)("PRESERVE: an already-blocked document ref
     const app = buildApp(findingsReturning([BLOCKING_FINDING]));
     const world = await ingested(app, BODY);
     const before = await stackFingerprint(world.stackId);
-    setToolResponse([ANSWER]);
 
-    const response = await request(app)
-      .post(compileUrl(world.stackId, world.documentId))
-      .expect(409);
+    const response = await compileWithAnswer(app, world.stackId, world.documentId, ANSWER);
+    expect(response.status).toBe(409);
 
     const expected = expectedDetail(BLOCKING_FINDING, world.stackId, world.documentId);
     expect(response.body).toEqual({ detail: expected });

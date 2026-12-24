@@ -46,7 +46,6 @@ import {
   uninstallFetchStub,
 } from "../../core/extraction-harness.js";
 import {
-  compileUrl,
   createDocument,
   createStack,
   database,
@@ -56,6 +55,7 @@ import {
   stackFingerprint,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { compileAndReset } from "./ingest-compile-helpers.js";
 import type { FindingReader } from "./verdict-gate.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 
@@ -194,26 +194,8 @@ async function declareOntology(stackId: string): Promise<void> {
   );
 }
 
-/**
- * Compiles one document and empties the recording double afterwards.
- *
- * @param app - The app under test.
- * @param stackId - The Stack the document belongs to.
- * @param documentId - The document to compile.
- * @param answer - What the extraction model answers for it.
- * @returns The response, whatever its status.
- */
-async function compiled(
-  app: Express,
-  stackId: string,
-  documentId: string,
-  answer: unknown,
-): Promise<request.Response> {
-  setToolResponse([answer]);
-  const response = await request(app).post(compileUrl(stackId, documentId));
-  resetStub();
-  return response;
-}
+/** Compiles one document with ONE answer set, then empties the recording double. */
+const compiled = compileAndReset;
 
 /**
  * Builds the graph every case starts from: real rows, real findings, and one promoted finding.

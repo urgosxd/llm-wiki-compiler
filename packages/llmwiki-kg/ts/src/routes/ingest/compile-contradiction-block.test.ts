@@ -91,7 +91,7 @@ async function ingested(app: Express): Promise<World> {
 /** Compiles the document with the engine open, and answers the response whatever its status. */
 async function compile(app: Express, world: World) {
   setToolResponse([citaPairNoNodeCandidates()]);
-  return await request(app).post(compileUrl(world.stackId, world.documentId));
+  return await request(app).post(compileUrl(world.stackId, world.documentId, "?ontology_contract=open"));
 }
 
 /** One Stack's block rows, read under its own tenant. */

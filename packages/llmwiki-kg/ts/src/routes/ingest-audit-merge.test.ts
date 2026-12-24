@@ -65,6 +65,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "./ingest-harness.js";
+import { ingestAndCompile } from "./ingest/ingest-compile-helpers.js";
 import {
   installFetchStub,
   setToolResponse,
@@ -238,9 +239,7 @@ describe.skipIf(skipReason !== false)("ingest merges into the audit blob", () =>
 
     // Ingest stores, compile extracts: the stale sections are overwritten by the
     // phase that actually ran the model, and the sibling's key survives both.
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-    setToolResponse(answer);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await ingestAndCompile(app, stackId, documentId, answer);
 
     // The whole blob, not a per-key look: `toEqual` fails on an extra key, which
     // is the only way to observe that `extraction` really went, and on a missing

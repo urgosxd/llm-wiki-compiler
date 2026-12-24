@@ -58,6 +58,7 @@ import {
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import { ingestAndCompile } from "./ingest-compile-helpers.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { consolidateBackfeedProposal } from "../../core/consolidation.js";
 
@@ -256,10 +257,7 @@ describe.skipIf(skipReason !== false)("compiling an unchanged document changes n
   it("leaves the whole stored state byte-identical and adds no row on a second compile", async () => {
     const stackId = await createStack();
     const documentId = await createDocument(stackId, BODY);
-    await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-
-    setToolResponse([ANSWER]);
-    await request(app).post(compileUrl(stackId, documentId)).expect(200);
+    await ingestAndCompile(app, stackId, documentId, [ANSWER]);
     const firstRun = await fullState(stackId);
     // The first compile has to have written something, or a second run that wrote
     // nothing at all would be indistinguishable from a guard that works: one triplet
