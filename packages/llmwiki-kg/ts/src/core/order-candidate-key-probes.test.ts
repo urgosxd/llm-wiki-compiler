@@ -59,12 +59,24 @@ const changeFor = (touched: readonly string[], stackId = "s1"): GraphChange =>
 const POS: ClaimForce = { polarity: "positive", modality: "required" };
 const NEG: ClaimForce = { polarity: "negative", modality: "required" };
 
+/** Pre-cap candidate count for one graph, optionally gated on a declared antisymmetry list. */
+const total = (
+  edges: readonly RelationshipEdge[],
+  change: GraphChange,
+  declared?: readonly string[],
+): number =>
+  selectCandidatePairs(
+    edges,
+    change,
+    declared === undefined ? {} : { antisymmetricRelationshipTypes: declared },
+  ).totalCandidates;
+
 describe("S1: unordered endpoint-set key, declared types only", () => {
   it("pairs an opposite-direction PRECEDES pair only when PRECEDES is declared", () => {
     const edges = [edge("e1", "activo", "PRECEDES", "firma"), edge("e2", "firma", "PRECEDES", "activo")];
     const change = changeFor(["activo"]);
-    expect(selectCandidatePairs(edges, change).totalCandidates).toBe(0);
-    expect(selectCandidatePairs(edges, change, { antisymmetricRelationshipTypes: [] }).totalCandidates).toBe(0);
+    expect(total(edges, change)).toBe(0);
+    expect(total(edges, change, [])).toBe(0);
     const on = selectCandidatePairs(edges, change, { antisymmetricRelationshipTypes: ["PRECEDES"] });
     expect(on.totalCandidates).toBe(1);
     expect(on.candidates[0]?.key).toBe("s1|PRECEDES|activo|firma|e1|e2");
@@ -161,6 +173,10 @@ describe("S2: ontology declaration contract", () => {
     expect(validateOntology({ ...BASE, antisymmetricRelationshipTypes: ["depends on", "is part of", "PART_OF"] })
       .antisymmetricRelationshipTypes).toEqual(["DEPENDS_ON", "PART_OF"]);
   });
+});
+
+describe("S2: ontology defaults and stored round-trip", () => {
+  const BASE = { entityTypes: ["ACTIVO", "FIRMA"], relationshipTypes: ["PRECEDES", "IS_PART_OF", "DEPENDS_ON"] };
 
   it("defaultOntology declares only PRECEDES, and withDefaultVocabulary does not merge", () => {
     expect(defaultOntology().antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
@@ -172,10 +188,13 @@ describe("S2: ontology declaration contract", () => {
   it("round-trips through StoredOntology and tolerates a legacy row", () => {
     const stored = toStoredOntology({ ...BASE, antisymmetricRelationshipTypes: ["precedes"] });
     expect(stored.antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
-    expect(readStackOntology(JSON.parse(JSON.stringify(stored)))?.antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
+    const roundTripped = readStackOntology(JSON.parse(JSON.stringify(stored)) as unknown);
+    expect(roundTripped?.antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
+    // a row written before the key existed reads back with the axiom absent and acyclicity intact
     const legacy = { entityTypes: ["A"], relationshipTypes: ["R"], subtypes: [], relationships: [], acyclicRelationshipTypes: ["R"] };
-    expect(readStackOntology(legacy)?.antisymmetricRelationshipTypes).toEqual([]);
-    expect(readStackOntology(legacy)?.acyclicRelationshipTypes).toEqual(["R"]);
+    const legacyRead = readStackOntology(legacy);
+    expect(legacyRead?.antisymmetricRelationshipTypes).toEqual([]);
+    expect(legacyRead?.acyclicRelationshipTypes).toEqual(["R"]);
   });
 });
 
