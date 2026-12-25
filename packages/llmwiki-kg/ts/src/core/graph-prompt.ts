@@ -689,7 +689,10 @@ function renderPrompt(
   const limit = options.maxTripletsPerChunk ?? DEFAULT_MAX_TRIPLETS_PER_CHUNK;
   return template
     .replace("{max_triplets_per_chunk}", String(limit))
-    .replace("{catalog}", catalog)
+    // A function, not a replacement string: the catalog slot carries the declaration's
+    // own descriptions, where `$$`, `$&` and `$'` are literal text rather than
+    // `String.replace` patterns. Strict bytes are unaffected because it passes "".
+    .replace("{catalog}", () => catalog)
     .replace("{text}", text);
 }
 
@@ -751,6 +754,14 @@ function catalogOrientation(ontology: Ontology | undefined): string {
  * `chunk_index` and `stack_name` metadata lines in both, because the Stack's name is
  * part of what the text means — with the admission rule inverted.
  *
+ * The `{catalog}` slot carries the catalog orientation line FOLLOWED by the same
+ * {@link typeGuidance} block the strict prompt renders: a declaration's when-to-use
+ * sentences and admitted examples orient the model identically under either contract,
+ * and the contract differs only in what it permits. Keeping the catalog as orientation
+ * while adding guidance is the point: guidance says which label fits, never that a label
+ * outside the list is illegal. When the guidance is empty the slot is the catalog line
+ * alone, so a guidanceless render keeps its exact previous bytes.
+ *
  * @param chunkContent - The stored chunk body, exactly as `document_chunks` holds it.
  * @param chunkIndex - The chunk's position inside its document.
  * @param stackName - The Stack the document belongs to.
@@ -768,7 +779,7 @@ export function buildOpenExtractionPrompt(
   return renderPrompt(
     OPEN_EXTRACTION_PROMPT,
     nodeContent(chunkContent, chunkIndex, stackName),
-    catalogOrientation(ontology),
+    catalogOrientation(ontology) + typeGuidance(ontology),
     options,
   );
 }
