@@ -620,7 +620,10 @@ What the three values do to the extraction:
 - `open` takes the extractor's open path (`openChunkTriplets`,
   `packages/llmwiki-kg/ts/src/core/graph-extraction.ts:264`): the Stack's
   declaration orients the model instead of admitting, so a candidate outside it is admitted with
-  the type and predicate the model proposed.
+  the type and predicate the model proposed. When the declaration describes types, the open
+  prompt renders the same *Type guidance (when to use each declared type)* block and *Examples*
+  block the `strict` prompt renders, from the same declaration; the type positions stay free
+  strings.
 - `strict` enforces the declaration and DROPS a refused triplet at the admission seam
   (`admittedExtraction`, `packages/wiki/src/dimensions/kg/index.ts:1046`).
 - `persist` enforces the declaration and KEEPS the refused triplet carrying its class; the
@@ -1601,6 +1604,14 @@ the same three values and the same last-occurrence rule, but an absent parameter
 lookup: `persist` is what the host path already did before the parameter existed, and changing the
 default would break every existing caller unasked. A caller that wants `open` on `POST /api/ingest`
 sends `?ontology_contract=open`.
+
+**What `open` renders beside the catalog.** When the Stack's declaration describes its types, the
+open prompt carries the same *Type guidance (when to use each declared type)* block and *Examples*
+block the `strict` prompt carries, rendered from that declaration and placed immediately after the
+`Catalog (orientation only)` line (`buildOpenExtractionPrompt`,
+`packages/llmwiki-kg/ts/src/core/graph-prompt.ts`). The type positions stay free strings — no
+`enum` — and a proposal outside the declaration is still admitted with the model's own wording.
+A declaration without descriptions renders the prompt exactly as before.
 
 **Pending decision:** `PUT /stacks/:stackId/documents/:documentId` still hardcodes the `open`
 contract (`packages/llmwiki-kg/ts/src/routes/ingest/replace-extraction.ts:86`, §6.3), so the

@@ -1,12 +1,17 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/prompt-guidance.test.ts
- * @description The strict extraction prompt carries the ontology's when-to-use guidance and admissible examples.
+ * @description The extraction prompt carries the ontology's when-to-use guidance and admissible examples.
  *
  * WHY THIS FILE EXISTS. A type allowlist says which labels are legal but not which one fits a
  * sentence, so the declaration's description maps must reach the model through the prompt text.
  * These tests pin the three boundaries of that guidance: an ontology without descriptions leaves
  * the prompt byte-identical to the oracle's, described types render name plus sentence, and every
  * rendered example is admitted by the very ontology that rendered it.
+ *
+ * The guidance was strict-only when this file was written, and the open prompt's own guidance is
+ * now pinned in `open-prompt-guidance.test.ts`; the route-level case below was re-scoped from
+ * asserting the open prompt lacked the guidance to asserting it carries it while the contract
+ * stays open.
  */
 
 import "./extraction-provider-env.js";
@@ -15,10 +20,23 @@ import { describe, expect, it } from "vitest";
 
 import { defaultOntology } from "./default_ontology.js";
 import { DEFAULT_STRICT_EXTRACTION_PROMPT } from "./extraction-prompt.fixture.js";
-import { chunk, lastToolPrompt, restoreToolCall, stubToolCall } from "./extraction-harness.js";
+import {
+  chunk,
+  lastToolPrompt,
+  recorded,
+  restoreToolCall,
+  setToolResponse,
+  stubToolCall,
+} from "./extraction-harness.js";
 import { extractGraphFromChunks } from "./graph-extraction.js";
 import { buildExtractionPrompt, buildToolSchema } from "./graph-prompt.js";
-import { parseTripletsWithOntology, validateOntology, type Ontology } from "./ontology.js";
+import {
+  admitExample,
+  expectRenderedExamplesAdmitted,
+  NARROW_ONTOLOGY,
+  renderedExamples,
+} from "./guidance-test-helpers.js";
+import { validateOntology } from "./ontology.js";
 
 /**
  * The strict prompt byte-for-byte before T3 added guidance, copied verbatim from the pre-T3
@@ -37,17 +55,6 @@ const PRE_GUIDANCE_PROMPT =
   "chunk_index: 0\nstack_name: demo\n\nbody\n" +
   "-------\n";
 
-/** A described ontology declaring none of the example families. */
-const NARROW = validateOntology({
-  entityTypes: ["COMPANY", "PERSON"],
-  relationshipTypes: ["SUPPLIES"],
-  entityTypeDescriptions: {
-    COMPANY: "A business that sells things.",
-    PERSON: "An individual human actor.",
-  },
-  relationshipTypeDescriptions: { SUPPLIES: "A provider delivers goods to a recipient." },
-});
-
 /** A described ontology declaring one example family, to prove the filtering. */
 const PARTIAL = validateOntology({
   entityTypes: ["PERSON", "PROCESS"],
@@ -55,30 +62,6 @@ const PARTIAL = validateOntology({
   entityTypeDescriptions: { PERSON: "An individual human actor." },
   relationshipTypeDescriptions: { ACTS_IN: "An actor participates in a process." },
 });
-
-/** One rendered example line: SUBJECT_TYPE SubjectName RELATION OBJECT_TYPE ObjectName. */
-const EXAMPLE_LINE = /^- ([A-Z][A-Z_]*) ([A-Za-z0-9_]+) ([A-Z][A-Z_]*) ([A-Z][A-Z_]*) ([A-Za-z0-9_]+)$/;
-
-/** Every line of the prompt that is an example triple. */
-function renderedExamples(prompt: string): readonly string[] {
-  return prompt.split("\n").filter((line) => EXAMPLE_LINE.test(line));
-}
-
-/** Feeds one rendered example through the ontology's own admission path. */
-function admitExample(line: string, ontology: Ontology): readonly unknown[] {
-  const match = EXAMPLE_LINE.exec(line);
-  const [, subjectType, subjectName, relationType, objectType, objectName] = match ?? [];
-  const payload = JSON.stringify({
-    triplets: [
-      {
-        subject: { type: subjectType, name: subjectName },
-        relation: { type: relationType },
-        object: { type: objectType, name: objectName },
-      },
-    ],
-  });
-  return parseTripletsWithOntology(payload, ontology).triplets;
-}
 
 describe("an ontology without descriptions leaves the strict prompt untouched", () => {
   it("matches the pre-guidance bytes when no ontology is passed", () => {
@@ -106,7 +89,7 @@ describe("an ontology without descriptions leaves the strict prompt untouched", 
 
 describe("described types render name plus when-to-use sentence", () => {
   it("renders each described entity and relationship type", () => {
-    const prompt = buildExtractionPrompt("body", 0, "demo", NARROW);
+    const prompt = buildExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY);
     expect(prompt).toContain("- COMPANY: A business that sells things.");
     expect(prompt).toContain("- PERSON: An individual human actor.");
     expect(prompt).toContain("- SUPPLIES: A provider delivers goods to a recipient.");
@@ -139,12 +122,7 @@ describe("the default ontology guidance reaches the strict prompt", () => {
 describe("rendered examples are admissible under their own ontology", () => {
   it("admits every example line the default ontology renders", () => {
     const ontology = defaultOntology();
-    const prompt = buildExtractionPrompt("body", 0, "demo", ontology);
-    const examples = renderedExamples(prompt);
-    expect(examples.length).toBeGreaterThan(0);
-    for (const line of examples) {
-      expect(admitExample(line, ontology), line).toHaveLength(1);
-    }
+    expectRenderedExamplesAdmitted(buildExtractionPrompt("body", 0, "demo", ontology), ontology);
   });
 
   it("renders only examples whose types the ontology declares", () => {
@@ -155,7 +133,7 @@ describe("rendered examples are admissible under their own ontology", () => {
   });
 
   it("renders no examples block when none of the example types is declared", () => {
-    expect(buildExtractionPrompt("body", 0, "demo", NARROW)).not.toContain("Examples");
+    expect(buildExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY)).not.toContain("Examples");
   });
 
   it("filters an example its own constraint refuses even with descriptions present", () => {
@@ -200,7 +178,30 @@ describe("the tool schema stays names-only beside the prompt guidance", () => {
   });
 });
 
-describe("the strict path passes the ontology to the prompt", () => {
+/** A model answer naming an entity type the declaration does not (S3, S5b). */
+const OFF_CATALOG_ANSWER = {
+  triplets: [
+    {
+      subject: { type: "UNICORN", name: "Acme" },
+      relation: { type: "SUPPLIES" },
+      object: { type: "PERSON", name: "Ada" },
+    },
+  ],
+};
+
+/** The `type` field of the entity definition in the last request the model received. */
+function sentEntityTypeField(): Record<string, unknown> {
+  const chat = recorded.filter((entry) => entry.url.endsWith("/chat/completions")).at(-1);
+  const parameters = (
+    chat?.body as
+      | { tools?: Array<{ function?: { parameters?: { $defs?: { Entity?: { properties?: Record<string, unknown> } } } } }> }
+      | undefined
+  )?.tools?.[0]?.function?.parameters;
+  const field = parameters?.$defs?.Entity?.properties?.["type"];
+  return (field ?? {}) as Record<string, unknown>;
+}
+
+describe("the extraction route passes the ontology guidance to the prompt", () => {
   it("sends the default ontology guidance on an enforcing run", async () => {
     stubToolCall();
     try {
@@ -213,15 +214,30 @@ describe("the strict path passes the ontology to the prompt", () => {
     }
   });
 
-  it("keeps the open contract prompt free of the guidance", async () => {
+  it("sends the same guidance on an open run while the contract stays open", async () => {
     stubToolCall();
     try {
-      await extractGraphFromChunks([chunk(0, "Acme supplies Ada.")], "demo", defaultOntology(), {
-        contract: "open",
-      });
+      setToolResponse([OFF_CATALOG_ANSWER]);
+      const outcome = await extractGraphFromChunks(
+        [chunk(0, "Acme supplies Ada.")],
+        "demo",
+        defaultOntology(),
+        { contract: "open" },
+      );
       const prompt = lastToolPrompt();
-      expect(prompt).toContain("ORIENTATION");
-      expect(prompt).not.toContain("CONSTRAINS: A requirement");
+
+      expect(prompt).toContain("Type guidance (when to use each declared type):");
+      expect(prompt).toContain("CONSTRAINS: A requirement");
+      expect(prompt).toContain("Examples");
+      expect(prompt).toContain("never an admission filter");
+      // The contract stays OPEN: the schema carries no enum, and the proposal the
+      // declaration does not name is admitted with its own wording.
+      expect(sentEntityTypeField()).not.toHaveProperty("enum");
+      expect(outcome.relationships).toHaveLength(1);
+      expect(outcome.entities[0]?.type).toBe("UNICORN");
+      expect(outcome.outsideCatalog).toContainEqual(
+        { kind: "entity_type", of: "Acme", proposed: "UNICORN" },
+      );
     } finally {
       restoreToolCall();
     }

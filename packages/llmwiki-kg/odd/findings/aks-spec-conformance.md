@@ -313,6 +313,59 @@ rather than removed (`src/core/ontology-prompt.test.ts`,
 `src/core/graph-prompt-absence.test.ts` pins the clause and the nullable force
 fields, so the bytes stay pinned and any further edit shows up in the diff.
 
+## 2e. DIVERGENCE: the open extraction prompt carries the same when-to-use guidance as the strict one
+
+**Severity:** none against the spec, which governs no prompt at all; a deliberate change
+to the open prompt's bytes, registered because `README.local.md:52-54` requires a
+deviation from (1) to be "deliberate and recorded".
+
+What changed in `src/core/graph-prompt.ts`: `buildOpenExtractionPrompt` fills its
+`{catalog}` slot with `catalogOrientation(ontology) + typeGuidance(ontology)`, reusing
+the strict path's `typeGuidance` verbatim — described entity types, described
+relationship types, and the admitted *Examples* block — placed immediately after the
+`Catalog (orientation only)` line and before the budget instruction. No open-specific
+copy of the description or example filtering was written, so the two contracts render
+the identical guidance block for the same declaration.
+
+**The strict prompt's bytes did not move.** `DEFAULT_STRICT_EXTRACTION_PROMPT` and the
+pre-guidance pin in `src/core/prompt-guidance.test.ts` stay green, and
+`ABSENCE_CLAUSE` still appears exactly once in each of the four renders
+(`src/core/graph-prompt-absence.test.ts`). **The contract stays open:**
+`buildOpenToolSchema` still emits no `enum`, and `admitOpenTriplets` still admits types
+and predicates the declaration does not name, guidance or no guidance.
+
+### Why
+
+Measured on a real-model probe of seven calls: under `open` the extractor emitted
+inverted directions (`Activo PRECEDES firma`, `Activo TRIGGERS 'successful document
+signing'` for the text "estado Activo tras la firma") and the prompt was 4013
+characters shorter with 0 description lines; under `strict`, with the same guidance
+block, the same fixtures came out direction-consistent (`firma TRIGGERS activo`,
+`signature TRIGGERS activo`, `collaborator HAS_STATE Activo`). A type allowlist says
+which labels are legal, not which one fits a sentence, and the open prompt was the one
+route that got the names without the sentences.
+
+### Why this is not a spec violation
+
+The spec does not govern the prompt (`DECISIONS.md:123`, `CONTRIBUTING.md:66`), and the
+open contract widens what a `type` may say rather than what guidance may say: guidance
+is orientation, the free-string type positions and the admission rule are untouched.
+
+### What this costs
+
+The open prompt's bytes changed whenever the declaration describes its types; a GUIDANCELESS
+declaration (ontology undefined, or descriptions absent) renders byte-identically to
+base `f6cafc32`. Both open-prompt byte-pins were re-scoped rather than removed: the
+superseded invariant test in `src/core/prompt-guidance.test.ts` ("keeps the open
+contract prompt free of the guidance") now asserts guidance reaches the open route
+prompt while the contract stays open, and the new
+`src/core/open-prompt-guidance.test.ts` pins the guidanceless open prompt to the base
+`f6cafc32` literal captured verbatim (no test reads git history), the guidance block
+itself, its position, and the still-open contract. No other open-prompt byte-pin
+existed in the repository — `src/core/open-extraction-contract.test.ts` likewise uses
+a descriptionless declaration for its byte-level prompt assertions and stays
+unchanged.
+
 ## 3. UNVERIFIED MUSTs that touch code in this package
 
 Not claimed as broken — claimed as **unverified**, which is different and is the

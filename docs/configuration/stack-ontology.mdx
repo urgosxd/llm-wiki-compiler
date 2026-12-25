@@ -312,18 +312,21 @@ from the audit together with the endpoints, never from the audit alone.
 
 **A declared Stack stays open unless you ask for `strict`.** Send
 `?ontology_contract=strict` on the document ingest, or set `contract: "strict"` on a
-dimension run, and three things change for that run:
+dimension run, and these changes apply to that run:
 
 - **The tool schema becomes a closed enum.** The extraction tool the model fills in
   carries your `entityTypes` and `relationshipTypes` as an enum, so a proposal outside
   the declaration is refused before any row is written. Under `open` the same lists
   are orientation only.
-- **The prompt carries when-to-use guidance.** When the declaration describes types,
-  the strict prompt renders a *Type guidance (when to use each declared type)* block
-  with one `- TYPE: sentence` line per described entity and relationship type, plus an
-  *Examples* block of triplets the declaration itself admits. Descriptions reach the
-  prompt; the tool schema enum carries names only. A declaration without descriptions
-  renders the prompt exactly as before. The `open` path gains no guidance.
+- **The prompt carries when-to-use guidance — on both contracts.** When the
+  declaration describes types, both the strict and the open prompt render a *Type
+  guidance (when to use each declared type)* block with one `- TYPE: sentence` line per
+  described entity and relationship type, plus an *Examples* block of triplets the
+  declaration itself admits. Descriptions reach the prompt; the tool schema enum
+  carries names only, and the open schema carries no enum at all. The open prompt keeps
+  the catalog as orientation beside the guidance and still admits types and predicates
+  outside the declaration. A declaration without descriptions renders the prompt
+  exactly as before.
 - **The pair constraints are enforced at admission.** A triplet whose subject type is
   outside the relationship's `domains` or whose object type is outside its `ranges` is
   refused and dropped, and so is one naming an undeclared type.
@@ -391,8 +394,8 @@ it owns, a subtype - and their default descriptions say so; `PART_OF` also folds
 open because a defensible sentence exists for almost any pair.
 
 The default carries no subtypes, and every one of its types has a when-to-use
-description, so a strict run against it renders the same guidance block a declared
-Stack does when it describes its types.
+description, so a run against it, strict or open, renders the same guidance block a
+declared Stack does when it describes its types.
 
 Declaring your own ontology replaces that orientation entirely. Because a Stack that
 has an ontology and no `type_catalog` is classified against a catalog **derived from
