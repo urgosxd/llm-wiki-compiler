@@ -1,0 +1,69 @@
+# Feature: canonicalization bilingual + plurals (UNIT 2)
+
+Branch: `feat/canonicalization-bilingual` · Base: `main` @ `f6cafc3270ee0bb946d289779bfb655edaaeb38e`
+Status: in_progress
+
+## Specs
+
+S1. `CANONICAL_ENTITY_NAMES` (`packages/llmwiki-kg/ts/src/core/catalog/default_catalog.ts:165-172`) gains exactly these entries, verbatim, keys written in the accent-stripped lowercase form the lookup uses (`canonical-entity.ts:48-56` strips accents before its `Object.hasOwn` check):
+
+```
+activate: "activo",
+activates: "activo",
+activacion: "activo",
+activaciones: "activo",
+activations: "activo",
+signature: "firma",
+signatures: "firma",
+signing: "firma",
+```
+
+The six existing entries stay byte-identical and are NOT reordered; the eight new lines are appended after them, the five `activo` keys first and then the three `firma` keys. `firma` itself gets NO entry: it passes through as itself (`canonicalEntityName("Firma") === "firma"`, and `estado firma` reaches it through the repeated `estado `/`status ` prefix strip). Rejected on purpose, and each must stay unmapped: `activars` (not a Spanish word — `activar` is an infinitive), `actives` (plural of a noun whose sense is not this one; never an observed surface), `sign` (an English word whose unrelated senses — letrero, señal, indicio — a global map cannot distinguish, and never observed as an entity name). `signing` IS included although `sign` is not: it is an observed real-model endpoint of the bilingual case ("successful document signing"), and as the gerund naming the signing act it is `firma`.
+
+S2. Target rule, pinned: **a mapped target is always a stable canonical name** — for `activo` the name the graph already stores (`canonical-entity.ts:10-11`), for `firma` the canonical es side of the bilingual pair this unit's real-model case establishes (`Activo PRECEDES firma`, `firma TRIGGERS activo`, corpus "Documento firmado"). A target is never derived from the input surface, never a mid-canonicalization form, and relationship/predicate types are never canonicalized — entity names only. The admission mechanism is NOT changed: `canonical-entity.ts:36-58` keeps its exact normalization order (trim + lowercase → NFD accent strip → repeated `estado `/`status ` strip → exact lookup in the map); no new module, no `TypeCatalog` field, no catalog-document entry, no catalog version bump, no schema change, no migration, `kg_identity_key_is_fixed` untouched, historical edges untouched; a canonicalized admission joins an existing identity, it never rewrites a stored one.
+
+S3. Supersession stated exactly: `'activación'`, `'Activación'` and `'estado Activación'` now canonicalize to `activo` (previously `activacion`), and `'Signature'`/`'signature'`/`'signing'` to `firma`. Under the D5 display rule this means an admission of `activación` now stores display `activo` as well as key `activo` (a map hit rewrites the display to the canonical form). Global accent folding still applies to every other surface: `'José'` keeps display `'José'` with key `jose` and `'Comité de Cambios'` keeps its display with key `comite de cambios`. `canonical-entity.ts`'s JSDoc (`:10-11`, `:17-19`) states the reversed behaviour and MUST be corrected — comment-only, no executable line changed. `odd/tasks/entity-canonicalization-admission.md` is a historical record: NOT edited, its lines stay as written; the supersession is recorded in this document's `## Log`.
+
+S4. Tests, deterministic, RED before GREEN: (a) the six previously-mapped surfaces still give `activo`; (b) the new `activo` surfaces `'Activo'`, `'activate'`, `'activates'`, `'activación'`, `'activations'`, `'activaciones'` and `'estado Activación'` all give `activo`; (c) `'firma'`, `'Firma'`, `'signature'`, `'signatures'` and `'signing'` all give `firma`; (d) unmapped surfaces pass through unchanged — `'status'` stays `'status'`, `'estado'` stays `'estado'`, `'Custom Entity'` stays `'custom entity'` (display `'Custom Entity'`), and `'sign'`, `'actives'`, `'activars'` stay themselves; (e) idempotence holds for every new surface; (f) an existing row's `identity_key` is unchanged after a canonicalizing admission, proven through the admission/DB path. The four pre-existing assertions that pin the reversed `activación → activacion` expectation are REWRITTEN to the new truth, not deleted: `canonical-entity.test.ts:28` expects `"activo"`, `:29` expects `"activo"`, `:74` (display) expects `"activo"`, and `canonical-entity-admission.test.ts:174-180` is retitled and re-expects `"activo"`. Pure-map cases go in `packages/llmwiki-kg/ts/src/core/catalog/canonical-entity.test.ts`; the DB case extends the existing case in `packages/llmwiki-kg/ts/src/core/canonical-entity-admission.test.ts` as long as that file stays under 400 lines — otherwise a new co-located `*.test.ts` beside it reusing the same harness pattern. Every test stays under 40 lines.
+
+S5. Docs updated in the same commit as the code: `docs/configuration/stack-ontology.mdx` §"Entity-name canonicalization at admission" and `docs/configuration/kg-type-catalog.mdx`'s canonicalization paragraph take the new enumeration verbatim (`activate, activates, activacion, activaciones, activations, signature, signatures, signing`), and the sentences this change falsifies are rewritten too — the "`activación` folds to `activacion`, not to `activo`" claim and the D5 display example that uses `activación`; a still-valid accent example takes its place (`José` → `jose`). Per root `AGENTS.md` §"Documentation is consult-only" NO test, gate or CI check may assert the doc text: the docs half is verified by reading. `docs/AGENTS.md` rules apply: cite living docs as `path (section)`, never `path:line`.
+
+S6. Boundaries: `eslint-baseline.json`, `test-typecheck-baseline.json` and the fallow duplication baseline are NOT edited; no `--no-verify`, no `HUSKY=0`; no generic graph mutation (`addNode`/`addEdge`/`removeNode`/`removeEdge`/`updateEdge`); `test/no-generic-graph-mutation.test.ts` stays green; the map insertion order pinned in S1 is the only ordering choice (existing entries are not re-sorted).
+
+## Tasks
+
+- T1 (S1-S6) Route: gentle-ai-worker. Author this feature document. Status: done. Commit: pending close-out.
+- T2 (S1-S6) Route: gentle-ai-worker. Extend `CANONICAL_ENTITY_NAMES` (S1), correct the reversed JSDoc comment-only (S3), RED→GREEN tests (S4), docs (S5). Risk: item 3. Status: pending. Commit: pending close-out.
+- T3 (S1-S6) Route: gentle-ai-verify. Independent verification: gates, detached full suite vs base `f6cafc32`, per-`S#` verdict. Verification-only (no source commit). Status: pending.
+- T4 (S1-S6) Route: gentle-ai-worker. Close-out: fill every `Commit:` with the real SHA, record verdicts in `## Log`. Status: pending. Commit: this commit.
+
+## Log
+
+**L1** — the assignment, verbatim:
+
+```
+Project assignment for branch feat/canonicalization-bilingual:
+
+Implement UNIT 2 — extend `CANONICAL_ENTITY_NAMES` with plurals and a bilingual pair, using the existing admission mechanism (no migration, guard intact). Base: `main` @ `f6cafc3270ee0bb946d289779bfb655edaaeb38e`. Own branch/worktree `feat/canonicalization-bilingual`, **no push**, do not touch other branches/checkouts.
+
+## Evidence
+Real-model probe (f6cafc32): `Activo/active/activation/activar -> activo` already collapse via `canonicalEntityName` (`core/catalog/canonical-entity.ts:36-58`) + map `CANONICAL_ENTITY_NAMES` (`core/catalog/default_catalog.ts:165-172`). But `activations` does NOT collapse and `activación -> activacion` does not reach `activo`; and the bilingual pair `firma` vs `signature` stays two entities (a temporal contradiction across the two documents shares only `activo`).
+
+## Required outcome
+- Extend **`CANONICAL_ENTITY_NAMES`** (`packages/llmwiki-kg/ts/src/core/catalog/default_catalog.ts`) using the existing admission mechanism (`canonicalEntityName` — verify file:line and re-verify the map path first):
+  - **plurals/variants of already-mapped forms** -> `activo`: `activations`, `activación`, `activaciones`, `activars`? (only what is justified);
+  - **the bilingual pair of the case** -> `firma` (canonical): `signature`, `signing`, `sign` (pick and justify; document the choice). `firma` passes to `firma`.
+- **Rule: target is always a stable canonical name; relationship types NOT touched**; entity names only. Existing rows' `identity_key` unchanged; no migration; `kg_identity_key_is_fixed` untouched; historical edges valid.
+- **Deterministic tests RED→GREEN:** `Activo`, `activación`, `activations`, `activaciones`, `signature`, `firma` collapse as specified (`activo`/`firma`); an unmapped surface (e.g. `status`, `Custom Entity`) passes unchanged; existing rows' identity_key unchanged (prove through the admission/DB path).
+
+## ODD duties
+- Feature doc `odd/tasks/canonicalization-bilingual.md` (header, `## Specs` numbered `S#`, `## Tasks`, `## Log` L1 = this request verbatim). Commit slices, Conventional Commits, tests+docs together. Update docs describing canonicalization (`docs/configuration/stack-ontology.mdx` or the canonicalization doc).
+- Never touch ratchet baselines; never `--no-verify`/`HUSKY=0`; no generic graph mutation; if fallow flags duplication report it.
+
+## Gates + verification
+- `tsc --noEmit`, `typecheck:tests` (2 known base entries), `typecheck:kg`, `typecheck:foundation`, `lint` (base max-lines only), `FALLOW_BASE=f6cafc32 fallow:ci`, `fallow:kg`, `build`.
+- **FULL SUITE** detached vs base **f6cafc32 (1449/1453 files; 10451 passed / 5 skipped / 10456 tests; 0 failed)** — retain run dir + path; no concurrent vitest. Report RED→GREEN counts.
+- Report: HEAD sha, git log f6cafc32..HEAD, diff --stat, clean?, the exact map additions with justification (file:line), tests, gates, full suite counts + run dir, FAILED/SKIPPED/UNPROVEN, Risk.
+```
+
+**L2** — T1 closed: authored `odd/tasks/canonicalization-bilingual.md` with S1-S6 and T1-T4; slice boundary: docs-only, no source touched; next step T2.
