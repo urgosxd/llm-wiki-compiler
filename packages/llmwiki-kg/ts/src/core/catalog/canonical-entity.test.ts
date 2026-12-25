@@ -25,8 +25,8 @@ describe("canonicalEntityName — the es/en map", () => {
 describe("canonicalEntityName — normalization order", () => {
   it("trims, lowercases and strips accents before the map lookup", () => {
     expect(canonicalEntityName("  Active  ")).toBe("activo");
-    expect(canonicalEntityName("activación")).toBe("activacion");
-    expect(canonicalEntityName("estado Activación")).toBe("activacion");
+    expect(canonicalEntityName("activación")).toBe("activo");
+    expect(canonicalEntityName("estado Activación")).toBe("activo");
     expect(canonicalEntityName("  ESTADO Activo ")).toBe("activo");
   });
 
@@ -71,7 +71,7 @@ describe("canonicalEntityDisplayName — D5 display-name rule", () => {
     expect(canonicalEntityDisplayName("Comité de Cambios")).toBe("Comité de Cambios");
     expect(canonicalEntityDisplayName("Política de Retención")).toBe("Política de Retención");
     expect(canonicalEntityDisplayName("José")).toBe("José");
-    expect(canonicalEntityDisplayName("activación")).toBe("activación");
+    expect(canonicalEntityDisplayName("activación")).toBe("activo");
     expect(canonicalEntityDisplayName("Custom Entity")).toBe("Custom Entity");
   });
 
@@ -80,6 +80,7 @@ describe("canonicalEntityDisplayName — D5 display-name rule", () => {
     expect(canonicalEntityDisplayName("estado Activo")).toBe("activo");
     expect(canonicalEntityDisplayName("status Status Report")).toBe("report");
     expect(canonicalEntityDisplayName("activation")).toBe("activo");
+    expect(canonicalEntityDisplayName("Signature")).toBe("firma");
   });
 
   it("satisfies the invariant canonicalEntityName(display) === canonicalEntityName(surface)", () => {
@@ -90,7 +91,52 @@ describe("canonicalEntityDisplayName — D5 display-name rule", () => {
   });
 });
 
+describe("canonicalEntityName — bilingual and plural vocabulary (S1, S4b-d)", () => {
+  it("folds the new activo surfaces into activo (S4b)", () => {
+    const surfaces = [
+      "Activo",
+      "activate",
+      "activates",
+      "activación",
+      "activations",
+      "activaciones",
+      "estado Activación",
+    ];
+    expect(surfaces.map(canonicalEntityName)).toEqual(surfaces.map(() => "activo"));
+  });
+
+  it("folds the bilingual pair into firma while firma passes through (S4c)", () => {
+    const surfaces = ["firma", "Firma", "signature", "signatures", "signing"];
+    expect(surfaces.map(canonicalEntityName)).toEqual(surfaces.map(() => "firma"));
+  });
+
+  it("leaves the deliberately rejected surfaces unmapped (S4d)", () => {
+    expect(canonicalEntityName("sign")).toBe("sign");
+    expect(canonicalEntityName("actives")).toBe("actives");
+    expect(canonicalEntityName("activars")).toBe("activars");
+  });
+});
+
 describe("canonicalEntityName — idempotence", () => {
+  it("S4e idempotence for every new surface", () => {
+    const surfaces = [
+      "activate",
+      "activates",
+      "activación",
+      "activations",
+      "activaciones",
+      "estado Activación",
+      "signature",
+      "signatures",
+      "signing",
+      "firma",
+      "Firma",
+    ];
+    for (const surface of surfaces) {
+      expect(canonicalEntityName(canonicalEntityName(surface)), surface).toBe(canonicalEntityName(surface));
+    }
+  });
+
   it("returns the same value when applied twice", () => {
     const surfaces = [
       "estado Activo",

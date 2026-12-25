@@ -33,7 +33,7 @@ S6. Boundaries: `eslint-baseline.json`, `test-typecheck-baseline.json` and the f
 ## Tasks
 
 - T1 (S1-S6) Route: gentle-ai-worker. Author this feature document. Status: done. Commit: pending close-out.
-- T2 (S1-S6) Route: gentle-ai-worker. Extend `CANONICAL_ENTITY_NAMES` (S1), correct the reversed JSDoc comment-only (S3), RED→GREEN tests (S4), docs (S5). Risk: item 3. Status: pending. Commit: pending close-out.
+- T2 (S1-S6) Route: gentle-ai-worker. Extend `CANONICAL_ENTITY_NAMES` (S1), correct the reversed JSDoc comment-only (S3), RED→GREEN tests (S4), docs (S5). Risk: item 3. Status: done. Commit: pending close-out.
 - T3 (S1-S6) Route: gentle-ai-verify. Independent verification: gates, detached full suite vs base `f6cafc32`, per-`S#` verdict. Verification-only (no source commit). Status: pending.
 - T4 (S1-S6) Route: gentle-ai-worker. Close-out: fill every `Commit:` with the real SHA, record verdicts in `## Log`. Status: pending. Commit: this commit.
 
@@ -67,3 +67,5 @@ Real-model probe (f6cafc32): `Activo/active/activation/activar -> activo` alread
 ```
 
 **L2** — T1 closed: authored `odd/tasks/canonicalization-bilingual.md` with S1-S6 and T1-T4; slice boundary: docs-only, no source touched; next step T2.
+
+**L3** — T2 closed (S1, S3, S4, S5 satisfied; S2 and S6 honoured as constraints): `CANONICAL_ENTITY_NAMES` gained the eight S1 entries verbatim and in the pinned order (`default_catalog.ts:172-179`), the reversed JSDoc in `canonical-entity.ts` was corrected comment-only, tests went RED (7 failed / 22 passed of 29) → GREEN (29 passed of 29), and the two `docs/configuration/*.mdx` pages carry the new enumeration. Slice boundary: one work unit — map, tests and docs together; no commit made (parent closes out with the real SHA). Convention: `local-docs` was the mandatory injected skill for the `docs/configuration/*.mdx` edits (`docs/AGENTS.md` and `docs/README.md` read before touching `docs/`), and no test pins the doc text — root `AGENTS.md` §Documentation is consult-only, so the docs half is verified by reading.

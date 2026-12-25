@@ -103,7 +103,9 @@ incoming entity **names** are canonicalized before an identity key is derived. I
 trims and lower-cases, strips accents through Unicode NFD normalization, strips
 leading `estado ` or `status ` prefixes repeatedly while a remainder stays, and maps
 a small es/en list (`active`, `activation`, `activar`, `become active`,
-`becomes active`, `status active`) to the already-stored canonical name `activo`.
+`becomes active`, `status active`, `activate`, `activates`, `activacion`,
+`activaciones`, `activations`) to the already-stored canonical name `activo`, and
+`signature`, `signatures`, `signing` to `firma`.
 Accents and case fold in the identity key without rewriting the stored display
 spelling; only a prefix strip or a map hit stores the canonical display form. That
 rule is admission-time only, is not part of `stacks.type_catalog`, and carries no
