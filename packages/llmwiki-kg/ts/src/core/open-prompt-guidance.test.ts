@@ -24,8 +24,13 @@ import {
   buildOpenExtractionPrompt,
   buildOpenToolSchema,
 } from "./graph-prompt.js";
+import {
+  expectRenderedExamplesAdmitted,
+  guidanceBlock,
+  NARROW_ONTOLOGY,
+} from "./guidance-test-helpers.js";
 import { admitOpenTriplets } from "./open-admission.js";
-import { parseTripletsWithOntology, validateOntology, type Ontology } from "./ontology.js";
+import { validateOntology } from "./ontology.js";
 
 /** The open prompt with NO ontology, byte for byte as it rendered at base `f6cafc32`. */
 const PRE_GUIDANCE_OPEN_PROMPT =
@@ -73,43 +78,6 @@ const BARE = validateOntology({
   relationshipTypes: ["WORKS_AT"],
 });
 
-/** A described ontology declaring none of the example families. */
-const NARROW = validateOntology({
-  entityTypes: ["COMPANY", "PERSON"],
-  relationshipTypes: ["SUPPLIES"],
-  entityTypeDescriptions: {
-    COMPANY: "A business that sells things.",
-    PERSON: "An individual human actor.",
-  },
-  relationshipTypeDescriptions: { SUPPLIES: "A provider delivers goods to a recipient." },
-});
-
-/** One rendered example line: SUBJECT_TYPE SubjectName RELATION OBJECT_TYPE ObjectName. */
-const EXAMPLE_LINE = /^- ([A-Z][A-Z_]*) ([A-Za-z0-9_]+) ([A-Z][A-Z_]*) ([A-Z][A-Z_]*) ([A-Za-z0-9_]+)$/;
-
-/** Everything from the guidance heading up to the budget instruction. */
-function guidanceBlock(prompt: string): string {
-  const start = prompt.indexOf("Type guidance (when to use each declared type):");
-  const end = prompt.indexOf("Try to limit to the output");
-  return prompt.slice(start, end);
-}
-
-/** Feeds one rendered example through the ontology's own admission path. */
-function admitExample(line: string, ontology: Ontology): readonly unknown[] {
-  const match = EXAMPLE_LINE.exec(line);
-  const [, subjectType, subjectName, relationType, objectType, objectName] = match ?? [];
-  const payload = JSON.stringify({
-    triplets: [
-      {
-        subject: { type: subjectType, name: subjectName },
-        relation: { type: relationType },
-        object: { type: objectType, name: objectName },
-      },
-    ],
-  });
-  return parseTripletsWithOntology(payload, ontology).triplets;
-}
-
 describe("a declaration without descriptions leaves the open prompt at its base bytes", () => {
   it("matches the base bytes when no ontology is passed", () => {
     expect(buildOpenExtractionPrompt("body", 0, "demo")).toBe(PRE_GUIDANCE_OPEN_PROMPT);
@@ -136,10 +104,10 @@ describe("a declaration without descriptions leaves the open prompt at its base 
 
 describe("the open prompt renders the strict prompt's guidance block", () => {
   it("carries the identical block for a described declaration", () => {
-    const strict = guidanceBlock(buildExtractionPrompt("body", 0, "demo", NARROW));
+    const strict = guidanceBlock(buildExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY));
 
     expect(strict).toContain("Type guidance (when to use each declared type):");
-    expect(buildOpenExtractionPrompt("body", 0, "demo", NARROW)).toContain(strict);
+    expect(buildOpenExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY)).toContain(strict);
   });
 
   it("places the block right after the catalog line and before the budget", () => {
@@ -157,7 +125,7 @@ describe("the open prompt renders the strict prompt's guidance block", () => {
 
 describe("described types and admitted examples reach the open prompt", () => {
   it("renders each described entity and relationship type", () => {
-    const prompt = buildOpenExtractionPrompt("body", 0, "demo", NARROW);
+    const prompt = buildOpenExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY);
 
     expect(prompt).toContain("- COMPANY: A business that sells things.");
     expect(prompt).toContain("- PERSON: An individual human actor.");
@@ -168,13 +136,9 @@ describe("described types and admitted examples reach the open prompt", () => {
   it("renders the default ontology examples, each admitted by its own declaration", () => {
     const ontology = defaultOntology();
     const prompt = buildOpenExtractionPrompt("body", 0, "demo", ontology);
-    const examples = prompt.split("\n").filter((line) => EXAMPLE_LINE.test(line));
 
     expect(prompt).toContain("CONSTRAINS: A requirement");
-    expect(examples.length).toBeGreaterThan(0);
-    for (const line of examples) {
-      expect(admitExample(line, ontology), line).toHaveLength(1);
-    }
+    expectRenderedExamplesAdmitted(prompt, ontology);
   });
 });
 
@@ -236,5 +200,72 @@ describe("a dollar sign in a description stays literal in the open prompt", () =
     expect(open).toContain("- COMPANY: Price in $$, pattern $&, shell $'x'.");
     // `$&` in a replacement string would re-insert the matched `{catalog}` placeholder.
     expect(open).not.toContain("{catalog}");
+  });
+});
+
+describe("independent verification probes: guidance mirrors the strict block", () => {
+  it("S1/S2: renders only the described side and places guidance before the budget", () => {
+    const relOnly = validateOntology({
+      entityTypes: ["PERSON"],
+      relationshipTypes: ["KNOWS"],
+      relationshipTypeDescriptions: { KNOWS: "A person knows another." },
+    });
+    const strict = buildExtractionPrompt("body", 0, "demo", relOnly);
+    const open = buildOpenExtractionPrompt("body", 0, "demo", relOnly);
+
+    expect(open).toContain(guidanceBlock(strict));
+    expect(guidanceBlock(strict)).toContain("- KNOWS: A person knows another.");
+    expect(guidanceBlock(strict)).not.toContain("Entity types:");
+  });
+
+  it("S1/S2: honours budget override and chunk metadata beside the guidance", () => {
+    const strict = buildExtractionPrompt("body", 0, "demo", defaultOntology());
+    const prompt = buildOpenExtractionPrompt("body", 3, "demo", defaultOntology(), {
+      maxTripletsPerChunk: 7,
+    });
+
+    expect(prompt).toContain(guidanceBlock(strict));
+    expect(prompt).toContain("Try to limit to the output 7 extracted triplets");
+    expect(prompt).toContain("chunk_index: 3\nstack_name: demo\n\nbody");
+  });
+
+  it("S4: an undescribed ontology omits the guidance heading entirely", () => {
+    const prompt = buildOpenExtractionPrompt("body", 0, "demo", BARE);
+
+    expect(prompt).not.toContain("Type guidance (when to use each declared type):");
+    expect(prompt).not.toContain("Examples");
+  });
+});
+
+describe("independent probe: remaining replace patterns stay literal in guidance", () => {
+  it("keeps $1 and a backtick-$ prefix literal beside the catalog line", () => {
+    const tricky = validateOntology({
+      entityTypes: ["COMPANY"],
+      relationshipTypes: ["SUPPLIES"],
+      entityTypeDescriptions: { COMPANY: "Group $1 and prefix $` end." },
+      relationshipTypeDescriptions: { SUPPLIES: "Delivers." },
+    });
+    const open = buildOpenExtractionPrompt("body", 0, "demo", tricky);
+    const strict = guidanceBlock(buildExtractionPrompt("body", 0, "demo", tricky));
+
+    expect(open).toContain("- COMPANY: Group $1 and prefix $` end.");
+    expect(open).toContain(strict);
+    expect(open).not.toContain("{catalog}");
+  });
+});
+
+describe("independent probe: entity-only descriptions mirror the strict guidance", () => {
+  it("S1/S2: entity-only descriptions render no Relationship types heading and match strict", () => {
+    const ont = validateOntology({
+      entityTypes: ["PERSON"],
+      relationshipTypes: ["KNOWS"],
+      entityTypeDescriptions: { PERSON: "A human actor." },
+    });
+    const open = buildOpenExtractionPrompt("body", 0, "demo", ont);
+    const strict = guidanceBlock(buildExtractionPrompt("body", 0, "demo", ont));
+
+    expect(open).toContain(strict);
+    expect(open).toContain("- PERSON: A human actor.");
+    expect(strict).not.toContain("Relationship types:");
   });
 });

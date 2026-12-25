@@ -30,7 +30,13 @@ import {
 } from "./extraction-harness.js";
 import { extractGraphFromChunks } from "./graph-extraction.js";
 import { buildExtractionPrompt, buildToolSchema } from "./graph-prompt.js";
-import { parseTripletsWithOntology, validateOntology, type Ontology } from "./ontology.js";
+import {
+  admitExample,
+  expectRenderedExamplesAdmitted,
+  NARROW_ONTOLOGY,
+  renderedExamples,
+} from "./guidance-test-helpers.js";
+import { validateOntology } from "./ontology.js";
 
 /**
  * The strict prompt byte-for-byte before T3 added guidance, copied verbatim from the pre-T3
@@ -49,17 +55,6 @@ const PRE_GUIDANCE_PROMPT =
   "chunk_index: 0\nstack_name: demo\n\nbody\n" +
   "-------\n";
 
-/** A described ontology declaring none of the example families. */
-const NARROW = validateOntology({
-  entityTypes: ["COMPANY", "PERSON"],
-  relationshipTypes: ["SUPPLIES"],
-  entityTypeDescriptions: {
-    COMPANY: "A business that sells things.",
-    PERSON: "An individual human actor.",
-  },
-  relationshipTypeDescriptions: { SUPPLIES: "A provider delivers goods to a recipient." },
-});
-
 /** A described ontology declaring one example family, to prove the filtering. */
 const PARTIAL = validateOntology({
   entityTypes: ["PERSON", "PROCESS"],
@@ -67,30 +62,6 @@ const PARTIAL = validateOntology({
   entityTypeDescriptions: { PERSON: "An individual human actor." },
   relationshipTypeDescriptions: { ACTS_IN: "An actor participates in a process." },
 });
-
-/** One rendered example line: SUBJECT_TYPE SubjectName RELATION OBJECT_TYPE ObjectName. */
-const EXAMPLE_LINE = /^- ([A-Z][A-Z_]*) ([A-Za-z0-9_]+) ([A-Z][A-Z_]*) ([A-Z][A-Z_]*) ([A-Za-z0-9_]+)$/;
-
-/** Every line of the prompt that is an example triple. */
-function renderedExamples(prompt: string): readonly string[] {
-  return prompt.split("\n").filter((line) => EXAMPLE_LINE.test(line));
-}
-
-/** Feeds one rendered example through the ontology's own admission path. */
-function admitExample(line: string, ontology: Ontology): readonly unknown[] {
-  const match = EXAMPLE_LINE.exec(line);
-  const [, subjectType, subjectName, relationType, objectType, objectName] = match ?? [];
-  const payload = JSON.stringify({
-    triplets: [
-      {
-        subject: { type: subjectType, name: subjectName },
-        relation: { type: relationType },
-        object: { type: objectType, name: objectName },
-      },
-    ],
-  });
-  return parseTripletsWithOntology(payload, ontology).triplets;
-}
 
 describe("an ontology without descriptions leaves the strict prompt untouched", () => {
   it("matches the pre-guidance bytes when no ontology is passed", () => {
@@ -118,7 +89,7 @@ describe("an ontology without descriptions leaves the strict prompt untouched", 
 
 describe("described types render name plus when-to-use sentence", () => {
   it("renders each described entity and relationship type", () => {
-    const prompt = buildExtractionPrompt("body", 0, "demo", NARROW);
+    const prompt = buildExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY);
     expect(prompt).toContain("- COMPANY: A business that sells things.");
     expect(prompt).toContain("- PERSON: An individual human actor.");
     expect(prompt).toContain("- SUPPLIES: A provider delivers goods to a recipient.");
@@ -151,12 +122,7 @@ describe("the default ontology guidance reaches the strict prompt", () => {
 describe("rendered examples are admissible under their own ontology", () => {
   it("admits every example line the default ontology renders", () => {
     const ontology = defaultOntology();
-    const prompt = buildExtractionPrompt("body", 0, "demo", ontology);
-    const examples = renderedExamples(prompt);
-    expect(examples.length).toBeGreaterThan(0);
-    for (const line of examples) {
-      expect(admitExample(line, ontology), line).toHaveLength(1);
-    }
+    expectRenderedExamplesAdmitted(buildExtractionPrompt("body", 0, "demo", ontology), ontology);
   });
 
   it("renders only examples whose types the ontology declares", () => {
@@ -167,7 +133,7 @@ describe("rendered examples are admissible under their own ontology", () => {
   });
 
   it("renders no examples block when none of the example types is declared", () => {
-    expect(buildExtractionPrompt("body", 0, "demo", NARROW)).not.toContain("Examples");
+    expect(buildExtractionPrompt("body", 0, "demo", NARROW_ONTOLOGY)).not.toContain("Examples");
   });
 
   it("filters an example its own constraint refuses even with descriptions present", () => {
