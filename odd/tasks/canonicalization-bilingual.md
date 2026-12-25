@@ -1,7 +1,7 @@
 # Feature: canonicalization bilingual + plurals (UNIT 2)
 
 Branch: `feat/canonicalization-bilingual` · Base: `main` @ `f6cafc3270ee0bb946d289779bfb655edaaeb38e`
-Status: in_progress
+Status: complete (verified at 47bd6d339c4d5b8898db10642e3613d94af892cf)
 
 ## Specs
 
@@ -32,11 +32,11 @@ S6. Boundaries: `eslint-baseline.json`, `test-typecheck-baseline.json` and the f
 
 ## Tasks
 
-- T1 (S1-S6) Route: gentle-ai-worker. Author this feature document. Status: done. Commit: pending close-out.
-- T2 (S1-S6) Route: gentle-ai-worker. Extend `CANONICAL_ENTITY_NAMES` (S1), correct the reversed JSDoc comment-only (S3), RED→GREEN tests (S4), docs (S5). Risk: item 3. Status: done. Commit: pending close-out.
-- T3 (S1-S6) Route: gentle-ai-verify. Independent verification: gates, detached full suite vs base `f6cafc32`, per-`S#` verdict. Verification-only (no source commit). Status: pending.
-- T4 (S1-S6) Route: gentle-ai-worker. Close-out: fill every `Commit:` with the real SHA, record verdicts in `## Log`. Status: pending. Commit: this commit.
-- T5 (S1, S4) Route: gentle-ai-worker. Fix slice for the T3 blocker: split the `canonicalEntityName — idempotence` describe so no arrow function exceeds 39 lines and add the map probe test (exact 14-key order, targets, unmapped surfaces, repeated prefix strip); production code untouched. Status: done. Commit: pending close-out.
+- T1 (S1-S6) Route: gentle-ai-worker. Author this feature document. Status: done. Commit: a29e8a639cff725ca7a1e97d2d8cc68697b5dd5e.
+- T2 (S1-S6) Route: gentle-ai-worker. Extend `CANONICAL_ENTITY_NAMES` (S1), correct the reversed JSDoc comment-only (S3), RED→GREEN tests (S4), docs (S5). Risk: item 3. Status: done. Commit: 94edf592f8d2feed5375b1b510e9fdee9a072d1d.
+- T3 (S1-S6) Route: gentle-ai-verify. Independent verification: gates, detached full suite vs base `f6cafc32`, per-`S#` verdict. Verification-only (no source commit). Status: done. Verdict: S1-S6 MET (PASS); Verified head: 47bd6d339c4d5b8898db10642e3613d94af892cf; Verification-only (no source commit). The first round at `94edf592` returned BLOCKED on one change-caused lint violation (`canonical-entity.test.ts:120 max-lines-per-function 44>39`), which T5 remediated.
+- T4 (S1-S6) Route: gentle-ai-worker. Close-out: fill every `Commit:` with the real SHA, record verdicts in `## Log`. Status: done; Commit: this commit.
+- T5 (S1, S4) Route: gentle-ai-worker. Fix slice for the T3 blocker: split the `canonicalEntityName — idempotence` describe so no arrow function exceeds 39 lines and add the map probe test (exact 14-key order, targets, unmapped surfaces, repeated prefix strip); production code untouched. Status: done. Commit: 47bd6d339c4d5b8898db10642e3613d94af892cf.
 
 ## Log
 
@@ -72,3 +72,21 @@ Real-model probe (f6cafc32): `Activo/active/activation/activar -> activo` alread
 **L3** — T2 closed (S1, S3, S4, S5 satisfied; S2 and S6 honoured as constraints): `CANONICAL_ENTITY_NAMES` gained the eight S1 entries verbatim and in the pinned order (`default_catalog.ts:172-179`), the reversed JSDoc in `canonical-entity.ts` was corrected comment-only, tests went RED (7 failed / 22 passed of 29) → GREEN (29 passed of 29), and the two `docs/configuration/*.mdx` pages carry the new enumeration. Slice boundary: one work unit — map, tests and docs together; no commit made (parent closes out with the real SHA). Convention: `local-docs` was the mandatory injected skill for the `docs/configuration/*.mdx` edits (`docs/AGENTS.md` and `docs/README.md` read before touching `docs/`), and no test pins the doc text — root `AGENTS.md` §Documentation is consult-only, so the docs half is verified by reading.
 
 **L4** — T5 closed (S1, S4; T3 blocker): `canonical-entity.test.ts` had one change-caused lint violation (`canonical-entity.test.ts:120 max-lines-per-function Arrow function has too many lines (44). Maximum allowed is 39.`), reproduced before the fix. The `canonicalEntityName — idempotence` describe was split into `canonicalEntityName — idempotence` (S4e new surfaces) and `canonicalEntityName — idempotence of the pre-existing vocabulary`, and one top-level probe test now pins the map's exact 14-key order (S1), that every target is `activo` or `firma` with no `firma` self-entry, that `sign`/`actives`/`activars`/`firmas` stay themselves (S4d), and that `estado estado Activación` is `activo`. Every assertion that existed is kept; the file is 194 lines. Observed after: vitest 30 passed of 30 (18 pure-map + 12 admission), lint prints the 9 pre-existing base violations and the `canonical-entity.test.ts` entry is gone (exit 1 unchanged, no baseline edited), `typecheck:tests` prints the two known base entries in files this branch never touched. Slice boundary: test file only — production code stays byte-identical to `94edf592`, no docs, no baseline. Convention: `local-docs` was the mandatory injected skill (no `docs/` edit in this slice; the reading convention recorded in L3 is unchanged).
+
+**L5** — T3 verdict and T4 close-out; feature complete at head `47bd6d339c4d5b8898db10642e3613d94af892cf`.
+
+T3 verdict at the final head `47bd6d339c4d5b8898db10642e3613d94af892cf`: S1 MET, S2 MET, S3 MET, S4 MET, S5 MET, S6 MET; overall PASS.
+
+First verification round, at `94edf592`: BLOCKED on exactly one change-caused defect — lint `packages/llmwiki-kg/ts/src/core/catalog/canonical-entity.test.ts:120 max-lines-per-function Arrow function has too many lines (44). Maximum allowed is 39.` — remediated by T5 (`47bd6d33`), test-only, production code byte-identical.
+
+Gates observed at the final head, with their exits: `tsc --noEmit` 0; `typecheck:kg` 0 (869 files, 0 diagnostics); `typecheck:foundation` 0; `typecheck:tests` exit 1 with ONLY the 2 known pre-existing base entries (`packages/wiki/src/ingest/web-error-redaction.test.ts`, `test/viewer-graph.test.ts`); `lint` exit 1 with ONLY 9 pre-existing base-debt violations in untouched files (`document-consolidation.ts`, `flip-certificate.ts`, `live-projection.test.ts`, `verdict-writers.test.ts`, `source-forget.test.ts`, `page-removal-retires-graph.test.ts`) and ZERO naming a file changed on this branch; `FALLOW_BASE=f6cafc32 fallow:ci` 0 (0 dead-code, 0 complexity, 0 duplication introduced); `fallow:kg` 0 in the earlier round; `build` 0.
+
+Full suite at the final head: run dir `/tmp/verify-u2b-fullsuite-tIVXe0` (log `run.log`), exit 0, `Test Files 1449 passed | 4 skipped (1453)`, `Tests 10457 passed | 5 skipped (10462)`, 0 failed, turbo `1 successful`. The earlier round at `94edf592` was `/tmp/verify-u2-fullsuite-VBpadt` with 1449 passed / 4 skipped files and 10456 passed | 5 skipped (10461), 0 failed — the +1 test is T5's probe. Base `f6cafc32` was 1449 files / 10451 passed | 5 skipped (10456) / 0 failed.
+
+Focused canonicalization tests: RED 7 failed | 22 passed (29) → GREEN 29 passed (29), then 30 passed (30) after T5 (18 pure-map + 12 admission, database reachable via `pgvector/pgvector:pg16`).
+
+FAILED: none at the final head (the two non-zero exits above are pre-existing base state). SKIPPED: 4 files / 5 tests, env-gated, same as base. UNPROVEN: `fallow:kg` was not re-run at the final head (0 introduced in the earlier round); git does not record hook execution, though the hooks are wired and their gates pass.
+
+Durable-map convention: the T5 probe test now pins the exact 14-key vocabulary of `CANONICAL_ENTITY_NAMES`, so a future unit that adds a canonical key must update that pin — a deliberate design consequence of S1.
+
+Next step: Manager acceptance; the branch is NOT pushed.
