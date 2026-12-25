@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 
 import { canonicalEntityDisplayName, canonicalEntityName } from "./canonical-entity.js";
+import { CANONICAL_ENTITY_NAMES } from "./default_catalog.js";
 
 describe("canonicalEntityName — the es/en map", () => {
   it("maps every declared surface form to its canonical target", () => {
@@ -136,7 +137,9 @@ describe("canonicalEntityName — idempotence", () => {
       expect(canonicalEntityName(canonicalEntityName(surface)), surface).toBe(canonicalEntityName(surface));
     }
   });
+});
 
+describe("canonicalEntityName — idempotence of the pre-existing vocabulary", () => {
   it("returns the same value when applied twice", () => {
     const surfaces = [
       "estado Activo",
@@ -162,4 +165,30 @@ describe("canonicalEntityName — idempotence", () => {
       expect(canonicalEntityName(canonicalEntityName(surface)), surface).toBe(canonicalEntityName(surface));
     }
   });
+});
+
+it("pins the map's exact keys and targets, and the surfaces it must not map (S1, S4d)", () => {
+  expect(Object.keys(CANONICAL_ENTITY_NAMES)).toEqual([
+    "active",
+    "activation",
+    "activar",
+    "become active",
+    "becomes active",
+    "status active",
+    "activate",
+    "activates",
+    "activacion",
+    "activaciones",
+    "activations",
+    "signature",
+    "signatures",
+    "signing",
+  ]);
+  const targets = Object.values(CANONICAL_ENTITY_NAMES);
+  expect(targets.every((target) => target === "activo" || target === "firma")).toBe(true);
+  expect(Object.hasOwn(CANONICAL_ENTITY_NAMES, "firma")).toBe(false);
+  for (const surface of ["sign", "actives", "activars", "firmas"]) {
+    expect(canonicalEntityName(surface), surface).toBe(surface);
+  }
+  expect(canonicalEntityName("estado estado Activación")).toBe("activo");
 });
