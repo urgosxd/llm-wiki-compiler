@@ -277,6 +277,12 @@ const DEFAULT_CONSTRAINTS = [
  * `TRIGGERS`, `PART_OF`, `HAS`, `IS_A` and the remaining relations stay
  * unconstrained on purpose. See {@link DEFAULT_CONSTRAINTS}.
  *
+ * It also declares exactly one axiom: `PRECEDES` is antisymmetric. A two-way `PRECEDES` is an
+ * ordering defect — the same subject cannot come before and after the same object — while a
+ * two-way `PART_OF` or `HAS` may be a true statement, so no other type is declared here. The
+ * declaration is the default only: a Stack that declares its own ontology states its own
+ * antisymmetric types and this list does not reach it.
+ *
  * Exposed as a function rather than a frozen constant because `Ontology` carries
  * derived `parentsOf` and `constraintsOf` maps. Sharing one instance across
  * concurrent ingests would be safe today, but a function makes it impossible to
@@ -293,6 +299,7 @@ export function defaultOntology(): Ontology {
       domains: [...constraint.domains],
       ranges: [...constraint.ranges],
     })),
+    antisymmetricRelationshipTypes: ["PRECEDES"],
     entityTypeDescriptions: { ...DEFAULT_ENTITY_TYPE_DESCRIPTIONS },
     relationshipTypeDescriptions: { ...DEFAULT_RELATIONSHIP_TYPE_DESCRIPTIONS },
   });
@@ -304,7 +311,8 @@ export function defaultOntology(): Ontology {
  * The default list is a FLOOR under a declaration, never a replacement: a Stack that
  * declares its own ontology still admits every default type, and keeps the hierarchy,
  * relationship types and constraints it declared. Only the vocabulary moves, so a
- * declared subtype edge, a pair constraint or an acyclicity axiom is untouched.
+ * declared subtype edge, a pair constraint or a declared axiom (acyclicity, antisymmetry)
+ * is untouched: the default's `PRECEDES` never reaches a Stack that did not name it.
  *
  * Why a merge rather than a fallback: `CODE` and `DIAGRAM` are the two entity types a
  * captured fenced block can carry, and the block's own writer does not travel through

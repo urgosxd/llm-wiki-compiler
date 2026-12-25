@@ -179,6 +179,14 @@ describe("the default ontology", () => {
     expect(defaultOntology().subtypes).toEqual([]);
   });
 
+  it("declares PRECEDES antisymmetric and nothing else", () => {
+    // Opposite-direction edges of an antisymmetric type are what make an ordering
+    // contradiction visible without a reasoner. Only `PRECEDES` is declared: a
+    // two-way `PRECEDES` is an ordering defect, while a two-way `PART_OF` may be a
+    // legitimate claim and stays undeclared.
+    expect(defaultOntology().antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
+  });
+
   it("returns a fresh instance each call", () => {
     // `Ontology` carries a derived `parentsOf` map, so handing out one shared
     // instance would let any holder mutate a graph-wide singleton.

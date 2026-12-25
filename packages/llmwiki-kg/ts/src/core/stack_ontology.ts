@@ -98,6 +98,16 @@ export interface StoredOntology {
    */
   readonly acyclicRelationshipTypes: readonly string[];
   /**
+   * Relationship types the declaration asserts are antisymmetric, or an empty list.
+   *
+   * Always present, for the same reason as the fields above: a caller reading the column must
+   * not distinguish "nothing is declared antisymmetric" from "this field was written before
+   * the key existed". Both load as an empty list, so the reader's answer is the same either way
+   * — the explicit list only keeps the stored shape uniform. Carried here so the axiom survives
+   * the round trip into the column instead of being dropped by a field-by-field re-serialisation.
+   */
+  readonly antisymmetricRelationshipTypes: readonly string[];
+  /**
    * Declared "when to use" guidance per entity type, or absent when none was declared.
    *
    * Omitted rather than written as `{}` so a declaration without descriptions serialises
@@ -161,6 +171,7 @@ export function toStoredOntology(declaration: unknown): StoredOntology {
       ranges: constraint.ranges,
     })),
     acyclicRelationshipTypes: ontology.acyclicRelationshipTypes,
+    antisymmetricRelationshipTypes: ontology.antisymmetricRelationshipTypes,
     ...(entity === undefined ? {} : { entityTypeDescriptions: entity }),
     ...(relationship === undefined ? {} : { relationshipTypeDescriptions: relationship }),
   };

@@ -565,14 +565,16 @@ would be a second answer to a question the report answered.
   them into an ontology.
 - **No OWL and no reasoning (S5).** Nothing here declares an OWL axiom, infers a fact or closes a
   class; the only hierarchy stated is the one the declaration already carries, reproduced and
-  never extended. The one axiom the declaration can state is acyclicity, and it is measured by a
-  traversal over stored edges, not by a reasoner.
+  never extended. The axioms the declaration can state are acyclicity and antisymmetry,
+  each measured over stored edges rather than inferred by a reasoner.
 - **No transitivity (S5).** A `RelationshipConstraint` carries a type, its domains and its ranges
   and nothing else, so no relationship type can be declared transitive and no chain is collapsed
   into a direct edge: "A requires B, B requires C" says nothing here about "A requires C", and
   the graph reports nothing about it. `acyclicRelationshipTypes` is a separate key and states
   acyclicity only: it says a chain of a declared type may not close on itself, never that a chain
-  is a direct edge.
+  is a direct edge, and its twin `antisymmetricRelationshipTypes` states antisymmetry only: two
+  live edges of a declared type in opposite directions cannot both hold, which likewise says
+  nothing about transitivity.
 - **No SPARQL endpoint and no triplestore (S6).** The data graph and the shapes graph are built
   in memory per call from `select` reads, validated and dropped; the whole delivery adds two
   libraries, `n3` and `rdf-validate-shacl`, and no service to deploy or operate.
