@@ -107,7 +107,7 @@ describe("canonicalEntityName — bilingual and plural vocabulary (S1, S4b-d)", 
   });
 
   it("folds the bilingual pair into firma while firma passes through (S4c)", () => {
-    const surfaces = ["firma", "Firma", "signature", "signatures", "signing"];
+    const surfaces = ["firma", "Firma", "firmas", "Firmas", "signature", "signatures", "signing"];
     expect(surfaces.map(canonicalEntityName)).toEqual(surfaces.map(() => "firma"));
   });
 
@@ -130,6 +130,8 @@ describe("canonicalEntityName — idempotence", () => {
       "signature",
       "signatures",
       "signing",
+      "firmas",
+      "Firmas",
       "firma",
       "Firma",
     ];
@@ -183,11 +185,12 @@ it("pins the map's exact keys and targets, and the surfaces it must not map (S1,
     "signature",
     "signatures",
     "signing",
+    "firmas",
   ]);
   const targets = Object.values(CANONICAL_ENTITY_NAMES);
   expect(targets.every((target) => target === "activo" || target === "firma")).toBe(true);
   expect(Object.hasOwn(CANONICAL_ENTITY_NAMES, "firma")).toBe(false);
-  for (const surface of ["sign", "actives", "activars", "firmas"]) {
+  for (const surface of ["sign", "actives", "activars"]) {
     expect(canonicalEntityName(surface), surface).toBe(surface);
   }
   expect(canonicalEntityName("estado estado Activación")).toBe("activo");

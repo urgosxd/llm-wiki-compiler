@@ -177,6 +177,7 @@ export const CANONICAL_ENTITY_NAMES: Readonly<Record<string, string>> = Object.f
   signature: "firma",
   signatures: "firma",
   signing: "firma",
+  firmas: "firma",
 });
 
 /** Predicates that normalize to a canonical relation of the default catalog. */
