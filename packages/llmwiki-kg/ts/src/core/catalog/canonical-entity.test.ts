@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 
 import { canonicalEntityDisplayName, canonicalEntityName } from "./canonical-entity.js";
+import { CANONICAL_ENTITY_NAMES } from "./default_catalog.js";
 
 describe("canonicalEntityName — the es/en map", () => {
   it("maps every declared surface form to its canonical target", () => {
@@ -25,8 +26,8 @@ describe("canonicalEntityName — the es/en map", () => {
 describe("canonicalEntityName — normalization order", () => {
   it("trims, lowercases and strips accents before the map lookup", () => {
     expect(canonicalEntityName("  Active  ")).toBe("activo");
-    expect(canonicalEntityName("activación")).toBe("activacion");
-    expect(canonicalEntityName("estado Activación")).toBe("activacion");
+    expect(canonicalEntityName("activación")).toBe("activo");
+    expect(canonicalEntityName("estado Activación")).toBe("activo");
     expect(canonicalEntityName("  ESTADO Activo ")).toBe("activo");
   });
 
@@ -71,7 +72,7 @@ describe("canonicalEntityDisplayName — D5 display-name rule", () => {
     expect(canonicalEntityDisplayName("Comité de Cambios")).toBe("Comité de Cambios");
     expect(canonicalEntityDisplayName("Política de Retención")).toBe("Política de Retención");
     expect(canonicalEntityDisplayName("José")).toBe("José");
-    expect(canonicalEntityDisplayName("activación")).toBe("activación");
+    expect(canonicalEntityDisplayName("activación")).toBe("activo");
     expect(canonicalEntityDisplayName("Custom Entity")).toBe("Custom Entity");
   });
 
@@ -80,6 +81,7 @@ describe("canonicalEntityDisplayName — D5 display-name rule", () => {
     expect(canonicalEntityDisplayName("estado Activo")).toBe("activo");
     expect(canonicalEntityDisplayName("status Status Report")).toBe("report");
     expect(canonicalEntityDisplayName("activation")).toBe("activo");
+    expect(canonicalEntityDisplayName("Signature")).toBe("firma");
   });
 
   it("satisfies the invariant canonicalEntityName(display) === canonicalEntityName(surface)", () => {
@@ -90,7 +92,54 @@ describe("canonicalEntityDisplayName — D5 display-name rule", () => {
   });
 });
 
+describe("canonicalEntityName — bilingual and plural vocabulary (S1, S4b-d)", () => {
+  it("folds the new activo surfaces into activo (S4b)", () => {
+    const surfaces = [
+      "Activo",
+      "activate",
+      "activates",
+      "activación",
+      "activations",
+      "activaciones",
+      "estado Activación",
+    ];
+    expect(surfaces.map(canonicalEntityName)).toEqual(surfaces.map(() => "activo"));
+  });
+
+  it("folds the bilingual pair into firma while firma passes through (S4c)", () => {
+    const surfaces = ["firma", "Firma", "signature", "signatures", "signing"];
+    expect(surfaces.map(canonicalEntityName)).toEqual(surfaces.map(() => "firma"));
+  });
+
+  it("leaves the deliberately rejected surfaces unmapped (S4d)", () => {
+    expect(canonicalEntityName("sign")).toBe("sign");
+    expect(canonicalEntityName("actives")).toBe("actives");
+    expect(canonicalEntityName("activars")).toBe("activars");
+  });
+});
+
 describe("canonicalEntityName — idempotence", () => {
+  it("S4e idempotence for every new surface", () => {
+    const surfaces = [
+      "activate",
+      "activates",
+      "activación",
+      "activations",
+      "activaciones",
+      "estado Activación",
+      "signature",
+      "signatures",
+      "signing",
+      "firma",
+      "Firma",
+    ];
+    for (const surface of surfaces) {
+      expect(canonicalEntityName(canonicalEntityName(surface)), surface).toBe(canonicalEntityName(surface));
+    }
+  });
+});
+
+describe("canonicalEntityName — idempotence of the pre-existing vocabulary", () => {
   it("returns the same value when applied twice", () => {
     const surfaces = [
       "estado Activo",
@@ -116,4 +165,30 @@ describe("canonicalEntityName — idempotence", () => {
       expect(canonicalEntityName(canonicalEntityName(surface)), surface).toBe(canonicalEntityName(surface));
     }
   });
+});
+
+it("pins the map's exact keys and targets, and the surfaces it must not map (S1, S4d)", () => {
+  expect(Object.keys(CANONICAL_ENTITY_NAMES)).toEqual([
+    "active",
+    "activation",
+    "activar",
+    "become active",
+    "becomes active",
+    "status active",
+    "activate",
+    "activates",
+    "activacion",
+    "activaciones",
+    "activations",
+    "signature",
+    "signatures",
+    "signing",
+  ]);
+  const targets = Object.values(CANONICAL_ENTITY_NAMES);
+  expect(targets.every((target) => target === "activo" || target === "firma")).toBe(true);
+  expect(Object.hasOwn(CANONICAL_ENTITY_NAMES, "firma")).toBe(false);
+  for (const surface of ["sign", "actives", "activars", "firmas"]) {
+    expect(canonicalEntityName(surface), surface).toBe(surface);
+  }
+  expect(canonicalEntityName("estado estado Activación")).toBe("activo");
 });

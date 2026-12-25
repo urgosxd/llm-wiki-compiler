@@ -7,15 +7,18 @@
  * `CANONICAL_ENTITY_NAMES` lives beside `ENTITY_ALIASES` in `default_catalog.ts`, but it is not a
  * `TypeCatalog` field and carries no catalog version: it rewrites the INPUT name before an identity
  * key is derived, leaving type classification, stored rows and published catalog versions untouched.
- * A mapped target is always a name the graph already stores canonically (`activo`), so a
- * canonicalizing admission joins that identity rather than inventing a new one.
+ * A mapped target is always a stable canonical name — `activo`, the name the graph already stores,
+ * or `firma`, the canonical es side of the bilingual pair — so a canonicalizing admission joins an
+ * existing identity rather than inventing a new one.
  *
  * ## What is folded, and what is not
  *
  * Normalization runs in a fixed order: trim and lowercase, strip Unicode combining marks after NFD
  * decomposition, strip leading `estado ` or `status ` prefixes repeatedly while a remainder stays,
  * then an exact lookup in the small map. Everything else is passed through in that normalized form,
- * so a bare `status` or `estado` never vanishes and `activación` folds to `activacion`, not `activo`.
+ * so a bare `status` or `estado` never vanishes and an unmapped accented surface such as `José`
+ * keeps its display `José` with key `jose`, while a mapped surface folds to its canonical target
+ * (`activación` to `activo`, `signature` to `firma`).
  * The stored display keeps accents unless a prefix strip or map hit rewrote the name (D5).
  */
 

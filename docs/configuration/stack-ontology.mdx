@@ -225,21 +225,24 @@ rule independent of the ontology declaration and the type catalog:
 2. strip accents through Unicode NFD normalization and removal of combining marks;
 3. strip leading `estado ` or `status ` prefixes repeatedly while the remainder is non-empty;
 4. map the exact result through a small es/en list — `active`, `activation`, `activar`,
-   `become active`, `becomes active`, `status active` → `activo` — and otherwise keep
-   the normalized surface.
+   `become active`, `becomes active`, `status active`, `activate`, `activates`,
+   `activacion`, `activaciones`, `activations` → `activo`, and `signature`, `signatures`,
+   `signing` → `firma` — and otherwise keep the normalized surface.
 
 The rule is idempotent and deliberately narrow: bare `status` and `estado` stay as
-they are, unmapped names keep their normalized form, and `activación` folds to
-`activacion`, not to `activo`. A mapped target is always a name the graph already
-stores canonically (`activo`), so the canonicalized admission joins that existing
-row; an existing row's `identity_key` is never recalculated or updated.
+they are, unmapped names keep their normalized form, and a word whose English senses a
+global map cannot separate stays itself (`sign`, `actives`, `activars`). A mapped
+target is always a stable canonical name — `activo`, the name the graph already
+stores, or `firma`, the canonical side of the es/en pair — so the canonicalized
+admission joins that existing row; an existing row's `identity_key` is never
+recalculated or updated.
 
 The stored display spelling folds accents and case in the identity key but never
 rewrites the spelling for those folds alone: only a leading status prefix strip or a
 map hit stores the canonical form. `Comité de Cambios` keeps display
 `Comité de Cambios` with identity key `comite de cambios`, `José` keeps `José` with
-`jose`, `activación` keeps `activación` with `activacion`, and `Alpha` keeps
-`Alpha` with `alpha`; `Active` and `estado Activo` store display and key `activo`.
+`jose`, and `Alpha` keeps `Alpha` with `alpha`; `Active`, `estado Activo` and
+`activación` store display and key `activo`, and `Signature` stores `firma`.
 
 A pre-existing identity whose stored key predates this canonicalization keeps its
 identity and key verbatim: admission resolves a mention against existing identities

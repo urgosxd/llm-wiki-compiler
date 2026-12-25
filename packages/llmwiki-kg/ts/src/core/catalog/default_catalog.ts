@@ -169,6 +169,14 @@ export const CANONICAL_ENTITY_NAMES: Readonly<Record<string, string>> = Object.f
   "become active": "activo",
   "becomes active": "activo",
   "status active": "activo",
+  activate: "activo",
+  activates: "activo",
+  activacion: "activo",
+  activaciones: "activo",
+  activations: "activo",
+  signature: "firma",
+  signatures: "firma",
+  signing: "firma",
 });
 
 /** Predicates that normalize to a canonical relation of the default catalog. */

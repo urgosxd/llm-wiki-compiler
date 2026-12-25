@@ -171,13 +171,43 @@ it.skipIf(skipped)("folds every mapped surface form into one identity key and on
   expect(observed.names).toEqual([["activo", observed.rows[0]?.id]]);
 });
 
-it.skipIf(skipped)("pins global accent folding: both activación spellings fold to activacion (S5c)", async () => {
+it.skipIf(skipped)("folds both activación spellings into the activo identity and display (S3)", async () => {
   const stackId = await createStack();
   const rows = await inTransaction(async (tx) => {
     await admitEntities(tx, stackId, "accented", ["activación", "estado Activación"]);
     return await readEntities(tx, stackId);
   });
-  expect(rows.map((row) => [row.name, row.identity_key])).toEqual([["activación", "activacion"]]);
+  expect(rows.map((row) => [row.name, row.identity_key])).toEqual([["activo", "activo"]]);
+});
+
+it.skipIf(skipped)("keeps a legacy activacion row while activación and signature fold into activo and firma (S4f)", async () => {
+  const stackId = await createStack();
+  const observed = await inTransaction(async (tx) => {
+    await bindCallerStack(tx, stackId, null);
+    const emitter = createKgEmitter(tx, stackId);
+    const legacyId = randomUUID();
+    await emitter.emit({
+      eventType: "NodeDeclared",
+      identityKey: "activacion",
+      id: legacyId,
+      name: "activación",
+      type: "STATE",
+      description: "",
+      confidence: 0.7,
+      properties: {},
+      documentId: null,
+      class: ACCEPTED_CLASS,
+    });
+    const names = await admitEntities(tx, stackId, "bilingual", ["activación", "signature", "firma", "signing"]);
+    return { legacyId, names, rows: await readEntities(tx, stackId) };
+  });
+  const byKey = new Map(observed.rows.map((row) => [row.identity_key, row]));
+  expect(observed.rows).toHaveLength(3);
+  expect([...byKey.keys()].sort()).toEqual(["activacion", "activo", "firma"]);
+  expect(byKey.get("activacion")?.id).toBe(observed.legacyId);
+  expect(byKey.get("activacion")?.name).toBe("activación");
+  expect(observed.names.get("activo")).toBe(byKey.get("activo")?.id);
+  expect(observed.names.get("firma")).toBe(byKey.get("firma")?.id);
 });
 
 it.skipIf(skipped)("passes unmapped surfaces through normalized, without over-folding (S5d)", async () => {
