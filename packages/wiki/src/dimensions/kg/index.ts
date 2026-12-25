@@ -560,7 +560,7 @@ function detectOnlyHandle(
 function afterCommitOf(options: KgDimensionOptions, handle: KgHandle): ReturnType<typeof committedAssessmentAfterCommit> {
   const change = handle.change ?? { entityIds: new Map<string, string>(), writtenRelationships: 0 };
   const step = options.assessAfterCommit ?? committedAssessmentAfterCommit;
-  return step({ stackId: options.stackId, documentId: handle.documentId, change, databaseUrl: options.databaseUrl ?? kgConfig.DATABASE_URL, ...(handle.ontology === undefined ? {} : { classVocabulary: handle.ontology }) });
+  return step({ stackId: options.stackId, documentId: handle.documentId, change, databaseUrl: options.databaseUrl ?? kgConfig.DATABASE_URL, ...(handle.ontology === undefined ? {} : { classVocabulary: handle.ontology, antisymmetricRelationshipTypes: handle.ontology.antisymmetricRelationshipTypes }) });
 }
 
 /**

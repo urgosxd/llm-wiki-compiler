@@ -130,7 +130,9 @@ names, and is the second axiom the declaration can state. Antisymmetric means `A
 and `B R A` cannot both hold: two live edges of that type in opposite directions are a
 claim about the same pair that cannot be true twice, which is why the declaration has to
 state it rather than the engine assuming it - a two-way `PART_OF` may be a legitimate
-statement, so an absent type is unknown, never antisymmetric. It is its own top-level
+statement, so an absent type is unknown, never antisymmetric. Opposite-direction edges
+of a declared antisymmetric type become contradiction candidates for the semantic
+contradiction engine; an undeclared type never pairs this way. It is its own top-level
 key after the same normalisation, and its rules are the acyclicity ones: every name
 must appear in `relationshipTypes`, a name that does not is refused, and a name repeated
 after normalisation is folded rather than refused. Absent is the empty list, and the

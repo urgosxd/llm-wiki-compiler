@@ -412,6 +412,13 @@ export interface RunContradictionEngineInput {
   readonly nodes?: readonly GraphNode[];
   /** The Stack's declared classes, when the caller has them; absent means no `node-ontology` pair. */
   readonly classVocabulary?: NodeClassVocabulary;
+  /**
+   * The Stack's declared antisymmetric relationship types, forwarded to the pair selector.
+   *
+   * Absent means no axiom is declared, so the unordered endpoint-set pass is OFF and the candidate
+   * set is byte-identical to the subject-grouped pass alone.
+   */
+  readonly antisymmetricRelationshipTypes?: readonly string[];
 }
 
 /** What one run of the engine needs besides its input (S8, S10, S12). */
@@ -592,7 +599,10 @@ export async function runContradictionEngine(
     return nothingAssessed(deps.config.maxPairs, minConfidence);
   }
   const edges = await input.source.edgesFor(input.change);
-  const selection = selectCandidatePairs(edges, input.change, { maxPairs: deps.config.maxPairs });
+  const selection = selectCandidatePairs(edges, input.change, {
+    maxPairs: deps.config.maxPairs,
+    antisymmetricRelationshipTypes: input.antisymmetricRelationshipTypes ?? [],
+  });
   const evaluation = await evaluateAdmitted(selection.candidates, {
     client: deps.client,
     model: deps.model,

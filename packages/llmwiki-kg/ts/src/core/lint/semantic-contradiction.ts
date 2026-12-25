@@ -109,6 +109,8 @@ interface SemanticContradictionDeps {
   readonly readNodes?: (change: GraphChange) => Promise<readonly GraphNode[]>;
   /** The Stack's declared classes; absent means no `node-ontology` pair can be formed (S3). */
   readonly classVocabulary?: NodeClassVocabulary;
+  /** The Stack's declared antisymmetric relationship types, forwarded to the candidate selector. */
+  readonly antisymmetricRelationshipTypes?: readonly string[];
 }
 
 /**
@@ -510,6 +512,9 @@ async function assessSemanticContradictions(
       source: deps.source,
       ...(nodes === undefined ? {} : { nodes }),
       ...(deps.classVocabulary === undefined ? {} : { classVocabulary: deps.classVocabulary }),
+      ...(deps.antisymmetricRelationshipTypes === undefined
+        ? {}
+        : { antisymmetricRelationshipTypes: deps.antisymmetricRelationshipTypes }),
     },
     {
       config: runtime.config,
@@ -633,6 +638,8 @@ export interface CommittedAssessmentDeps {
   readonly nodes?: readonly GraphNode[] | undefined;
   /** The Stack's declared classes; a `TypeCatalog` satisfies this as-is (S3). */
   readonly classVocabulary?: NodeClassVocabulary | undefined;
+  /** The Stack's declared antisymmetric relationship types, forwarded to the candidate selector. */
+  readonly antisymmetricRelationshipTypes?: readonly string[] | undefined;
 }
 
 /**
@@ -678,6 +685,9 @@ export async function assessCommittedContradictions(
       // transaction; a caller that already has them supplies the list and reads nothing.
       ...(deps.nodes === undefined ? { readNodes: neighbourhood.nodesFor } : { nodes: deps.nodes }),
       ...(deps.classVocabulary === undefined ? {} : { classVocabulary: deps.classVocabulary }),
+      ...(deps.antisymmetricRelationshipTypes === undefined
+        ? {}
+        : { antisymmetricRelationshipTypes: deps.antisymmetricRelationshipTypes }),
     });
     if (assessed.kind === "not-assessed") return assessed;
     const { truncation, nodeTruncation } = assessed;

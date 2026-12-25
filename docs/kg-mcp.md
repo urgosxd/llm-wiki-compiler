@@ -574,7 +574,9 @@ would be a second answer to a question the report answered.
   acyclicity only: it says a chain of a declared type may not close on itself, never that a chain
   is a direct edge, and its twin `antisymmetricRelationshipTypes` states antisymmetry only: two
   live edges of a declared type in opposite directions cannot both hold, which likewise says
-  nothing about transitivity.
+  nothing about transitivity. The declaration is per Stack, and it also decides contradiction
+  retrieval: opposite-direction edges of a declared antisymmetric type become contradiction
+  candidates for the semantic contradiction engine, while an undeclared type never pairs this way.
 - **No SPARQL endpoint and no triplestore (S6).** The data graph and the shapes graph are built
   in memory per call from `select` reads, validated and dropped; the whole delivery adds two
   libraries, `n3` and `rdf-validate-shacl`, and no service to deploy or operate.

@@ -263,6 +263,8 @@ export interface ProcessedIngest {
   readonly extraction: ExtractionResult;
   readonly shouldSynthesize: boolean;
   readonly ontologyAudit: OntologyAudit;
+  /** The declared antisymmetric relationship types of the resolved Stack ontology. */
+  readonly antisymmetricRelationshipTypes: readonly string[];
   /** Absent when the extraction degraded nothing. */
   readonly extractionAudit?: ExtractionAudit;
   /** Absent when the run kept nothing outside the catalog and capped nothing. */
@@ -283,6 +285,8 @@ export interface PreparedIngest {
   readonly entityIds: ReadonlyMap<string, string>;
   /** How many relationship rows the candidate write attempted. */
   readonly writtenRelationships: number;
+  /** The declared antisymmetric relationship types of the resolved Stack ontology. */
+  readonly antisymmetricRelationshipTypes: readonly string[];
   readonly truncated: boolean;
 }
 
@@ -448,6 +452,7 @@ function assessmentDeps(
   return {
     run,
     classVocabulary: prepared.catalog,
+    antisymmetricRelationshipTypes: prepared.antisymmetricRelationshipTypes,
     ...(engine === undefined ? {} : { runtime: engine }),
   };
 }
@@ -497,6 +502,7 @@ async function extractAndSynthesize(
     extraction,
     shouldSynthesize,
     ontologyAudit: buildOntologyAudit(resolved.declared, extraction.rejected ?? []),
+    antisymmetricRelationshipTypes: resolved.ontology.antisymmetricRelationshipTypes,
     ...(extractionAudit === undefined ? {} : { extractionAudit }),
     ...(openAudit === undefined ? {} : { openAudit }),
   };
@@ -838,6 +844,7 @@ async function prepareIngest(
     catalog: input.catalog.catalog,
     entityIds,
     writtenRelationships,
+    antisymmetricRelationshipTypes: processed.antisymmetricRelationshipTypes,
     truncated: input.truncated,
   };
 }

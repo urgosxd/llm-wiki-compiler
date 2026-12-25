@@ -145,6 +145,14 @@ export interface CommittedGraphAssessmentRequest {
    * honest for a caller holding no vocabulary — and an `Ontology` satisfies it as-is.
    */
   readonly classVocabulary?: NodeClassVocabulary | undefined;
+  /**
+   * The Stack's declared antisymmetric relationship types, when the caller holds them.
+   *
+   * Explicit list wins. Absent, the effective ontology answers: `defaultOntology()` when no
+   * `classVocabulary` was handed (so the default's `PRECEDES` applies), or the vocabulary's own
+   * declaration when it carries one; an explicit vocabulary without an antisymmetric list declares no axiom.
+   */
+  readonly antisymmetricRelationshipTypes?: readonly string[] | undefined;
   /** The graph connection this deployment writes to, used only when the caller owns no runner. */
   readonly databaseUrl: string;
   /** The engine's runtime, or `undefined` when this deployment configured none. */
@@ -241,6 +249,30 @@ export function committedAssessmentAfterCommit(
 }
 
 /**
+ * The effective antisymmetric declaration for one assessment request.
+ *
+ * The request's explicit list wins. Absent, the ontology the request actually judges against
+ * answers: the default ontology when no vocabulary was handed (so its `PRECEDES` applies), or a
+ * handed ontology's own declaration; an explicit vocabulary that carries no such field declares no
+ * axiom, which is the empty list rather than the default's.
+ *
+ * @param request - The assessment request.
+ * @param vocabulary - The effective vocabulary the request resolves to.
+ * @returns The relationship types the unordered candidate pass may pair.
+ */
+function effectiveAntisymmetricTypes(
+  request: CommittedGraphAssessmentRequest,
+  vocabulary: NodeClassVocabulary,
+): readonly string[] {
+  if (request.antisymmetricRelationshipTypes !== undefined) {
+    return request.antisymmetricRelationshipTypes;
+  }
+  const declared = (vocabulary as { readonly antisymmetricRelationshipTypes?: readonly string[] })
+    .antisymmetricRelationshipTypes;
+  return declared ?? [];
+}
+
+/**
  * Run {@link assessOn}, turning a failure of THIS seam's own steps into a reported failure.
  *
  * The catch is not allowed to answer silence any more. A throw here comes from the projection or the
@@ -275,10 +307,12 @@ async function assessOn(
   run: TransactionRunner,
 ): Promise<CommittedGraphAssessmentReport | undefined> {
   const change = graphChangeFromCompile(request.change, request.stackId);
+  const vocabulary = request.classVocabulary ?? defaultOntology();
   const assessment = await assessCommittedContradictions(change, {
     run,
     ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
-    classVocabulary: request.classVocabulary ?? defaultOntology(),
+    classVocabulary: vocabulary,
+    antisymmetricRelationshipTypes: effectiveAntisymmetricTypes(request, vocabulary),
   });
   if (assessment.kind !== "assessed") {
     // NOT MEASURED is reserved for the deployment that asked nothing: an unconfigured engine is a
