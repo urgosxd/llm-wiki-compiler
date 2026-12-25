@@ -76,6 +76,46 @@
  * order, or the order the source returned its rows in — which is what lets the cap
  * keep the SAME pairs on two runs, instead of an arbitrary prefix that would make a
  * contradiction re-report and a resolved one come back.
+ *
+ * ## Two pairing keys, and when the second one runs
+ *
+ * The FIRST pass is the current `from\0type` grouping (subject + predicate), unchanged and
+ * byte-for-byte: same pairs, same order, same `pairKey` strings, same cap. Its candidate identity is
+ * `${stackId}|${subject}|${type}|${lowerObject}|${higherObject}`, plus a sorted force suffix for a
+ * same-object pair.
+ *
+ * The SECOND pass is the unordered endpoint-set key `{a,b}\0type`, and it is enabled ONLY for
+ * relationship types the Stack's ontology declares antisymmetric (`antisymmetricRelationshipTypes`).
+ * Absent or empty declaration leaves the pass off, so a graph with no axiom produces output
+ * byte-identical to the first pass alone. Its grouping key is
+ * `min(from,to) + GROUP_SEPARATOR + max(from,to) + GROUP_SEPARATOR + type`, over two distinct
+ * endpoint entities (a self-loop is excluded from this pass).
+ *
+ * What the unordered pass admits inside one group:
+ *
+ * - a REVERSAL pair: two distinct edges with `e1.from === e2.to` and `e1.to === e2.from`. This is
+ *   the new class, and it is the reason the pass exists — an opposite-direction pair of a declared
+ *   antisymmetric type cannot be seen by the subject-grouped pass at all;
+ * - a SAME-DIRECTION pair (same subject AND same object, since the group already fixes the unordered
+ *   endpoint set) only on the existing asserted-opposition rule that `visitOfPair` uses. Identical-
+ *   direction duplicate edges (for example two `activo PRECEDES firma` rows stating the same force,
+ *   which is agreement rather than a contradiction) are NEVER candidates.
+ *
+ * DEDUPE RULE, on edge ids rather than key strings: the current pass runs first and collects the set
+ * of emitted edge-id pairs, ordered by {@link compareEdges} and keyed `${idA}\0${idB}`; the unordered
+ * pass skips any pair whose edge-id pair is already in that set. That suppresses the overlap class —
+ * a force-opposed same-object pair the current pass already emitted — so a pair both keys produce is
+ * reported once, under the current key it always had.
+ *
+ * The unordered pass key is {@link unorderedPairKey}:
+ * `${stackId}|${type}|${lowerEndpoint}|${upperEndpoint}|${lowerEdgeId}|${upperEdgeId}` (six
+ * `|`-separated segments: endpoints code-unit sorted, then the two edge ids in {@link compareEdges}
+ * order, no force suffix). It is order-independent because both the endpoints and the edge ids are
+ * sorted rather than read from the edge named first, and it cannot collide with the current pass's
+ * five-segment different-object key or seven-segment force-suffixed same-object key. The edge ids are
+ * load-bearing: a duplicate forward edge `A PRECEDES B` beside one reverse edge `B PRECEDES A` yields
+ * two reversal pairs that would otherwise share one `stack|type|lower|upper` key, and
+ * `(stack_id, candidate_key)` is the verdict store's primary key — they would overwrite each other.
  */
 
 import { opposesStatedForce } from "../semantic/guards.js";
@@ -254,13 +294,14 @@ function pairFor(
   left: RelationshipEdge,
   right: RelationshipEdge,
   touched: ReadonlySet<string>,
+  key: string,
 ): ContradictionCandidate | undefined {
   const leftTouched = isIncidentTo(left, touched);
   const rightTouched = isIncidentTo(right, touched);
   if (!leftTouched && !rightTouched) return undefined;
   const touchedEdge = leftTouched && (!rightTouched || compareEdges(left, right) <= 0) ? left : right;
   const peerEdge = touchedEdge === left ? right : left;
-  return { touchedEdge, peerEdge, key: pairKey(left, right) };
+  return { touchedEdge, peerEdge, key };
 }
 
 /**
@@ -278,15 +319,165 @@ function candidatesWithin(
   group: readonly RelationshipEdge[],
   touched: ReadonlySet<string>,
 ): readonly ContradictionCandidate[] {
+  return pairCandidates(group, touched, visitOfPair, (edge, peer) => pairKey(edge, peer));
+}
+
+/**
+ * Visits every unordered pair of one group once and builds the candidates the caller admits.
+ *
+ * @param group - Edges sharing one grouping key.
+ * @param touched - The compile's touched entity row ids.
+ * @param admit - Whether a visit is an admitted pair's single visit.
+ * @param keyOf - How the admitted pair is identified.
+ * @param emitted - Edge-id pairs already emitted by the current pass, when deduping.
+ * @returns The candidates of this group.
+ */
+function pairCandidates(
+  group: readonly RelationshipEdge[],
+  touched: ReadonlySet<string>,
+  admit: (edge: RelationshipEdge, peer: RelationshipEdge) => boolean,
+  keyOf: (edge: RelationshipEdge, peer: RelationshipEdge) => string,
+  emitted?: ReadonlySet<string>,
+): readonly ContradictionCandidate[] {
   const candidates: ContradictionCandidate[] = [];
   for (const edge of group) {
     for (const peer of group) {
-      if (!visitOfPair(edge, peer)) continue;
-      const candidate = pairFor(edge, peer, touched);
+      if (!admit(edge, peer)) continue;
+      if (emitted?.has(edgeIdPairKey(edge, peer)) === true) continue;
+      const candidate = pairFor(edge, peer, touched, keyOf(edge, peer));
       if (candidate !== undefined) candidates.push(candidate);
     }
   }
   return candidates;
+}
+
+/**
+ * The two endpoints of one edge, code-unit sorted, for the unordered pass.
+ *
+ * @param edge - The edge.
+ * @returns The lower and higher endpoint ids.
+ */
+function sortedEndpointsOf(edge: RelationshipEdge): readonly [string, string] {
+  return compareCodeUnits(edge.fromEntityId, edge.toEntityId) <= 0
+    ? [edge.fromEntityId, edge.toEntityId]
+    : [edge.toEntityId, edge.fromEntityId];
+}
+
+/**
+ * Whether this visit is the ONE visit of an unordered group pair, and whether it is admitted.
+ *
+ * Reversal and same-direction are the only two shapes a group with a fixed unordered endpoint set
+ * and distinct endpoints can hold. Reversal is the new antisymmetry class and needs no force;
+ * same-direction collapses to the existing same-object rule and is admitted only on asserted
+ * opposition, which keeps identical-direction duplicates (agreement) out.
+ *
+ * @param edge - One edge of the group.
+ * @param peer - The other.
+ * @returns `true` when the pair is admitted and this is its single visit.
+ */
+function visitOfUnorderedPair(edge: RelationshipEdge, peer: RelationshipEdge): boolean {
+  const reversal = edge.fromEntityId === peer.toEntityId && edge.toEntityId === peer.fromEntityId;
+  if (reversal) return compareEdges(edge, peer) < 0;
+  const sameDirection =
+    edge.fromEntityId === peer.fromEntityId && edge.toEntityId === peer.toEntityId;
+  return sameDirection && assertsOpposition(edge, peer) && compareEdges(edge, peer) < 0;
+}
+
+/**
+ * The unordered pass's stable identity: stack, predicate, both endpoints sorted, and both edge ids.
+ *
+ * The two edge ids are sorted by {@link compareEdges}, so the key is identical whichever edge was
+ * named first but distinct for two different edge pairs over the same endpoint set (for example two
+ * forward edges against one reverse edge), which the persistence primary key requires.
+ *
+ * @param left - One edge of the pair; both share the unordered endpoint set and the type.
+ * @param right - The other edge of the pair.
+ * @returns The six-segment key, identical for `(left, right)` and `(right, left)` and distinct from {@link pairKey}.
+ */
+function unorderedPairKey(left: RelationshipEdge, right: RelationshipEdge): string {
+  const [lower, upper] = sortedEndpointsOf(left);
+  const [first, second] = compareEdges(left, right) <= 0 ? [left, right] : [right, left];
+  return `${left.stackId}|${left.type}|${lower}|${upper}|${first.id}|${second.id}`;
+}
+
+/**
+ * The edge-id identity the dedupe set keys on, ordered by the module's edge comparator.
+ *
+ * @param left - One edge of the pair.
+ * @param right - The other.
+ * @returns Both edge ids joined by the group separator, in {@link compareEdges} order.
+ */
+function edgeIdPairKey(left: RelationshipEdge, right: RelationshipEdge): string {
+  const [first, second] = compareEdges(left, right) <= 0 ? [left, right] : [right, left];
+  return `${first.id}${GROUP_SEPARATOR}${second.id}`;
+}
+
+/**
+ * The edges of one stack with a declared antisymmetric type, grouped by unordered endpoint set.
+ *
+ * @param edges - The retrieved edges, in any order.
+ * @param stackId - The stack the compile wrote into.
+ * @param declaredTypes - The declaration's antisymmetric relationship types.
+ * @returns One group per distinct `{from,to}` set and type, self-loops and other stacks dropped.
+ */
+function unorderedGroupsOfStack(
+  edges: readonly RelationshipEdge[],
+  stackId: string,
+  declaredTypes: ReadonlySet<string>,
+): readonly (readonly RelationshipEdge[])[] {
+  return groupsInStack(edges, stackId, (edge) => {
+    if (!declaredTypes.has(edge.type)) return undefined;
+    if (edge.fromEntityId === edge.toEntityId) return undefined;
+    const [lower, upper] = sortedEndpointsOf(edge);
+    return `${lower}${GROUP_SEPARATOR}${upper}${GROUP_SEPARATOR}${edge.type}`;
+  });
+}
+
+/**
+ * The candidates one unordered endpoint-set group contributes, after the edge-id dedupe.
+ *
+ * @param group - Edges sharing one unordered endpoint set and one declared antisymmetric type.
+ * @param touched - The compile's touched entity row ids.
+ * @param emitted - Edge-id pairs the current pass already emitted.
+ * @returns The candidates of this group the current pass did not already produce.
+ */
+function unorderedCandidatesWithin(
+  group: readonly RelationshipEdge[],
+  touched: ReadonlySet<string>,
+  emitted: ReadonlySet<string>,
+): readonly ContradictionCandidate[] {
+  return pairCandidates(
+    group,
+    touched,
+    visitOfUnorderedPair,
+    (edge, peer) => unorderedPairKey(edge, peer),
+    emitted,
+  );
+}
+
+/**
+ * Groups one stack's edges by a caller-chosen key, dropping edges the key declines.
+ *
+ * @param edges - The retrieved edges, in any order.
+ * @param stackId - The stack the compile wrote into.
+ * @param keyOf - The grouping key, or `undefined` to drop the edge.
+ * @returns One group per distinct key, other stacks dropped.
+ */
+function groupsInStack(
+  edges: readonly RelationshipEdge[],
+  stackId: string,
+  keyOf: (edge: RelationshipEdge) => string | undefined,
+): readonly (readonly RelationshipEdge[])[] {
+  const groups = new Map<string, RelationshipEdge[]>();
+  for (const edge of edges) {
+    if (edge.stackId !== stackId) continue;
+    const key = keyOf(edge);
+    if (key === undefined) continue;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [edge]);
+    else group.push(edge);
+  }
+  return [...groups.values()];
 }
 
 /**
@@ -300,15 +491,11 @@ function groupsOfStack(
   edges: readonly RelationshipEdge[],
   stackId: string,
 ): readonly (readonly RelationshipEdge[])[] {
-  const groups = new Map<string, RelationshipEdge[]>();
-  for (const edge of edges) {
-    if (edge.stackId !== stackId) continue;
-    const key = `${edge.fromEntityId}${GROUP_SEPARATOR}${edge.type}`;
-    const group = groups.get(key);
-    if (group === undefined) groups.set(key, [edge]);
-    else group.push(edge);
-  }
-  return [...groups.values()];
+  return groupsInStack(
+    edges,
+    stackId,
+    (edge) => `${edge.fromEntityId}${GROUP_SEPARATOR}${edge.type}`,
+  );
 }
 
 /**
@@ -436,12 +623,26 @@ export interface CandidateSelection {
 export function selectCandidatePairs(
   edges: readonly RelationshipEdge[],
   change: GraphChange,
-  options: { readonly maxPairs?: number } = {},
+  options: {
+    readonly maxPairs?: number;
+    readonly antisymmetricRelationshipTypes?: readonly string[];
+  } = {},
 ): CandidateSelection {
   const touched = new Set(change.touchedEntityIds);
-  const ordered = groupsOfStack(edges, change.stackId)
-    .flatMap((group) => candidatesWithin(group, touched))
-    .sort(compareByDecidability);
+  const declaredAntisymmetric = new Set(options.antisymmetricRelationshipTypes ?? []);
+  const current = groupsOfStack(edges, change.stackId).flatMap((group) =>
+    candidatesWithin(group, touched),
+  );
+  const emitted = new Set(
+    current.map((candidate) => edgeIdPairKey(candidate.touchedEdge, candidate.peerEdge)),
+  );
+  const unordered =
+    declaredAntisymmetric.size === 0
+      ? []
+      : unorderedGroupsOfStack(edges, change.stackId, declaredAntisymmetric).flatMap((group) =>
+          unorderedCandidatesWithin(group, touched, emitted),
+        );
+  const ordered = [...current, ...unordered].sort(compareByDecidability);
   const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
   const kept = ordered.slice(0, maxPairs);
   return {
@@ -468,7 +669,10 @@ export function selectCandidatePairs(
 export function candidatePairs(
   edges: readonly RelationshipEdge[],
   change: GraphChange,
-  options: { readonly maxPairs?: number } = {},
+  options: {
+    readonly maxPairs?: number;
+    readonly antisymmetricRelationshipTypes?: readonly string[];
+  } = {},
 ): readonly ContradictionCandidate[] {
   return selectCandidatePairs(edges, change, options).candidates;
 }

@@ -139,6 +139,64 @@ describe("validateOntology acyclicRelationshipTypes", () => {
   });
 });
 
+/**
+ * Antisymmetry is the other axiom a declaration states, and like acyclicity it is
+ * opt-in per relationship type: "not declared" has to be a value, because a pair of
+ * edges in opposite directions is only a defect for a type the human called
+ * antisymmetric. A two-way `PART_OF` may be legitimate; a two-way `PRECEDES` is not.
+ */
+describe("validateOntology antisymmetricRelationshipTypes", () => {
+  it("declares nothing antisymmetric when the key is absent", () => {
+    expect(validateOntology(MINIMAL).antisymmetricRelationshipTypes).toEqual([]);
+  });
+
+  it("reads the declared antisymmetric relationship types in declaration order", () => {
+    const ontology = validateOntology({
+      ...TWO_RELATIONSHIPS,
+      antisymmetricRelationshipTypes: ["PART_OF", "DEPENDS_ON"],
+    });
+    expect(ontology.antisymmetricRelationshipTypes).toEqual(["PART_OF", "DEPENDS_ON"]);
+  });
+
+  it("normalises through the relation alias fold and dedupes a repeat", () => {
+    const ontology = validateOntology({
+      ...TWO_RELATIONSHIPS,
+      antisymmetricRelationshipTypes: ["is part of", "PART_OF", "depends on"],
+    });
+    expect(ontology.antisymmetricRelationshipTypes).toEqual(["PART_OF", "DEPENDS_ON"]);
+  });
+});
+
+describe("validateOntology antisymmetricRelationshipTypes refusals", () => {
+  it("rejects an antisymmetry declaration naming a relationship type nobody declared", () => {
+    expect(() =>
+      validateOntology({ ...TWO_RELATIONSHIPS, antisymmetricRelationshipTypes: ["SUPPLIES"] }),
+    ).toThrow(
+      new OntologyError(
+        'ontology "antisymmetricRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"',
+      ),
+    );
+  });
+
+  it("rejects an antisymmetry declaration that is not an array", () => {
+    expect(() =>
+      validateOntology({ ...TWO_RELATIONSHIPS, antisymmetricRelationshipTypes: "PART_OF" }),
+    ).toThrow(new OntologyError('ontology field "antisymmetricRelationshipTypes" must be an array'));
+  });
+
+  it("rejects a non-string or empty name in the antisymmetry declaration", () => {
+    for (const bad of ["", "   ", 7]) {
+      expect(() =>
+        validateOntology({ ...TWO_RELATIONSHIPS, antisymmetricRelationshipTypes: [bad] }),
+      ).toThrow(
+        new OntologyError(
+          'ontology field "antisymmetricRelationshipTypes" contains a non-string or empty type name',
+        ),
+      );
+    }
+  });
+});
+
 describe("loadOntology", () => {
   it("loads and validates a JSON file from disk", async () => {
     const ontology = await loadOntology(fixture("kg-ontology-minimal.json"));

@@ -33,6 +33,7 @@ function expectValueError(
   schema: typeof StackCreate | typeof StackUpdate,
   body: Record<string, unknown>,
   field: string,
+  message?: string,
 ): void {
   const result = schema.safeParse({ ...body, ontology: body["ontology"] });
   expect(result.success).toBe(false);
@@ -41,7 +42,11 @@ function expectValueError(
   const detail = toFastApiValidationError(result.error, "body", body).body.detail;
   expect(detail).toHaveLength(1);
   expect(detail[0]).toMatchObject({ type: "value_error", loc: ["body", field] });
-  expect(detail[0]?.msg).toMatch(/^Value error, /);
+  if (message === undefined) {
+    expect(detail[0]?.msg).toMatch(/^Value error, /);
+  } else {
+    expect(detail[0]?.msg).toBe(`Value error, ${message}`);
+  }
 }
 
 const CREATE_BODY = { name: "S", domain: "s-slug" };
@@ -56,6 +61,7 @@ const STORED_SHAPE = {
   subtypes: [],
   relationships: [],
   acyclicRelationshipTypes: [],
+  antisymmetricRelationshipTypes: [],
 };
 
 describe("OntologyInput", () => {
@@ -78,6 +84,36 @@ describe("OntologyInput", () => {
       ...STORED_SHAPE,
       acyclicRelationshipTypes: ["WORKS_AT"],
     });
+  });
+
+  it("carries an antisymmetry declaration into the stored document", () => {
+    const parsed = parseOk(StackCreate, {
+      ...CREATE_BODY,
+      ontology: { ...DECLARATION, antisymmetricRelationshipTypes: ["works at"] },
+    });
+    expect(parsed.ontology).toEqual({
+      ...DECLARATION,
+      ...STORED_SHAPE,
+      antisymmetricRelationshipTypes: ["WORKS_AT"],
+    });
+  });
+
+  it("rejects an antisymmetry declaration that is not a list", () => {
+    expectValueError(
+      StackCreate,
+      { ...CREATE_BODY, ontology: { ...DECLARATION, antisymmetricRelationshipTypes: "WORKS_AT" } },
+      "ontology",
+      'ontology field "antisymmetricRelationshipTypes" must be an array',
+    );
+  });
+
+  it("rejects an antisymmetry declaration naming an undeclared relationship type on PATCH", () => {
+    expectValueError(
+      StackUpdate,
+      { ontology: { ...DECLARATION, antisymmetricRelationshipTypes: ["SUPPLIES"] } },
+      "ontology",
+      'ontology "antisymmetricRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"',
+    );
   });
 
   it("keeps absence distinct from an explicit null", () => {

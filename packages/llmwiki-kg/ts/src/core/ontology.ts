@@ -116,6 +116,21 @@ export interface Ontology {
    */
   readonly acyclicRelationshipTypes: readonly string[];
   /**
+   * Relationship types this declaration asserts are antisymmetric, in declaration order.
+   *
+   * An AXIOM, declared beside {@link acyclicRelationshipTypes} for the same reason: it says
+   * something about a chain or a pair of edges of one type, never about which entity types an
+   * edge may connect, so it is not a {@link RelationshipConstraint} and does not belong in
+   * `constraintsOf`.
+   *
+   * Antisymmetric means `A R B` and `B R A` cannot both hold for a live pair of edges. Two
+   * edges in opposite directions are therefore evidence ABOUT the declaration's subject, which
+   * is what makes them admissible as a contradiction candidate pair. Empty means nothing is
+   * declared antisymmetric, which is the DEFAULT and not permission: a two-way `PART_OF` may be
+   * a legitimate claim, so an absent type is unknown, never antisymmetric.
+   */
+  readonly antisymmetricRelationshipTypes: readonly string[];
+  /**
    * Cardinality requirements the declaration states, in declaration order.
    *
    * A REQUIREMENT, so deliberately not a {@link RelationshipConstraint}: that type binds a
@@ -326,30 +341,32 @@ function readTypeNameArray(
 }
 
 /**
- * Reads the optional `acyclicRelationshipTypes` axiom list.
+ * Reads one optional axiom list of relationship types: acyclicity or antisymmetry.
  *
- * Absent means nothing is declared acyclic, which is the empty list and not an error: the
- * axiom is opt-in per relationship type, so a declaration written before this key existed
- * keeps the behaviour it had. Duplicates are folded rather than refused, unlike the two
- * required allowlists: a name repeated declares the same axiom twice, so there is nothing
- * for the author to fix and the second occurrence carries no information.
+ * Absent means the axiom is declared for nothing, which is the empty list and not an error: each
+ * axiom is opt-in per relationship type, so a declaration written before its key existed keeps the
+ * behaviour it had. Duplicates are folded rather than refused, unlike the two required allowlists:
+ * a name repeated declares the same axiom twice, so there is nothing for the author to fix and the
+ * second occurrence carries no information.
  *
- * A name outside `relationshipTypes` IS refused, because a declaration for an undeclared
- * type declares nothing while looking like it declared something: no edge of that type is
- * ever admitted, so the axiom can never be violated and the graph would be reported as
- * acyclic for a type that does not exist.
+ * A name outside `relationshipTypes` IS refused, because a declaration for an undeclared type
+ * declares nothing while looking like it declared something: no edge of that type is ever
+ * admitted, so the axiom can never be violated and the graph would be reported as acyclic — or
+ * as antisymmetric — for a type that does not exist.
+ *
+ * The two axioms share this ONE reader because they differ only in the key naming them; two copies
+ * of the undeclared-name rule would be two places for a refusal message to drift from its key.
  */
-function readAcyclicTypes(
+function readAxiomTypes(
   source: Record<string, unknown>,
+  field: "acyclicRelationshipTypes" | "antisymmetricRelationshipTypes",
   relationshipTypes: readonly string[],
 ): readonly string[] {
-  const names = readTypeNameArray(
-    source["acyclicRelationshipTypes"], "acyclicRelationshipTypes", "field", requireRelationName,
-  );
+  const names = readTypeNameArray(source[field], field, "field", requireRelationName);
   const undeclared = names.find((name) => !relationshipTypes.includes(name));
   if (undeclared !== undefined) {
     throw new OntologyError(
-      `ontology "acyclicRelationshipTypes" declares "${undeclared}", which is not declared in "relationshipTypes"`,
+      `ontology "${field}" declares "${undeclared}", which is not declared in "relationshipTypes"`,
     );
   }
   return [...new Set(names)];
@@ -490,7 +507,10 @@ export function validateOntology(input: unknown): Ontology {
     subtypes,
     parentsOf: buildParentIndex(subtypes),
     constraintsOf: buildConstraintIndex(constraints),
-    acyclicRelationshipTypes: readAcyclicTypes(source, relationshipTypes),
+    acyclicRelationshipTypes: readAxiomTypes(source, "acyclicRelationshipTypes", relationshipTypes),
+    antisymmetricRelationshipTypes: readAxiomTypes(
+      source, "antisymmetricRelationshipTypes", relationshipTypes,
+    ),
     requirements: readRequirements(source, entityTypes, relationshipTypes),
     entityTypeDescriptions: readEntityTypeDescriptions(source, entityTypes),
     relationshipTypeDescriptions: readRelationshipTypeDescriptions(source, relationshipTypes),

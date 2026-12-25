@@ -70,6 +70,7 @@ belongs to neither of them.
 | `subtypes` | No | `child IS_A parent` edges between declared entity types |
 | `relationships` | No | Pair constraints: which entity types one relationship may connect |
 | `acyclicRelationshipTypes` | No | Relationship types the declaration asserts acyclic, each one a name in `relationshipTypes` |
+| `antisymmetricRelationshipTypes` | No | Relationship types the declaration asserts antisymmetric, each one a name in `relationshipTypes` |
 | `entityTypeDescriptions` | No | Object mapping a declared entity type name to a non-empty description: when to use that type |
 | `relationshipTypeDescriptions` | No | Object mapping a declared relationship type name to a non-empty description: when to use that relationship |
 
@@ -82,7 +83,8 @@ working ontology.
 
 Relationship names carry one alias fold on top of that rule: `IS_PART_OF` is
 stored as `PART_OF` wherever a relationship name is written - in
-`relationshipTypes`, in a constraint's `type`, in a requirement, and as a key of
+`relationshipTypes`, in a constraint's `type`, in a requirement, in
+`acyclicRelationshipTypes` and `antisymmetricRelationshipTypes`, and as a key of
 `relationshipTypeDescriptions`. The raw predicate the extractor read is preserved
 on the stored triplet; `PART_OF` is the only fold, and entity type names are never
 folded.
@@ -122,6 +124,23 @@ unknown, never acyclic, so a Stack that declares nothing here gets a refusal fro
 `A10` instead of a clean zero - an empty list is the default, not permission. A
 superseded relationship is a retracted claim rather than a live edge, so it never
 participates in a cycle.
+
+`antisymmetricRelationshipTypes` is `["PRECEDES"]`, or any list of relationship type
+names, and is the second axiom the declaration can state. Antisymmetric means `A R B`
+and `B R A` cannot both hold: two live edges of that type in opposite directions are a
+claim about the same pair that cannot be true twice, which is why the declaration has to
+state it rather than the engine assuming it - a two-way `PART_OF` may be a legitimate
+statement, so an absent type is unknown, never antisymmetric. Opposite-direction edges
+of a declared antisymmetric type become contradiction candidates for the semantic
+contradiction engine; an undeclared type never pairs this way. It is its own top-level
+key after the same normalisation, and its rules are the acyclicity ones: every name
+must appear in `relationshipTypes`, a name that does not is refused, and a name repeated
+after normalisation is folded rather than refused. Absent is the empty list, and the
+default ontology declares `PRECEDES` antisymmetric.
+
+The default ontology is the only place `PRECEDES` comes from: it applies to a Stack that
+stores no declaration. A Stack that declares its own ontology states its own list, and
+the default does not merge into it - only the entity vocabulary has a default floor.
 
 `entityTypeDescriptions` and `relationshipTypeDescriptions` are optional. Each is
 an object mapping a type name you declared to one non-empty sentence saying when
@@ -187,6 +206,30 @@ ingest. The updatable fields are `name`, `description`, `scope`,
 `compilation_strategy`, `synthesize_descriptions`, and `ontology`. The path
 parameter is the Stack `uuid`; `GET /stacks` lists them.
 
+A declaration that needs an axiom names it inside the same `ontology` object. This is
+how a declared ERP stack states that its `PRECEDES` edges are antisymmetric, so
+`activo PRECEDES firma` and `firma PRECEDES activo` cannot both hold:
+
+```bash
+curl -X PATCH http://localhost:8000/stacks/$STACK_ID \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $AKS_API_KEY" \
+  -d '{
+    "ontology": {
+      "entityTypes": ["ACTIVO", "FIRMA"],
+      "relationshipTypes": ["PRECEDES"],
+      "antisymmetricRelationshipTypes": ["PRECEDES"]
+    }
+  }'
+```
+
+`POST /stacks` accepts the same `ontology` object with the same keys, so a new Stack can
+be created with the axiom already declared. Names are normalised and folded like every
+other relationship name, so `["precedes"]` is stored as `["PRECEDES"]`, and a name that
+is not in `relationshipTypes` is refused with a `422`. The default ontology already
+declares `PRECEDES` antisymmetric, so only a Stack with its own declaration has to state
+it.
+
 | Situation | Answer |
 | --- | --- |
 | Body carries none of the updatable fields | `400` `{"detail":"At least one field must be provided"}` |
@@ -227,7 +270,7 @@ rule independent of the ontology declaration and the type catalog:
 4. map the exact result through a small es/en list — `active`, `activation`, `activar`,
    `become active`, `becomes active`, `status active`, `activate`, `activates`,
    `activacion`, `activaciones`, `activations` → `activo`, and `signature`, `signatures`,
-   `signing` → `firma` — and otherwise keep the normalized surface.
+   `signing`, `firmas` → `firma` — and otherwise keep the normalized surface.
 
 The rule is idempotent and deliberately narrow: bare `status` and `estado` stay as
 they are, unmapped names keep their normalized form, and a word whose English senses a
@@ -393,6 +436,9 @@ it owns, a subtype - and their default descriptions say so; `PART_OF` also folds
 `REQUIRES`, `SUPPLIES`, `ACQUIRES`, `DOCUMENTS`, `LOCATED_IN` and `HAS_ALIAS` stay
 open because a defensible sentence exists for almost any pair.
 
+The default also declares one axiom: `PRECEDES` is antisymmetric. No other default
+relationship type is declared antisymmetric or acyclic.
+
 The default carries no subtypes, and every one of its types has a when-to-use
 description, so a run against it, strict or open, renders the same guidance block a
 declared Stack does when it describes its types.
@@ -407,7 +453,8 @@ of rejected ones.
 
 `GET /stacks/:stackId` returns the stored declaration exactly as it was written:
 type names normalised (relationship names with `IS_PART_OF` folded onto `PART_OF`),
-`subtypes`, `relationships` and `acyclicRelationshipTypes` always present (empty lists
+`subtypes`, `relationships`, `acyclicRelationshipTypes` and
+`antisymmetricRelationshipTypes` always present (empty lists
 when you declared none), `entityTypeDescriptions` and `relationshipTypeDescriptions`
 echoed when you declared them and absent when you did not, and the whole field `null`
 when the Stack has none:
@@ -471,6 +518,9 @@ or type:
 | Constraint naming an undeclared entity type | `ontology "relationships" domains references "TEAM", which is not declared in "entityTypes"` |
 | `acyclicRelationshipTypes` not a list | `ontology field "acyclicRelationshipTypes" must be an array` |
 | Acyclic name not declared as a relationship type | `ontology "acyclicRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"` |
+| `antisymmetricRelationshipTypes` not a list | `ontology field "antisymmetricRelationshipTypes" must be an array` |
+| Non-string or blank name in the antisymmetry list | `ontology field "antisymmetricRelationshipTypes" contains a non-string or empty type name` |
+| Antisymmetric name not declared as a relationship type | `ontology "antisymmetricRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"` |
 | `entityTypeDescriptions` not an object | `ontology field "entityTypeDescriptions" must be an object mapping type names to descriptions` |
 | `relationshipTypeDescriptions` not an object | `ontology field "relationshipTypeDescriptions" must be an object mapping type names to descriptions` |
 | Description key normalises to nothing | `each entry of "entityTypeDescriptions" must name a type` - and the same message naming `"relationshipTypeDescriptions"` |
@@ -489,8 +539,8 @@ validator, so that message only appears when library code calls
 To state it once, because it is the mistake this page exists to prevent:
 
 - Entity types, relationship types, pair constraints, subtype edges, acyclic
-  relationship types, and the optional type descriptions come from the Stack's
-  `ontology` column, written through `POST /stacks` and `PATCH /stacks/:stackId`.
+  relationship types, antisymmetric relationship types, and the optional type
+  descriptions come from the Stack's `ontology` column, written through `POST /stacks` and `PATCH /stacks/:stackId`.
   There is no variable, flag, or project file that sets them.
 - `LLMWIKI_DIMENSIONS` selects which dimensions an ingest writes. It does not
   configure what those dimensions extract, and setting it is what activates the

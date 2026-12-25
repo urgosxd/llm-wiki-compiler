@@ -43,10 +43,20 @@ const STORED_DECLARATION = {
   subtypes: [],
   relationships: [],
   acyclicRelationshipTypes: [],
+  antisymmetricRelationshipTypes: [],
 };
 
 describe.skipIf(skipReason !== false)("/stacks ontology (live database)", () => {
   beforeEach(deleteFixtureRows);
+
+  /**
+   * The 422 envelope a refused declaration carries: one `value_error` on the `ontology`
+   * field and the exact reason after `Value error, `.
+   */
+  function expectOntologyRefusal(detail: unknown, message: string): void {
+    expect(detail).toMatchObject({ type: "value_error", loc: ["body", "ontology"] });
+    expect(detail).toMatchObject({ msg: `Value error, ${message}` });
+  }
 
   /** Reads the stored column back as the database actually holds it. */
   async function storedOntology(id: string): Promise<unknown> {
@@ -100,6 +110,70 @@ describe.skipIf(skipReason !== false)("/stacks ontology (live database)", () => 
     // The key is still emitted, so "unconfigured" is not "this server has no
     // such field".
     expect(response.body.ontology).toBeNull();
+  });
+
+  it("stores an antisymmetry declaration supplied on PATCH and echoes it back", async () => {
+    const app = buildApp();
+    const created = await request(app)
+      .post("/stacks")
+      .send({ name: "Antisymmetric Stack", domain: uniqueDomain("antisym") })
+      .expect(201);
+
+    const response = await request(app)
+      .patch(`/stacks/${String(created.body.id)}`)
+      .send({ ontology: { ...DECLARATION, antisymmetricRelationshipTypes: ["works at"] } })
+      .expect(200);
+
+    const expected = { ...STORED_DECLARATION, antisymmetricRelationshipTypes: ["WORKS_AT"] };
+    expect(response.body.ontology).toEqual(expected);
+    expect(await storedOntology(String(created.body.id))).toEqual(expected);
+  });
+
+  it("refuses an antisymmetry declaration that is not a list and creates nothing", async () => {
+    const app = buildApp();
+    const domain = uniqueDomain("antisym-shape");
+
+    const response = await request(app)
+      .post("/stacks")
+      .send({
+        name: "Bad Antisymmetry Stack",
+        domain,
+        ontology: { ...DECLARATION, antisymmetricRelationshipTypes: "WORKS_AT" },
+      })
+      .expect(422);
+
+    expectOntologyRefusal(
+      response.body.detail[0],
+      'ontology field "antisymmetricRelationshipTypes" must be an array',
+    );
+
+    const rows = await database().execute<{ n: number }>(
+      sql`select count(*)::int as n from stacks where domain = ${domain}`,
+    );
+    expect(rows[0]?.n).toBe(0);
+  });
+
+  it("refuses an undeclared antisymmetric type on PATCH and leaves the stored row unchanged", async () => {
+    const app = buildApp();
+    const created = await request(app)
+      .post("/stacks")
+      .send({
+        name: "Undeclared Antisymmetry Stack",
+        domain: uniqueDomain("antisym-undeclared"),
+        ontology: DECLARATION,
+      })
+      .expect(201);
+
+    const response = await request(app)
+      .patch(`/stacks/${String(created.body.id)}`)
+      .send({ ontology: { ...DECLARATION, antisymmetricRelationshipTypes: ["SUPPLIES"] } })
+      .expect(422);
+
+    expectOntologyRefusal(
+      response.body.detail[0],
+      'ontology "antisymmetricRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"',
+    );
+    expect(await storedOntology(String(created.body.id))).toEqual(STORED_DECLARATION);
   });
 
   it("refuses a cyclic declaration with a 422 instead of storing it", async () => {

@@ -111,6 +111,7 @@ const ONTOLOGY = {
   parentsOf: new Map(),
   constraintsOf: new Map(),
   acyclicRelationshipTypes: [],
+  antisymmetricRelationshipTypes: [],
   requirements: [],
 };
 
@@ -238,6 +239,7 @@ describe("kg dimension ontology wiring", () => {
       parentsOf: new Map(),
       constraintsOf: new Map(),
       acyclicRelationshipTypes: [],
+      antisymmetricRelationshipTypes: [],
       requirements: [],
     };
 

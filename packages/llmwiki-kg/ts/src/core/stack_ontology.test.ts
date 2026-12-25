@@ -68,6 +68,7 @@ describe("toStoredOntology", () => {
       subtypes: [],
       relationships: [],
       acyclicRelationshipTypes: [],
+      antisymmetricRelationshipTypes: [],
     });
   });
 
@@ -154,5 +155,48 @@ describe("acyclicity declaration through the column", () => {
         acyclicRelationshipTypes: ["DEPENDS_ON"],
       }),
     ).toThrow(/DEPENDS_ON/);
+  });
+});
+
+/**
+ * Antisymmetry rides the same column as acyclicity: it validates, it has to reach the
+ * stored document, and the reader has to tolerate a row written before the key existed.
+ */
+describe("antisymmetry declaration through the column", () => {
+  it("still reads a stored declaration that carries no antisymmetry key", () => {
+    expect(readStackOntology(STORED)?.antisymmetricRelationshipTypes).toEqual([]);
+  });
+
+  it("stores the declared antisymmetric types and reads them back intact", () => {
+    const stored = toStoredOntology({
+      entityTypes: ["ACTIVO", "FIRMA"],
+      relationshipTypes: ["PRECEDES", "PART_OF"],
+      antisymmetricRelationshipTypes: ["precedes"],
+    });
+
+    expect(stored.antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
+    const storedJson = JSON.parse(JSON.stringify(stored)) as unknown;
+    expect(readStackOntology(storedJson)?.antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
+  });
+
+  it("refuses to store an antisymmetry declaration naming an undeclared type", () => {
+    expect(() =>
+      toStoredOntology({
+        entityTypes: ["SERVICE"],
+        relationshipTypes: ["PART_OF"],
+        antisymmetricRelationshipTypes: ["PRECEDES"],
+      }),
+    ).toThrow(/PRECEDES/);
+  });
+
+  it("does not merge the default antisymmetry axiom into a declared ontology", () => {
+    // `withDefaultVocabulary` widens only the entity vocabulary, so the default's
+    // `PRECEDES` must not start applying to a Stack that declared its own ontology
+    // without naming it.
+    const ontology = withDefaultVocabulary(
+      validateOntology({ entityTypes: ["SERVICE"], relationshipTypes: ["PRECEDES"] }),
+    );
+    expect(ontology.relationshipTypes).toEqual(["PRECEDES"]);
+    expect(ontology.antisymmetricRelationshipTypes).toEqual([]);
   });
 });

@@ -168,6 +168,7 @@ describe("description carrier stored form", () => {
       subtypes: [],
       relationships: [],
       acyclicRelationshipTypes: [],
+      antisymmetricRelationshipTypes: [],
       entityTypeDescriptions: { COMPANY: "A business.", STATE: "A mode." },
       relationshipTypeDescriptions: { TRIGGERS: "Starts another thing." },
     });
@@ -184,7 +185,7 @@ describe("description carrier stored form", () => {
     const stored = toStoredOntology({ entityTypes: ["COMPANY"], relationshipTypes: ["SUPPLIES"] });
     expect(JSON.stringify(stored)).toBe(
       '{"entityTypes":["COMPANY"],"relationshipTypes":["SUPPLIES"],"subtypes":[],' +
-        '"relationships":[],"acyclicRelationshipTypes":[]}',
+        '"relationships":[],"acyclicRelationshipTypes":[],"antisymmetricRelationshipTypes":[]}',
     );
   });
 });
