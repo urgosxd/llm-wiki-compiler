@@ -39,7 +39,20 @@ Full agreed contract as supplied with this assignment (backend + consumer + UI).
 - **Consumer (BFF):** calls `POST /stacks/:stackId/compile-kg` server-to-server with literal `Host` (origin policy/auth same as the document compile route); consumes the additive `assessment` field on the PUT «Actualizar fuente» 200 response.
 - **UI:** the «Recompilar» action completed as USER-CHOSEN OPTION A (whole-stack KG recompile), and «Actualizar fuente» showing assessment findings without an extra call.
 
-Gap notice: the full consumer/UI contract text beyond the sentences above was not included in this assignment; recorded in L2.
+### Consumer (AgentDocumentor BFF) — verbatim
+
+- NUEVA ruta BFF POST /stacks/:stackId/compile-kg -> proxy server-to-server al KG service POST /stacks/:id/compile-kg (mismo patron deps/baseUrl que las rutas KG existentes: documents/contradictions/relationships; Host literal, origin policy/auth igual que doc compile). Timeout propio RECOMPILE_KG_TIMEOUT_MS default 300000 (config + compose + prod + env + README).
+- NUEVA ruta BFF POST /stacks/:stackId/lint-kg -> proxy a POST /stacks/:id/lint del KG service.
+- EXISTEN: POST /stacks/:stackId/compile (wiki) y POST /lint/corpus.
+- Passthrough: <500 y 503 tal cual con su body; 409 busy tal cual; otro 5xx -> 502 ingest_service_error con log [ingest-upstream-502]; unreachable -> 502 ingest_service_timeout/network; sin cliente -> 503 ingest_not_configured.
+
+### Consumer (UI) — verbatim
+
+El boton «Recompilar» pasa a «Recompilar todo»: un click corre en secuencia, con estado/resultado POR PASO visible: (1) compile wiki, (2) compile-kg stack-wide, (3) lint-kg, (4) lint corpus; si un paso falla NO abortar los siguientes (salvo 409 busy, que si aborta) y mostrar resultado parcial; sin confirmacion extra. Al terminar la secuencia refresca findings (GET /stacks/:stackId/contradictions). En PUT «Actualizar fuente»: 200 con assessment.status === 'succeeded' refresca findings; con 'failed' muestra aviso propio (no refresca); 200 unchanged no corre assessment.
+
+### Implemented in AgentDocumentor
+
+IMPLEMENTADO EN AgentDocumentor main d2d34ad6b1108f1ce9e8e9ab81e74b299776d8b0 (4 commits sobre 0312ccd5; odd/tasks/recompile-todo.md).
 
 ## Tasks
 
@@ -96,7 +109,7 @@ are not automatically replayed to later Managers. Settlement is nonterminal; do 
   - Route census: `packages/llmwiki-kg/ts/src/mcp/flow-surface-out-of-flow.ts` (`KG_OUT_OF_FLOW_ROUTE_GROUPS`), because `flow-surface.ts` is at its 399-code-line cap and the 12-operation population is pinned; `flow-surface-http-direction.test.ts` checks the registration.
   - Docs records to update: `docs/ingest-api-contract.md`, `docs/ingest-lint-contract.md`, `docs/openapi/ingest.openapi.json` (hand-maintained, `x-internal: true`). `packages/llmwiki-kg/ts/oracle/contracts/openapi.json` is the Python oracle contract — do NOT add the route there. `docs/kg-mcp.md` is the MCP surface; no MCP tool is added by this feature.
   - Real-engine contradiction test convention: production `contradictionRuntime` door with only the socket stubbed (`installFetchStub`/`setToolResponse`/`uninstallFetchStub`), fixtures from `core/contradiction/contradiction-test-fixtures.ts`, read back via `readContradictionFindings`, two documents compiled sequentially through the route under test.
-  - Gap: the full consumer/UI side of the `## Pair` contract was not supplied beyond the assignment sentences; recorded verbatim as received and flagged.
+  - Gap: the full consumer/UI side of the `## Pair` contract was not supplied beyond the assignment sentences at the time of T1/T2; recorded verbatim as received and flagged. CLOSED (docs-only unit on `main` @ `9ddccd4a`, L7): the complete consumer (AgentDocumentor BFF) and UI contract was appended verbatim to `## Pair`; the Pair is now complete.
 
 ### L3 — T1 implemented and verified (focused proof)
 
@@ -149,3 +162,11 @@ are not automatically replayed to later Managers. Settlement is nonterminal; do 
 - Full suite on `67595a43`: run 1 (`.llmwiki/full-suite-67595a43/`) turbo-exit 1 due to the pre-existing flake above; clean re-run 2 retained at `.llmwiki/full-suite-67595a43-r2/` turbo-exit 0: Test Files 1463 passed | 4 skipped (1467); Tests 10598 passed | 5 skipped (10603); 0 failed (base `abc9c53f`: 1455 passed | 4 skipped (1459); 10566 passed | 5 skipped (10571); 0 failed; delta +8 files, +32 tests, skipped unchanged 4 files/5 tests).
 - Conventions/decisions: skills loaded (`local-docs`; `engineering-architecture` for T1); contract envelope precedence decision (L2); lock design (L2); out-of-flow census registration (`KG_OUT_OF_FLOW_ROUTE_GROUPS`).
 - Docs close-out also corrects `docs/openapi/ingest.openapi.json` `x-source-anchor` for `CompileKgTotals` (the `export` keyword was removed in `67595a43`), a docs-only correction with no other OpenAPI change.
+
+### L7 — docs-only unit on `main`: complete the `## Pair` contract (gap closed)
+
+- Work unit: docs-only completion of the `## Pair` section, directly on `main` in the `llm-wiki-compiler` primary checkout (base `9ddccd4a8dabd274df410293e86b9d3f12117aa6`); no code, test, or config change. No census/pin lists this document's headers or sections (repo-wide grep for `recompile-all-kg`: only passive prose/comment mentions in `docs/ingest-lint-contract.md`, `packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts`, `packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts`; none needs a mechanical update).
+- Convention: skill loaded before work (`paths-injected`): `/home/urgosxd/.pi/agent/skills/local-docs/SKILL.md` (mandatory docs convention).
+- Changes: replaced the `## Pair` gap notice with the complete verbatim consumer/UI contract — Consumer (AgentDocumentor BFF), Consumer (UI), and Implemented in AgentDocumentor (`main` @ `d2d34ad6b1108f1ce9e8e9ab81e74b299776d8b0`); the three existing Provider/Consumer/UI bullets and the S1/S2 backend lines are unchanged. Updated L2's gap bullet to record that the gap existed and is now closed. No other section touched (L6 left as historical record).
+- Coverage: the `## Pair` gap recorded in L2 is closed; the Pair contract is now complete (backend + consumer + UI).
+- Commit: this commit (single docs-only commit on `main`; real SHA reported to the Manager, not fabricated here).
