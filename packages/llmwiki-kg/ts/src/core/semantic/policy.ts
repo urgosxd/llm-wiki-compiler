@@ -39,9 +39,10 @@
  *
  * ## Why `direct_contradiction` can never be superseded (S8)
  *
- * "A contradiction opens a case; it never deletes or supersedes a row." The table row
- * is `human_review` and no escalation below it can produce `propose_supersession`, so
- * one JEV output — however confident — can never retire a claim.
+ * "A contradiction opens a case; it never deletes or supersedes a row." The table row is
+ * `human_review` for both contradictory arms (`direct_contradiction` and `inverted_ordering`),
+ * and no escalation below it can produce `propose_supersession`, so one JEV output — however
+ * confident — can never retire a claim.
  */
 
 import { SEVERITY_BANDS } from "./questions.js";
@@ -108,31 +109,39 @@ export function validityWindowsAreOrderedAndDisjoint(claimA: SemanticClaim, clai
 }
 
 /**
- * The base recommendation for a classification, before any escalation (L8).
+ * The base recommendation for every classification but `temporal_change` (L8).
  *
- * Exhaustive over the closed vocabulary, so adding a classification without deciding
- * what it recommends stops this file compiling.
+ * A table rather than the body of a `switch`, and exhaustive over the closed vocabulary:
+ * `Record<Exclude<SemanticClassification, "temporal_change">, SemanticRecommendation>` stops this
+ * file compiling when an arm is added without deciding what it recommends. The one arm whose
+ * answer depends on the claim pair — `temporal_change`, which supersedes only when the windows
+ * can be ordered — keeps its own branch below.
+ */
+const BASE_RECOMMENDATION: Readonly<
+  Record<Exclude<SemanticClassification, "temporal_change">, SemanticRecommendation>
+> = Object.freeze({
+  compatible: "no_action",
+  equivalent: "no_action",
+  context_mismatch: "preserve_both",
+  partial_conflict: "investigate",
+  direct_contradiction: "human_review",
+  inverted_ordering: "human_review",
+  insufficient_information: "human_review",
+});
+
+/**
+ * The base recommendation for a classification, before any escalation (L8).
  *
  * @param input - The classification and the pair a supersession would need.
  * @returns The unescalated recommendation.
  */
 function baseRecommendation(input: SemanticPolicyInput): SemanticRecommendation {
-  switch (input.classification) {
-    case "compatible":
-    case "equivalent":
-      return "no_action";
-    case "context_mismatch":
-      return "preserve_both";
-    case "partial_conflict":
-      return "investigate";
-    case "direct_contradiction":
-    case "insufficient_information":
-      return "human_review";
-    case "temporal_change":
-      return validityWindowsAreOrderedAndDisjoint(input.claimA, input.claimB)
-        ? "propose_supersession"
-        : "preserve_both";
+  if (input.classification === "temporal_change") {
+    return validityWindowsAreOrderedAndDisjoint(input.claimA, input.claimB)
+      ? "propose_supersession"
+      : "preserve_both";
   }
+  return BASE_RECOMMENDATION[input.classification];
 }
 
 /**

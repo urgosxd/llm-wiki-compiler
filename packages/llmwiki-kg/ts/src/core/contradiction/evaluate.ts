@@ -114,11 +114,28 @@
  *
  * `EvaluateCandidatesDeps` keeps both fields as optional inputs for a caller that drives
  * `evaluateCandidates` directly; the run above the two passes has one authority.
+ *
+ * ## The antisymmetric declaration reaches the GUARD, and it outranks multi-valued
+ *
+ * `antisymmetricRelationshipTypes` is the Stack ontology's axiom and it was already the switch
+ * that let a reversal become a CANDIDATE (`candidates.ts`, the unordered endpoint-set pass). It
+ * is forwarded here unchanged into `assessSemanticConflict` -> `evaluateSemanticGuards`, because a
+ * candidate is not a verdict: without the guard the pair reached the classifier and the model's
+ * own answer stood, so the measured CU-01 reversal produced whatever the vendor guessed instead
+ * of `inverted_ordering`. The axiom never comes from this module — an undeclared type stays
+ * unpaired and unjudged.
+ *
+ * One precedence is decided HERE rather than in the guards, because the skip below runs before
+ * they do: an inverted pair's two objects always differ, so a type declared BOTH antisymmetric
+ * and multi-valued would be suppressed as a multi-valued collision and the guard would never see
+ * it. `suppressesAsMultiValued` therefore exempts an inverted pair of a declared antisymmetric
+ * type, using the guard's own `isInvertedOrdering` so the two cannot disagree about what an
+ * inverted pair is: the antisymmetric declaration wins, and the pair is judged.
  */
 
 import { assessSemanticConflict } from "../semantic/assess.js";
 import type { SemanticAssessmentDeps } from "../semantic/assess.js";
-import { isDeclaredMultiValued, isExclusivePredicate } from "../semantic/guards.js";
+import { isDeclaredMultiValued, isExclusivePredicate, isInvertedOrdering } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
@@ -169,6 +186,14 @@ export interface EvaluateCandidatesDeps {
    * empty both mean NO declaration, i.e. unknown cardinality, which reaches the model.
    */
   readonly multiValuedPredicates?: readonly string[];
+  /**
+   * The relationship types the Stack declares ANTISYMMETRIC, passed verbatim to the guards (S2).
+   *
+   * The same declaration the pair selector reads: it decides whether a reversal becomes a
+   * CANDIDATE, and the guard decides whether that candidate is an ordering contradiction. Absent
+   * and empty both declare nothing, which leaves a reversal open for the judgement.
+   */
+  readonly antisymmetricPredicates?: readonly string[];
 }
 
 /** One candidate together with the classifier's opinion about it. */
@@ -464,11 +489,12 @@ function classifierDeps(deps: EvaluateCandidatesDeps): SemanticAssessmentDeps {
  * The two claims are the pair's own edges, normalized with the stack those edges
  * belong to, so the context of both sides is the stack the compile wrote into.
  *
- * Both cardinality declarations travel only when this caller actually supplied one: the
- * semantic input declares the fields optional, an empty array and an absent field are the same
- * input to the guards and the renderer, so the absent form is the honest one. Where they come
- * from is the caller's business — `evaluateAdmitted` receives the run's parsed configuration
- * list, and a direct caller of `evaluateCandidates` supplies its own.
+ * Both cardinality declarations and the antisymmetric axiom travel only when this caller actually
+ * supplied one: the semantic input declares the fields optional, an empty array and an absent field
+ * are the same input to the guards and the renderer, so the absent form is the honest one. Where
+ * they come from is the caller's business — `evaluateAdmitted` receives the run's parsed
+ * configuration list and the Stack's declared antisymmetric types, and a direct caller of
+ * `evaluateCandidates` supplies its own.
  *
  * @param candidate - The pair to assess.
  * @param deps - The evaluation dependencies.
@@ -483,6 +509,7 @@ function assessCandidate(
   const { touchedEdge, peerEdge } = candidate;
   const exclusivePredicates = deps.exclusivePredicates ?? [];
   const multiValuedPredicates = deps.multiValuedPredicates ?? [];
+  const antisymmetricPredicates = deps.antisymmetricPredicates ?? [];
   return assessSemanticConflict(
     {
       claimA: normalizeEdge(touchedEdge, touchedEdge.stackId),
@@ -490,6 +517,7 @@ function assessCandidate(
       evidenceIds,
       ...(exclusivePredicates.length === 0 ? {} : { exclusivePredicates }),
       ...(multiValuedPredicates.length === 0 ? {} : { multiValuedPredicates }),
+      ...(antisymmetricPredicates.length === 0 ? {} : { antisymmetricPredicates }),
     },
     classifierDeps(deps),
   );
@@ -521,9 +549,23 @@ function suppressesAsMultiValued(
   candidate: ContradictionCandidate,
   deps: EvaluateCandidatesDeps,
 ): boolean {
-  if (candidate.touchedEdge.toEntityId === candidate.peerEdge.toEntityId) return false;
-  if (isExclusivePredicate(candidate.touchedEdge.type, deps.exclusivePredicates)) return false;
-  return isDeclaredMultiValued(candidate.touchedEdge.type, deps.multiValuedPredicates);
+  const { touchedEdge, peerEdge } = candidate;
+  if (touchedEdge.toEntityId === peerEdge.toEntityId) return false;
+  if (isExclusivePredicate(touchedEdge.type, deps.exclusivePredicates)) return false;
+  // An inverted pair of a declared antisymmetric type is an ordering contradiction, and its two
+  // objects always differ, so the multi-valued skip would swallow it before the guard ran. The
+  // antisymmetric declaration outranks the multi-valued one here, using the guard's own test so
+  // the skip and the guard cannot disagree about what an inverted pair is.
+  if (
+    isInvertedOrdering(
+      normalizeEdge(touchedEdge, touchedEdge.stackId),
+      normalizeEdge(peerEdge, peerEdge.stackId),
+      deps.antisymmetricPredicates,
+    )
+  ) {
+    return false;
+  }
+  return isDeclaredMultiValued(touchedEdge.type, deps.multiValuedPredicates);
 }
 
 /**
@@ -611,6 +653,7 @@ export async function runContradictionEngine(
     ...(deps.evidenceIds === undefined ? {} : { evidenceIds: deps.evidenceIds }),
     exclusivePredicates: deps.config.exclusivePredicates,
     multiValuedPredicates: deps.config.multiValuedPredicates,
+    antisymmetricPredicates: input.antisymmetricRelationshipTypes ?? [],
   });
   // The node pass comes after the edge pass so the report's order is one composition of two
   // deterministic lists rather than a function of which source answered first.

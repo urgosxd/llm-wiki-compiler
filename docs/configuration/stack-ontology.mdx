@@ -138,6 +138,14 @@ must appear in `relationshipTypes`, a name that does not is refused, and a name 
 after normalisation is folded rather than refused. Absent is the empty list, and the
 default ontology declares `PRECEDES` antisymmetric.
 
+An antisymmetric type also shapes the prompt. The direction convention is
+`subject happens BEFORE / precedes object` - the subject is the earlier endpoint, so
+`A <TYPE> B` reads A before B, in that order. A declared antisymmetric relationship
+type that carries a description gets that sentence appended to its guidance line when
+its own description does not already state it, so the model is told which endpoint is
+the earlier one exactly once. The default ontology's `PRECEDES` description states the
+convention itself, with the in-order example `EVENT Backup PRECEDES EVENT Deployment`.
+
 The default ontology is the only place `PRECEDES` comes from: it applies to a Stack that
 stores no declaration. A Stack that declares its own ontology states its own list, and
 the default does not merge into it - only the entity vocabulary has a default floor.
@@ -150,6 +158,11 @@ the vocabulary policy a strict extraction reads, described under
 A declaration that omits both keys is stored and echoed exactly as written - the
 keys are omitted rather than written as empty objects, so a declaration written
 before they existed serialises byte-identically to before.
+
+For a relationship type you declared in `antisymmetricRelationshipTypes`, the
+description is where the direction convention belongs: state it in the sentence, or the
+prompt renderer appends the canonical one for you. A type left without a description
+stays silent - it renders no guidance line at all, and the prompt is unchanged.
 
 ## Create a Stack with a declaration
 
@@ -365,7 +378,11 @@ dimension run, and these changes apply to that run:
   declaration describes types, both the strict and the open prompt render a *Type
   guidance (when to use each declared type)* block with one `- TYPE: sentence` line per
   described entity and relationship type, plus an *Examples* block of triplets the
-  declaration itself admits. Descriptions reach the prompt; the tool schema enum
+  declaration itself admits. A relationship type you declared
+  `antisymmetricRelationshipTypes` and described also carries the direction convention
+  `subject happens BEFORE / precedes object` - `A <TYPE> B` reads A before B, in that
+  order - on its own line, appended only when its description does not already state
+  it, so the sentence is never doubled. Descriptions reach the prompt; the tool schema enum
   carries names only, and the open schema carries no enum at all. The open prompt keeps
   the catalog as orientation beside the guidance and still admits types and predicates
   outside the declaration. A declaration without descriptions renders the prompt
@@ -437,7 +454,10 @@ it owns, a subtype - and their default descriptions say so; `PART_OF` also folds
 open because a defensible sentence exists for almost any pair.
 
 The default also declares one axiom: `PRECEDES` is antisymmetric. No other default
-relationship type is declared antisymmetric or acyclic.
+relationship type is declared antisymmetric or acyclic. Its description states the
+direction convention - `subject happens BEFORE / precedes object`, so `A PRECEDES B`
+reads A before B - and gives the in-order example `EVENT Backup PRECEDES EVENT
+Deployment`.
 
 The default carries no subtypes, and every one of its types has a when-to-use
 description, so a run against it, strict or open, renders the same guidance block a

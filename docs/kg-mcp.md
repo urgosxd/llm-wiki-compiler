@@ -577,6 +577,12 @@ would be a second answer to a question the report answered.
   nothing about transitivity. The declaration is per Stack, and it also decides contradiction
   retrieval: opposite-direction edges of a declared antisymmetric type become contradiction
   candidates for the semantic contradiction engine, while an undeclared type never pairs this way.
+  A pair that becomes a candidate this way is classified `inverted_ordering` by the deterministic
+  guard rather than left to the model: one predicate the Stack declares antisymmetric, asserted
+  `A -> B` and `B -> A` over the same unordered endpoint pair, is a structural either/or. It is a
+  member of `CONTRADICTORY_CLASSIFICATIONS`, so it is reported as a contradiction like
+  `direct_contradiction`, keeps the model's severity band unchanged, and its policy base
+  recommendation is `human_review`.
 - **No SPARQL endpoint and no triplestore (S6).** The data graph and the shapes graph are built
   in memory per call from `select` reads, validated and dropped; the whole delivery adds two
   libraries, `n3` and `rdf-validate-shacl`, and no service to deploy or operate.

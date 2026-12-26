@@ -106,6 +106,17 @@ export interface SemanticConflictAssessmentInput {
    * deciding it. Nothing here seeds either declaration.
    */
   readonly multiValuedPredicates?: readonly string[];
+  /**
+   * Relationship types the Stack declares antisymmetric, passed through to the guards (S2).
+   *
+   * Threaded exactly like the two cardinality declarations above, and for the same reason:
+   * the guards never invent an axiom, so a reversal of an undeclared type stays open for the
+   * judgement while a reversal of a declared type is decided `inverted_ordering` before any
+   * answer is read. The request state carries no key for it — the classification options
+   * describe the rule, and the structural guard decides it, so the rendered payload is
+   * unchanged.
+   */
+  readonly antisymmetricPredicates?: readonly string[];
 }
 
 /** Everything the assessment needs besides its input, injected so tests need no vendor (S12). */
@@ -135,7 +146,7 @@ export class SemanticAssessmentError extends Error {
 }
 
 /**
- * The seven classifications, as a lookup the compiler keeps complete.
+ * The eight classifications, as a lookup the compiler keeps complete.
  *
  * Written as a `Record<SemanticClassification, true>` rather than a list so adding an
  * arm to the vocabulary stops this file compiling until it is declared here too. The
@@ -149,6 +160,7 @@ const CLASSIFICATION_ARMS: Readonly<Record<SemanticClassification, true>> = Obje
   temporal_change: true,
   context_mismatch: true,
   partial_conflict: true,
+  inverted_ordering: true,
   insufficient_information: true,
 });
 
@@ -156,7 +168,7 @@ const CLASSIFICATION_ARMS: Readonly<Record<SemanticClassification, true>> = Obje
  * Narrows a label to a declared classification.
  *
  * @param label - The choice label an answer carried.
- * @returns `true` when the label is one of the seven arms.
+ * @returns `true` when the label is one of the eight arms.
  */
 function isSemanticClassification(label: string): label is SemanticClassification {
   return Object.hasOwn(CLASSIFICATION_ARMS, label);
@@ -257,6 +269,9 @@ function guardVerdictOf(input: SemanticConflictAssessmentInput): GuardVerdict {
     claimB: input.claimB,
     ...(input.exclusivePredicates === undefined ? {} : { exclusivePredicates: input.exclusivePredicates }),
     ...(input.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: input.multiValuedPredicates }),
+    ...(input.antisymmetricPredicates === undefined
+      ? {}
+      : { antisymmetricPredicates: input.antisymmetricPredicates }),
   });
 }
 
@@ -291,7 +306,8 @@ function requestFor(
  * Applied where the assessment is composed, so the band, the explanation and the policy
  * all read one value: a partial_conflict never reaches `severe`, which would let the
  * policy escalate it to human_review and the threat composition read `error`. A
- * direct_contradiction keeps the model's band unchanged.
+ * direct_contradiction and an inverted_ordering keep the model's band unchanged: both are
+ * structural either/ors, and a band clamp belongs to an overlap, not to a contradiction.
  *
  * @param classification - The reconciled classification.
  * @param band - The band the Score question answered.
@@ -314,7 +330,7 @@ function clampBandFor(
  * - a structural fact wins over the model's choice;
  * - an open verdict that excluded the model's choice leaves the pair undecidable from
  *   this evidence, which is `insufficient_information` and a human's call;
- * - otherwise the model's choice stands, already validated as one of the seven arms.
+ * - otherwise the model's choice stands, already validated as one of the eight arms.
  *
  * @param guards - The deterministic verdict for the pair.
  * @param modelChoice - The classification the answer named, validated.
@@ -334,7 +350,7 @@ function reconcile(guards: GuardVerdict, modelChoice: SemanticClassification): S
  *
  * @param label - The choice label the answer carried.
  * @returns The classification.
- * @throws {SemanticAssessmentError} when the label is not one of the seven arms.
+ * @throws {SemanticAssessmentError} when the label is not one of the eight arms.
  */
 function modelClassification(label: string): SemanticClassification {
   if (!isSemanticClassification(label)) {

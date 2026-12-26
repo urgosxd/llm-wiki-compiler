@@ -48,6 +48,8 @@ import type { SemanticSeverityBand } from "./questions.js";
  * - `context_mismatch` — they speak about different contexts, so neither refutes
  *   the other.
  * - `partial_conflict` — they overlap without being exact opposites.
+ * - `inverted_ordering` — the same predicate, declared antisymmetric, asserted in
+ *   opposite directions over the same unordered endpoint pair.
  * - `insufficient_information` — the material to decide is not there.
  */
 export type SemanticClassification =
@@ -57,6 +59,7 @@ export type SemanticClassification =
   | "temporal_change"
   | "context_mismatch"
   | "partial_conflict"
+  | "inverted_ordering"
   | "insufficient_information";
 
 /**

@@ -344,7 +344,7 @@ describe("assessSemanticConflict: a malformed response is a fault (S8)", () => {
     ["the classification answer is a noul answer", { classification: noulAnswer(0.7) }],
     ["the severity answer is a noul answer", { severity: noulAnswer(0.7) }],
     ["the sufficiency answer is a choice answer", { sufficiency: choiceAnswer("true", { true: 0.9 }, 0.9) }],
-    ["the classification label is outside the seven arms", { classification: choiceAnswer("probably_fine", { probably_fine: 0.9 }, 0.9) }],
+    ["the classification label is outside the eight arms", { classification: choiceAnswer("probably_fine", { probably_fine: 0.9 }, 0.9) }],
     ["the severity band is off the declared scale", { severity: choiceAnswer("catastrophic", { catastrophic: 0.9 }, 0.9) }],
   ];
 

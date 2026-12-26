@@ -33,6 +33,27 @@ import {
 } from "./guards.js";
 import { semanticClaim } from "./semantic-test-fixtures.js";
 
+/** One direction of the reversal the CU-01 probe measured: `activo PRECEDES firma`. */
+const precedesForward = semanticClaim({
+  id: "claim-a",
+  subjectId: "activo",
+  predicate: "PRECEDES",
+  objectId: "firma",
+  statement: "activo PRECEDES firma",
+  modality: "asserted",
+});
+
+/** The other direction of the same unordered endpoint pair: `firma PRECEDES activo`. */
+const precedesReverse = semanticClaim({
+  id: "claim-b",
+  subjectId: "firma",
+  predicate: "PRECEDES",
+  objectId: "activo",
+  statement: "firma PRECEDES activo",
+  modality: "asserted",
+  provenance: { sourceId: "source-2" },
+});
+
 describe("evaluateSemanticGuards: polarity (S4)", () => {
   it("decides a direct contradiction on opposite polarity with everything else equal", () => {
     const positive = semanticClaim();
@@ -391,6 +412,100 @@ describe("evaluateSemanticGuards: two different objects (S7)", () => {
       excluded: ["compatible", "equivalent"],
       basis: "exclusive_predicate",
     });
+  });
+});
+
+describe("evaluateSemanticGuards: inverted ordering of a declared antisymmetric type (S2)", () => {
+  it("decides inverted_ordering when the shared predicate is declared antisymmetric", () => {
+    expect(
+      evaluateSemanticGuards({ claimA: precedesForward, claimB: precedesReverse, antisymmetricPredicates: ["PRECEDES"] }),
+    ).toEqual({ kind: "decided", classification: "inverted_ordering", basis: "inverted_ordering" });
+  });
+
+  it("decides the same verdict whichever claim the caller names first", () => {
+    expect(
+      evaluateSemanticGuards({ claimA: precedesReverse, claimB: precedesForward, antisymmetricPredicates: ["PRECEDES"] }),
+    ).toEqual(
+      evaluateSemanticGuards({ claimA: precedesForward, claimB: precedesReverse, antisymmetricPredicates: ["PRECEDES"] }),
+    );
+  });
+});
+
+describe("evaluateSemanticGuards: context and window outrank the ordering rule (S2, S6)", () => {
+  it("decides context_mismatch for an inversion whose domains differ", () => {
+    const otherDomain = semanticClaim({
+      ...precedesReverse,
+      context: { ...precedesReverse.context, domainId: "other-domain" },
+    });
+
+    expect(
+      evaluateSemanticGuards({
+        claimA: precedesForward,
+        claimB: otherDomain,
+        antisymmetricPredicates: ["PRECEDES"],
+      }),
+    ).toEqual({ kind: "decided", classification: "context_mismatch", basis: "context_divergence" });
+  });
+
+  it("decides temporal_change for an inversion whose windows differ", () => {
+    const earlier = semanticClaim({
+      ...precedesForward,
+      context: { ...precedesForward.context, validFrom: "2024-01-01" },
+    });
+    const later = semanticClaim({
+      ...precedesReverse,
+      context: { ...precedesReverse.context, validFrom: "2025-01-01" },
+    });
+
+    expect(
+      evaluateSemanticGuards({ claimA: earlier, claimB: later, antisymmetricPredicates: ["PRECEDES"] }),
+    ).toEqual({ kind: "decided", classification: "temporal_change", basis: "temporal_divergence" });
+  });
+});
+
+describe("evaluateSemanticGuards: a window on one side only still outranks the ordering rule (S2, S6)", () => {
+  it("decides temporal_change when only one claim carries validFrom", () => {
+    const dated = semanticClaim({
+      ...precedesReverse,
+      context: { ...precedesReverse.context, validFrom: "2025-01-01" },
+    });
+
+    expect(
+      evaluateSemanticGuards({
+        claimA: precedesForward,
+        claimB: dated,
+        antisymmetricPredicates: ["PRECEDES"],
+      }),
+    ).toEqual({ kind: "decided", classification: "temporal_change", basis: "temporal_divergence" });
+  });
+});
+
+describe("evaluateSemanticGuards: what is not an inverted ordering (S2)", () => {
+  it("leaves the reversal open when no declaration names the predicate", () => {
+    expect(evaluateSemanticGuards({ claimA: precedesForward, claimB: precedesReverse })).toEqual({
+      kind: "open",
+      excluded: [],
+      basis: "unsettled",
+    });
+    expect(
+      evaluateSemanticGuards({ claimA: precedesForward, claimB: precedesReverse, antisymmetricPredicates: ["PART_OF"] }),
+    ).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
+  });
+
+  it("never reads a same-direction agreement or a self-loop as an inversion", () => {
+    const duplicate = semanticClaim({ ...precedesForward, id: "claim-b", provenance: { sourceId: "source-2" } });
+    const loop = semanticClaim({ ...precedesForward, objectId: "activo", statement: "activo PRECEDES activo" });
+
+    expect(
+      evaluateSemanticGuards({ claimA: precedesForward, claimB: duplicate, antisymmetricPredicates: ["PRECEDES"] }),
+    ).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
+    expect(
+      evaluateSemanticGuards({
+        claimA: loop,
+        claimB: semanticClaim({ ...loop, id: "claim-b", provenance: { sourceId: "source-2" } }),
+        antisymmetricPredicates: ["PRECEDES"],
+      }),
+    ).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
   });
 });
 

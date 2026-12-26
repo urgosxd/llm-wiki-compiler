@@ -10,7 +10,13 @@
  * Every declared type is described, and the three generic relations (`PART_OF`, `HAS`, `IS_A`)
  * are described as genuine-structural only: they stay unconstrained on purpose, so the only lever
  * against using them for everything is guidance.
+ *
+ * The default's antisymmetric axiom (`PRECEDES`) states the direction convention its edges are
+ * read with, so the single signal the prompt gives the model about the earlier endpoint is not
+ * left ambiguous.
  */
+
+import { ANTISYMMETRIC_DIRECTION } from "./ontology-descriptions.js";
 
 /** One short "when to use" sentence per default entity type. */
 export const DEFAULT_ENTITY_TYPE_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -66,7 +72,10 @@ export const DEFAULT_RELATIONSHIP_TYPE_DESCRIPTIONS: Readonly<Record<string, str
   CHECKS: "A person, role, team, organization, or system verifies or inspects a condition, state, requirement, or thing.",
   MONITORS: "A person, role, team, organization, or system observes a system, process, state, or event over time.",
   SEQUENCES: "An order, process, or document arranges events, processes, states, or steps into a sequence.",
-  PRECEDES: "One event, process, state, or time comes before another in time or order.",
+  PRECEDES:
+    "One event, process, state, or time comes before another in time or order; " +
+    `${ANTISYMMETRIC_DIRECTION} ` +
+    "For example, EVENT Backup PRECEDES EVENT Deployment reads Backup as happening before Deployment.",
   CONSTRAINS: "A requirement, precondition, document, decision, or order limits what a process, system, state, or decision may do.",
   DEFINES: "A document, requirement, decision, or concept states what a term, process, system, role, or rule is.",
 };

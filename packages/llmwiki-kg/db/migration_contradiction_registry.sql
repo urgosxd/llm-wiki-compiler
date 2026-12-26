@@ -283,10 +283,13 @@ create table if not exists semantic_assessment_cache (
 
     -- The two closed vocabularies the read path hands back as an assessment. A cached value outside
     -- them would be SERVED as a verdict nothing can interpret, so the database refuses it at the
-    -- write instead of leaving it for the reader to trip over.
+    -- write instead of leaving it for the reader to trip over. The classification list is the WHOLE
+    -- eight-member union (`core/semantic/types.ts`);
+    -- `migration_contradiction_cache_classification.sql` widens the same CHECK on a database that
+    -- applied the earlier seven-value version, and `schema.sql` mirrors this block.
     constraint valid_cache_classification check (classification in
         ('compatible', 'equivalent', 'direct_contradiction', 'temporal_change', 'context_mismatch',
-         'partial_conflict', 'insufficient_information')),
+         'partial_conflict', 'inverted_ordering', 'insufficient_information')),
     constraint valid_cache_recommendation check (recommendation in
         ('no_action', 'preserve_both', 'investigate', 'propose_supersession', 'human_review')),
 

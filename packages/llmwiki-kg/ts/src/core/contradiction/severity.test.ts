@@ -26,7 +26,12 @@ import { changeFor, classified, contradictionAnswer, fixedEdgeSource, usagePair 
 import { FIXTURE_MODEL } from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
-import { DEFAULT_MIN_REPORTED_CONFIDENCE, DEFAULT_REPORTED_CONFIDENCE_THRESHOLD, keepsFinding } from "./severity.js";
+import {
+  CONTRADICTORY_CLASSIFICATIONS,
+  DEFAULT_MIN_REPORTED_CONFIDENCE,
+  DEFAULT_REPORTED_CONFIDENCE_THRESHOLD,
+  keepsFinding,
+} from "./severity.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
 import type { SemanticSeverityBand } from "../semantic/questions.js";
@@ -35,7 +40,7 @@ import type { SemanticClassification, SemanticConflictAssessment } from "../sema
 /** The compile's change set for a single colliding pair. */
 const CHANGE = changeFor(["ent-ada"]);
 
-/** The seven classifications, so "every non-contradictory one" is enumerated, not sampled. */
+/** The classifications the gate does NOT report as contradictions, enumerated rather than sampled. */
 const NON_CONTRADICTORY: readonly SemanticClassification[] = [
   "compatible",
   "equivalent",
@@ -107,6 +112,13 @@ describe("keepsFinding: the truth table (S17)", () => {
   it("keeps a direct_contradiction at the default floor and drops it below", () => {
     expect(keepsFinding(assessment("direct_contradiction", 0.7))).toBe(true);
     expect(keepsFinding(assessment("direct_contradiction", 0.69))).toBe(false);
+  });
+
+  it("keeps an inverted_ordering at the default floor and drops it below", () => {
+    expect(CONTRADICTORY_CLASSIFICATIONS).toContain("inverted_ordering");
+    expect(CONTRADICTORY_CLASSIFICATIONS).toContain("direct_contradiction");
+    expect(keepsFinding(assessment("inverted_ordering", 0.7))).toBe(true);
+    expect(keepsFinding(assessment("inverted_ordering", 0.69))).toBe(false);
   });
 
   it("drops every other classification whatever its confidence", () => {
