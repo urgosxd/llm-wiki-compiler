@@ -39,17 +39,18 @@ describe("buildSemanticConflictRequest: three questions, keyed as S3 declares", 
     expect(request.model).toBe("jev-test");
   });
 
-  it("offers exactly the seven S2 classifications as the only classification options", () => {
+  it("offers exactly the eight S2 classifications as the only classification options", () => {
     const question = buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST).questions["classification"];
     expect(question?.type).toBe("choice");
     const options = Object.keys(question?.type === "choice" ? question.criteria : {});
-    expect(options).toHaveLength(7);
+    expect(options).toHaveLength(8);
     expect(options.sort()).toEqual([
       "compatible",
       "context_mismatch",
       "direct_contradiction",
       "equivalent",
       "insufficient_information",
+      "inverted_ordering",
       "partial_conflict",
       "temporal_change",
     ]);
@@ -141,7 +142,7 @@ const C2_PAIR_REQUEST: SemanticConflictRequestInput = {
  * The classification criteria map the model actually receives, for one request input.
  *
  * @param input - The pair the request is built from.
- * @returns The seven option descriptions, keyed by arm.
+ * @returns The eight option descriptions, keyed by arm.
  */
 function classificationCriteriaOf(input: SemanticConflictRequestInput): Readonly<Record<string, string | null>> {
   const question = buildSemanticConflictRequest(input).questions["classification"];
@@ -174,16 +175,25 @@ describe("buildSemanticConflictRequest: classification criteria scope (S4)", () 
     expect(arm).toMatch(/`single_valued` or `unknown`[^.]*partial_conflict/i);
   });
 
-  it("keeps the seven classification option keys unchanged", () => {
+  it("keeps the eight classification option keys unchanged", () => {
     expect(Object.keys(classificationCriteriaOf(C2_PAIR_REQUEST)).sort()).toEqual([
       "compatible",
       "context_mismatch",
       "direct_contradiction",
       "equivalent",
       "insufficient_information",
+      "inverted_ordering",
       "partial_conflict",
       "temporal_change",
     ]);
+  });
+});
+
+describe("buildSemanticConflictRequest: the inverted_ordering arm (S2)", () => {
+  it("describes it as an antisymmetric relation asserted in opposite directions", () => {
+    const arm = classificationCriteriaOf(C2_PAIR_REQUEST)["inverted_ordering"] ?? "";
+    expect(arm).toMatch(/antisymmetric/i);
+    expect(arm).toMatch(/opposite directions/i);
   });
 });
 

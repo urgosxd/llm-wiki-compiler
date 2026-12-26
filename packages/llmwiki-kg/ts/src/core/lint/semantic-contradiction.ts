@@ -148,6 +148,7 @@ const JUDGED_RELATION: Readonly<Record<SemanticClassification, string>> = Object
   temporal_change: "a temporal change",
   context_mismatch: "a context mismatch",
   partial_conflict: "a partial conflict",
+  inverted_ordering: "an inverted ordering",
   insufficient_information: "an under-specified pair",
 });
 

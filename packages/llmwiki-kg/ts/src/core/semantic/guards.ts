@@ -29,29 +29,39 @@
  *    `validFrom`/`validTo` is `temporal_change`. Second for the same reason: S6
  *    names a temporal window as a non-contradiction, and one claim replacing another
  *    over time is the expected shape of knowledge, not a conflict.
- * 3. `exclusive_predicate` — same subject and predicate, both objects present and
+ * 3. `inverted_ordering` — the SAME predicate, declared antisymmetric by the Stack's
+ *    ontology, asserted by both claims in OPPOSITE directions over one unordered
+ *    endpoint pair (`A -> B` and `B -> A`): `inverted_ordering`. Third because it is
+ *    the same kind of structural fact as the two above and because the cardinality
+ *    branch below must not swallow it: an inverted pair's two objects always differ,
+ *    so a predicate declared multi-valued would otherwise decide `compatible` before
+ *    the reversal was ever read. Antisymmetry is a declaration about ONE type's
+ *    direction, and the caller supplies the list exactly as it supplies exclusivity;
+ *    the guards never infer it from an undeclared type, because a two-way `PART_OF`
+ *    may be a true statement.
+ * 4. `exclusive_predicate` — same subject and predicate, both objects present and
  *    different, and a retrieved source asserts the predicate SINGLE-VALUED: the pair
  *    is OPEN with `compatible` and `equivalent` excluded, because the objects cannot
  *    both hold. The guards never invent exclusivity; when a source asserts it the
  *    structural answer is not available and the relation needs a judgement.
- * 4. `multi_valued_predicate` — the same pair, and the caller declared the predicate
+ * 5. `multi_valued_predicate` — the same pair, and the caller declared the predicate
  *    MULTI-VALUED: `compatible`. This is the one cardinality a declaration settles,
  *    because two objects under one predicate is exactly what the declaration says to
  *    expect.
- * 5. `unsettled` — the same pair, and the caller declared NOTHING about the
+ * 6. `unsettled` — the same pair, and the caller declared NOTHING about the
  *    predicate: OPEN with `compatible` and `equivalent` excluded. An undeclared
  *    predicate is not evidence that a collision is benign, so the fields do not
  *    settle it and the judgement is asked — with the two readings that would answer
  *    the question by fiat ruled out (S15).
  *
- *    Rules 3, 4 and 5 are ONE branch with three states, not three independent rules,
+ *    Rules 4, 5 and 6 are ONE branch with three states, not three independent rules,
  *    and the order inside it is the precedence: an asserted single-valuedness is a
  *    positive statement, a declared multi-valuedness is another, and the absence of
- *    any declaration outranks neither. Before S15 the branch had states 3 and 5 only,
- *    with 5 deciding `compatible` — which made the functional-collision shape
- *    unjudgeable, because a decided verdict outranks the model
+ *    any declaration outranks neither. Before S15 the branch had only the asserted
+ *    and undeclared states, with the undeclared one deciding `compatible` — which made
+ *    the functional-collision shape unjudgeable, because a decided verdict outranks the model
  *    (`assess.ts:252-253`) and both declarations are empty in the shipped state.
- * 6. `opposed_polarity` — same subject, predicate, object and context whose
+ * 7. `opposed_polarity` — same subject, predicate, object and context whose
  *    `modality:polarity` pair the opposition table lists: `direct_contradiction`.
  *    Table membership ALONE decides it. The table is keyed on `modality:polarity`, so
  *    its keys already carry polarity and there is no second polarity test: a separate
@@ -61,7 +71,7 @@
  *    contradiction they describe would never be reported. This is the only verdict
  *    that accuses the claims of disagreeing, so every structural reason they might not
  *    be comparable is checked above it.
- * 6. `compatible_modality` — the same subject, BOTH objects named and equal, and
+ * 8. `compatible_modality` — the same subject, BOTH objects named and equal, and
  *    context, with a pair listed in {@link COMPATIBLE_MODALITY_POLARITY_PAIRS}:
  *    `compatible`. Table membership ALONE decides it, exactly as in rule 5: the
  *    table's keys carry polarity, so a second polarity test is dead weight that
@@ -78,10 +88,10 @@
  *    decided from one table entry rather than from the absence of opposition.
  *    Not-opposed means "no contradiction asserted"; it does NOT mean "compatible", and
  *    reading it that way would bless a permission against a prohibition.
- * 8. Anything else is OPEN with nothing excluded: the fields do not settle the
+ * 9. Anything else is OPEN with nothing excluded: the fields do not settle the
  *    relation, and an unsettled relation is left to the judgement, not guessed.
  *
- * Rule 7 sits after rule 6 because opposition is the stronger statement: a pair is
+ * Rule 8 sits after rule 7 because opposition is the stronger statement: a pair is
  * accused before it is blessed, and an asserted contradiction may never be outranked
  * by a granted compatibility. The two tables are also disjoint, so no pair can reach
  * both and the order records the precedence rather than breaking a tie.
@@ -128,6 +138,8 @@ import type { SemanticClaim, SemanticClassification } from "./types.js";
  *
  * - `context_divergence` — differing `domainId`, `environment` or `version`.
  * - `temporal_divergence` — differing `validFrom`/`validTo` with context otherwise shared.
+ * - `inverted_ordering` — the same predicate, declared antisymmetric, asserted in
+ *   opposite directions over one unordered endpoint pair (`A -> B` and `B -> A`).
  * - `distinct_object` — RETIRED, retained only so a consumer that names it still
  *   compiles. It was the decided basis for two different objects under one predicate,
  *   which is now the three-state branch (rules 3-5): the guard no longer decides a
@@ -147,6 +159,7 @@ import type { SemanticClaim, SemanticClassification } from "./types.js";
 export type SemanticClassificationBasis =
   | "context_divergence"
   | "temporal_divergence"
+  | "inverted_ordering"
   | "distinct_object"
   | "exclusive_predicate"
   | "multi_valued_predicate"
@@ -194,6 +207,16 @@ export interface GuardInput {
    * left to the judgement. Neither list is ever seeded by this module.
    */
   readonly multiValuedPredicates?: readonly string[];
+  /**
+   * Relationship types the Stack's ontology declares ANTISYMMETRIC.
+   *
+   * Direction is carried by the two claims' ordered endpoints, so no field is added to
+   * `SemanticClaim` and nothing is inferred from the predicate's spelling: the caller
+   * states the axiom, exactly as it states exclusivity, and an absent or empty list
+   * declares nothing. A type absent from the list is UNKNOWN, never antisymmetric — a
+   * two-way `PART_OF` may be a true statement.
+   */
+  readonly antisymmetricPredicates?: readonly string[];
 }
 
 /** A `modality:polarity` key, the unit the opposition table is written in. */
@@ -406,6 +429,41 @@ export function isDeclaredMultiValued(
 }
 
 /**
+ * Whether the two claims assert one declared antisymmetric relation in opposite
+ * directions over the same unordered endpoint pair.
+ *
+ * The two fields the rule needs are ALREADY on the claim: `subjectId` and `objectId` are
+ * the ordered endpoints, so an inversion is a pure comparison of them — same predicate,
+ * declared antisymmetric, `claimA.subjectId === claimB.objectId` and
+ * `claimA.objectId === claimB.subjectId`. A self-loop is never an inversion: the two
+ * directions of `A -> A` are the same direction.
+ *
+ * Exported because the engine asks this question one step EARLIER than the guards do: a
+ * type declared BOTH antisymmetric and multi-valued would otherwise be suppressed as a
+ * multi-valued collision (its two objects always differ) before the guard ever ran, so
+ * the antisymmetric declaration would never win. One helper, two callers, so the guard
+ * and the skip cannot disagree about what an inverted pair is.
+ *
+ * @param claimA - One claim of the pair.
+ * @param claimB - The other claim.
+ * @param antisymmetricPredicates - The relationship types the caller declared antisymmetric.
+ * @returns `true` only when the pair is a declared antisymmetric reversal.
+ */
+export function isInvertedOrdering(
+  claimA: SemanticClaim,
+  claimB: SemanticClaim,
+  antisymmetricPredicates: readonly string[] | undefined,
+): boolean {
+  return (
+    claimA.predicate === claimB.predicate &&
+    (antisymmetricPredicates?.includes(claimA.predicate) ?? false) &&
+    claimA.subjectId !== claimA.objectId &&
+    claimA.subjectId === claimB.objectId &&
+    claimA.objectId === claimB.subjectId
+  );
+}
+
+/**
  * A decided verdict.
  *
  * @param classification - The classification the guard decided.
@@ -433,6 +491,34 @@ const EXCLUSIVE_PREDICATE_EXCLUSIONS: readonly SemanticClassification[] = Object
 ]);
 
 /**
+ * Rules 4, 5 and 6: the three-state cardinality branch, or `undefined` when it does not apply.
+ *
+ * Split out of {@link evaluateSemanticGuards} so the arm that reads the caller's declarations
+ * stays one readable function of its own: the branch applies only to two DIFFERENT objects under
+ * one subject and predicate, and inside it the precedence is exclusive, then multi-valued, then
+ * unsettled (S15).
+ *
+ * @param input - The claim pair and the caller's declarations.
+ * @param sameSubjectAndPredicate - Whether both claims share subject and predicate.
+ * @param distinctObjects - Whether both objects are named and different.
+ * @returns The verdict the declarations imply, or `undefined` when the branch does not apply.
+ */
+function cardinalityVerdict(
+  input: GuardInput,
+  sameSubjectAndPredicate: boolean,
+  distinctObjects: boolean,
+): GuardVerdict | undefined {
+  if (!sameSubjectAndPredicate || !distinctObjects) return undefined;
+  if (isExclusivePredicate(input.claimA.predicate, input.exclusivePredicates)) {
+    return { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "exclusive_predicate" };
+  }
+  if (isDeclaredMultiValued(input.claimA.predicate, input.multiValuedPredicates)) {
+    return decided("compatible", "multi_valued_predicate");
+  }
+  return { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "unsettled" };
+}
+
+/**
  * Evaluates the deterministic guards over two claims, in the fixed precedence
  * documented at the top of this file (S4–S7).
  *
@@ -457,12 +543,20 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
     return decided("temporal_change", "temporal_divergence");
   }
 
+  // 3. The same predicate, declared antisymmetric, asserted in opposite directions over
+  //    one unordered endpoint pair is an ordering contradiction, and it sits above the
+  //    cardinality branch because that branch would otherwise decide a multi-valued
+  //    declaration `compatible` first (S2).
+  if (isInvertedOrdering(claimA, claimB, input.antisymmetricPredicates)) {
+    return decided("inverted_ordering", "inverted_ordering");
+  }
+
   const sameSubject = claimA.subjectId === claimB.subjectId;
   const sameSubjectAndPredicate = sameSubject && claimA.predicate === claimB.predicate;
   const bothObjectsNamed = claimA.objectId !== undefined && claimB.objectId !== undefined;
   const distinctObjects = bothObjectsNamed && claimA.objectId !== claimB.objectId;
 
-  // 3, 4 and 5. One branch, three states of predicate CARDINALITY, and the verdict
+  // 4, 5 and 6. One branch, three states of predicate CARDINALITY, and the verdict
   //    follows the caller's declaration rather than a guess (S15). Declared
   //    single-valued opens the pair: the objects cannot both hold. Declared
   //    multi-valued settles it: two objects are what the declaration expects. Nothing
@@ -470,19 +564,12 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
   //    both compatible readings excluded — an undeclared predicate is not evidence
   //    that a collision is benign, and letting the model answer `compatible` would be
   //    the same guess under a new name.
-  if (sameSubjectAndPredicate && distinctObjects) {
-    if (isExclusivePredicate(claimA.predicate, input.exclusivePredicates)) {
-      return { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "exclusive_predicate" };
-    }
-    if (isDeclaredMultiValued(claimA.predicate, input.multiValuedPredicates)) {
-      return decided("compatible", "multi_valued_predicate");
-    }
-    return { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "unsettled" };
-  }
+  const cardinality = cardinalityVerdict(input, sameSubjectAndPredicate, distinctObjects);
+  if (cardinality !== undefined) return cardinality;
 
   const sameObject = claimA.objectId === claimB.objectId;
 
-  // 6. Same subject, predicate, object and context whose `modality:polarity` pair the
+  // 7. Same subject, predicate, object and context whose `modality:polarity` pair the
   //    opposition table lists is a direct contradiction (S4). Membership alone
   //    decides it: the table's keys already carry polarity, so a separate polarity
   //    test would make its same-polarity entries unreachable (S4's "must use" against
@@ -491,7 +578,7 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
     return decided("direct_contradiction", "opposed_polarity");
   }
 
-  // 7. S5's "optional use is compatible with not requiring" — decided from one entry
+  // 8. S5's "optional use is compatible with not requiring" — decided from one entry
   //    of the compatibility table, never from the mere absence of opposition (S5).
   //    Table membership alone decides it, symmetric with rule 5: the table's keys
   //    carry polarity, so a separate polarity test would make any future
@@ -508,7 +595,7 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
     return decided("compatible", "compatible_modality");
   }
 
-  // 8. The fields do not settle the relation, and an unsettled relation is left to
+  // 9. The fields do not settle the relation, and an unsettled relation is left to
   //    the judgement rather than guessed. Nothing is excluded.
   return { kind: "open", excluded: [], basis: "unsettled" };
 }

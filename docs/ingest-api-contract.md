@@ -1779,6 +1779,23 @@ A relationship type named on both lists is single-valued. No wire field in this 
 the declarations or their counts; what a client sees is that a declared multi-valued predicate
 yields `contradiction_assessment: "assessed"` with `contradiction_findings: 0`.
 
+The Stack's declared **antisymmetric** relationship types are the third declaration the engine
+reads, and they travel on the Stack ontology rather than in the environment
+(`antisymmetricRelationshipTypes`, `core/ontology.ts`). A type declared antisymmetric decides two
+things at once: opposite-direction edges of it become candidate pairs, and such a pair is
+classified `inverted_ordering` — one predicate declared antisymmetric, asserted `A -> B` and
+`B -> A` over the same unordered endpoint pair, which cannot hold in both directions. The
+classification joins `CONTRADICTORY_CLASSIFICATIONS`, so the reporting gate keeps it on the same
+terms as `direct_contradiction` (at or above the reported-confidence floor), its severity band is
+the model's own and is not clamped, and the policy base recommendation is `human_review`. For an
+inverted pair the antisymmetric declaration outranks a multi-valued one: a type named on both
+lists still yields `inverted_ordering` instead of being suppressed as a multi-valued collision.
+An undeclared type is never paired this way, so a two-way `PART_OF` produces no candidate at all.
+No new wire field is emitted for any of this; the classification reaches a client in the finding's
+`classification` and in the verdict row `kg_contradiction_verdicts.classification`, which is free
+text with no CHECK constraint by design — the same vocabulary rule the other classifications
+follow.
+
 The three **outcomes** are told apart by the first two fields, not by a third wire value:
 `assessed` + `0` is a graph judged and CLEAR, `assessed` + `n > 0` is a graph that contradicts itself
 (each finding is stored at threat `HIGH`, tier `provider-judgement`), and `not-assessed` is a run that

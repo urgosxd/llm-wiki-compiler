@@ -996,10 +996,13 @@ create table if not exists semantic_assessment_cache (
     constraint valid_cache_evidence_ids check (jsonb_typeof(evidence_ids) = 'array'),
     -- The two closed vocabularies the read path hands back as an assessment
     -- (`core/semantic/types.ts`). A cached value outside them would be SERVED as a verdict nothing
-    -- can interpret, so the database refuses it at the write instead of at the reader.
+    -- can interpret, so the database refuses it at the write instead of at the reader. The
+    -- classification list is the WHOLE eight-member union since `inverted_ordering` joined it
+    -- (`migration_contradiction_cache_classification.sql` widens the same CHECK on a database that
+    -- already exists; keep the two in step).
     constraint valid_cache_classification check (classification in
         ('compatible', 'equivalent', 'direct_contradiction', 'temporal_change', 'context_mismatch',
-         'partial_conflict', 'insufficient_information')),
+         'partial_conflict', 'inverted_ordering', 'insufficient_information')),
     constraint valid_cache_recommendation check (recommendation in
         ('no_action', 'preserve_both', 'investigate', 'propose_supersession', 'human_review')),
     -- THE CACHE KEY. A second row for the same tuple would be two answers to one question with no

@@ -102,8 +102,8 @@ const SEVERITY_BAND_DESCRIPTIONS: Readonly<Record<SemanticSeverityBand, string>>
 });
 
 /**
- * The classification options: exactly the seven S2 arms, each described by the
- * field combination that separates it from the others (S4–S7).
+ * The classification options: exactly the eight declared arms, each described by the
+ * field combination that separates it from the others (S4–S7, S2).
  *
  * The descriptions carry the distinctions rather than the labels alone, because the
  * whole risk this question exists for is a reader deciding from how alike the two
@@ -124,6 +124,8 @@ const CLASSIFICATION_CRITERIA: Readonly<Record<SemanticClassification, string>> 
     "The claims speak about different contexts — a differing environment, version or validity window — so neither refutes the other, even when their polarity is opposite.",
   partial_conflict:
     "The claims share subjectId and predicate but name DIFFERENT objectIds that are diverging values or definitions of that predicate — a divergence: each object is a different answer to what the predicate names, so the claims are not exact opposites and never a direct_contradiction, yet both cannot hold. Consult the `predicateCardinality` field in the state before choosing this arm: `single_valued` supports a divergence over the object's value; `multi_valued` means different objects can coexist and is NOT this arm; `unknown` cardinality does not by itself rule this arm out, so distinct objectIds naming different values or definitions of the same predicate on one subjectId are this arm.",
+  inverted_ordering:
+    "Same predicate on both claims, a relationship type the Stack's ontology declares ANTISYMMETRIC, asserted in OPPOSITE DIRECTIONS over the same unordered endpoint pair: one claim reads `A <predicate> B` and the other `B <predicate> A`, so each names the other's subject as its object. A declared antisymmetric type cannot hold in both directions at once, which makes the pair an ordering contradiction rather than an overlap or a compatible difference.",
   insufficient_information:
     "The state does not carry the material the distinction needs: a field it depends on is missing, or the claims are not comparable at all.",
 });

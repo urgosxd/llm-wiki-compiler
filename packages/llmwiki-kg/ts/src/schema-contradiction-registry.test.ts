@@ -36,14 +36,13 @@
  * Nothing here asserts internal storage it has not queried. There are no `describe` groups
  * because the house rule caps a function at 39 code lines and a wrapper would exceed it.
  */
-import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import type { Sql } from "postgres";
 import { expect, it } from "vitest";
 
 import { freshDatabaseUrl, newStack, serverUrl } from "./schema-open-classification-harness.js";
-import { PER_RUN_DATABASE_PREFIX, withClient } from "./testing/per-run-database.js";
+import { createSuiteDatabase, withClient } from "./testing/per-run-database.js";
 
 /** The four tables this feature adds, in dependency order. */
 const REGISTRY_TABLES = [
@@ -78,25 +77,6 @@ async function sqlState(write: () => Promise<unknown>): Promise<string> {
   } catch (error) {
     return (error as { code?: string }).code ?? "unknown";
   }
-}
-
-/** Mint a database from the per-run prefix, so the fixture's reaper collects it if we die. */
-async function mintDatabase(): Promise<{ url: string; name: string }> {
-  const name = `${PER_RUN_DATABASE_PREFIX}${Date.now().toString(36)}_${process.pid}_${randomUUID()
-    .replace(/-/g, "")
-    .slice(0, 12)}`;
-  await withClient(serverUrl("postgres"), (client) => client.unsafe(`create database "${name}"`));
-  return { url: serverUrl(name), name };
-}
-
-/** Drop a database this file minted, and refuse any other name. */
-async function dropDatabase(name: string): Promise<void> {
-  if (!name.startsWith(PER_RUN_DATABASE_PREFIX)) {
-    throw new Error(`refusing to drop "${name}": not a per-run database name`);
-  }
-  await withClient(serverUrl("postgres"), (client) =>
-    client.unsafe(`drop database if exists "${name}" with (force)`),
-  );
 }
 
 /** Inserts one case and returns its id. */
@@ -141,6 +121,28 @@ async function registryShape(client: Sql): Promise<Record<string, string>> {
   return shape;
 }
 
+/**
+ * Drops the four registry tables, children first, and then applies ONE copy of their DDL.
+ *
+ * Both parity databases are minted through {@link createSuiteDatabase}, which pre-applies the
+ * whole registered file set -- so the four tables already exist and `create table if not exists`
+ * is a no-op. Applying a file on top of that proves only that the END STATE matches: a
+ * constraint present in `schema.sql` and absent from `migration_contradiction_registry.sql` (or
+ * the reverse) would leave two identical catalogues and a green that means nothing, which is
+ * exactly what happened when the schema mirror's CHECK was reverted to seven values. Dropping
+ * what the schema declared and then applying the file is the only way to read its text as DDL,
+ * and it is why each branch below isolates its own copy.
+ *
+ * @param client - The connection to the parity database.
+ * @param ddl - The copy's SQL text.
+ */
+async function applyIsolated(client: Sql, ddl: string): Promise<void> {
+  for (const table of [...REGISTRY_TABLES].reverse()) {
+    await client.unsafe(`drop table if exists ${table}`);
+  }
+  await client.unsafe(ddl);
+}
+
 it("refuses an acceptance whose tenant disagrees with its case's tenant", async () => {
   await withClient(freshDatabaseUrl(), async (client) => {
     const owner = await newStack(client, "registry-owner");
@@ -163,28 +165,20 @@ it("refuses an acceptance whose tenant disagrees with its case's tenant", async 
 });
 
 it("declares the same catalogue shape in schema.sql, in the migration and in the file set", async () => {
-  const schemaOnly = await mintDatabase();
-  const migrationOnly = await mintDatabase();
+  // Two databases of their own, minted through the package's one per-run helper: the catalogues
+  // below are read off the four registry tables, so the two copies must differ in nothing else.
+  const schemaOnly = await createSuiteDatabase(serverUrl("postgres"), "registry-parity-schema");
+  const migrationOnly = await createSuiteDatabase(serverUrl("postgres"), "registry-parity-migration");
   try {
     const schemaSql = await readFile(new URL("../../db/schema.sql", import.meta.url), "utf-8");
     const migrationSql = await readFile(
       new URL("../../db/migration_contradiction_registry.sql", import.meta.url),
       "utf-8",
     );
-    await withClient(schemaOnly.url, (client) => client.unsafe(schemaSql));
-    await withClient(migrationOnly.url, async (client) => {
-      await client.unsafe(schemaSql);
-      // THE MIGRATION'S OWN DDL, read in isolation. `create table if not exists` is a no-op
-      // against a database that already holds these tables, so applying the registered file
-      // set proves only that the END STATE equals `schema.sql` -- a constraint present in
-      // `schema.sql` and absent from the migration would leave two identical catalogues and a
-      // green that means nothing. Dropping what `schema.sql` declared, children first, and
-      // then applying the migration is the only way to read the migration's text as DDL.
-      for (const table of [...REGISTRY_TABLES].reverse()) {
-        await client.unsafe(`drop table if exists ${table}`);
-      }
-      await client.unsafe(migrationSql);
-    });
+    // EACH copy builds the four tables ALONE, over a database that already held them, so neither
+    // branch can pass on the other's or on the file set's DDL (see {@link applyIsolated}).
+    await withClient(schemaOnly.url, (client) => applyIsolated(client, schemaSql));
+    await withClient(migrationOnly.url, (client) => applyIsolated(client, migrationSql));
     const fromSchemaFile = await withClient(schemaOnly.url, (client) => registryShape(client));
     const fromMigrationFile = await withClient(migrationOnly.url, (client) => registryShape(client));
     const fromFileSet = await withClient(freshDatabaseUrl(), (client) => registryShape(client));
@@ -193,8 +187,8 @@ it("declares the same catalogue shape in schema.sql, in the migration and in the
     expect(fromMigrationFile).toEqual(fromSchemaFile);
     expect(fromMigrationFile).toEqual(fromFileSet);
   } finally {
-    await dropDatabase(schemaOnly.name).catch(() => undefined);
-    await dropDatabase(migrationOnly.name).catch(() => undefined);
+    await schemaOnly.drop().catch(() => undefined);
+    await migrationOnly.drop().catch(() => undefined);
   }
 });
 
@@ -228,6 +222,33 @@ it("refuses to delete a case that has history", async () => {
     const survivors = await client<{ n: number }[]>`
       select count(*)::int as n from contradiction_cases where id = ${caseId}`;
     expect(survivors).toEqual([{ n: 1 }]);
+  });
+});
+
+it("accepts an inverted_ordering cache row and still refuses a value outside the vocabulary", async () => {
+  await withClient(freshDatabaseUrl(), async (client) => {
+    const stackId = await newStack(client, "registry-cache-ordering");
+    const write = (key: string, classification: string) => () =>
+      client`insert into semantic_assessment_cache (stack_id, contradiction_key, claim_a_id,
+          claim_b_id, model_version, policy_version, classification, confidence, recommendation,
+          evidence_ids)
+        values (${stackId}, ${key}, 'claim-a', 'claim-b', 'jev-model', 'policy-v1', ${classification},
+                0.9, 'human_review', '["ev-a"]'::jsonb)`;
+    // `valid_cache_classification` mirrors the CLOSED union `SemanticClassification`
+    // (`core/semantic/types.ts`), which has eight members since `inverted_ordering` joined it. A
+    // row the union admits but the CHECK refuses makes `recordAssessment`/`assessPairWithCache`
+    // (both typed on the union) fail at the write with 23514.
+    const ordering = await sqlState(write("cck:00000000000000d5", "inverted_ordering"));
+    expect({ ordering }).toEqual({ ordering: ACCEPTED });
+    const stored = await client<{ classification: string }[]>`
+      select classification from semantic_assessment_cache where stack_id = ${stackId}`;
+    expect(stored).toEqual([{ classification: "inverted_ordering" }]);
+    // Widened, never opened: a value outside the eight is still refused by the database.
+    const outside = await sqlState(write("cck:00000000000000d6", "probably_fine"));
+    expect({ outside }).toEqual({ outside: CHECK_VIOLATION });
+    const rows = await client<{ n: number }[]>`
+      select count(*)::int as n from semantic_assessment_cache where stack_id = ${stackId}`;
+    expect(rows).toEqual([{ n: 1 }]);
   });
 });
 

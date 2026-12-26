@@ -20,14 +20,18 @@
  * the three-state guard (S15) exists to end. It also must never be applied BEFORE the
  * budget: the budget bounds the spend, the gate decides what is said about it.
  *
- * ## Why "contradictory" is a named set holding exactly one member
+ * ## Why "contradictory" is a named set, and which two members it holds
  *
- * `direct_contradiction` alone, UNCHANGED: the set is shared with the served `contested`
- * derived mark and the `HIGH` tier, which stay direct_contradiction-only. `partial_conflict`
- * is therefore NOT a member and is never equated to a direct contradiction; it is admitted
- * through its OWN named path below (`PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE` and a band
- * strictly below `severe`), so a divergence can report without diluting the word the set
- * exists to honour.
+ * `direct_contradiction` and `inverted_ordering`, and nothing else: the set is shared with the
+ * served `contested` derived mark and the `HIGH` tier, so a member is a classification a reader
+ * may be told is a real disagreement rather than an overlap. An inverted ordering of a declared
+ * antisymmetric relation is a structural either/or — one of `A R B` / `B R A` must be false —
+ * which is the same kind of claim a direct contradiction makes, so it belongs here beside it.
+ * `partial_conflict` is therefore NOT a member and is never equated to a direct contradiction; it
+ * is admitted through its OWN named path below (`PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE` and a
+ * band strictly below `severe`), so a divergence can report without diluting the word the set
+ * exists to honour. Neither member is band-clamped (`semantic/assess.ts` clamps only
+ * `partial_conflict`): a strong band on an either/or is the model's answer and stands.
  *
  * ## Why the default floor is the reported-confidence threshold, and not zero
  *
@@ -57,9 +61,12 @@ import type { SemanticClassification, SemanticConflictAssessment } from "../sema
 /**
  * The classifications this gate reports as findings (S17).
  *
- * `direct_contradiction` alone, because that is what the human asked to see. A
- * `partial_conflict` is an overlap, not a contradiction, so it is not a member: the
- * gate keeps the most severe findings and does not become a second classifier by
+ * `direct_contradiction` and `inverted_ordering`, because those are the two classifications that
+ * assert the two claims cannot both hold. An inverted ordering is a declared antisymmetric
+ * relation asserted in both directions over one unordered endpoint pair, which is a structural
+ * either/or exactly like a direct contradiction, so it is reported on the same terms and with the
+ * same unchanged band. A `partial_conflict` is an overlap, not a contradiction, so it is not a
+ * member: the gate keeps the most severe findings and does not become a second classifier by
  * relabelling a weaker one as severe.
  *
  * EXPORTED because the vocabulary is not this gate's private business: a serving surface that
@@ -69,6 +76,7 @@ import type { SemanticClassification, SemanticConflictAssessment } from "../sema
  */
 export const CONTRADICTORY_CLASSIFICATIONS: readonly SemanticClassification[] = Object.freeze([
   "direct_contradiction",
+  "inverted_ordering",
 ]);
 
 /**
@@ -105,7 +113,7 @@ const PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE = 0.7;
  *
  * `moderate` is immediately below `severe`: `SEVERITY_OF_BAND` reads it as `warning`
  * (`core/lint/semantic-judgement.ts`), so `judgedThreat` can never raise a
- * partial_conflict to `HIGH`, which stays reserved for a confident direct_contradiction.
+ * partial_conflict to `HIGH`, which stays reserved for a confident contradiction.
  */
 export const PARTIAL_CONFLICT_SEVERITY_BAND: SemanticSeverityBand = "moderate";
 
@@ -143,7 +151,8 @@ function isBandBelowSevere(band: SemanticSeverityBand | undefined): boolean {
 /**
  * Whether an assessment is severe enough to report (S17, S1).
  *
- * A contradiction is reported at or above the floor, unchanged. A `partial_conflict`
+ * A contradiction — either member of {@link CONTRADICTORY_CLASSIFICATIONS}, clamped or not — is
+ * reported at or above the floor, unchanged. A `partial_conflict`
  * is reported only through its own gate: at or above
  * {@link PARTIAL_CONFLICT_MIN_REPORTED_CONFIDENCE} AND with a band strictly below
  * `severe`. Confidence alone cannot promote a `compatible`, and a divergence the

@@ -108,6 +108,7 @@ const BASE_TABLE: readonly (readonly [SemanticClassification, SemanticRecommenda
   ["context_mismatch", "preserve_both"],
   ["partial_conflict", "investigate"],
   ["direct_contradiction", "human_review"],
+  ["inverted_ordering", "human_review"],
   ["insufficient_information", "human_review"],
 ];
 

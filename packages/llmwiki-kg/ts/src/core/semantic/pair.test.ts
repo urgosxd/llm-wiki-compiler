@@ -107,6 +107,8 @@ function describeClassification(classification: SemanticClassification): string 
       return "different contexts";
     case "partial_conflict":
       return "overlap without opposition";
+    case "inverted_ordering":
+      return "antisymmetric relation asserted in opposite directions";
     case "insufficient_information":
       return "not enough material";
   }

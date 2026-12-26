@@ -115,6 +115,18 @@ readonly SCHEMA_FILES=(
   # (see the file) because the tenancy migration lists the tables that existed when it was
   # written.
   "packages/llmwiki-kg/db/migration_contradiction_registry.sql"
+  # The EIGHTH classification value on the assessment cache: `valid_cache_classification` is
+  # dropped and re-added over the whole closed union, because `inverted_ordering` joined
+  # `SemanticClassification` (`core/semantic/types.ts`) and the seven-value CHECK refused a row the
+  # registry's own writers are typed on (SQLSTATE 23514). It ALTERs `semantic_assessment_cache`,
+  # which `schema.sql` above creates and `migration_contradiction_registry.sql` immediately above
+  # mirrors, so it must follow that file -- and it is ALSO mirrored into `schema.sql` (the widened
+  # list lives in the `create table` block there), which is what a fresh volume actually executes.
+  # Keep both in step. Registered rather than mirrored-only for the reason every entry here gives:
+  # an operator file the runner never applies is a deployment whose cache refuses the eighth
+  # classification forever. Nothing later in this list names the constraint, so its position
+  # immediately after the file that shapes the same table is the only order it needs.
+  "packages/llmwiki-kg/db/migration_contradiction_cache_classification.sql"
   # The CLAIM-ID indexes on `contradiction_cases`: `idx_cases_claim_a` and `idx_cases_claim_b`, both
   # leading with `stack_id` so one index serves the tenant predicate and the claim predicate. It
   # indexes the table `schema.sql` above creates and `migration_contradiction_registry.sql` above
