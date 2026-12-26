@@ -7,38 +7,27 @@
  */
 import "../../core/extraction-provider-env.js";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import request from "supertest";
 import type { Express } from "express";
+import { describe, expect, it } from "vitest";
+import { setToolResponse } from "../../core/extraction-harness.js";
 
 import { citaPairNoNodeCandidates, classified } from "../../core/contradiction/contradiction-test-fixtures.js";
-import {
-  disableEngine,
-  enableEngineTransport,
-} from "../../core/contradiction/contradiction-transport-fixtures.js";
-import {
-  installFetchStub,
-  setToolResponse,
-  uninstallFetchStub,
-} from "../../core/extraction-harness.js";
-import { readContradictionFindings } from "../../core/lint/contradiction-store.js";
+import { enableEngineTransport } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import type { StoredContradictionFinding } from "../../core/lint/contradiction-store.js";
-import { bindCallerStack } from "../../core/stack_resolver.js";
-import { createTransactionRunner } from "../../db.js";
+import { storedFindings } from "../contradiction-findings-fixtures.js";
 import {
   createStack,
   database,
-  deleteFixtureRows,
   skipReason,
   useDomainPrefix,
 } from "../ingest-harness.js";
 import {
-  buildCompileKgApp,
-  compileKgUrl,
+  compileKgOk,
   declareStackOntology,
   ingestStored,
   resetStub,
   setIngestedAt,
+  useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
 
 useDomainPrefix("compile-kg-contradiction");
@@ -87,27 +76,32 @@ function severeSystemOne(): Promise<Response> {
   );
 }
 
-/** The Stack's persisted findings, read through the store's own reader. */
-async function storedFindings(stackId: string): Promise<readonly StoredContradictionFinding[]> {
-  const run = createTransactionRunner(database());
-  return run(async (tx) => {
-    await bindCallerStack(tx, stackId, null);
-    return readContradictionFindings(tx, stackId);
-  });
+/** Asserts the finding's identity and provenance: the rule, class, threat and owning document. */
+function expectConflictIdentity(
+  conflict: StoredContradictionFinding | undefined,
+  documentId: string,
+): void {
+  expect(conflict?.rule).toBe("kg.semantic-contradiction");
+  expect(conflict?.class).toBe("relationship");
+  expect(conflict?.threat).toBe("MEDIUM");
+  expect(conflict?.documentId).toBe(documentId);
 }
 
+/** Asserts the finding's evidence: its fingerprint and the relationships it was concluded over. */
+function expectConflictEvidence(conflict: StoredContradictionFinding | undefined): void {
+  expect(conflict?.evidenceFingerprint).toMatch(/^ev1:/);
+  expect((conflict?.affectedRelationshipIds ?? []).length).toBeGreaterThanOrEqual(2);
+}
+
+/** The Stack's persisted findings, read through the store's own reader. */
+async function findingsOf(stackId: string): Promise<readonly StoredContradictionFinding[]> {
+  return await storedFindings(database(), stackId);
+}
+
+/** The app under test, rebuilt by the shared compile-kg lifecycle before every case. */
 let app: Express;
-
-beforeEach(async () => {
-  await deleteFixtureRows();
-  app = buildCompileKgApp();
-  installFetchStub();
-});
-
-afterEach(async () => {
-  disableEngine();
-  uninstallFetchStub();
-  await deleteFixtureRows();
+useCompileKgSuite((next) => {
+  app = next;
 });
 
 describe.skipIf(skipReason !== false)("compile-kg runs the real contradiction engine", () => {
@@ -132,24 +126,18 @@ describe.skipIf(skipReason !== false)("compile-kg runs the real contradiction en
     const urls = enableEngineTransport(mildSystemOne);
     setToolResponse([FIRST_ANSWER, SECOND_ANSWER]);
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+    const body = await compileKgOk(app, stackId);
 
-    const entries = response.body.documents as Array<Record<string, unknown>>;
-    expect(entries.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);
-    expect(entries[1]?.documentId).toBe(second);
-    expect(entries[1]?.findingsCreated).toBeGreaterThanOrEqual(1);
-    expect(response.body.totals.findingsCreated).toBeGreaterThanOrEqual(1);
+    expect(body.documents.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);
+    expect(body.documents[1]?.documentId).toBe(second);
+    expect(body.documents[1]?.findingsCreated).toBeGreaterThanOrEqual(1);
+    expect(body.totals.findingsCreated).toBeGreaterThanOrEqual(1);
     expect(urls.length).toBeGreaterThanOrEqual(1);
 
-    const findings = await storedFindings(stackId);
-    expect(findings.length).toBe(response.body.totals.findingsCreated);
-    const conflict = findings[0];
-    expect(conflict?.rule).toBe("kg.semantic-contradiction");
-    expect(conflict?.class).toBe("relationship");
-    expect(conflict?.threat).toBe("MEDIUM");
-    expect(conflict?.documentId).toBe(second);
-    expect(conflict?.evidenceFingerprint).toMatch(/^ev1:/);
-    expect((conflict?.affectedRelationshipIds ?? []).length).toBeGreaterThanOrEqual(2);
+    const findings = await findingsOf(stackId);
+    expect(findings.length).toBe(body.totals.findingsCreated);
+    expectConflictIdentity(findings[0], second);
+    expectConflictEvidence(findings[0]);
   });
 });
 
@@ -166,20 +154,20 @@ describe.skipIf(skipReason !== false)("compile-kg reports a withheld grave contr
     enableEngineTransport(severeSystemOne);
     setToolResponse([citaPairNoNodeCandidates()]);
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+    const body = await compileKgOk(app, stackId);
 
-    const entry = (response.body.documents as Array<Record<string, unknown>>)[0];
+    const entry = body.documents[0];
     expect(entry?.status).toBe("failed");
     expect(String(entry?.error)).toContain("withheld");
     expect(entry?.findingsCreated).toBeGreaterThanOrEqual(1);
-    expect(response.body.totals).toMatchObject({
+    expect(body.totals).toMatchObject({
       documents: 1,
       compiled: 0,
       skipped: 0,
       failed: 1,
     });
-    expect(response.body.totals.findingsCreated).toBeGreaterThanOrEqual(1);
-    const findings = await storedFindings(stackId);
+    expect(body.totals.findingsCreated).toBeGreaterThanOrEqual(1);
+    const findings = await findingsOf(stackId);
     expect(findings.length).toBeGreaterThanOrEqual(1);
     expect(findings[0]?.documentId).toBe(documentId);
   });

@@ -1,26 +1,42 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-fixtures.ts
  * @description Shared world builder for the `POST /stacks/:stackId/compile-kg` suites: the app, the
- * Stack ontology declaration, stored documents and the deterministic document order.
+ * Stack ontology declaration, stored documents, the deterministic document order, the suite
+ * lifecycle and the response driver every case reads the 200 body through.
+ *
+ * The app itself is the ingest suites' own builder (`./ingest-compile-helpers.js`): the plumbing is
+ * shared, so a change to the routers, the 404 or the JSON 500 reaches every suite at once.
  *
  * Fixtures and drivers only: nothing here asserts a claim about the code under test.
  */
 import "../../core/extraction-provider-env.js";
 
-import express from "express";
-import type { Express, NextFunction, Request, Response } from "express";
+import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import request from "supertest";
+import { afterEach, beforeEach } from "vitest";
 
 import { createRequireApiKey } from "../../auth.js";
 import { parseConfig } from "../../config.js";
 import { createCompileLock } from "../../core/compile-lock.js";
+import { disableEngine } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import { installFetchStub, uninstallFetchStub } from "../../core/extraction-harness.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
+import { createRequestTransactionWrapper } from "../../db.js";
 import type { IngestRouterDependencies } from "../ingest.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
-import { TEST_DATABASE_URL, createDocument, database, ingestUrl } from "../ingest-harness.js";
+import {
+  TEST_DATABASE_URL,
+  createDocument,
+  database,
+  deleteFixtureRows,
+  ingestUrl,
+} from "../ingest-harness.js";
+import { buildIngestApp, buildWiringApp } from "./ingest-compile-helpers.js";
+
+/** The lock the fixture apps take: the production lock, bound to this process's own database. */
+function fixtureLock(): ReturnType<typeof createCompileLock> {
+  return createCompileLock(TEST_DATABASE_URL);
+}
 
 /** The whole-stack compile route's URL. */
 export function compileKgUrl(stackId: string): string {
@@ -29,41 +45,55 @@ export function compileKgUrl(stackId: string): string {
 
 /** Builds the KG app over the fixture pool, with the lock bound to the same database. */
 export function buildCompileKgApp(overrides: Partial<IngestRouterDependencies> = {}): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
+  return buildIngestApp({
+    compileLocks: fixtureLock(),
     decisions: () => undefined,
-    compileLocks: createCompileLock(TEST_DATABASE_URL),
     ...overrides,
-  };
-  return appWith(deps);
+  });
 }
 
 /** Builds the same app with NO bounded transaction runner, so the route's 500 envelope is reachable. */
 export function buildCompileKgRunnerlessApp(): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
+  const wrap = createRequestTransactionWrapper(database());
+  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
+  return buildWiringApp({
+    wrap,
+    apiKey,
+    compileLocks: fixtureLock(),
     decisions: () => undefined,
-    compileLocks: createCompileLock(TEST_DATABASE_URL),
-  };
-  return appWith(deps);
+  });
 }
 
-/** Express plumbing shared by the fixture apps. */
-function appWith(deps: IngestRouterDependencies): Express {
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
+/**
+ * Registers the per-case lifecycle the compile-kg suites share: an empty fixture world and the app
+ * under test rebuilt before every case, the recording double emptied, and both cleaned up after.
+ *
+ * @param adopt - Called with every freshly built app, so a suite keeps its own `app` binding.
+ */
+export function useCompileKgSuite(adopt: (app: Express) => void): void {
+  beforeEach(async () => {
+    await deleteFixtureRows();
+    adopt(buildCompileKgApp());
+    resetStub();
   });
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ detail: message });
+  afterEach(async () => {
+    disableEngine();
+    uninstallFetchStub();
+    await deleteFixtureRows();
   });
-  return app;
+}
+
+/** The 200 body the whole-stack compile answers, as the contract declares it. */
+export interface CompileKgBody {
+  readonly stackId: string;
+  readonly documents: readonly Record<string, unknown>[];
+  readonly totals: Record<string, unknown>;
+}
+
+/** Runs the whole-stack compile and returns its 200 body, requiring exactly that status. */
+export async function compileKgOk(app: Express, stackId: string): Promise<CompileKgBody> {
+  const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+  return response.body as CompileKgBody;
 }
 
 /**

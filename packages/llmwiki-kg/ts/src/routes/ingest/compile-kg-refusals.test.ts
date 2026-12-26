@@ -9,7 +9,7 @@ import "../../core/extraction-provider-env.js";
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 
@@ -18,14 +18,13 @@ import { parseConfig } from "../../config.js";
 import { createTransactionRunner } from "../../db.js";
 import type { TransactionRunner } from "./compile-chunks.js";
 import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
-import { setToolResponse, uninstallFetchStub, toolCalls } from "../../core/extraction-harness.js";
+import { setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import {
   createStack,
   database,
-  deleteFixtureRows,
-  skipReason,
   stackSnapshot,
   useDomainPrefix,
+  skipReason,
 } from "../ingest-harness.js";
 import {
   buildCompileKgApp,
@@ -34,7 +33,7 @@ import {
   declareStackOntology,
   deactivateStack,
   ingestStored,
-  resetStub,
+  useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
 
 useDomainPrefix("compile-kg-refusals");
@@ -58,20 +57,13 @@ const ANSWER = {
   entities: [],
 };
 
+/** The app under test, rebuilt before every case by the shared compile-kg lifecycle. */
 /** The `it` every case in this file uses, skipped only when this process has no database. */
 const test = it.skipIf(skipReason !== false);
 
 let app: Express;
-
-beforeEach(async () => {
-  await deleteFixtureRows();
-  app = buildCompileKgApp();
-  resetStub();
-});
-
-afterEach(async () => {
-  uninstallFetchStub();
-  await deleteFixtureRows();
+useCompileKgSuite((next) => {
+  app = next;
 });
 
 /** Sets environment overrides and returns the previous values for restoration. */

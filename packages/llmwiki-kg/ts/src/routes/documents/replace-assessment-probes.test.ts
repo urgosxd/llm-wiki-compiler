@@ -24,16 +24,16 @@ import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { ENTITY_CLASSIFICATION_QUESTIONS, SUPPORT_QUESTION_ID } from "../../core/jev/questions.js";
 import type { JevDecisionClient } from "../../core/jev/types.js";
 import { classificationRuntime } from "../ingest/classify-stage.js";
-import { skipReason } from "../documents-harness.js";
-import { chunkRows, putFile, wikiRows } from "./replace-harness.js";
+import { storedFindings } from "../contradiction-findings-fixtures.js";
+import { database, skipReason } from "../documents-harness.js";
+import { chunkRows, wikiRows } from "./replace-harness.js";
 import {
   classifierRuntime,
   classificationStates,
-  cleanClass2Suite,
   evidenceCount,
-  freshClass2App,
+  putReplacement,
   seedClass2World,
-  storedFindings,
+  useClass2Suite,
 } from "./replace-assessment-fixtures.js";
 import type { Class2World } from "./replace-assessment-fixtures.js";
 
@@ -75,57 +75,61 @@ function expectFailedMember(assessment: { status: string; error?: string }): voi
 }
 
 let app: Express;
+const suite = useClass2Suite((next) => {
+  app = next;
+});
 
-beforeEach(async () => {
+/** Drives one replacement whose assessment failed, and asserts the whole outcome it must show. */
+async function expectFailedAssessmentApplied(doc: Class2World): Promise<void> {
+  const response = await putReplacement(app, doc, PROBE_BODY);
+  expect(response.status).toBe(200);
+  expectFailedMember(response.body["assessment"]);
+  await expectApplied(doc, PROBE_BODY);
+}
+
+beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  await cleanClass2Suite();
 });
 
 describe.skipIf(skipReason !== false)("the post-replacement assessment with a configured classifier", () => {
   it("reports succeeded with no findingsCreated when only the classifier runs", async () => {
     const runtime = classifierRuntime(scriptedJevClient(classifierSteps()));
-    app = await freshClass2App({ classification: () => runtime });
+    await suite.rebuild({ classification: () => runtime });
     const doc = await seedClass2World();
     setToolResponse([ANSWER]);
-    const response = await putFile(app, doc.stackId, doc.id, PROBE_BODY, "guide.md");
+    const response = await putReplacement(app, doc, PROBE_BODY);
     expect(response.status).toBe(200);
     expect(response.body["assessment"]).toStrictEqual({ status: "succeeded" });
     expect(response.body["assessment"]).not.toHaveProperty("findingsCreated");
     expect(await evidenceCount(doc.stackId, doc.id)).toBeGreaterThanOrEqual(1);
     expect(await classificationStates(doc.stackId)).toContain("classified");
-    expect(await storedFindings(doc.stackId)).toEqual([]);
+    expect(await storedFindings(database(), doc.stackId)).toEqual([]);
   });
 
   it("scrubs a credential out of a thrown classification failure and bounds it", async () => {
     const client: JevDecisionClient = {
       decide: () => Promise.reject(new Error(`refused key ${FIXTURE_CREDENTIAL}`)),
     };
-    app = await freshClass2App({ classification: () => classifierRuntime(client) });
+    await suite.rebuild({ classification: () => classifierRuntime(client) });
     const doc = await seedClass2World();
     setToolResponse([ANSWER]);
     vi.stubEnv("TYPESAFE_API_KEY", FIXTURE_CREDENTIAL);
-    const response = await putFile(app, doc.stackId, doc.id, PROBE_BODY, "guide.md");
-    expect(response.status).toBe(200);
-    expectFailedMember(response.body["assessment"]);
-    await expectApplied(doc, PROBE_BODY);
+    await expectFailedAssessmentApplied(doc);
   });
 });
 
 describe.skipIf(skipReason !== false)("the post-replacement assessment with a malformed JEV environment", () => {
   it("answers 200 with assessment failed when the JEV environment is malformed", async () => {
-    app = await freshClass2App({ classification: classificationRuntime });
+    await suite.rebuild({ classification: classificationRuntime });
     const doc = await seedClass2World();
     setToolResponse([ANSWER]);
     vi.stubEnv("TYPESAFE_API_KEY", FIXTURE_CREDENTIAL);
     vi.stubEnv("LLMWIKI_JEV_CLASSIFICATION_NO_MATCH_BELOW", "2");
-    const response = await putFile(app, doc.stackId, doc.id, PROBE_BODY, "guide.md");
-    expect(response.status).toBe(200);
-    expectFailedMember(response.body["assessment"]);
-    await expectApplied(doc, PROBE_BODY);
+    await expectFailedAssessmentApplied(doc);
   });
 });

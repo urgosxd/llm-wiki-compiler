@@ -7,44 +7,28 @@
 import "../../core/extraction-provider-env.js";
 
 import type { Express } from "express";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { storedFindings } from "../contradiction-findings-fixtures.js";
+import { database, skipReason } from "../documents-harness.js";
+import { chunkRows, wikiRows } from "./replace-harness.js";
 import {
-  citaPairNoNodeCandidates,
-} from "../../core/contradiction/contradiction-test-fixtures.js";
-import {
-  disableEngine,
-  enableEngineTransport,
-} from "../../core/contradiction/contradiction-transport-fixtures.js";
-import { setToolResponse } from "../../core/extraction-harness.js";
-import { skipReason } from "../documents-harness.js";
-import { chunkRows, putFile, wikiRows } from "./replace-harness.js";
-import {
-  cleanClass2Suite,
   failingSystemOne,
-  freshClass2App,
   NEW_DOC,
-  seedClass2World,
-  storedFindings,
+  putReplacement,
+  seedAssessmentWorld,
+  useClass2Suite,
 } from "./replace-assessment-fixtures.js";
 
 let app: Express;
-
-beforeEach(async () => {
-  app = await freshClass2App();
-});
-
-afterEach(async () => {
-  disableEngine();
-  await cleanClass2Suite();
+useClass2Suite((next) => {
+  app = next;
 });
 
 describe.skipIf(skipReason !== false)("a failed assessment still answers the committed replacement", () => {
   it("answers 200, keeps the replacement applied and reports the failure", async () => {
-    const doc = await seedClass2World();
-    const urls = enableEngineTransport(failingSystemOne);
-    setToolResponse([citaPairNoNodeCandidates()]);
-    const response = await putFile(app, doc.stackId, doc.id, NEW_DOC, "guide.md");
+    const { doc, urls } = await seedAssessmentWorld(failingSystemOne);
+    const response = await putReplacement(app, doc, NEW_DOC);
     expect(response.status).toBe(200);
     expect(response.body["wikiSource"]).toBe("updated");
     expect(response.body["assessment"]["status"]).toBe("failed");
@@ -57,6 +41,6 @@ describe.skipIf(skipReason !== false)("a failed assessment still answers the com
     expect(await wikiRows(doc.stackId)).toMatchObject([
       { source_identity: doc.storagePath, content: NEW_DOC },
     ]);
-    expect(await storedFindings(doc.stackId)).toEqual([]);
+    expect(await storedFindings(database(), doc.stackId)).toEqual([]);
   });
 });

@@ -233,3 +233,18 @@ function truncatedCause(cause: string): string {
     ? cause
     : `${cause.slice(0, MAX_PROVIDER_CAUSE_LENGTH)}…`;
 }
+
+/**
+ * The NAME of the first empty GENERATION (extraction) provider variable, or `null`.
+ *
+ * The compile-only half of {@link missingProviderEnv}: a route that reads stored chunks and only
+ * calls the extraction model has no embeddings gap, so it must not name an embeddings variable.
+ *
+ * @param env - The environment to resolve; never modified.
+ * @returns The variable name to set, or `null` when the generation provider is configured.
+ */
+export function missingGenerationEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  const cfg = bridgedConfig(env);
+  if (cfg === null) return null;
+  return missingExtractionVariable(cfg);
+}

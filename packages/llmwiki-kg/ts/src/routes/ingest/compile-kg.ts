@@ -51,7 +51,7 @@ import {
   CompileKgDocument,
   CompileKgResult,
 } from "./compile-kg-models.js";
-import type { CompileKgDocumentDto, CompileKgTotalsDto } from "./compile-kg-models.js";
+import type { CompileKgDocumentDto, CompileKgResultDto, CompileKgTotalsDto } from "./compile-kg-models.js";
 import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
 import { parseStackId } from "./request.js";
 import type { IngestParams } from "./request.js";
@@ -360,7 +360,7 @@ async function compileUnderLock(
   }
   const started = Date.now();
   const entries = await compileLiveDocuments(stackId, documents, context);
-  const body = CompileKgResult.parse({
+  const body: CompileKgResultDto = CompileKgResult.parse({
     stackId,
     documents: entries,
     totals: totalsOf(entries, elapsed(started)),

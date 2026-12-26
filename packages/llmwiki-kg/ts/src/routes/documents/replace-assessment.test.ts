@@ -12,24 +12,16 @@
 import "../../core/extraction-provider-env.js";
 
 import type { Express } from "express";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { citaPairNoNodeCandidates } from "../../core/contradiction/contradiction-test-fixtures.js";
+import { storedFindings } from "../contradiction-findings-fixtures.js";
+import { database, skipReason } from "../documents-harness.js";
 import {
-  disableEngine,
-  enableEngineTransport,
-} from "../../core/contradiction/contradiction-transport-fixtures.js";
-import { setToolResponse } from "../../core/extraction-harness.js";
-import { skipReason } from "../documents-harness.js";
-import { putFile } from "./replace-harness.js";
-import {
-  cleanClass2Suite,
   evidenceCount,
-  freshClass2App,
-  mildSystemOne,
   NEW_DOC,
-  seedClass2World,
-  storedFindings,
+  putReplacement,
+  seedAssessmentWorld,
+  useClass2Suite,
 } from "./replace-assessment-fixtures.js";
 
 /** The six members every accepted Class II 200 carried before the assessment member existed. */
@@ -43,26 +35,18 @@ const BASE_KEYS = [
 ];
 
 let app: Express;
-
-beforeEach(async () => {
-  app = await freshClass2App();
-});
-
-afterEach(async () => {
-  disableEngine();
-  await cleanClass2Suite();
+useClass2Suite((next) => {
+  app = next;
 });
 
 describe.skipIf(skipReason !== false)("a Class II replacement assesses the affected document", () => {
   it("reports the persisted finding count and stores the finding", async () => {
-    const doc = await seedClass2World();
-    enableEngineTransport(mildSystemOne);
-    setToolResponse([citaPairNoNodeCandidates()]);
-    const response = await putFile(app, doc.stackId, doc.id, NEW_DOC, "guide.md");
+    const { doc } = await seedAssessmentWorld();
+    const response = await putReplacement(app, doc, NEW_DOC);
     expect(response.status).toBe(200);
     expect(Object.keys(response.body)).toEqual([...BASE_KEYS, "assessment"]);
     expect(response.body["assessment"]["status"]).toBe("succeeded");
-    const findings = await storedFindings(doc.stackId);
+    const findings = await storedFindings(database(), doc.stackId);
     expect(findings.length).toBeGreaterThanOrEqual(1);
     expect(response.body["assessment"]["findingsCreated"]).toBe(findings.length);
     expect(findings[0]?.rule).toBe("kg.semantic-contradiction");
@@ -70,10 +54,8 @@ describe.skipIf(skipReason !== false)("a Class II replacement assesses the affec
   });
 
   it("persists the classification evidence of the affected document", async () => {
-    const doc = await seedClass2World();
-    enableEngineTransport(mildSystemOne);
-    setToolResponse([citaPairNoNodeCandidates()]);
-    const response = await putFile(app, doc.stackId, doc.id, NEW_DOC, "guide.md");
+    const { doc } = await seedAssessmentWorld();
+    const response = await putReplacement(app, doc, NEW_DOC);
     expect(response.status).toBe(200);
     expect(response.body["assessment"]["status"]).toBe("succeeded");
     expect(await evidenceCount(doc.stackId, doc.id)).toBeGreaterThanOrEqual(1);

@@ -6,39 +6,28 @@
 import "../../core/extraction-provider-env.js";
 
 import type { Express } from "express";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  disableEngine,
-  enableEngineTransport,
-} from "../../core/contradiction/contradiction-transport-fixtures.js";
+import { storedFindings } from "../contradiction-findings-fixtures.js";
 import { computeSha256 } from "../../core/files.js";
-import { skipReason } from "../documents-harness.js";
-import { putFile } from "./replace-harness.js";
+import { database, skipReason } from "../documents-harness.js";
 import {
-  cleanClass2Suite,
-  freshClass2App,
-  mildSystemOne,
   ORIGINAL_DOC,
+  putReplacement,
   seedClass2World,
-  storedFindings,
+  seedAssessmentWorld,
+  useClass2Suite,
 } from "./replace-assessment-fixtures.js";
 
 let app: Express;
-
-beforeEach(async () => {
-  app = await freshClass2App();
-});
-
-afterEach(async () => {
-  disableEngine();
-  await cleanClass2Suite();
+const suite = useClass2Suite((next) => {
+  app = next;
 });
 
 describe.skipIf(skipReason !== false)("the same-hash no-op skips the assessment", () => {
   it("answers the unchanged 200 body and resolves no runtime factory", async () => {
     const calls: string[] = [];
-    app = await freshClass2App({
+    await suite.rebuild({
       classification: () => {
         calls.push("classification");
         return undefined;
@@ -49,16 +38,15 @@ describe.skipIf(skipReason !== false)("the same-hash no-op skips the assessment"
       },
     });
     const doc = await seedClass2World();
-    const response = await putFile(app, doc.stackId, doc.id, ORIGINAL_DOC, "guide.md");
+    const response = await putReplacement(app, doc, ORIGINAL_DOC);
     expect(response.status).toBe(200);
     expect(response.body).not.toHaveProperty("assessment");
     expect(calls).toEqual([]);
   });
 
   it("answers the unchanged 200 body and calls no engine", async () => {
-    const doc = await seedClass2World();
-    const urls = enableEngineTransport(mildSystemOne);
-    const response = await putFile(app, doc.stackId, doc.id, ORIGINAL_DOC, "guide.md");
+    const { doc, urls } = await seedAssessmentWorld();
+    const response = await putReplacement(app, doc, ORIGINAL_DOC);
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
       documentId: doc.id,
@@ -70,6 +58,6 @@ describe.skipIf(skipReason !== false)("the same-hash no-op skips the assessment"
     });
     expect(response.body).not.toHaveProperty("assessment");
     expect(urls).toEqual([]);
-    expect(await storedFindings(doc.stackId)).toEqual([]);
+    expect(await storedFindings(database(), doc.stackId)).toEqual([]);
   });
 });

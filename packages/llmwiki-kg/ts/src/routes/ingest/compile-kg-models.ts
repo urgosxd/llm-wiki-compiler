@@ -7,7 +7,7 @@ import { z } from "zod";
 import { pydanticUuid } from "../../errors.js";
 
 /** The three outcomes one live document can have in a whole-stack compile. */
-export const COMPILE_KG_STATUSES = ["compiled", "skipped", "failed"] as const;
+const COMPILE_KG_STATUSES = ["compiled", "skipped", "failed"] as const;
 
 /**
  * One document's entry, in the contract's declaration order.
@@ -30,7 +30,7 @@ export const CompileKgDocument = z.object({
 export type CompileKgDocumentDto = z.infer<typeof CompileKgDocument>;
 
 /** The run's aggregate counters, in the contract's declaration order. */
-export const CompileKgTotals = z.object({
+const CompileKgTotals = z.object({
   documents: z.number().int(),
   compiled: z.number().int(),
   skipped: z.number().int(),

@@ -479,7 +479,7 @@ export type ReplaceAssessmentStatus = (typeof REPLACE_ASSESSMENT_STATUSES)[numbe
  * means unknown rather than zero). `error` is present only on the `failed` arm and carries the
  * bounded cause sentence of the failure that was caught.
  */
-export const ReplaceAssessment = z.object({
+const ReplaceAssessment = z.object({
   status: z.enum(REPLACE_ASSESSMENT_STATUSES),
   findingsCreated: pydanticInt().optional(),
   error: pydanticString().optional(),
@@ -875,7 +875,6 @@ export type StackUpdateDto = z.infer<typeof StackUpdate>;
 export type StackResponseDto = z.infer<typeof StackResponse>;
 export type DocumentResponseDto = z.infer<typeof DocumentResponse>;
 export type ReplaceAssessmentDto = z.infer<typeof ReplaceAssessment>;
-export type DocumentReplaceResponseDto = z.infer<typeof DocumentReplaceResponse>;
 export type AKSSourceDto = z.infer<typeof AKSSource>;
 export type AKSClassificationDto = z.infer<typeof AKSClassification>;
 export type AKSEntityDto = z.infer<typeof AKSEntity>;

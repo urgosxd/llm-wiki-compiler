@@ -6,10 +6,10 @@
 import type { Response } from "express";
 
 /** The code a taken compile lock answers with. */
-export const COMPILE_BUSY_CODE = "busy";
+const COMPILE_BUSY_CODE = "busy";
 
 /** The exact busy sentence the contract spells for a taken compile lock. */
-export const COMPILE_BUSY_MESSAGE = "another compile is in progress";
+const COMPILE_BUSY_MESSAGE = "another compile is in progress";
 
 /**
  * Sends the contract error envelope: `{error:{code,message}}`.

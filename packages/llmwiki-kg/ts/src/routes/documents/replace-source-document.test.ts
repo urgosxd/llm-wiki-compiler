@@ -32,7 +32,7 @@ import type { Database } from "../../db.js";
 import { createDocumentsRouter } from "../documents.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { database, deleteFixtureRows, deps, insertStack, skipReason, uniqueDomain, useDomainPrefix } from "../documents-harness.js";
-import { chunkRows, documentRow, edgeRows, nodeRows, putFile, retirementEvents, seedGraph, servedLabels, tenantRows, wikiRows } from "./replace-harness.js";
+import { chunkRows, documentRow, edgeRows, insertSourceDocument, nodeRows, putFile, retirementEvents, seedGraph, servedLabels, tenantRows, wikiRows } from "./replace-harness.js";
 import type { WikiSourceProbe, WikiSourceUpdate } from "./replace-wiki-source.js";
 
 useDomainPrefix("source-document");
@@ -186,18 +186,7 @@ async function freshApp(probe?: WikiSourceProbe, update?: WikiSourceUpdate): Pro
 /** Seeds one Class II document row and one old chunk, as a text ingest leaves it. */
 async function seedSourceDoc(storagePath: string): Promise<SourceDoc> {
   const stackId = await insertStack(uniqueDomain("source-doc"));
-  const id = randomUUID();
-  await withFixtureTenant(database(), { stackId }, async (tx) => {
-    await tx.execute(sql`
-      insert into stack_documents (id, stack_id, filename, storage_path, size_bytes, source_hash)
-      values (${id}::uuid, ${stackId}, 'Guide', ${storagePath},
-              ${Buffer.byteLength(ORIGINAL_DOC, "utf-8")}, ${computeSha256(Buffer.from(ORIGINAL_DOC))})
-    `);
-    await tx.execute(sql`
-      insert into document_chunks (document_id, stack_id, chunk_index, content, content_hash, token_count)
-      values (${id}::uuid, ${stackId}, 0, ${ORIGINAL_DOC.trim()}, ${computeSha256(Buffer.from(ORIGINAL_DOC))}, 3)
-    `);
-  });
+  const id = await insertSourceDocument(stackId, storagePath, ORIGINAL_DOC);
   return { stackId, id, storagePath };
 }
 

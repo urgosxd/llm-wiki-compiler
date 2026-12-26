@@ -5,29 +5,28 @@
  */
 import "../../core/extraction-provider-env.js";
 
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 
-import { chatResponses, setToolResponse, uninstallFetchStub, toolCalls } from "../../core/extraction-harness.js";
+import { chatResponses, setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import {
   createDocument,
   createStack,
-  deleteFixtureRows,
   ingestUrl,
   skipReason,
   stackSnapshot,
   useDomainPrefix,
 } from "../ingest-harness.js";
 import {
-  buildCompileKgApp,
-  compileKgUrl,
+  compileKgOk,
   declareStackOntology,
   ingestStored,
   markDocument,
   relabelDocument,
   resetStub,
   setIngestedAt,
+  useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
 
 useDomainPrefix("compile-kg-route");
@@ -87,16 +86,8 @@ const COMPILED_KEYS = [
 const test = it.skipIf(skipReason !== false);
 
 let app: Express;
-
-beforeEach(async () => {
-  await deleteFixtureRows();
-  app = buildCompileKgApp();
-  resetStub();
-});
-
-afterEach(async () => {
-  uninstallFetchStub();
-  await deleteFixtureRows();
+useCompileKgSuite((next) => {
+  app = next;
 });
 
 /** Seeds three ingested documents with pinned `ingested_at`, in compile order. */
@@ -136,152 +127,148 @@ function expectFailedEntry(
   expect(String(entry?.error)).toContain("extraction failed for all 1 chunk(s)");
 }
 
-  test("compiles every live document sequentially and reports documents and totals", async () => {
-    const stackId = await createStack();
-    await declareStackOntology(stackId);
-    const first = await ingestStored(app, stackId, BODY_A, "a.txt");
-    const second = await ingestStored(app, stackId, BODY_B, "b.txt");
-    await setIngestedAt(stackId, first, "2026-01-01T00:00:01.000000Z");
-    await setIngestedAt(stackId, second, "2026-01-01T00:00:02.000000Z");
-    setToolResponse([ANSWER_A, ANSWER_B]);
+test("compiles every live document sequentially and reports documents and totals", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const first = await ingestStored(app, stackId, BODY_A, "a.txt");
+  const second = await ingestStored(app, stackId, BODY_B, "b.txt");
+  await setIngestedAt(stackId, first, "2026-01-01T00:00:01.000000Z");
+  await setIngestedAt(stackId, second, "2026-01-01T00:00:02.000000Z");
+  setToolResponse([ANSWER_A, ANSWER_B]);
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+  const body = await compileKgOk(app, stackId);
 
-    expect(Object.keys(response.body)).toEqual(["stackId", "documents", "totals"]);
-    expect(response.body.stackId).toBe(stackId);
-    const entries = response.body.documents as Array<Record<string, unknown>>;
-    expect(entries.map((entry) => entry.documentId)).toEqual([first, second]);
-    entries.forEach(expectCompiledEntry);
-    expect(response.body.totals).toEqual({
-      documents: 2,
-      compiled: 2,
+  expect(Object.keys(body)).toEqual(["stackId", "documents", "totals"]);
+  expect(body.stackId).toBe(stackId);
+  expect(body.documents.map((entry) => entry.documentId)).toEqual([first, second]);
+  body.documents.forEach(expectCompiledEntry);
+  expect(body.totals).toEqual({
+    documents: 2,
+    compiled: 2,
+    skipped: 0,
+    failed: 0,
+    findingsCreated: 0,
+    durationMs: expect.any(Number),
+  });
+  expect(toolCalls()).toBe(2);
+  const after = await stackSnapshot(stackId);
+  expect(after.entities).toBeGreaterThan(0);
+  expect(after.relationships).toBeGreaterThan(0);
+});
+
+test("answers 200 with zero totals and an empty list for a Stack with no documents", async () => {
+  const stackId = await createStack();
+
+  const body = await compileKgOk(app, stackId);
+
+  expect(body).toEqual({
+    stackId,
+    documents: [],
+    totals: {
+      documents: 0,
+      compiled: 0,
       skipped: 0,
       failed: 0,
       findingsCreated: 0,
       durationMs: expect.any(Number),
-    });
-    expect(toolCalls()).toBe(2);
-    const after = await stackSnapshot(stackId);
-    expect(after.entities).toBeGreaterThan(0);
-    expect(after.relationships).toBeGreaterThan(0);
+    },
   });
+  expect(toolCalls()).toBe(0);
+});
 
-  test("answers 200 with zero totals and an empty list for a Stack with no documents", async () => {
-    const stackId = await createStack();
+test("marks a document with no stored chunks skipped and compiles the rest", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const stored = await ingestStored(app, stackId, BODY_A, "a.txt");
+  const empty = await ingestStored(app, stackId, "   \n\t  ", "empty.txt");
+  await setIngestedAt(stackId, stored, "2026-01-01T00:00:01.000000Z");
+  await setIngestedAt(stackId, empty, "2026-01-01T00:00:02.000000Z");
+  setToolResponse([ANSWER_A]);
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+  const body = await compileKgOk(app, stackId);
 
-    expect(response.body).toEqual({
-      stackId,
-      documents: [],
-      totals: {
-        documents: 0,
-        compiled: 0,
-        skipped: 0,
-        failed: 0,
-        findingsCreated: 0,
-        durationMs: expect.any(Number),
-      },
-    });
-    expect(toolCalls()).toBe(0);
+  const entries = body.documents;
+  expect(entries.map((entry) => entry.status)).toEqual(["compiled", "skipped"]);
+  expect(entries[1]?.documentId).toBe(empty);
+  expect(Object.keys(entries[1] ?? {})).toEqual([
+    "documentId",
+    "filename",
+    "status",
+    "durationMs",
+  ]);
+  expect(entries[1]?.error).toBeUndefined();
+  expect(body.totals).toMatchObject({
+    documents: 2,
+    compiled: 1,
+    skipped: 1,
+    failed: 0,
+    findingsCreated: 0,
   });
+  expect(toolCalls()).toBe(1);
+});
 
-  test("marks a document with no stored chunks skipped and compiles the rest", async () => {
-    const stackId = await createStack();
-    await declareStackOntology(stackId);
-    const stored = await ingestStored(app, stackId, BODY_A, "a.txt");
-    const empty = await ingestStored(app, stackId, "   \n\t  ", "empty.txt");
-    await setIngestedAt(stackId, stored, "2026-01-01T00:00:01.000000Z");
-    await setIngestedAt(stackId, empty, "2026-01-01T00:00:02.000000Z");
-    setToolResponse([ANSWER_A]);
+test("excludes superseded and forgotten documents from the run", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const live = await ingestStored(app, stackId, BODY_A, "live.txt");
+  const superseded = await ingestStored(app, stackId, BODY_B, "old.txt");
+  const forgotten = await ingestStored(app, stackId, BODY_C, "gone.txt");
+  await setIngestedAt(stackId, live, "2026-01-01T00:00:01.000000Z");
+  await setIngestedAt(stackId, superseded, "2026-01-01T00:00:02.000000Z");
+  await setIngestedAt(stackId, forgotten, "2026-01-01T00:00:03.000000Z");
+  await markDocument(stackId, superseded, "superseded_at");
+  await markDocument(stackId, forgotten, "forgotten_at");
+  setToolResponse([ANSWER_A]);
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+  const body = await compileKgOk(app, stackId);
 
-    const entries = response.body.documents as Array<Record<string, unknown>>;
-    expect(entries.map((entry) => entry.status)).toEqual(["compiled", "skipped"]);
-    expect(entries[1]?.documentId).toBe(empty);
-    expect(Object.keys(entries[1] ?? {})).toEqual([
-      "documentId",
-      "filename",
-      "status",
-      "durationMs",
-    ]);
-    expect(entries[1]?.error).toBeUndefined();
-    expect(response.body.totals).toMatchObject({
-      documents: 2,
-      compiled: 1,
-      skipped: 1,
-      failed: 0,
-      findingsCreated: 0,
-    });
-    expect(toolCalls()).toBe(1);
+  expect(body.documents.map((entry) => entry.documentId)).toEqual([live]);
+  expect(body.totals).toMatchObject({ documents: 1, compiled: 1 });
+  expect(toolCalls()).toBe(1);
+});
+
+test("records a failing document and continues with the remaining documents", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const [, second] = await seedThree(stackId);
+  setToolResponse([ANSWER_A]);
+  // One chunk, three transient attempts: the second document's extraction is an outage.
+  chatResponses.push(() => ({ choices: [] }), () => ({ choices: [] }), () => ({ choices: [] }));
+  setToolResponse([ANSWER_C]);
+
+  const body = await compileKgOk(app, stackId);
+
+  expect(body.documents.map((entry) => entry.status)).toEqual(["compiled", "failed", "compiled"]);
+  expectFailedEntry(body.documents[1], second);
+  expect(body.totals).toMatchObject({
+    documents: 3,
+    compiled: 2,
+    skipped: 0,
+    failed: 1,
+    findingsCreated: 0,
   });
+  expect(toolCalls()).toBe(5);
+  expect((await stackSnapshot(stackId)).entities).toBeGreaterThan(0);
+});
 
-  test("excludes superseded and forgotten documents from the run", async () => {
-    const stackId = await createStack();
-    await declareStackOntology(stackId);
-    const live = await ingestStored(app, stackId, BODY_A, "live.txt");
-    const superseded = await ingestStored(app, stackId, BODY_B, "old.txt");
-    const forgotten = await ingestStored(app, stackId, BODY_C, "gone.txt");
-    await setIngestedAt(stackId, live, "2026-01-01T00:00:01.000000Z");
-    await setIngestedAt(stackId, superseded, "2026-01-01T00:00:02.000000Z");
-    await setIngestedAt(stackId, forgotten, "2026-01-01T00:00:03.000000Z");
-    await markDocument(stackId, superseded, "superseded_at");
-    await markDocument(stackId, forgotten, "forgotten_at");
-    setToolResponse([ANSWER_A]);
+test("orders documents by ingested_at then id when two rows share one instant", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const first = await createDocument(stackId, BODY_A, "first.txt");
+  const second = await createDocument(stackId, BODY_B, "second.txt");
+  const high = "22222222-2222-4222-8222-222222222222";
+  const low = "11111111-1111-4111-8111-111111111111";
+  await relabelDocument(stackId, first, high);
+  await relabelDocument(stackId, second, low);
+  await request(app).post(ingestUrl(stackId, high)).expect(200);
+  await request(app).post(ingestUrl(stackId, low)).expect(200);
+  resetStub();
+  await setIngestedAt(stackId, high, "2026-01-01T00:00:01.000000Z");
+  await setIngestedAt(stackId, low, "2026-01-01T00:00:01.000000Z");
+  setToolResponse([ANSWER_A, ANSWER_B]);
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+  const body = await compileKgOk(app, stackId);
 
-    const entries = response.body.documents as Array<Record<string, unknown>>;
-    expect(entries.map((entry) => entry.documentId)).toEqual([live]);
-    expect(response.body.totals).toMatchObject({ documents: 1, compiled: 1 });
-    expect(toolCalls()).toBe(1);
-  });
-
-  test("records a failing document and continues with the remaining documents", async () => {
-    const stackId = await createStack();
-    await declareStackOntology(stackId);
-    const [, second] = await seedThree(stackId);
-    setToolResponse([ANSWER_A]);
-    // One chunk, three transient attempts: the second document's extraction is an outage.
-    chatResponses.push(() => ({ choices: [] }), () => ({ choices: [] }), () => ({ choices: [] }));
-    setToolResponse([ANSWER_C]);
-
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
-
-    const entries = response.body.documents as Array<Record<string, unknown>>;
-    expect(entries.map((entry) => entry.status)).toEqual(["compiled", "failed", "compiled"]);
-    expectFailedEntry(entries[1], second);
-    expect(response.body.totals).toMatchObject({
-      documents: 3,
-      compiled: 2,
-      skipped: 0,
-      failed: 1,
-      findingsCreated: 0,
-    });
-    expect(toolCalls()).toBe(5);
-    expect((await stackSnapshot(stackId)).entities).toBeGreaterThan(0);
-  });
-
-  test("orders documents by ingested_at then id when two rows share one instant", async () => {
-    const stackId = await createStack();
-    await declareStackOntology(stackId);
-    const first = await createDocument(stackId, BODY_A, "first.txt");
-    const second = await createDocument(stackId, BODY_B, "second.txt");
-    const high = "22222222-2222-4222-8222-222222222222";
-    const low = "11111111-1111-4111-8111-111111111111";
-    await relabelDocument(stackId, first, high);
-    await relabelDocument(stackId, second, low);
-    await request(app).post(ingestUrl(stackId, high)).expect(200);
-    await request(app).post(ingestUrl(stackId, low)).expect(200);
-    resetStub();
-    await setIngestedAt(stackId, high, "2026-01-01T00:00:01.000000Z");
-    await setIngestedAt(stackId, low, "2026-01-01T00:00:01.000000Z");
-    setToolResponse([ANSWER_A, ANSWER_B]);
-
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
-
-    const entries = response.body.documents as Array<Record<string, unknown>>;
-    expect(entries.map((entry) => entry.documentId)).toEqual([low, high]);
-    expect(entries.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);
-  });
+  expect(body.documents.map((entry) => entry.documentId)).toEqual([low, high]);
+  expect(body.documents.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);
+});

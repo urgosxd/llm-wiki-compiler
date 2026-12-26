@@ -18,6 +18,7 @@
  * snapshot the refusal cases compare is the full row set of each of those tables plus the SHA-256 of
  * the bytes at `storage_path`.
  */
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -129,6 +130,35 @@ export interface StoredDocument {
   readonly id: string;
   /** The `storage_path` the stored bytes live at. */
   readonly storagePath: string;
+}
+
+/**
+ * Seeds one Class II source document row with one stored chunk, as a text ingest leaves it.
+ *
+ * @param stackId - The Stack that will own the document.
+ * @param storagePath - The stored identity the document addresses its bytes by.
+ * @param body - The document's source bytes; its trimmed text is the one stored chunk.
+ * @returns The new document's id.
+ */
+export async function insertSourceDocument(
+  stackId: string,
+  storagePath: string,
+  body: string,
+): Promise<string> {
+  const id = randomUUID();
+  const hash = computeSha256(Buffer.from(body));
+  await withFixtureTenant(database(), { stackId }, async (tx) => {
+    await tx.execute(sql`
+      insert into stack_documents (id, stack_id, filename, storage_path, size_bytes, source_hash)
+      values (${id}::uuid, ${stackId}, 'Guide', ${storagePath},
+              ${Buffer.byteLength(body, "utf-8")}, ${hash})
+    `);
+    await tx.execute(sql`
+      insert into document_chunks (document_id, stack_id, chunk_index, content, content_hash, token_count)
+      values (${id}::uuid, ${stackId}, 0, ${body.trim()}, ${hash}, 3)
+    `);
+  });
+  return id;
 }
 
 /** The whole stored world of one document, as every refusal case compares it. */

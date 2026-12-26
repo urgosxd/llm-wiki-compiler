@@ -57,7 +57,7 @@ import {
 } from "../../core/lint/semantic-contradiction.js";
 import type { ContradictionAssessment } from "../../core/lint/semantic-contradiction.js";
 import type { TransactionRunner } from "../../db.js";
-import type { ReplaceAssessmentDto } from "../../dto.js";
+import type { ReplaceAssessmentDto, ReplaceAssessmentStatus } from "../../dto.js";
 import { buildCandidateSpans } from "../ingest/candidates.js";
 import type { ClassificationRuntime } from "../ingest/classify-stage.js";
 import { classifySpansStage, persistCompileDecisions } from "../ingest/compile-stages.js";
@@ -111,6 +111,20 @@ function boundedMessage(error: unknown): string {
 }
 
 /**
+ * One `assessment` member: the published status union plus whatever that arm carries.
+ *
+ * @param status - The arm the measurement landed in, as the DTO publishes it.
+ * @param extra - The optional members of that arm; absent ones stay absent.
+ * @returns The member in its declared key order.
+ */
+function assessmentMember(
+  status: ReplaceAssessmentStatus,
+  extra: Omit<ReplaceAssessmentDto, "status"> = {},
+): ReplaceAssessmentDto {
+  return { status, ...extra };
+}
+
+/**
  * The `failed` member of the 200 body: bounded, scrubbed and logged.
  *
  * @param documentId - The document whose assessment failed, for the log line only.
@@ -120,7 +134,7 @@ function boundedMessage(error: unknown): string {
 function failedMember(documentId: string, error: unknown): ReplaceAssessmentDto {
   const message = boundedMessage(error);
   console.warn(`[documents.replace] assessment of document ${documentId} failed: ${message}`);
-  return { status: "failed", error: message };
+  return assessmentMember("failed", { error: message });
 }
 
 /**
@@ -144,9 +158,13 @@ function resolveRuntimes(request: ReplacementAssessmentRequest): ReplacementRunt
  * @returns The validated member in its declared key order.
  */
 function reportOf(assessment: ContradictionAssessment, persisted: number): ReplaceAssessmentDto {
-  if (assessment.kind === "assessed") return { status: "succeeded", findingsCreated: persisted };
-  if (assessment.reason === CONTRADICTION_ENGINE_UNCONFIGURED) return { status: "succeeded" };
-  return { status: "failed", error: assessment.detail ?? assessment.reason };
+  if (assessment.kind === "assessed") {
+    return assessmentMember("succeeded", { findingsCreated: persisted });
+  }
+  if (assessment.reason === CONTRADICTION_ENGINE_UNCONFIGURED) {
+    return assessmentMember("succeeded");
+  }
+  return assessmentMember("failed", { error: assessment.detail ?? assessment.reason });
 }
 
 /**

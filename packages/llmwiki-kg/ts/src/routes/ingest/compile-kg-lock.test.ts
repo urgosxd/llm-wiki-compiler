@@ -6,7 +6,7 @@
  */
 import "../../core/extraction-provider-env.js";
 
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 
@@ -16,30 +16,25 @@ import {
   stackCompileLockKey,
 } from "../../core/compile-lock.js";
 import type { HeldCompileLocks } from "../../core/compile-lock.js";
-import {
-  chatResponses,
-  setToolResponse,
-  toolCalls,
-  uninstallFetchStub,
-} from "../../core/extraction-harness.js";
+import { chatResponses, setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import {
   COMPILE_RESPONSE_KEYS,
   TEST_DATABASE_URL,
   compileUrl,
   createStack,
-  deleteFixtureRows,
-  skipReason,
   stackSnapshot,
   useDomainPrefix,
+  skipReason,
 } from "../ingest-harness.js";
 import {
-  buildCompileKgApp,
+  compileKgOk,
   compileKgUrl,
   declareStackOntology,
   ingestStored,
   markDocument,
   resetStub,
   setIngestedAt,
+  useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
 
 useDomainPrefix("compile-kg-lock");
@@ -71,8 +66,14 @@ const SECOND_ANSWER = {
   entities: [],
 };
 
+/** The app under test, rebuilt by the shared compile-kg lifecycle before every case. */
 /** The `it` every case in this file uses, skipped only when this process has no database. */
 const test = it.skipIf(skipReason !== false);
+
+let app: Express;
+useCompileKgSuite((next) => {
+  app = next;
+});
 
 /** Takes the real advisory locks for these keys, failing the fixture if they were already held. */
 async function holdLocks(keys: readonly string[]): Promise<HeldCompileLocks> {
@@ -81,26 +82,22 @@ async function holdLocks(keys: readonly string[]): Promise<HeldCompileLocks> {
   return held;
 }
 
-/** Asserts the busy refusal and that the run left the Stack untouched and called no provider. */
-async function expectBusyAndUntouched(stackId: string, before: unknown): Promise<void> {
-  const busy = await request(app).post(compileKgUrl(stackId)).expect(409);
-  expect(busy.body).toEqual(BUSY_BODY);
+/** Asserts a 409 busy refusal left the Stack untouched and called no provider. */
+async function expectBusyRefusal(
+  response: request.Response,
+  stackId: string,
+  before: unknown,
+): Promise<void> {
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual(BUSY_BODY);
   expect(await stackSnapshot(stackId)).toEqual(before);
   expect(toolCalls()).toBe(0);
 }
 
-let app: Express;
-
-beforeEach(async () => {
-  await deleteFixtureRows();
-  app = buildCompileKgApp();
-  resetStub();
-});
-
-afterEach(async () => {
-  uninstallFetchStub();
-  await deleteFixtureRows();
-});
+/** Asserts the whole-stack compile's busy refusal, then that nothing was read or written. */
+async function expectBusyAndUntouched(stackId: string, before: unknown): Promise<void> {
+  await expectBusyRefusal(await request(app).post(compileKgUrl(stackId)), stackId, before);
+}
 
   test("answers 409 busy when the Stack lock is held, and runs once it is released", async () => {
     const stackId = await createStack();
@@ -115,8 +112,8 @@ afterEach(async () => {
     }
 
     setToolResponse([ANSWER]);
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
-    expect(response.body.totals).toMatchObject({ documents: 1, compiled: 1 });
+    const body = await compileKgOk(app, stackId);
+    expect(body.totals).toMatchObject({ documents: 1, compiled: 1 });
   });
 
   test("answers 409 busy when one live document's lock is held and compiles none of the rest", async () => {
@@ -135,8 +132,8 @@ afterEach(async () => {
       await held.release();
     }
 
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
-    expect(response.body.totals).toMatchObject({ documents: 2, compiled: 2 });
+    const body = await compileKgOk(app, stackId);
+    expect(body.totals).toMatchObject({ documents: 2, compiled: 2 });
   });
 
   test("answers the same 409 busy body when its document is locked, then compiles normally", async () => {
@@ -146,11 +143,11 @@ afterEach(async () => {
     const before = await stackSnapshot(stackId);
     const held = await holdLocks([documentCompileLockKey(documentId)]);
     try {
-      const busy = await request(app).post(compileUrl(stackId, documentId)).expect(409);
-
-      expect(busy.body).toEqual(BUSY_BODY);
-      expect(await stackSnapshot(stackId)).toEqual(before);
-      expect(toolCalls()).toBe(0);
+      await expectBusyRefusal(
+        await request(app).post(compileUrl(stackId, documentId)),
+        stackId,
+        before,
+      );
     } finally {
       await held.release();
     }
@@ -167,13 +164,13 @@ afterEach(async () => {
     await ingestStored(app, stackId, "El runbook deja sin efecto la política anterior.");
     chatResponses.push(() => ({ choices: [] }), () => ({ choices: [] }), () => ({ choices: [] }));
 
-    const failed = await request(app).post(compileKgUrl(stackId)).expect(200);
-    expect(failed.body.totals).toMatchObject({ documents: 1, compiled: 0, failed: 1 });
+    const failed = await compileKgOk(app, stackId);
+    expect(failed.totals).toMatchObject({ documents: 1, compiled: 0, failed: 1 });
 
     resetStub();
     setToolResponse([ANSWER]);
-    const response = await request(app).post(compileKgUrl(stackId)).expect(200);
-    expect(response.body.totals).toMatchObject({ documents: 1, compiled: 1, failed: 0 });
+    const body = await compileKgOk(app, stackId);
+    expect(body.totals).toMatchObject({ documents: 1, compiled: 1, failed: 0 });
   });
 
   test("runs while superseded and forgotten document locks are held", async () => {
@@ -190,10 +187,9 @@ afterEach(async () => {
       documentCompileLockKey(forgotten),
     ]);
     try {
-      const response = await request(app).post(compileKgUrl(stackId)).expect(200);
-      const entries = response.body.documents as Array<Record<string, unknown>>;
-      expect(entries.map((entry) => entry.documentId)).toEqual([live]);
-      expect(response.body.totals).toMatchObject({ documents: 1, compiled: 1, failed: 0 });
+      const body = await compileKgOk(app, stackId);
+      expect(body.documents.map((entry) => entry.documentId)).toEqual([live]);
+      expect(body.totals).toMatchObject({ documents: 1, compiled: 1, failed: 0 });
     } finally {
       await held.release();
     }

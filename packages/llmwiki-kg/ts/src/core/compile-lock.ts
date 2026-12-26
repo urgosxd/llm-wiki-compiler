@@ -118,7 +118,7 @@ async function unlockKeys(
  * @returns The held lock, or `undefined` when any key was busy.
  * @throws When the connection itself cannot be established.
  */
-export async function tryAcquireCompileLocks(
+async function tryAcquireCompileLocks(
   dsn: string,
   keys: readonly string[],
 ): Promise<HeldCompileLocks | undefined> {
