@@ -2984,7 +2984,7 @@
         "type": "object",
         "description": "Aggregate counters of one whole-stack compile, in the contract's declared key order.",
         "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:33",
-        "x-source-anchor": "export const CompileKgTotals",
+        "x-source-anchor": "const CompileKgTotals",
         "required": [
           "documents",
           "compiled",
