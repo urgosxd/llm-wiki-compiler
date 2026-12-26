@@ -1,0 +1,395 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts
+ * @description `POST /stacks/:stackId/compile-kg` — the whole-stack KG compile phase: run the
+ * existing per-document compile for every LIVE document of the Stack, sequentially, under a
+ * non-blocking compile lock.
+ *
+ * ## Order of stages
+ *
+ * validate `:stackId` (`400 invalid_request`) -> KG-local Stack liveness lookup and live-document
+ * listing (`404 unknown_stack` / `404 stack_inactive` / `503 stack_lookup_failed`) -> take the Stack
+ * lock and every live document's lock (`409 busy` before compiling anything) -> generation-provider
+ * availability (`503 provider_unavailable`) -> compile each live document in order -> release every
+ * lock in `finally` -> `200` with the validated contract body.
+ *
+ * ## Liveness and reuse
+ *
+ * A document is live when `forgotten_at is null` and `superseded_at is null`; superseded and
+ * forgotten documents are not part of the run. Each live document runs the same compile phase the
+ * single-document route runs (`readDocumentForCompile` + `runDocumentCompile`, both over
+ * `compileChunks`): extraction, verdict/write, contradiction assessment, classification and audit.
+ * A document with no stored chunks is `skipped`, never failed; any other document failure is caught,
+ * reported as `failed` with its error, and the loop continues with the remaining documents.
+ *
+ * ## Envelope
+ *
+ * This route answers the contract envelope `{error:{code,message}}` — the one deliberate divergence
+ * from the sibling KG routes' `{detail}` envelope (recorded in `odd/tasks/recompile-all-kg.md` L2).
+ * The body carries exactly `{stackId, documents:[{documentId, filename, status, findingsCreated?,
+ * edgesRetired?, concepts?, durationMs?, error?}], totals:{documents, compiled, skipped, failed,
+ * findingsCreated, durationMs}}` in the declared key order.
+ */
+import { sql } from "drizzle-orm";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
+
+import { defaultCompileLock, documentCompileLockKey, stackCompileLockKey } from "../../core/compile-lock.js";
+import type { CompileLock } from "../../core/compile-lock.js";
+import { bindCallerStack } from "../../core/stack_resolver.js";
+import type { Database } from "../../db.js";
+import { classificationRuntime } from "./classify-stage.js";
+import type { ClassificationRuntime } from "./classify-stage.js";
+import { withheldCompileRefusal } from "./compile-block-refusal.js";
+import type { TransactionRunner } from "./compile-chunks.js";
+import {
+  persistedFindingCount,
+  readDocumentForCompile,
+  runDocumentCompile,
+} from "./compile-document-core.js";
+import { sendCompileBusy, sendCompileError } from "./compile-error-envelope.js";
+import { generationProviderRefusal } from "./generation-provider.js";
+import {
+  CompileKgDocument,
+  CompileKgResult,
+} from "./compile-kg-models.js";
+import type { CompileKgDocumentDto, CompileKgTotalsDto } from "./compile-kg-models.js";
+import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
+import { parseStackId } from "./request.js";
+import type { IngestParams } from "./request.js";
+import { readStackFindings } from "./verdict-gate.js";
+import type { FindingReader } from "./verdict-gate.js";
+
+/** The one malformed-id sentence this route answers `400 invalid_request` with. */
+const STACK_ID_REFUSAL =
+  "`stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read.";
+
+/** A live document as the Stack lookup returned it. */
+interface LiveDocument {
+  readonly id: string;
+  readonly filename: string;
+}
+
+/** What the Stack lookup found. */
+type StackLookup =
+  | { readonly kind: "unknown" }
+  | { readonly kind: "inactive" }
+  | { readonly kind: "active"; readonly stackId: string; readonly documents: readonly LiveDocument[] };
+
+/** Injectable collaborators, a subset of the ingest router's dependencies. */
+export interface CompileKgRouterDependencies {
+  /** How each step opens its short transaction; absent is refused as an unexpected fault. */
+  readonly run?: TransactionRunner;
+  /** The decision runtime factory; absent falls back to the environment. */
+  readonly decisions?: () => ClassificationRuntime | undefined;
+  /** How the route reads the Stack's lint findings, or absent for the production read. */
+  readonly findings?: FindingReader;
+  /** The compile lock; absent means the production lock over the graph DSN. */
+  readonly compileLocks?: CompileLock;
+}
+
+/** Everything one request needs after its dependencies were resolved. */
+interface CompileKgContext {
+  readonly run: TransactionRunner;
+  readonly readFindings: FindingReader;
+  readonly classification: ClassificationRuntime | undefined;
+  readonly locks: CompileLock;
+}
+
+/** One live document's compile, after the Stack lookup. */
+interface DocumentCompileContext {
+  readonly run: TransactionRunner;
+  readonly readFindings: FindingReader;
+  readonly classification: ClassificationRuntime | undefined;
+}
+
+/** The error message of whatever was thrown. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Milliseconds since `started`. */
+function elapsed(started: number): number {
+  return Date.now() - started;
+}
+
+/**
+ * Reads the Stack's liveness flag and its live documents in one short transaction.
+ *
+ * KG-local on purpose: the KG package may not import the wiki viewer's stack lookup, so the query
+ * is its own against `stacks.active` plus `stack_documents` filtered by the two liveness axes.
+ *
+ * @param tx - The read transaction; the tenant is bound from the path's `:stackId`.
+ * @param stackId - The validated Stack id.
+ * @returns The liveness answer with its live documents, or which refusal applies.
+ */
+async function loadStackWorld(tx: Database, stackId: string): Promise<StackLookup> {
+  await bindCallerStack(tx, stackId, null);
+  const stackRows = await tx.execute<{ active: boolean }>(
+    sql`select active from stacks where id = ${stackId}`,
+  );
+  const stack = stackRows[0];
+  if (stack === undefined) return { kind: "unknown" };
+  if (stack.active !== true) return { kind: "inactive" };
+  const documents = await tx.execute<{ id: string; filename: string }>(sql`
+    select id, filename from stack_documents
+    where stack_id = ${stackId} and forgotten_at is null and superseded_at is null
+    order by ingested_at, id
+  `);
+  return { kind: "active", stackId, documents };
+}
+
+/**
+ * Runs the Stack lookup and answers whichever refusal it earns.
+ *
+ * @param res - The response, written when the lookup refuses.
+ * @param run - How this deployment opens a short transaction.
+ * @param stackId - The validated Stack id.
+ * @returns The active Stack world, or `undefined` once a refusal was sent.
+ */
+async function lookupStack(
+  res: Response,
+  run: TransactionRunner,
+  stackId: string,
+): Promise<Extract<StackLookup, { kind: "active" }> | undefined> {
+  let lookup: StackLookup;
+  try {
+    lookup = await run((tx) => loadStackWorld(tx, stackId));
+  } catch (error) {
+    sendCompileError(
+      res,
+      503,
+      "stack_lookup_failed",
+      `Could not verify Stack '${stackId}': ${errorMessage(error)}`,
+    );
+    return undefined;
+  }
+  if (lookup.kind === "unknown") {
+    sendCompileError(res, 404, "unknown_stack", `No Stack '${stackId}' exists.`);
+    return undefined;
+  }
+  if (lookup.kind === "inactive") {
+    sendCompileError(
+      res,
+      404,
+      "stack_inactive",
+      `Stack '${stackId}' exists but is inactive, so it cannot serve this request.`,
+    );
+    return undefined;
+  }
+  return lookup;
+}
+
+/** The lock keys one whole-stack run takes: the Stack key and every live document's key. */
+function lockKeysFor(stackId: string, documents: readonly LiveDocument[]): readonly string[] {
+  return [stackCompileLockKey(stackId), ...documents.map((doc) => documentCompileLockKey(doc.id))];
+}
+
+/** The entry for a document the run could not compile. */
+function failedEntry(
+  doc: LiveDocument,
+  started: number,
+  error: string,
+): CompileKgDocumentDto {
+  return CompileKgDocument.parse({
+    documentId: doc.id,
+    filename: doc.filename,
+    status: "failed",
+    durationMs: elapsed(started),
+    error,
+  });
+}
+
+/** The entry for a document with no stored chunks. */
+function skippedEntry(doc: LiveDocument, started: number): CompileKgDocumentDto {
+  return CompileKgDocument.parse({
+    documentId: doc.id,
+    filename: doc.filename,
+    status: "skipped",
+    durationMs: elapsed(started),
+  });
+}
+
+/**
+ * Compiles one live document and returns its entry, catching every failure so the loop continues.
+ *
+ * @param stackId - The Stack being compiled.
+ * @param doc - The live document.
+ * @param context - The compile collaborators.
+ * @returns The document's validated contract entry.
+ */
+async function compileOneDocument(
+  stackId: string,
+  doc: LiveDocument,
+  context: DocumentCompileContext,
+): Promise<CompileKgDocumentDto> {
+  const started = Date.now();
+  const params: IngestParams = {
+    ok: true,
+    stackId,
+    docId: doc.id,
+    synthesizeDescriptions: null,
+  };
+  try {
+    const read = await context.run((tx) => readDocumentForCompile(tx, params));
+    if (read.kind === "document-missing") {
+      return failedEntry(doc, started, `Document ${doc.id} not found in Stack ${stackId}`);
+    }
+    if (read.kind === "no-chunks") return skippedEntry(doc, started);
+    const compiled = await runDocumentCompile({
+      read,
+      params,
+      run: context.run,
+      readFindings: context.readFindings,
+      ...(context.classification === undefined ? {} : { classification: context.classification }),
+    });
+    return compiledEntry(stackId, doc, compiled, started);
+  } catch (error) {
+    return failedEntry(doc, started, errorMessage(error));
+  }
+}
+
+/** The entry for a document the compile seam ran over. */
+function compiledEntry(
+  stackId: string,
+  doc: LiveDocument,
+  compiled: Awaited<ReturnType<typeof runDocumentCompile>>,
+  started: number,
+): CompileKgDocumentDto {
+  const withheld = withheldCompileRefusal(stackId, compiled.contradictions);
+  const entry = {
+    documentId: doc.id,
+    filename: doc.filename,
+    status: withheld === undefined ? "compiled" : "failed",
+    findingsCreated: persistedFindingCount(compiled.contradictions),
+    edgesRetired: 0,
+    concepts: compiled.committed.entities_extracted,
+    durationMs: elapsed(started),
+    ...(withheld === undefined ? {} : { error: withheld.message }),
+  };
+  return CompileKgDocument.parse(entry);
+}
+
+/**
+ * Compiles every live document of the Stack sequentially.
+ *
+ * @param stackId - The Stack being compiled.
+ * @param documents - The live documents, in the listing order.
+ * @param context - The compile collaborators.
+ * @returns One validated entry per live document, in the same order.
+ */
+async function compileLiveDocuments(
+  stackId: string,
+  documents: readonly LiveDocument[],
+  context: DocumentCompileContext,
+): Promise<CompileKgDocumentDto[]> {
+  const entries: CompileKgDocumentDto[] = [];
+  for (const doc of documents) {
+    entries.push(await compileOneDocument(stackId, doc, context));
+  }
+  return entries;
+}
+
+/** The run's aggregate counters, computed from the entries it produced. */
+function totalsOf(
+  entries: readonly CompileKgDocumentDto[],
+  durationMs: number,
+): CompileKgTotalsDto {
+  const countOf = (status: string): number =>
+    entries.filter((entry) => entry.status === status).length;
+  const findingsCreated = entries.reduce(
+    (total, entry) => total + (entry.findingsCreated ?? 0),
+    0,
+  );
+  return {
+    documents: entries.length,
+    compiled: countOf("compiled"),
+    skipped: countOf("skipped"),
+    failed: countOf("failed"),
+    findingsCreated,
+    durationMs,
+  };
+}
+
+/** The response for a missing generation provider, or `undefined` when it is configured. */
+function providerRefusal(): string | undefined {
+  return generationProviderRefusal();
+}
+
+/**
+ * The request pipeline: validate -> lookup -> locks -> provider -> compile loop -> release.
+ *
+ * @param req - The request.
+ * @param res - The response.
+ * @param context - The resolved collaborators.
+ */
+async function compileStackKg(
+  req: Request,
+  res: Response,
+  context: CompileKgContext,
+): Promise<void> {
+  const parsed = parseStackId(req.params["stackId"]);
+  if (!parsed.ok) {
+    sendCompileError(res, 400, "invalid_request", STACK_ID_REFUSAL);
+    return;
+  }
+  const stackId = parsed.value;
+  const world = await lookupStack(res, context.run, stackId);
+  if (world === undefined) return;
+  const held = await context.locks.tryAcquire(lockKeysFor(stackId, world.documents));
+  if (held === undefined) {
+    sendCompileBusy(res);
+    return;
+  }
+  try {
+    await compileUnderLock(res, stackId, world.documents, context);
+  } finally {
+    await held.release();
+  }
+}
+
+/** The locked half of the pipeline: provider availability, the sequential loop and the 200 body. */
+async function compileUnderLock(
+  res: Response,
+  stackId: string,
+  documents: readonly LiveDocument[],
+  context: CompileKgContext,
+): Promise<void> {
+  const missing = providerRefusal();
+  if (missing !== undefined) {
+    sendCompileError(res, 503, "provider_unavailable", missing);
+    return;
+  }
+  const started = Date.now();
+  const entries = await compileLiveDocuments(stackId, documents, context);
+  const body = CompileKgResult.parse({
+    stackId,
+    documents: entries,
+    totals: totalsOf(entries, elapsed(started)),
+  });
+  res.status(200).json(body);
+}
+
+/**
+ * Builds the whole-stack compile handler.
+ *
+ * An absent bounded runner answers `500 internal_error` in this route's own envelope instead of
+ * letting Express produce its HTML 500.
+ *
+ * @param deps - Injected collaborators.
+ * @returns The Express handler for `POST /stacks/:stackId/compile-kg`.
+ */
+export function createCompileKgHandler(deps: CompileKgRouterDependencies): RequestHandler {
+  const runner = deps.run;
+  const decisions = deps.decisions ?? classificationRuntime;
+  const readFindings = deps.findings ?? readStackFindings;
+  const locks = deps.compileLocks ?? defaultCompileLock;
+  return (req: Request, res: Response, _next: NextFunction) => {
+    if (runner === undefined) {
+      sendCompileError(res, 500, "internal_error", COMPILE_MISSING_RUNNER_MESSAGE);
+      return;
+    }
+    const context: CompileKgContext = { run: runner, readFindings, classification: decisions(), locks };
+    void compileStackKg(req, res, context).catch((error: unknown) => {
+      if (!res.headersSent) sendCompileError(res, 500, "internal_error", errorMessage(error));
+    });
+  };
+}

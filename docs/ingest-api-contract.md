@@ -249,14 +249,14 @@ first browser client of that surface, which is exactly why this contract has to 
 
 **Yes structurally, but it is fail-OPEN unless `AKS_API_KEY` is set in the process environment.**
 
-The ingest router mounts auth for the whole router (`packages/llmwiki-kg/ts/src/routes/ingest/router.ts:183`):
+The ingest router mounts auth for the whole router (`packages/llmwiki-kg/ts/src/routes/ingest/router.ts:190`):
 
 ```ts
   router.use(deps.apiKey);
 ```
 
 `deps.apiKey` defaults to the process-wide `requireApiKey`
-(`packages/llmwiki-kg/ts/src/routes/ingest/router.ts:106-110`, `DEFAULT_DEPENDENCIES`), and the
+(`packages/llmwiki-kg/ts/src/routes/ingest/router.ts:114-119`, `DEFAULT_DEPENDENCIES`), and the
 host constructs the graph app with no overrides (`packages/api/src/host/server.ts:578-580`). The
 header name and the comparison (`packages/llmwiki-kg/ts/src/auth.ts:33-40`, `:56-64`):
 
@@ -383,18 +383,20 @@ was written**: at the head measured in §1 the preview route did not exist at al
 and the OpenAPI path. A re-run of the documented grep could not have caught it; the tenth pair above
 had to be read out of the module's own `previewTokenOf`.
 
-### 3.2 KG service surface — 43 routes in `createApp()`, 2 ingest-related
+### 3.2 KG service surface — 45 routes in `createApp()`, 3 ingest-related
 
 ```
 $ grep -rnE 'router\.(get|post|put|patch|delete|all)\(' --include=*.ts packages/llmwiki-kg/ts/src/routes --exclude='*.test.ts' | wc -l
-42
+44
 ```
 
-The count was re-measured at the head of this revision, where `PUT /stacks/:stackId/documents/:documentId`
-(§6.3) joins the documents router. The per-mount rows below are the derivation as this section first
-recorded it; the enumeration has grown since (42 registrations across eleven route modules now), and
-only the count and the `createDocumentsRouter` row were re-read here. A full per-router
-re-enumeration is owed by whoever next edits this section.
+The count was re-measured at the head of this revision, where `POST /stacks/:stackId/compile-kg`
+(§6.4) joins `createIngestRouter` (base `abc9c53f` measured 43 registrations; 44 now), beside the
+`PUT /stacks/:stackId/documents/:documentId` (§6.3) that joined the documents router earlier. The
+per-mount rows below are the derivation as this section first recorded it; the enumeration has
+grown since (44 registrations across eleven route modules now), and the count and the two
+ingest-router rows were re-read here. A full per-router re-enumeration is owed by whoever next
+edits this section.
 
 Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243` applied:
 
@@ -406,7 +408,7 @@ Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243
 | `createPagesRouter` | `/aks/v1/pages` | `GET /:entity_name`, `GET /` (`routes/pages/router.ts:53-54`) |
 | `createBackfeedRouter` | `/aks/v1/backfeed` | `POST /flag`, `GET /queue`, `POST /approve`, `POST /reject`, `GET /:item_id` (`routes/backfeed/router.ts:52-57`) |
 | `createDocumentsRouter` | root | `POST /stacks/:stackId/documents`, `GET /stacks/:stackId/documents`, `GET …/documents/:doc_id`, `DELETE …/documents/:doc_id`, **`PUT …/documents/:documentId`** (`routes/documents/router.ts:84-114`) |
-| **`createIngestRouter`** | root | **`POST /stacks/:stackId/documents/:doc_id/ingest`** (`routes/ingest/router.ts:185`), **`POST /stacks/:stackId/documents/:doc_id/compile`** (`routes/ingest/router.ts:189`) |
+| **`createIngestRouter`** | root | **`POST /stacks/:stackId/documents/:doc_id/ingest`** (`routes/ingest/router.ts:192`), **`POST /stacks/:stackId/documents/:doc_id/compile`** (`routes/ingest/router.ts:196`), **`POST /stacks/:stackId/compile-kg`** (`routes/ingest/router.ts:199`) |
 | `createSynthesizeRouter` | root | `POST /stacks/:stackId/synthesize-descriptions`, `POST /aks/v1/entities/:name/synthesize-description` (`routes/synthesize/router.ts:52-56`) |
 | `createReclassifyRouter` | root — mounted **inside** `createIngestRouter`, **not** by `createApp()` (`router.use(createReclassifyRouter(…))`, `routes/ingest/router.ts:190-199`) | `POST /stacks/:stackId/reclassify` (`routes/reclassify/router.ts:167`) |
 | `createClassificationLogRouter` | root — mounted **inside** `createIngestRouter`, **not** by `createApp()` (`router.use(createClassificationLogRouter(…))`, `routes/ingest/router.ts:200-207`) | `POST /stacks/:stackId/classification-log/prune` (`routes/classification-log/router.ts:261`) |
@@ -418,22 +420,22 @@ classification-log routers are mounted by `createIngestRouter` on itself
 only — both still answer at the absolute paths they declare, because each module carries its full
 path.
 
-**The arithmetic.** The `42` the grep prints is **42 registrations, one per matched line**; the
+**The arithmetic.** The `44` the grep prints is **44 registrations, one per matched line**; the
 multi-line `router.post(` at `routes/synthesize/router.ts:53` is its own registration (its path is
 on `:54`, and `:52` is a second, separate one written on a single line), so nothing is
 double-counted and nothing has to be subtracted. Then add the one route a `router.*` grep cannot
 see:
 
-**42 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
-= 43 routes mounted by `createApp()`.**
+**44 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
+= 45 routes mounted by `createApp()`.**
 
-`createKgApp` — the KG package's own standalone app — adds a 44th route *on top of those*,
+`createKgApp` — the KG package's own standalone app — adds a 46th route *on top of those*,
 `app.all(MCP_HTTP_PATH, …)` → `/mcp` (`packages/llmwiki-kg/ts/src/app.ts:81-87`). That belongs to
 the KG process's own listener (`packages/llmwiki-kg/ts/src/index.ts:41`), **not to this host**: the
 host builds `createApp()` directly (`packages/api/src/host/server.ts:578-580`) and serves its own
 `/mcp` (§3.4).
 
-**Ingest-related subset: 2.** Routes whose path contains `ingest`, `compile`, `job`, `resolution`
+**Ingest-related subset: 3.** Routes whose path contains `ingest`, `compile`, `job`, `resolution`
 or `threat`:
 
 ```
@@ -442,22 +444,23 @@ $ grep -rnE 'router\.(get|post|put|patch|delete|all)\(\s*"[^"]*(threat|job|resol
 ```
 
 Zero: the KG service has **no** job route, **no** resolution route and **no** threat route. Its
-only path-keyword ingest routes are the two pipeline phases registered by `createIngestRouter`.
+only path-keyword ingest routes are the three pipeline routes registered by `createIngestRouter`:
+the two per-document phases and the whole-stack `compile-kg` compile (§6.4).
 
 ### 3.3 Totals
 
 | Surface | Ingest-related endpoints |
 | --- | --- |
 | Host/viewer `/api` (REST) | **10** |
-| KG service `/stacks/.../documents/...` | **2** |
-| **Total in this contract** | **12** |
+| KG service `/stacks/.../documents/...` and `/stacks/:stackId/compile-kg` | **3** |
+| **Total in this contract** | **13** |
 | Host `/mcp` — MCP/JSON-RPC transport (§3.4): reachable and ingest-capable, **not** this contract | **1** |
-| **Ingest-capable request paths on the host's one port** | **13** |
+| **Ingest-capable request paths on the host's one port** | **14** |
 
 Five more routes are *adjacent* (document upload, source replacement, reclassify,
 classification-log prune, synthesize) and are listed in
 [§7](#7-adjacent-routes-documented-but-not-part-of-the-contract) so nothing is hidden, but they are
-not part of the 12.
+not part of the 13.
 
 ### 3.4 The ingest entry point that is **not** REST: `/mcp`
 
@@ -510,12 +513,13 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 8 | host | POST | `${RESOLUTIONS_PATH}/:token` + `PREVIEW_PATH_SUFFIX` | `POST /api/ingest/resolutions/:token/preview` | `handlePreview`, `packages/api/src/host/api-resolutions.ts:462` | Read what a held artifact **would** commit, without committing it: the pending question, the evidence each key stands on, the per-finding `remediation`, and the held write as `{slug, writeStatus}`. **No request body is read and nothing is written** — a refusal reuses §5.8's `resolution_refused` envelope |
 | 9 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Accept the block: publish the held artifact |
 | 10 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Refuse the block, name the change |
-| 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
-| 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189` | Phase two: extract the graph from stored chunks |
+| 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:192` | Phase one: chunk + embed a stored document |
+| 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:196` | Phase two: extract the graph from stored chunks |
 | 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
 | 14 | host — compiler mount | DELETE | `RETRACTION_PATH` | `DELETE /stacks/:stackId/sources/:identity` | `handleSourceRetractionRequest`, `packages/api/src/host/api-source-retraction.ts:251` | Remove a source from **both** dimensions — its graph rows and its `stack_documents` row are deleted, and the wiki dimension's own source row is marked retracted so it stops being listed — and enqueue the reconciliation compile: `202` with `{deleted, jobId}`. `:identity` is **either** the verbatim `storage_path` — a path two rows share still answers `409 ambiguous_source`, and nothing it answers today changed — **or** one `documentId` from §5.10, which names exactly one row, deletes that row alone, and can never answer `409`. **One additive member, and only in one case.** A `documentId` removal that hits a `storage_path` shared with another row cannot narrow the chunk ledger to the row it deletes, so the ledger is deliberately left alone, and the `202` body carries `notCleaned` — an array of `{table, source, rows, reason}` — so the body is `{"deleted":"<documentId>","jobId":"…","notCleaned":[{"table":"wiki.kg_extracted_chunks","source":"<storage_path>","rows":<n>,"reason":"the chunk ledger is keyed by (stack_id, source, content_hash) and carries no document row id, so the marks of one row cannot be separated from the surviving row's; they are left in place"}]}`: `table` names `wiki.kg_extracted_chunks`, `source` is the shared `storage_path`, `rows` is the real count of ledger rows for that `(stack, source)` left in place, and `reason` is that sentence verbatim. In **every other case** — the locator form and a sole-row `documentId` — the member is **absent, not an empty array**: the body is exactly `{deleted, jobId}` and a client branches on absent-versus-present, never on the array's length |
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
-| 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:105` | **Adjacent, not part of the 12**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
+| 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:105` | **Adjacent, not part of the 13**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
+| 17 | KG | POST | `"/stacks/:stackId/compile-kg"` | `POST /stacks/:stackId/compile-kg` | `createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:199` | Whole-stack compile: every live document of the Stack, sequentially, under the compile lock, answering the `{error:{code,message}}` contract envelope (§6.4) |
 
 ---
 
@@ -1555,9 +1559,9 @@ retraction path with a different method, it is answered by the graph app, and it
 
 ---
 
-## 6. KG service surface (`/stacks/…/documents/…`) — internal, documented for completeness
+## 6. KG service surface (`/stacks/…`) — internal, documented for completeness
 
-`Provenance: read from code` for its three routes.
+`Provenance: read from code` for its four routes.
 
 Reminder from §2: this surface is **not** the frontend contract. It is included because it is
 reachable on the same port, and because a client that accidentally calls it gets very different
@@ -1721,13 +1725,21 @@ export const CompileQuery = z.object({
   dry_run: pydanticBoolean().optional(),
 });
 ```
-(`models.ts:199-201`; read only by this route — parsed by `parseDryRun` at `compile.ts:389-397`,
-called from `readCompileRequest` at `:447`)
+(`models.ts:199-201`; read only by this route — parsed by `parseDryRun` at `compile.ts:330-338`,
+called from `readCompileRequest` at `:388`)
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
 | all §6.1 fields | — | — | — | — | `request.ts:169-198` |
-| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:389-397` (`parseDryRun`), read at `:447`, details concatenated at `:449-452` |
+| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:330-338` (`parseDryRun`), read at `:388`, details concatenated at `:391-397` |
+
+**Document compile lock.** After the read stage and the plan/cap checks, the route takes the
+document's compile lock through the shared non-blocking advisory-lock module (`core/compile-lock.ts`;
+`runLockedCompile`, `compile.ts:509-523`). A key already held answers `409`
+`{"error":{"code":"busy","message":"another compile is in progress"}}` before any provider
+call or write, and the lock is released in `finally`; a whole-stack compile (§6.4) holds the same
+per-document key. That `409 busy` body is the one shape on this route that uses the contract
+`{error:{code,message}}` envelope instead of `{detail}`.
 
 **Success `200` (real run):** `CompileResult` (`models.ts:179-208`) — note `chunks_read` instead of
 `chunks_created`, and no `truncated`. The nine keys `CompileCore` declares come first, in this order,
@@ -1753,7 +1765,7 @@ run emits all thirteen:
 ```
 
 The four appended fields (declared by `CompileResult.extend`, `models.ts:156-185`; filled by
-`contradictionReport`, `compile.ts:683-699`, and re-parsed by the same schema at `compile.ts:661-667`)
+`contradictionReport` and re-parsed by `compileResponse` in `compile-document-core.ts`)
 are **unconditional**: a client never has to infer a fact from a missing key.
 
 | Field | Type | Meaning |
@@ -1843,7 +1855,7 @@ write — and the body's `code` is what separates the third: the verdict gate ro
 this one left them stored.
 
 **Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:220-226`), never refused for cost —
-the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:474-506`):
+the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:415-447`):
 
 ```json
 { "dry_run": true, "planned_chunks": 12, "planned_chat_requests": 12, "cap": 1000, "would_refuse": false }
@@ -1858,12 +1870,13 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `runLockedCompile`, `compile.ts:509-523` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
 | `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:201-206` | **Must branch** | Nothing |
 | `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
-| `500` | `{"detail":"<cap problem>"}` | `compile.ts:178` (`INVALID_CAP_STATUS`), sent at `:480-482` | Fatal (deployment defect) | Nothing |
-| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:170` (`OVER_CAP_STATUS`), sent at `:503` inside the try/catch at `:496-505` | **Must branch** — raise the cap or ingest less | Nothing |
-| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:191`, `:560-564`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
-| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:641` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
+| `500` | `{"detail":"<cap problem>"}` | `compile.ts:206` (`INVALID_CAP_STATUS`), sent at `:422` | Fatal (deployment defect) | Nothing |
+| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:198` (`OVER_CAP_STATUS`), sent at `:444` inside the try/catch at `:437-446` | **Must branch** — raise the cap or ingest less | Nothing |
+| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:214`, `:497`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
+| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:576-579` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 
@@ -2027,6 +2040,100 @@ method set — never a union that includes `PUT`).
 
 ---
 
+### 6.4 `POST /stacks/:stackId/compile-kg` (whole-stack compile)
+
+**Request: the path parameter only — no body and no `Content-Type` required.** The route is
+registered on the same ingest router beside §6.1 and §6.2
+(`packages/llmwiki-kg/ts/src/routes/ingest/router.ts`), so it inherits the same router-level
+`X-API-Key` guard and the host re-serves it through the same `/stacks` graph mount as the document
+compile route. Like that route it carries no viewer origin policy: the KG sub-app's boundary is the
+API key alone.
+
+**Order of stages.** Validate `:stackId` → KG-local Stack liveness lookup and live-document listing
+→ take the Stack compile lock and every live document's compile lock (non-blocking, all or none) →
+check the generation provider → compile each live document sequentially → release every lock in
+`finally` → `200`.
+
+**Live documents.** Only rows with `forgotten_at is null` and `superseded_at is null` are compiled;
+a superseded or forgotten document is not part of the run. Each live document runs the same compile
+phase §6.2 runs (`compileChunks`: extraction, deterministic verdict and write, contradiction
+assessment, classification and audit) through `compile-document-core.ts`; the route does not
+duplicate it. The request carries no `ontology_contract` or `synthesize_descriptions` override, so
+the conditional contract default applies (open for a Stack that declared an ontology, strict for
+one that declared none).
+
+**Locks.** A new non-blocking, session-scoped PostgreSQL advisory lock module
+(`packages/llmwiki-kg/ts/src/core/compile-lock.ts`) supplies the Stack and per-document keys. The
+whole-stack run takes the Stack key plus every live document's key before compiling anything; a
+held key answers `409` `{"error":{"code":"busy","message":"another compile is in progress"}}`
+and no document is compiled. The document compile route (§6.2) takes its own document's key, so a
+single-document compile and a whole-stack compile exclude each other per document. Every key is
+released in `finally`, including after a per-document failure.
+
+**200 body** (validated by `CompileKgResult` in `routes/ingest/compile-kg-models.ts`; key order as
+written):
+
+```json
+{
+  "stackId": "<uuid>",
+  "documents": [
+    {
+      "documentId": "<uuid>",
+      "filename": "a.txt",
+      "status": "compiled",
+      "findingsCreated": 0,
+      "edgesRetired": 0,
+      "concepts": 3,
+      "durationMs": 12
+    }
+  ],
+  "totals": {
+    "documents": 1,
+    "compiled": 1,
+    "skipped": 0,
+    "failed": 0,
+    "findingsCreated": 0,
+    "durationMs": 15
+  }
+}
+```
+
+- `status` is `compiled`, `skipped` (the document has no stored chunks — not a failure) or `failed`
+  (the entry carries `error`). A skipped entry carries only `documentId`, `filename`, `status` and
+  `durationMs`.
+- `findingsCreated` is the count the contradiction assessment persisted for that document;
+  `edgesRetired` is `0` (this compile phase retires no edge); `concepts` is the document's
+  `entities_extracted`. `durationMs` is per document, and in `totals` the wall time of the compile
+  loop. `totals.documents` counts the live documents attempted; `totals.findingsCreated` sums the
+  per-document counts.
+- A failed document does not stop the loop: the remaining live documents are still compiled and the
+  run still answers `200` with that document marked `failed` and its `error` set. A post-commit
+  grave contradiction (the `compile_withheld_by_contradiction` condition of §6.2) is reported as a
+  `failed` entry carrying its refusal message, with its persisted finding counted.
+
+**Refusals.** This route answers the contract `{error:{code,message}}` envelope; the sibling KG
+routes keep `{detail}`:
+
+| Status | `error.code` | When | Stored state |
+| --- | --- | --- | --- |
+| `400` | `invalid_request` | Malformed `:stackId` (not a Stack UUID): ``"`stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read."`` | Nothing read or written |
+| `404` | `unknown_stack` | No Stack row carries the id (`No Stack '<id>' exists.`). | Nothing read or written |
+| `404` | `stack_inactive` | The Stack row exists with `active = false` (`Stack '<id>' exists but is inactive, so it cannot serve this request.`). | Nothing written |
+| `409` | `busy` | The Stack compile lock or any live document's compile lock is held (`another compile is in progress`). | Nothing compiled |
+| `503` | `stack_lookup_failed` | The Stack lookup (liveness or live-document listing) threw (`Could not verify Stack '<id>': <detail>`). | Nothing compiled |
+| `503` | `provider_unavailable` | The generation (extraction) provider configuration is missing, checked before the loop on the extraction side only — the route never embeds, so an unset embeddings half does not refuse it — using the repository's provider-gap sentence (`Provider is not configured: <VAR_NAME> is empty. Set it and retry.`). | Nothing compiled |
+| `500` | `internal_error` | Any unexpected fault, including an absent bounded transaction runner. | Not guaranteed |
+
+With a key configured, a missing or wrong `X-API-Key` answers `401` with the shared
+`{"detail":"Invalid or missing API key. Provide it in the X-API-Key header."}` body exactly as
+§6.1 and §6.2 do.
+
+**Known limitation.** This route does not enforce the extraction-request spend cap `§6.2` checks
+(no `413`; the contract lists none for this route): a document that would exceed the cap is
+attempted as a normal document compile, so any cap enforcement lives on the per-document route.
+
+---
+
 ## 7. Adjacent routes (documented, but not part of the contract)
 
 
@@ -2128,7 +2235,7 @@ finding, and which one a caller sees depends on the door it came through:
 1. **The KG compile route refuses structurally, and it cannot be resolved.**
    `POST /stacks/:stackId/documents/:doc_id/compile` answers
    `409 {"detail": "<sentence>"}` — no `code`, no `pending`, no token
-   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:593` sends it, and the gate's throw happens
+   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:576-579` sends it, and the gate's throw happens
    INSIDE the write transaction — `refuseUnlessClear` in
    `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts` — so the whole write is rolled back). The sentence names the
    finding's `kgf:` id, its rule, `HIGH threat`, its subject and the rule's own message, and offers

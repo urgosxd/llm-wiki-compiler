@@ -146,7 +146,6 @@
  * changes no graph value. The proof lives in its own test rather than in this comment.
  */
 
-import { sql } from "drizzle-orm";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 
 import {
@@ -156,29 +155,25 @@ import {
 } from "@repo/foundation/extraction-request-cap";
 import type { ExtractionRequestCapResolution } from "@repo/foundation/extraction-request-cap";
 
-import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
-import { bindCallerStack } from "../../core/stack_resolver.js";
+import { defaultCompileLock, documentCompileLockKey } from "../../core/compile-lock.js";
+import type { CompileLock } from "../../core/compile-lock.js";
 import type { Database } from "../../db.js";
 import { apiError, toFastApiValidationError } from "../../errors.js";
 import type { ValidationFailure } from "../../errors.js";
-import { writeIngestAudit } from "./audit.js";
-import type { ClassificationAudit } from "./audit.js";
 import { WITHHELD_STATUS, withheldCompileRefusal } from "./compile-block-refusal.js";
 import { classificationRuntime } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
-import { compileChunks } from "./compile-chunks.js";
-import type {
-  CompileChunk,
-  CompileInput,
-  CompiledChunks,
-  ContradictionOutcome,
-  PreparedIngest,
-  TransactionRunner,
-} from "./compile-chunks.js";
-import { CompileCore, CompilePlan, CompileQuery, CompileResult } from "./models.js";
-import type { CompileCoreDto, CompileResultDto } from "./models.js";
+import type { CompiledChunks, TransactionRunner } from "./compile-chunks.js";
 import {
-  findDocument,
+  compileResponse,
+  readDocumentForCompile,
+  runDocumentCompile,
+} from "./compile-document-core.js";
+import type { CompileRead } from "./compile-document-core.js";
+import { sendCompileBusy } from "./compile-error-envelope.js";
+import { CompilePlan, CompileQuery } from "./models.js";
+import type { CompileCoreDto } from "./models.js";
+import {
   parseIngestRequest,
   queryValue,
   sendApiError,
@@ -186,7 +181,6 @@ import {
 } from "./request.js";
 import type { IngestParams } from "./request.js";
 import { sendValidationFailure } from "./response.js";
-import { stackTotals } from "./stack-totals.js";
 import { readStackFindings } from "./verdict-gate.js";
 import { IngestBlockedByVerdict } from "./verdict-gate.js";
 import type { FindingReader } from "./verdict-gate.js";
@@ -255,14 +249,6 @@ export const COMPILE_MISSING_RUNNER_MESSAGE =
   "createTransactionRunner(database)` over your pool. A compile always calls a provider, " +
   "so it cannot run inside the request transaction (S44).";
 
-/** Everything the read stage resolved for one compile. */
-interface CompileRead {
-  /** What the seam needs about the document, and nothing about its body. */
-  readonly input: CompileInput;
-  /** The stored chunks, in `chunk_index` order. Never empty: an empty read is refused. */
-  readonly chunks: readonly CompileChunk[];
-}
-
 /** Injectable collaborators, so a deployment and a test bind their own. */
 export interface CompileRouterDependencies {
   /** How each step opens its short transaction; absent means the wiring is refused. */
@@ -277,52 +263,21 @@ export interface CompileRouterDependencies {
    * the `review` decision, whether or not a shipped rule emits them; nothing in production sets
    * it, and it cannot switch off the accepted-filter or the refold that run below it.
    */
-  readonly findings?: FindingReader;}
-
-/**
- * Reads one document's stored chunks, in order.
- *
- * Only the four columns phase two actually consumes are selected. `embedding`,
- * `content_hash`, `token_count` and `chunker_strategy` stay in the table: a compile has
- * nothing to embed, and reading those columns would invite a later reader to depend on a
- * value this route never validated.
- *
- * @param tx - The read transaction; the tenant is bound from the path's `:stackId`.
- * @param params - The validated request, which names the Stack and the document.
- * @returns The chunks, ordered by `chunk_index`; empty when the document was never ingested.
- */
-async function readStoredChunks(
-  tx: Database,
-  params: IngestParams,
-): Promise<readonly CompileChunk[]> {
-  await bindCallerStack(tx, params.stackId, null);
-  const rows = await tx.execute<{
-    document_id: string;
-    stack_id: string;
-    chunk_index: number;
-    content: string;
-  }>(sql`
-    select document_id, stack_id, chunk_index, content
-    from document_chunks
-    where document_id = ${params.docId} and stack_id = ${params.stackId}
-    order by chunk_index
-  `);
-  return rows.map((row) => ({
-    documentId: row.document_id,
-    stackId: row.stack_id,
-    chunkIndex: row.chunk_index,
-    content: row.content,
-  }));
+  readonly findings?: FindingReader;
+  /**
+   * The non-blocking compile lock; absent means the production lock over the graph DSN.
+   *
+   * The document compile takes its own document's key, so a held key answers `409 busy` with the
+   * contract body instead of compiling concurrently.
+   */
+  readonly compileLocks?: CompileLock;
 }
 
 /**
  * The read stage: the document row, its stored chunks and the Stack's vocabulary.
  *
  * Sends the refusal itself and returns `undefined` when the request cannot be compiled,
- * so the caller just stops — the same shape ingest's read stage has. The catalog is
- * resolved LAST, after the refusals, because resolving it is the only step here that can
- * be affected by a broken Stack declaration and there is no reason to fail on it for a
- * request that is already refused.
+ * so the caller just stops — the same shape ingest's read stage has.
  *
  * @param tx - The read transaction the runner opened.
  * @param params - The validated request.
@@ -334,69 +289,19 @@ async function loadCompileRead(
   params: IngestParams,
   res: Response,
 ): Promise<CompileRead | undefined> {
-  const document = await findDocument(tx, params.stackId, params.docId);
-  if (document === undefined) {
+  const read = await readDocumentForCompile(tx, params);
+  if (read.kind === "document-missing") {
     sendDocumentNotFound(res, params);
     return undefined;
   }
-  const chunks = await readStoredChunks(tx, params);
-  if (chunks.length === 0) {
+  if (read.kind === "no-chunks") {
     sendApiError(
       res,
       apiError(NO_STORED_CHUNKS_STATUS, noStoredChunksDetail(params.stackId, params.docId)),
     );
     return undefined;
   }
-  const catalog = await loadStackCatalog(tx, params.stackId);
-  return {
-    // `truncated` is a read-stage fact this route never observes: no body is loaded, and
-    // `CompileResult` does not report it.
-    input: { document, catalog, truncated: false },
-    chunks,
-  };
-}
-
-/**
- * The compile's last step: the audit blob and the response payload.
- *
- * It runs inside the transaction that persists the classification, which is why
- * {@link compileChunks} takes it as a `commitWith` step: the audit cannot be committed
- * without the decisions it describes. The blob is the SAME one ingest writes, so a
- * document's `audit` reports the last run that touched it, whichever phase that was.
- *
- * @param tx - The transaction the classification persistence opened.
- * @param prepared - What the stages before it produced.
- * @param classification - The section for this run, or the unconfigured one.
- * @returns The validated 200 payload.
- */
-async function finishCompile(
-  tx: Database,
-  prepared: PreparedIngest,
-  classification: ClassificationAudit,
-): Promise<CompileCoreDto> {
-  const { params, processed } = prepared;
-  // A fresh transaction, so the tenant binding has to be made again.
-  await bindCallerStack(tx, params.stackId, null);
-  await writeIngestAudit(tx, params.docId, {
-    ontology: processed.ontologyAudit,
-    ...(processed.extractionAudit === undefined ? {} : { extraction: processed.extractionAudit }),
-    ...(processed.openAudit === undefined ? {} : { open: processed.openAudit }),
-    classification,
-  });
-  const totals = await stackTotals(tx, params.stackId);
-  return CompileCore.parse({
-    document_id: params.docId,
-    chunks_read: processed.chunks.length,
-    entities_extracted: processed.extraction.entities.length,
-    entities_in_stack: totals.entities,
-    relationships_extracted: processed.extraction.relationships.length,
-    relationships_written: prepared.writtenRelationships,
-    relationships_in_stack: totals.relationships,
-    descriptions_synthesized: processed.shouldSynthesize,
-    // This run IS the extraction, so its counters are computed ones: a `0` above means the
-    // document's stored chunks yielded nothing, not that nobody looked yet.
-    extraction_pending: false,
-  });
+  return { input: read.input, chunks: read.chunks };
 }
 
 /** The compile route's own query override, or the FastAPI query entry refusing it. */
@@ -544,9 +449,9 @@ function sendPlanOrRefusal(
 /** Everything one run hands the compile seam, gathered so the refusal has one home. */
 interface CompileStages {
   /** The stored chunks, in `chunk_index` order. */
-  readonly chunks: readonly CompileChunk[];
+  readonly chunks: CompileRead["chunks"];
   /** What the read stage resolved about the document and its Stack. */
-  readonly input: CompileInput;
+  readonly input: CompileRead["input"];
   /** The validated request. */
   readonly params: IngestParams;
   /** How this deployment opens a short transaction. */
@@ -578,16 +483,12 @@ async function compiledOrRefused(
 ): Promise<CompiledChunks<CompileCoreDto> | undefined> {
   const { chunks, input, params, run, readFindings, classification, res } = stages;
   try {
-    return await compileChunks({
-      chunks,
-      input,
+    return await runDocumentCompile({
+      read: { input, chunks },
       params,
       run,
       readFindings,
-      // The chunks are already stored, so this seam writes none of them: it reads them,
-      // extracts, classifies and consolidates, which is the whole of phase two.
       ...(classification === undefined ? {} : { classification }),
-      commitWith: (tx, prepared, report) => finishCompile(tx, prepared, report),
     });
   } catch (error) {
     // A block is a question for a human, never a fault: it answers the router's own `detail`
@@ -595,6 +496,29 @@ async function compiledOrRefused(
     if (!(error instanceof IngestBlockedByVerdict)) throw error;
     sendApiError(res, apiError(VERDICT_REFUSED_STATUS, error.message));
     return undefined;
+  }
+}
+
+/**
+ * Takes the document's compile lock, runs the compile seam, and releases the lock in `finally`.
+ *
+ * @param stages - What this run resolved and the collaborators it holds.
+ * @param locks - The compile lock; a taken document key answers `409 busy` before compiling.
+ * @returns What `commitWith` answered, or `undefined` when a refusal already responded.
+ */
+async function runLockedCompile(
+  stages: CompileStages,
+  locks: CompileLock,
+): Promise<CompiledChunks<CompileCoreDto> | undefined> {
+  const held = await locks.tryAcquire([documentCompileLockKey(stages.params.docId)]);
+  if (held === undefined) {
+    sendCompileBusy(stages.res);
+    return undefined;
+  }
+  try {
+    return await compiledOrRefused(stages);
+  } finally {
+    await held.release();
   }
 }
 
@@ -610,6 +534,7 @@ async function compiledOrRefused(
  * @param run - How this deployment opens a short transaction.
  * @param readFindings - How the gate reads the Stack's lint findings, on the transaction the graph
  *   write uses.
+ * @param locks - The compile lock; a taken document key answers `409 busy` before compiling.
  * @param classification - The decision runtime, or `undefined` when unconfigured.
  */
 async function compileDocument(
@@ -617,6 +542,7 @@ async function compileDocument(
   res: Response,
   run: TransactionRunner,
   readFindings: FindingReader,
+  locks: CompileLock,
   classification?: ClassificationRuntime,
 ): Promise<void> {
   const request = readCompileRequest(req, res);
@@ -630,15 +556,18 @@ async function compileDocument(
   if (sendPlanOrRefusal(res, read.chunks.length, request.dryRun, resolveExtractionRequestCap())) {
     return;
   }
-  const compiled = await compiledOrRefused({
-    chunks: read.chunks,
-    input: read.input,
-    params: request.params,
-    run,
-    readFindings,
-    classification,
-    res,
-  });
+  const compiled = await runLockedCompile(
+    {
+      chunks: read.chunks,
+      input: read.input,
+      params: request.params,
+      run,
+      readFindings,
+      classification,
+      res,
+    },
+    locks,
+  );
   // A refusal already answered for itself and wrote nothing.
   if (compiled === undefined) return;
   // The COMMIT above has landed, so no client can see pre-commit state after it. A grave judgement
@@ -650,76 +579,6 @@ async function compileDocument(
     return;
   }
   res.status(200).json(compileResponse(compiled));
-}
-
-/**
- * The four additive fields one compile result carries about the semantic assessment.
- *
- * Named once here so {@link contradictionReport} cannot answer a subset: the response emits all four
- * on every real compile, and `null` is how "not applicable" is said.
- */
-type ContradictionWireFields = Pick<
-  CompileResultDto,
-  | "contradiction_assessment"
-  | "contradiction_findings"
-  | "contradiction_reason"
-  | "contradiction_detail"
->;
-
-/**
- * The 200 payload: what `commitWith` produced, plus what the semantic assessment reported.
- *
- * ## Why the report is merged HERE and not inside the transaction
- *
- * `commitWith` runs inside tx2, which is what makes the audit blob and the stored findings atomic
- * with the classification, and tx2 does not yet know how many finding rows it wrote when it builds
- * the payload. The outcome is a value on {@link CompiledChunks}, so it is merged after the commit —
- * and the schema re-parses the merged object, which keeps one validator for the whole wire shape
- * instead of a hand-built object that could drift from it.
- *
- * The nine core fields are validated by `commitWith` itself ({@link CompileCore}), so this parse
- * cannot quietly lose one.
- *
- * @param compiled - What the seam produced, commit included.
- * @returns The validated payload, in `CompileResult`'s declaration order.
- */
-function compileResponse(compiled: CompiledChunks<CompileCoreDto>): CompileResultDto {
-  return CompileResult.parse({
-    ...compiled.committed,
-    ...contradictionReport(compiled.contradictions),
-  });
-}
-
-/**
- * The additive fields one compile result carries about the semantic assessment.
- *
- * All four, UNCONDITIONALLY. The three outcomes are told apart by the body alone: `assessed` with a
- * count (zero or more), `not-assessed` with a reason, and `not-assessed`/`engine-unconfigured` for a
- * deployment that runs no engine. A failed assessment therefore never reaches the wire as "zero
- * findings", and no client has to infer a fact from a key's ABSENCE — which would make "this
- * deployment has no engine" indistinguishable from "this server changed its response shape".
- *
- * `null` states "not applicable": no reason for a run that ran, and no failure detail for a reason
- * that needs none.
- *
- * @param outcome - What the assessment reported, or why it reported nothing.
- * @returns The four fields to merge into the payload.
- */
-function contradictionReport(outcome: ContradictionOutcome): ContradictionWireFields {
-  if (outcome.kind === "not-assessed") {
-    return {
-      contradiction_assessment: "not-assessed",
-      contradiction_findings: 0,
-      contradiction_reason: outcome.reason,
-      contradiction_detail: outcome.detail ?? null,
-    };
-  }
-  return {
-    contradiction_assessment: "assessed",
-    contradiction_findings: outcome.persisted,
-    contradiction_reason: null,
-    contradiction_detail: null,
-  };
 }
 
 /**
@@ -737,13 +596,14 @@ export function createCompileHandler(deps: CompileRouterDependencies): RequestHa
   const runner = deps.run;
   const decisions = deps.decisions;
   const readFindings = deps.findings ?? readStackFindings;
+  const locks = deps.compileLocks ?? defaultCompileLock;
   return (req: Request, res: Response, next: NextFunction) => {
     if (runner === undefined) {
       next(new IngestWiringError(COMPILE_MISSING_RUNNER_MESSAGE));
       return;
     }
     const runtime = (decisions ?? classificationRuntime)();
-    void compileDocument(req, res, runner, readFindings, runtime).catch((error: unknown) => {
+    void compileDocument(req, res, runner, readFindings, locks, runtime).catch((error: unknown) => {
       // A handler that already sent a response cannot be re-reported.
       if (!res.headersSent) next(error);
     });

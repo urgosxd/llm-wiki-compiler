@@ -198,4 +198,12 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " and the retire/supersede marks the flow already stored, a read path over the graph rather" +
       " than a step that produces, lints or decides anything.",
   },
+  {
+    routes: [{ method: "POST", path: "/stacks/:stackId/compile-kg" }],
+    reason:
+      "The whole-stack KG compile" +
+      " (packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts): runs the compile phase for" +
+      " every live document of one Stack in a single request, a batch convenience over the" +
+      " per-document compile route rather than a step of the ingest-to-findings flow.",
+  },
 ] as const;

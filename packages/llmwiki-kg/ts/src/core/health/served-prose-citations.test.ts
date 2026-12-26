@@ -173,6 +173,15 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * The document-identity rule adds one READER: `core/document-consolidation.ts` names `superseded_at`
  * only to READ it — the path-addressed lookup that finds the row a source addresses and refuses one
  * that is superseded — and never writes the mark.
+ *
+ * The whole-stack compile (T1 of `recompile-all-kg`) adds two sources, neither a hit of any write
+ * rule: `routes/ingest/compile-kg.ts` is a READER whose live-document listing filters
+ * `forgotten_at is null and superseded_at is null` and assigns nothing; and
+ * `routes/ingest/compile-kg-fixtures.ts` is a test fixture helper module (not a `.test.ts`, so the
+ * production scan sees it) whose `markDocument` helper sets the document designation for suite
+ * setup through a dynamic `sql.identifier(column)` over a `"superseded_at" | "forgotten_at"`
+ * union — it names the designation, matches no write rule because the column is computed, and so
+ * leaves `EXPECTED_DESIGNATION_WRITERS` exactly as measured.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/document-consolidation.ts",
@@ -197,6 +206,8 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "routes/documents/replace-harness.ts",
   "routes/documents/replace-target.ts",
   "routes/documents/replace-write.ts",
+  "routes/ingest/compile-kg-fixtures.ts",
+  "routes/ingest/compile-kg.ts",
   "routes/stacks-document-supersession.ts",
   "routes/stacks-relationship-supersession.ts",
   "routes/stacks-relationships-list.ts",

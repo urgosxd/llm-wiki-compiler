@@ -57,11 +57,13 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 
 import { requireApiKey, type ApiKeyMiddleware } from "../../auth.js";
+import type { CompileLock } from "../../core/compile-lock.js";
 import { withRequestTransaction, withTransaction } from "../../db.js";
 import type { Database, TransactionalHandler, TransactionRunner } from "../../db.js";
 import { classificationRuntime } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 import { createCompileHandler } from "./compile.js";
+import { createCompileKgHandler } from "./compile-kg.js";
 import type { FindingReader } from "./verdict-gate.js";
 import { ingestDocument } from "./pipeline.js";
 import { createClassificationLogRouter } from "../classification-log/router.js";
@@ -102,6 +104,11 @@ export interface IngestRouterDependencies {
    * accepted-filter and the verdict refold run below it, in production code, for every run.
    */
   readonly findings?: FindingReader;
+  /**
+   * The non-blocking compile lock shared by the document compile route and the whole-stack compile
+   * route; absent means the production advisory lock over the graph DSN.
+   */
+  readonly compileLocks?: CompileLock;
 }
 
 export const DEFAULT_DEPENDENCIES: IngestRouterDependencies = {
@@ -187,6 +194,9 @@ export function createIngestRouter(
   // same transaction runner and the same decision runtime. It is never called by this
   // router, by the ingest handler or by anything automatic (S3).
   router.post("/stacks/:stackId/documents/:doc_id/compile", createCompileHandler(deps));
+  // The whole-stack compile: every live document of the Stack, one at a time, under the shared
+  // compile lock. Registered here so it inherits the same auth surface and mount as the pair above.
+  router.post("/stacks/:stackId/compile-kg", createCompileKgHandler(deps));
   router.use(
     createReclassifyRouter({
       apiKey: deps.apiKey,
