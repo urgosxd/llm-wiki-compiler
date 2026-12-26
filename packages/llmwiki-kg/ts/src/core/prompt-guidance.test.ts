@@ -167,6 +167,85 @@ describe("the default ontology describes every declared type", () => {
   });
 });
 
+/** A stack whose declared antisymmetric type describes itself without stating a direction. */
+const ANTISYMMETRIC_STACK = validateOntology({
+  entityTypes: ["EVENT"],
+  relationshipTypes: ["PRECEDES"],
+  relationshipTypeDescriptions: { PRECEDES: "One event comes before another." },
+  antisymmetricRelationshipTypes: ["PRECEDES"],
+});
+
+/** The convention phrase every declared antisymmetric relationship type must state (S6). */
+const DIRECTION_PHRASE = "subject happens BEFORE / precedes object";
+
+describe("described antisymmetric types carry the direction convention", () => {
+  it("states the phrase once in the default PRECEDES guidance beside an in-order example", () => {
+    const prompt = buildExtractionPrompt("body", 0, "demo", defaultOntology());
+
+    expect(prompt.split(DIRECTION_PHRASE)).toHaveLength(2);
+    expect(prompt).toContain("- EVENT Backup PRECEDES EVENT Deployment");
+  });
+
+  it("appends the convention to a described antisymmetric type whose sentence omits it", () => {
+    const prompt = buildExtractionPrompt("body", 0, "demo", ANTISYMMETRIC_STACK);
+
+    expect(prompt.split(DIRECTION_PHRASE)).toHaveLength(2);
+    expect(prompt).toContain("- PRECEDES: One event comes before another.");
+  });
+
+  it("does not repeat the convention when the description already states it", () => {
+    const stated = validateOntology({
+      entityTypes: ["EVENT"],
+      relationshipTypes: ["PRECEDES"],
+      relationshipTypeDescriptions: {
+        PRECEDES:
+          "One event comes before another: subject happens BEFORE / precedes object — " +
+          'read "A <TYPE> B" as A before B, in that order.',
+      },
+      antisymmetricRelationshipTypes: ["PRECEDES"],
+    });
+    const prompt = buildExtractionPrompt("body", 0, "demo", stated);
+
+    expect(prompt.split(DIRECTION_PHRASE)).toHaveLength(2);
+    expect(prompt).toContain("- PRECEDES: One event comes before another:");
+  });
+});
+
+describe("the convention is scoped to described antisymmetric types", () => {
+  it("leaves the prompt unchanged when the antisymmetric type carries no description", () => {
+    const declared = validateOntology({
+      entityTypes: ["EVENT"],
+      relationshipTypes: ["PRECEDES"],
+      antisymmetricRelationshipTypes: ["PRECEDES"],
+    });
+    const plain = validateOntology({ entityTypes: ["EVENT"], relationshipTypes: ["PRECEDES"] });
+
+    expect(buildExtractionPrompt("body", 0, "demo", declared)).toBe(
+      buildExtractionPrompt("body", 0, "demo", plain),
+    );
+  });
+
+  it("scopes the appended convention to described antisymmetric types only", () => {
+    const stack = validateOntology({
+      entityTypes: ["EVENT"],
+      relationshipTypes: ["PRECEDES", "FOLLOWS", "SUPPLIES", "HIDDEN"],
+      relationshipTypeDescriptions: {
+        PRECEDES: "One event comes before another.",
+        FOLLOWS: `One event comes after another; ${DIRECTION_PHRASE} — ` +
+          'read "A <TYPE> B" as A before B, in that order.',
+        SUPPLIES: "A provider delivers goods to a recipient.",
+      },
+      antisymmetricRelationshipTypes: ["PRECEDES", "FOLLOWS", "HIDDEN"],
+    });
+    const prompt = buildExtractionPrompt("body", 0, "demo", stack);
+
+    expect(prompt.split(DIRECTION_PHRASE)).toHaveLength(3);
+    expect(prompt).toContain("- PRECEDES: One event comes before another. subject happens BEFORE / precedes object");
+    expect(prompt).toContain("- SUPPLIES: A provider delivers goods to a recipient.\n");
+    expect(prompt).not.toContain("- HIDDEN:");
+  });
+});
+
 describe("the tool schema stays names-only beside the prompt guidance", () => {
   it("keeps every description sentence out of the default schema", () => {
     const ontology = defaultOntology();

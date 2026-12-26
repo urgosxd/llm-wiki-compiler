@@ -209,4 +209,16 @@ describe("default ontology description wording", () => {
       expect(ontology.relationshipTypeDescriptions?.get(generic)).toMatch(/genuine structural/i);
     }
   });
+
+  it("states the direction convention and an in-order example for each antisymmetric type", () => {
+    const ontology = defaultOntology();
+    expect(ontology.antisymmetricRelationshipTypes).toEqual(["PRECEDES"]);
+    for (const type of ontology.antisymmetricRelationshipTypes) {
+      const sentence = ontology.relationshipTypeDescriptions?.get(type) ?? "";
+      expect(sentence, type).toContain("subject happens BEFORE / precedes object");
+    }
+    expect(ontology.relationshipTypeDescriptions?.get("PRECEDES")).toMatch(
+      /EVENT Backup PRECEDES EVENT Deployment.*before Deployment/,
+    );
+  });
 });

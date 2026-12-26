@@ -142,6 +142,42 @@ describe("described types and admitted examples reach the open prompt", () => {
   });
 });
 
+describe("described antisymmetric types carry the direction convention in the open prompt", () => {
+  const PHRASE = "subject happens BEFORE / precedes object";
+
+  it("adds the direction sentence beside the description and keeps the phrase once", () => {
+    const stack = validateOntology({
+      entityTypes: ["EVENT"],
+      relationshipTypes: ["PRECEDES"],
+      relationshipTypeDescriptions: { PRECEDES: "One event comes before another." },
+      antisymmetricRelationshipTypes: ["PRECEDES"],
+    });
+    const prompt = buildOpenExtractionPrompt("body", 0, "demo", stack);
+
+    expect(prompt.split(PHRASE)).toHaveLength(2);
+    expect(prompt).toContain("- PRECEDES: One event comes before another.");
+  });
+
+  it("carries the default PRECEDES convention and its in-order example", () => {
+    const prompt = buildOpenExtractionPrompt("body", 0, "demo", defaultOntology());
+
+    expect(prompt).toContain(PHRASE);
+    expect(prompt).toContain("- EVENT Backup PRECEDES EVENT Deployment");
+  });
+
+  it("leaves the open prompt at its base bytes when the antisymmetric type is undescribed", () => {
+    const stack = validateOntology({
+      entityTypes: ["ORGANIZATION", "PERSON"],
+      relationshipTypes: ["WORKS_AT"],
+      antisymmetricRelationshipTypes: ["WORKS_AT"],
+    });
+
+    expect(buildOpenExtractionPrompt("body", 0, "demo", stack)).toBe(
+      PRE_GUIDANCE_OPEN_PROMPT_WITH_CATALOG,
+    );
+  });
+});
+
 describe("the open contract stays open beside the guidance", () => {
   it("keeps the type fields free strings with a guidance-bearing ontology", () => {
     const schema = buildOpenToolSchema(defaultOntology());

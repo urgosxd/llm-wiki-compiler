@@ -623,7 +623,10 @@ What the three values do to the extraction:
   the type and predicate the model proposed. When the declaration describes types, the open
   prompt renders the same *Type guidance (when to use each declared type)* block and *Examples*
   block the `strict` prompt renders, from the same declaration; the type positions stay free
-  strings.
+  strings. A relationship type the declaration lists in `antisymmetricRelationshipTypes` and
+  describes also carries the generated direction sentence `subject happens BEFORE / precedes
+  object` — emitted only for described antisymmetric types, and only when the description does
+  not already state it.
 - `strict` enforces the declaration and DROPS a refused triplet at the admission seam
   (`admittedExtraction`, `packages/wiki/src/dimensions/kg/index.ts:1046`).
 - `persist` enforces the declaration and KEEPS the refused triplet carrying its class; the
@@ -1612,6 +1615,17 @@ block the `strict` prompt carries, rendered from that declaration and placed imm
 `packages/llmwiki-kg/ts/src/core/graph-prompt.ts`). The type positions stay free strings — no
 `enum` — and a proposal outside the declaration is still admitted with the model's own wording.
 A declaration without descriptions renders the prompt exactly as before.
+
+**The generated direction sentence.** A relationship type the declaration lists in
+`antisymmetricRelationshipTypes` and describes carries the direction convention
+`subject happens BEFORE / precedes object` — `A <TYPE> B` reads A before B, in that order —
+rendered from one canonical constant shared with the default vocabulary's own description
+(`ANTISYMMETRIC_DIRECTION`, `packages/llmwiki-kg/ts/src/core/ontology-descriptions.ts:46`;
+appended at `:202`). The renderer appends it to that type's guidance line only when its
+description does not already contain the phrase, so it appears exactly once. It is emitted only
+for described antisymmetric types: an antisymmetric type the declaration gives no description
+renders no guidance line at all, and a declaration with no descriptions renders the prompt
+exactly as before.
 
 **Pending decision:** `PUT /stacks/:stackId/documents/:documentId` still hardcodes the `open`
 contract (`packages/llmwiki-kg/ts/src/routes/ingest/replace-extraction.ts:86`, §6.3), so the

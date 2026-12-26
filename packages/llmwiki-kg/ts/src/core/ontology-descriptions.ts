@@ -35,6 +35,26 @@ import {
 /** A validated description map, keyed by normalised type name. */
 export type TypeDescriptions = ReadonlyMap<string, string>;
 
+/**
+ * The direction convention every declared antisymmetric relationship type must state.
+ *
+ * ONE constant, read by both carriers: the default ontology's `PRECEDES` description
+ * embeds it, and the prompt renderer appends it to a declared antisymmetric type whose
+ * own description omits it. Two spellings would drift, and the model reads the phrase as
+ * the only signal that the subject is the earlier endpoint.
+ */
+export const ANTISYMMETRIC_DIRECTION =
+  'subject happens BEFORE / precedes object — read "A <TYPE> B" as A before B, in that order.';
+
+/**
+ * The phrase that marks a description as already stating the convention.
+ *
+ * Derived from {@link ANTISYMMETRIC_DIRECTION} rather than written again, so the renderer
+ * cannot recognise a different wording than the one it appends. A description carrying the
+ * phrase is left alone; anything else gets the sentence exactly once.
+ */
+const DIRECTION_PHRASE = ANTISYMMETRIC_DIRECTION.split(" — ")[0] ?? ANTISYMMETRIC_DIRECTION;
+
 /** The two fields this module reads, named once so errors point at the right key. */
 interface DescriptionField {
   readonly field: string;
@@ -163,4 +183,41 @@ function assertDescriptionsDeclared(
       );
     }
   }
+}
+
+/**
+ * Renders the relationship-type guidance lines for one declaration.
+ *
+ * One `- TYPE: sentence` line per described declared type, in declaration order. A type the
+ * declaration asserts antisymmetric also carries {@link ANTISYMMETRIC_DIRECTION}, appended
+ * once: either its own sentence already states the convention, or the renderer adds it. A
+ * declaration with no descriptions renders nothing, which is why an undescribed
+ * antisymmetric type leaves the prompt exactly as it was.
+ *
+ * @param declared - The declared relationship types, in declaration order.
+ * @param descriptions - The declared when-to-use sentences, or `undefined` when none were.
+ * @param antisymmetric - The relationship types the declaration asserts antisymmetric.
+ * @returns The rendered guidance lines, or the empty string when nothing is described.
+ */
+export function relationshipGuidanceLines(
+  declared: readonly string[],
+  descriptions: TypeDescriptions | undefined,
+  antisymmetric: readonly string[],
+): string {
+  if (descriptions === undefined) return "";
+  return declared
+    .filter((type) => descriptions.has(type))
+    .map((type) => relationshipGuidanceLine(type, descriptions.get(type) ?? "", antisymmetric))
+    .join("");
+}
+
+/** One guidance line, carrying the direction convention when the type owes it. */
+function relationshipGuidanceLine(
+  type: string,
+  description: string,
+  antisymmetric: readonly string[],
+): string {
+  const owesDirection = antisymmetric.includes(type) && !description.includes(DIRECTION_PHRASE);
+  const sentence = owesDirection ? `${description} ${ANTISYMMETRIC_DIRECTION}` : description;
+  return `- ${type}: ${sentence}\n`;
 }

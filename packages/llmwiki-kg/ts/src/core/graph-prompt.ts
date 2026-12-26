@@ -11,6 +11,7 @@
 
 import type { ToolDefinition } from "./llm_clients.js";
 import { parseTripletsWithOntology, type Ontology } from "./ontology.js";
+import { relationshipGuidanceLines } from "./ontology-descriptions.js";
 
 // ===========================================================================
 // STEP 5: GRAPH EXTRACTION
@@ -534,9 +535,8 @@ function exampleBlock(ontology: Ontology): string {
 function typeGuidance(ontology: Ontology | undefined): string {
   if (ontology === undefined) return "";
   const entities = describedLines(ontology.entityTypes, ontology.entityTypeDescriptions);
-  const relations = describedLines(
-    ontology.relationshipTypes,
-    ontology.relationshipTypeDescriptions,
+  const relations = relationshipGuidanceLines(
+    ontology.relationshipTypes, ontology.relationshipTypeDescriptions, ontology.antisymmetricRelationshipTypes,
   );
   if (entities === "" && relations === "") return "";
   const entityBlock = entities === "" ? "" : `Entity types:\n${entities}`;

@@ -68,7 +68,7 @@ export const DEFAULT_STRICT_EXTRACTION_PROMPT =
     "- CHECKS: A person, role, team, organization, or system verifies or inspects a condition, state, requirement, or thing.",
     "- MONITORS: A person, role, team, organization, or system observes a system, process, state, or event over time.",
     "- SEQUENCES: An order, process, or document arranges events, processes, states, or steps into a sequence.",
-    "- PRECEDES: One event, process, state, or time comes before another in time or order.",
+    "- PRECEDES: One event, process, state, or time comes before another in time or order; subject happens BEFORE / precedes object — read \"A <TYPE> B\" as A before B, in that order. For example, EVENT Backup PRECEDES EVENT Deployment reads Backup as happening before Deployment.",
     "- CONSTRAINS: A requirement, precondition, document, decision, or order limits what a process, system, state, or decision may do.",
     "- DEFINES: A document, requirement, decision, or concept states what a term, process, system, role, or rule is.",
     "Examples (each line is SUBJECT_TYPE SubjectName RELATION OBJECT_TYPE ObjectName):",
