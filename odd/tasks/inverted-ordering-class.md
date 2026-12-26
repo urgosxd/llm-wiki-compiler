@@ -43,9 +43,9 @@ El resto del alcance de U3 sigue igual (guard arm, nueva SemanticClassification 
 
 ## Tasks
 
-- T1 (S6) Route: gentle-ai-worker (then gentle-ai-verify). Directional description/guide for antisymmetric relation types (default `PRECEDES` + default antisymmetric types + stack-declared antisymmetric types), prompt tests, docs (`stack-ontology.mdx` etc.). Status: done. Risk: item 3 (mirrored prompt text). Commit: pending close-out.
-- T2 (S1, S2, S3, S4, S5) Route: gentle-ai-worker. Guard arm `inverted_ordering` + new `SemanticClassification` across the four exhaustive places + severity/band decision + contract surface (DTO/API/MCP/persisted rows/docs) + tests. Status: done. Risk: item 3 (contract change, own commit, independent `gentle-ai-verify`). Commit: pending close-out.
-- T3 (S7) Route: gentle-ai-verify. Whole-feature independent verification over the feature document and all `S#`; full gates (`tsc`, `typecheck:tests`, `typecheck:kg`, `typecheck:foundation`, `lint`, `FALLOW_BASE=75aa2968 fallow:ci`, `fallow:kg`, `build`) + FULL SUITE detached vs base `75aa2968` (expected base counts: Test Files 1454 passed | 4 skipped (1458); Tests 10530 passed | 5 skipped (10535); 0 failed) capturing the turbo exit code explicitly and retaining the run dir. Status: pending. Risk: none. Commit: pending close-out.
+- T1 (S6) Route: gentle-ai-worker (then gentle-ai-verify). Directional description/guide for antisymmetric relation types (default `PRECEDES` + default antisymmetric types + stack-declared antisymmetric types), prompt tests, docs (`stack-ontology.mdx` etc.). Status: done. Risk: item 3 (mirrored prompt text). Commit: 2a6e189cbade3555ceac1cd7541da649169b558c.
+- T2 (S1, S2, S3, S4, S5) Route: gentle-ai-worker. Guard arm `inverted_ordering` + new `SemanticClassification` across the four exhaustive places + severity/band decision + contract surface (DTO/API/MCP/persisted rows/docs) + tests. Status: done. Risk: item 3 (contract change, own commit, independent `gentle-ai-verify`). Commit: 36b369cc5c25e8c0ad261825996606f202d0cfa2.
+- T3 (S7) Route: gentle-ai-verify. Whole-feature independent verification over the feature document and all `S#`; full gates (`tsc`, `typecheck:tests`, `typecheck:kg`, `typecheck:foundation`, `lint`, `FALLOW_BASE=75aa2968 fallow:ci`, `fallow:kg`, `build`) + FULL SUITE detached vs base `75aa2968` (expected base counts: Test Files 1454 passed | 4 skipped (1458); Tests 10530 passed | 5 skipped (10535); 0 failed) capturing the turbo exit code explicitly and retaining the run dir. Status: done. Risk: none. Verdict: PASS at verified head 2a6e189cbade3555ceac1cd7541da649169b558c (verification-only; see L7).
 
 ## Log
 
@@ -114,3 +114,17 @@ What was implemented: one canonical constant `ANTISYMMETRIC_DIRECTION` (`core/on
 Convention: (a) ONE canonical direction constant (`ANTISYMMETRIC_DIRECTION`) read by both the default description and the renderer, with the recognition phrase derived from it so the two cannot drift; (b) the generated direction sentence is emitted only for a DESCRIBED type declared in `antisymmetricRelationshipTypes`, and only when its description lacks the phrase (no doubling, no new declaration field); (c) an undescribed declaration still renders the prompt byte-identically (documented contract preserved); (d) no new content pins, only the existing legacy fixture line was updated for the new text.
 
 Evidence: RED 5 failed / 45 passed over the 3 focused files (phrase count 1 where 2 was asserted, in the strict, open and default-vocabulary suites); GREEN 5 files / 84 tests over the focused files, 9 files / 127 tests including the neighbouring ontology, stack-ontology and prompt-wiring suites; `tsc --noEmit` 0, `typecheck:kg` 0, `typecheck:foundation` 0, `typecheck:tests` 1 (the 2 known base entries, neither in a touched file), `lint` 9 base entries and none in a touched file, `fallow:ci` 0, `fallow:kg` 0.
+
+**L7** — T3 close-out (verification-only task, closes T3): independent whole-feature verifier evidence.
+
+Verdict: PASS on every `S#` (S1–S8). Verified head `2a6e189cbade3555ceac1cd7541da649169b558c`, base `75aa2968d12c1781f91ebaf85ed5ab72d6383b5c`; `git log --oneline 75aa2968..HEAD` = `2a6e189c` (T1) and `36b369cc` (T2); worktree clean; diff 32 files `+1285/−137`; no ratchet baseline touched.
+
+Gates (exact exits): `tsc --noEmit` exit 0; `typecheck:tests` exit 1 with only the 2 known base entries (`web-error-redaction.test.ts` 1 > baseline 0; `viewer-graph.test.ts` 11 -> 0); `typecheck:kg` exit 0 (876 files, 0 diagnostics); `typecheck:foundation` exit 0; `lint` exit 1 with only the 9 known base max-lines entries (none in changed files); `FALLOW_BASE=75aa2968 fallow:ci` exit 0, non-vacuous (32 files compared, 0 dead-code / 0 complexity / 0 duplication); `fallow:kg` exit 0; `build` exit 0.
+
+Full suite (gate of record, detached scratch, no concurrent vitest): `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//` — turbo exit code 0, `Tasks: 1 successful, 1 total`; Test Files 1455 passed | 4 skipped (1459); Tests 10566 passed | 5 skipped (10571); 0 failed; delta vs base `75aa2968` (1454 passed | 4 skipped (1458); 10530 passed | 5 skipped (10535)) = +1 passed file, +36 passed tests, skipped unchanged. Retained run dir: `/tmp/verify-u3-full3-W3bPxY/run2`.
+
+FAILED/SKIPPED/PENDING: none failing; the only non-zero exits are the documented base tolerances above (`typecheck:tests` 2 base entries, `lint` 9 base entries). UNPROVEN: remote push state (no network) — no push was performed.
+
+Note on verifier probe tests: the whole-feature verifier returned an optional durable probe test proposal (9 tests, S2/S3/S4/S6, verified green in scratch). It was NOT added: feature test adequacy was already met by the T1/T2 tests (the verifier confirmed no gap), and adding a test file after the gate-of-record full-suite run would change the verified head's full-suite evidence. Recorded here for the Manager.
+
+Next step: this docs-only close-out commit; feature branch `feat/inverted-ordering-class` left unpushed for the Manager.
