@@ -23,12 +23,16 @@
  *
  * ## What it deliberately does NOT do
  *
- * No evidence spans, no classification, no contradiction assessment, no audit rewrite: the
- * replacement re-declares the graph rows and nothing else. A later compile classifies them, exactly
- * as it classifies a first ingest. The two consolidation passes, their row mapping and the identity
- * resolver are the compile path's own (`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`,
- * `consolidationEntities`, `consolidationRelationships`, `resolveIdentityKeys`), so a replacement
- * cannot disagree with a compile about what a mention means or which predicate a row carries.
+ * No evidence spans, no classification, no contradiction assessment, no audit rewrite: inside the
+ * write transaction the replacement re-declares the graph rows and nothing else. What it DOES hand
+ * back is the change it made — the folded name → row id map, the relationship count and the
+ * identity keys it resolved — because the assessment and the classification of the affected
+ * document run AFTER that transaction committed (with no transaction open across the billed calls,
+ * as in a compile) and they need the very rows this declaration wrote. The two consolidation
+ * passes, their row mapping and the identity resolver are the compile path's own
+ * (`consolidateEntityRows`, `consolidateRelationshipRowsDetailed`, `consolidationEntities`,
+ * `consolidationRelationships`, `resolveIdentityKeys`), so a replacement cannot disagree with a
+ * compile about what a mention means or which predicate a row carries.
  */
 import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { chunkAndEmbed, extractGraphFromChunks } from "../../core/extraction.js";
@@ -127,6 +131,26 @@ function supportedSubjects(
 }
 
 /**
+ * What the declaration wrote, for the reconciliation that follows and the assessment after the
+ * commit.
+ *
+ * `supported` is the reconciler's input (what the new content still states); the other three are
+ * the change set's own report — the same three facts a compile hands its assessment and its
+ * classifier — so the post-commit step reads the rows this transaction wrote instead of asking a
+ * second query which rows exist now.
+ */
+export interface ReplacementDeclaration {
+  /** The subjects the new content states, keyed the two ways the reconciler reads them. */
+  readonly supported: SupportedSubjects;
+  /** Folded entity name → entity row id, for every entity this declaration touched. */
+  readonly entityIds: ReadonlyMap<string, string>;
+  /** How many relationship rows this declaration wrote. */
+  readonly writtenRelationships: number;
+  /** Folded entity name → identity key, the map the candidate refs and spans were built with. */
+  readonly identityKeys: ReadonlyMap<string, string>;
+}
+
+/**
  * Declares the new content's subjects for this document and answers what it supports (S3, S4).
  *
  * Writes only through the consolidation passes, which state their facts as events and project once;
@@ -136,14 +160,14 @@ function supportedSubjects(
  * @param stackId - Stack the document and its subjects belong to.
  * @param documentId - The document whose source was replaced.
  * @param extraction - What the new content declares.
- * @returns The subjects the new content supports, for the reconciliation that follows.
+ * @returns What the new content supports, and the change the declaration made.
  */
 export async function declareReplacement(
   tx: Database,
   stackId: string,
   documentId: string,
   extraction: ExtractionOutcome,
-): Promise<SupportedSubjects> {
+): Promise<ReplacementDeclaration> {
   const identityKeys = resolveIdentityKeys(extraction, await loadKnownIdentities(tx, stackId));
   const entityIds = await consolidateEntityRows(
     tx,
@@ -151,11 +175,16 @@ export async function declareReplacement(
     documentId,
     consolidationEntities(extraction, identityKeys),
   );
-  await consolidateRelationshipRowsDetailed(
+  const outcome = await consolidateRelationshipRowsDetailed(
     tx,
     stackId,
     consolidationRelationships(extraction),
     entityIds,
   );
-  return supportedSubjects(extraction, identityKeys);
+  return {
+    supported: supportedSubjects(extraction, identityKeys),
+    entityIds,
+    writtenRelationships: outcome.written,
+    identityKeys,
+  };
 }

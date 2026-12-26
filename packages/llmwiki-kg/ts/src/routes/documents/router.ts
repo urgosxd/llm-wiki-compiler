@@ -10,8 +10,12 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 
 import { requireApiKey, type ApiKeyMiddleware } from "../../auth.js";
+import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
+import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import { withRequestTransaction, withTransaction } from "../../db.js";
 import type { TransactionRunner, TransactionalHandler } from "../../db.js";
+import { classificationRuntime } from "../ingest/classify-stage.js";
+import type { ClassificationRuntime } from "../ingest/classify-stage.js";
 import { deleteDocument } from "./delete.js";
 import { getDocument } from "./get.js";
 import { listDocuments } from "./list.js";
@@ -52,6 +56,22 @@ export interface DocumentsRouterDependencies {
    * root injects the real read-only probe beside the updater.
    */
   readonly wikiSourceProbe?: WikiSourceProbe;
+  /**
+   * How the replacement route resolves the classification runtime of its post-commit assessment.
+   *
+   * Defaults to the environment's own answer ({@link classificationRuntime}), read per request — the
+   * same shape the compile router's `decisions` takes. A suite that turns the contradiction engine
+   * ON opens both JEV doors at once (one credential feeds both runtimes) and says which of the two it
+   * is exercising here, instead of stubbing an internal.
+   */
+  readonly classification?: () => ClassificationRuntime | undefined;
+  /**
+   * How the replacement route resolves the contradiction engine's runtime.
+   *
+   * Defaults to the environment's own answer ({@link contradictionRuntime}); post-commit assessment
+   * of an accepted Class II replacement is the only consumer.
+   */
+  readonly contradictions?: () => ContradictionRuntime | undefined;
 }
 
 const DEFAULT_DEPENDENCIES: DocumentsRouterDependencies = {
@@ -107,6 +127,8 @@ export function createDocumentsRouter(
       run: deps.run ?? withTransaction,
       wikiSourceUpdate,
       wikiSourceProbe,
+      ...(deps.classification === undefined ? {} : { classification: deps.classification }),
+      ...(deps.contradictions === undefined ? {} : { contradictions: deps.contradictions }),
     }),
   );
 

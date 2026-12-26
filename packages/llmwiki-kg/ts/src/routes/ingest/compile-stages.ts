@@ -26,17 +26,30 @@
  * The classification and the contradiction write share a transaction on purpose: a caller that
  * writes its own audit blob there keeps it atomic with the decisions that describe it, and a
  * finding is stored with the decisions about the same graph, or not at all.
+ *
+ * ## One body, two callers
+ *
+ * Since the in-place source replacement also classifies and assesses the affected document after
+ * its write committed, the two BODIES that do not depend on the compile's own prepared state are
+ * exported and shared: {@link classifySpansStage} (the decision stage over spans a caller already
+ * holds) and {@link persistCompileDecisions} (the one persistence transaction). The compile still
+ * goes through {@link classifyStage} and {@link commitStage}, which are thin wrappers over them, so
+ * the replacement path cannot classify the same assertion differently from a compile.
  */
 
 import type { Database } from "../../db.js";
+import type { TypeCatalog } from "../../core/catalog/types.js";
+import type { GraphChange } from "../../core/contradiction/types.js";
 import { reportedBaseUrl } from "../../core/jev/redact.js";
 import type { LintPhaseResults } from "../../core/lint/compile-lint.js";
 import { contradictionEvidenceFingerprint } from "../../core/lint/contradiction-evidence.js";
 import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
 import type { PersistedContradictionFindings } from "../../core/lint/contradiction-store.js";
 import { persistContradictionVerdicts } from "../../core/lint/contradiction-verdict-store.js";
+import type { ContradictionAssessment } from "../../core/lint/semantic-contradiction.js";
 import { buildClassificationAudit, buildUnconfiguredClassificationAudit } from "./audit.js";
 import type { ClassificationAudit } from "./audit.js";
+import type { CandidateSpan } from "./candidates.js";
 import { CLASSIFIER_VERSION, classifySpans, stateCounts } from "./classify-stage.js";
 import type { ClassificationOutcome, ClassificationRuntime } from "./classify-stage.js";
 import type { CompileChunksRequest, PreparedIngest } from "./compile-chunks.js";
@@ -52,24 +65,6 @@ export interface ClassificationStage {
 }
 
 /**
- * The decision stage over one prepared document, outside any transaction.
- *
- * @param prepared - What the candidate write produced.
- * @param runtime - The decision client and its configuration.
- * @returns The validated decisions.
- */
-async function classifyDocument(
-  prepared: PreparedIngest,
-  runtime: ClassificationRuntime,
-): Promise<ClassificationOutcome> {
-  return classifySpans({
-    spans: prepared.spans,
-    catalog: prepared.catalog,
-    runtime,
-  });
-}
-
-/**
  * The audit section for this run, in whichever of its two shapes applies.
  *
  * It is never absent: a deployment with no credential must be able to learn, from the
@@ -79,16 +74,16 @@ async function classifyDocument(
  *
  * @param outcome - What the decision stage produced, or `undefined` when skipped.
  * @param classification - The runtime, or `undefined` when unconfigured.
- * @param prepared - The run, for the candidate count the warning names.
+ * @param candidateCount - How many candidates the run left to decide.
  * @returns The validated section.
  */
 function classificationReport(
   outcome: ClassificationOutcome | undefined,
   classification: ClassificationRuntime | undefined,
-  prepared: PreparedIngest,
+  candidateCount: number,
 ): ClassificationAudit {
   if (outcome === undefined || classification === undefined) {
-    return buildUnconfiguredClassificationAudit({ candidateCount: prepared.spans.length });
+    return buildUnconfiguredClassificationAudit({ candidateCount });
   }
   return buildClassificationAudit({
     states: stateCounts(outcome),
@@ -97,6 +92,36 @@ function classificationReport(
     catalogVersion: outcome.catalogVersion,
     classifierVersion: CLASSIFIER_VERSION,
   });
+}
+
+/**
+ * The decision stage over already-built candidate spans, with nothing open.
+ *
+ * This is the ONE body both callers run: the compile, over the spans its candidate write produced,
+ * and the in-place source replacement, over the spans its committed declaration produced. A caller
+ * that holds the spans and the vocabulary its Stack resolved needs nothing else — the questions and
+ * the audit section are the same ones, so the two paths cannot classify the same assertion
+ * differently.
+ *
+ * @param spans - One span per candidate: the evidence stage's output.
+ * @param catalog - The catalog the questions are asked against.
+ * @param classification - The decision runtime, or `undefined` when unconfigured.
+ * @returns The decisions, the model, and the audit section for this run.
+ */
+export async function classifySpansStage(
+  spans: readonly CandidateSpan[],
+  catalog: TypeCatalog,
+  classification: ClassificationRuntime | undefined,
+): Promise<ClassificationStage> {
+  const outcome =
+    classification === undefined
+      ? undefined
+      : await classifySpans({ spans, catalog, runtime: classification });
+  return {
+    outcome,
+    jevModel: classification?.config.model ?? "",
+    report: classificationReport(outcome, classification, spans.length),
+  };
 }
 
 /**
@@ -111,19 +136,73 @@ export async function classifyStage(
   prepared: PreparedIngest,
   classification: ClassificationRuntime | undefined,
 ): Promise<ClassificationStage> {
-  const outcome =
-    classification === undefined ? undefined : await classifyDocument(prepared, classification);
-  return {
-    outcome,
-    jevModel: classification?.config.model ?? "",
-    report: classificationReport(outcome, classification, prepared),
-  };
+  return await classifySpansStage(prepared.spans, prepared.catalog, classification);
 }
 
 /** What tx2 committed, plus how many finding rows it stored on the way. */
 export interface CommitOutcome<TCommitted> {
   readonly committed: TCommitted;
   readonly stored: PersistedContradictionFindings;
+}
+
+/** One post-assessment persistence run: the decisions, the findings, and the audit's own versions. */
+export interface DecisionPersistenceRequest {
+  readonly stackId: string;
+  readonly catalogVersion: string;
+  readonly jevModel: string;
+  /** Folded entity name → entity row id, from the write that declared the candidates. */
+  readonly entityIds: ReadonlyMap<string, string>;
+  readonly spans: readonly CandidateSpan[];
+  readonly outcome: ClassificationOutcome | undefined;
+  /** What the assessment reported, or why it reported nothing. */
+  readonly assessment: ContradictionAssessment;
+  /** The change set the assessment judged, carried for the evidence fingerprint. */
+  readonly change: GraphChange;
+  readonly documentId?: string;
+}
+
+/**
+ * Everything the assessment and the decisions persist, in the caller's ONE transaction.
+ *
+ * The two callers are the compile (whose tx2 also carries its audit blob and payload) and the
+ * in-place source replacement (whose write transaction already committed): a finding is stored with
+ * the decisions about the same graph, or not at all, and that is as true for one path as the other.
+ * An empty finding list writes nothing and touches no row, which is what "not assessed" and
+ * "assessed, clean" both have to look like on this table.
+ *
+ * @param tx - The transaction the caller opened for this phase.
+ * @param request - The decisions, the assessment and what they are recorded against.
+ * @returns How many finding rows this call stored, and the blocks left open.
+ */
+export async function persistCompileDecisions(
+  tx: Database,
+  request: DecisionPersistenceRequest,
+): Promise<PersistedContradictionFindings> {
+  const { stackId, assessment } = request;
+  await persistClassification(
+    tx,
+    {
+      stackId,
+      catalogVersion: request.catalogVersion,
+      classifierVersion: CLASSIFIER_VERSION,
+      jevModel: request.jevModel,
+    },
+    request.entityIds,
+    request.spans,
+    request.outcome,
+  );
+  const assessed = assessment.kind === "assessed" ? assessment : undefined;
+  const stored = await persistContradictionFindings(
+    tx,
+    stackId,
+    assessed?.findings ?? [],
+    contradictionEvidenceFingerprint(request.change),
+    request.documentId,
+  );
+  // Every BILLED evaluation gets its row in THIS transaction, a withheld one included, so a
+  // rollback loses the audit trail with the findings it describes and the two cannot disagree.
+  await persistContradictionVerdicts(tx, stackId, assessed?.verdicts ?? []);
+  return stored;
 }
 
 /** The caller's own last step, declared by the seam's request and injected into tx2 here. */
@@ -150,25 +229,16 @@ export async function commitStage<TCommitted>(
   commitWith: CommitWith<TCommitted>,
 ): Promise<CommitOutcome<TCommitted>> {
   const { prepared, assessment, between, change } = phases;
-  const { params } = prepared;
-  await persistClassification(
-    tx,
-    {
-      stackId: params.stackId,
-      catalogVersion: prepared.catalogVersion,
-      classifierVersion: CLASSIFIER_VERSION,
-      jevModel: between.jevModel,
-    },
-    prepared.entityIds,
-    prepared.spans,
-    between.outcome,
-  );
-  // An empty list writes nothing and touches no row: what "not assessed" and "assessed, clean"
-  // both have to look like on this table.
-  const assessed = assessment.kind === "assessed" ? assessment : undefined;
-  const stored = await persistContradictionFindings(tx, params.stackId, assessed?.findings ?? [], contradictionEvidenceFingerprint(change), params.docId);
-  // Every BILLED evaluation gets its row in THIS transaction, a withheld one included, so a
-  // rollback loses the audit trail with the findings it describes and the two cannot disagree.
-  await persistContradictionVerdicts(tx, params.stackId, assessed?.verdicts ?? []);
+  const stored = await persistCompileDecisions(tx, {
+    stackId: prepared.params.stackId,
+    catalogVersion: prepared.catalogVersion,
+    jevModel: between.jevModel,
+    entityIds: prepared.entityIds,
+    spans: prepared.spans,
+    outcome: between.outcome,
+    assessment,
+    change,
+    documentId: prepared.params.docId,
+  });
   return { committed: await commitWith(tx, prepared, between.report), stored };
 }

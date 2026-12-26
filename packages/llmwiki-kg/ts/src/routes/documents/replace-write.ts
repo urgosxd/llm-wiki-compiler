@@ -48,6 +48,7 @@ import type { Database } from "../../db.js";
 import { persistChunks } from "../ingest/compile-chunks.js";
 import type { ReplacementExtraction } from "../ingest/replace-extraction.js";
 import { declareReplacement } from "../ingest/replace-extraction.js";
+import type { ReplacementDeclaration } from "../ingest/replace-extraction.js";
 import { SourceNotUpdatableError } from "./replace-error.js";
 import type { ReplacementTarget } from "./replace-target.js";
 import type { WikiSourceOutcome, WikiSourceUpdate } from "./replace-wiki-source.js";
@@ -84,6 +85,14 @@ export interface ReplacementOutcome {
   readonly chunks: number;
   readonly retiredEdges: readonly RetiredEdgeRef[];
   readonly wikiSource: WikiSourceOutcome;
+  /**
+   * What the declaration wrote, for the assessment and classification that run after this commit.
+   *
+   * Carried on the outcome because the write transaction is GONE by the time those phases run, and
+   * the rows it named are the change set the assessment judges: a second query answering "which
+   * rows exist now" would be a different snapshot of a table other writers share.
+   */
+  readonly declaration: ReplacementDeclaration;
 }
 
 /**
@@ -183,7 +192,7 @@ export async function writeReplacement(
   await persistChunks(tx, chunks);
   await deleteSurplusChunks(tx, target, chunks.length);
   await forgetExtractedChunkLedger(tx, target.stackId, target.storagePath);
-  const supported = await declareReplacement(
+  const declaration = await declareReplacement(
     tx,
     target.stackId,
     target.documentId,
@@ -193,7 +202,7 @@ export async function writeReplacement(
     tx,
     target.stackId,
     target.documentId,
-    supported,
+    declaration.supported,
     REPLACE_ACT,
   );
   await updateDocumentContent(tx, write);
@@ -204,5 +213,5 @@ export async function writeReplacement(
     write.content,
   );
   const wikiSource = await finishReplacement(write, wikiUpdated);
-  return { chunks: chunks.length, retiredEdges: reconciled.retiredEdges, wikiSource };
+  return { chunks: chunks.length, retiredEdges: reconciled.retiredEdges, wikiSource, declaration };
 }

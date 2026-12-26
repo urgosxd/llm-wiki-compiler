@@ -459,6 +459,33 @@ const WIKI_SOURCE_STATES = ["updated", "not_linked", "unchanged"] as const;
 export type WikiSourceState = (typeof WIKI_SOURCE_STATES)[number];
 
 /**
+ * The two states the additive `assessment` member can carry (S2).
+ *
+ * A deployment with a configured contradiction engine or classifier that FAILED is `failed`; a
+ * measurement that ran is `succeeded`. A deployment that configured neither has nothing to report at
+ * all, so the member is ABSENT there — the same meaning `undefined` keeps everywhere else in this
+ * surface: NOT MEASURED, never "judged and clear".
+ */
+const REPLACE_ASSESSMENT_STATUSES = ["succeeded", "failed"] as const;
+
+/** The published union of {@link REPLACE_ASSESSMENT_STATUSES}. */
+export type ReplaceAssessmentStatus = (typeof REPLACE_ASSESSMENT_STATUSES)[number];
+
+/**
+ * The outcome of the post-replacement assessment and classification of the affected document (S2).
+ *
+ * `findingsCreated` is the count of contradiction finding rows the assessment actually stored, and
+ * it is ABSENT when no engine ran (an unconfigured engine measures nothing, and an optional field
+ * means unknown rather than zero). `error` is present only on the `failed` arm and carries the
+ * bounded cause sentence of the failure that was caught.
+ */
+export const ReplaceAssessment = z.object({
+  status: z.enum(REPLACE_ASSESSMENT_STATUSES),
+  findingsCreated: pydanticInt().optional(),
+  error: pydanticString().optional(),
+});
+
+/**
  * Response shape for `PUT /stacks/:stackId/documents/:documentId` only (S2, S4).
  *
  * `documentId` is the SAME id the caller named — a replacement never mints a second document — and
@@ -468,6 +495,12 @@ export type WikiSourceState = (typeof WIKI_SOURCE_STATES)[number];
  * the reconciliation reports them; an empty array is the ordinary answer. `wikiSourceUpdated` and
  * `wikiSource` close the body: they state what the act did to the document's wiki corpus row, and
  * they are APPENDED so every field before them keeps its position.
+ *
+ * `assessment` is the last APPENDED member and is OPTIONAL: a Class II replacement runs the
+ * assessment and classification of the affected document after its write committed and publishes
+ * their outcome here, while the same-hash no-op — which runs neither — and a deployment that
+ * configured neither runtime omit the member entirely and keep the body byte-identical to the one
+ * every earlier client was built against.
  *
  * The camelCase names are the contract's own, matching the supersede route's payloads rather than
  * the snake_case document rows: this is a new route and S2 fixed its body.
@@ -479,6 +512,7 @@ export const DocumentReplaceResponse = z.object({
   retiredEdges: z.array(RetiredEdgeRef),
   wikiSourceUpdated: z.boolean(),
   wikiSource: z.enum(WIKI_SOURCE_STATES),
+  assessment: ReplaceAssessment.optional(),
 });
 
 // ============================================================
@@ -840,6 +874,8 @@ export type StackCreateDto = z.infer<typeof StackCreate>;
 export type StackUpdateDto = z.infer<typeof StackUpdate>;
 export type StackResponseDto = z.infer<typeof StackResponse>;
 export type DocumentResponseDto = z.infer<typeof DocumentResponse>;
+export type ReplaceAssessmentDto = z.infer<typeof ReplaceAssessment>;
+export type DocumentReplaceResponseDto = z.infer<typeof DocumentReplaceResponse>;
 export type AKSSourceDto = z.infer<typeof AKSSource>;
 export type AKSClassificationDto = z.infer<typeof AKSClassification>;
 export type AKSEntityDto = z.infer<typeof AKSEntity>;

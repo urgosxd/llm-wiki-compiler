@@ -1901,7 +1901,8 @@ multipart parsing (`parseUploadForm`) and the same size bound (`MAX_UPLOAD_BYTES
     { "from": "alpha", "to": "gamma", "type": "CAUSES", "polarity": null, "modality": null }
   ],
   "wikiSourceUpdated": true,
-  "wikiSource": "updated"
+  "wikiSource": "updated",
+  "assessment": { "status": "succeeded", "findingsCreated": 1 }
 }
 ```
 
@@ -1913,13 +1914,21 @@ multipart parsing (`parseUploadForm`) and the same size bound (`MAX_UPLOAD_BYTES
 | `retiredEdges` | array | the relationships this act retired, in the deterministic claim order (`from`, `to`, `type`, `polarity nulls first`, `modality nulls first`); `[]` when none |
 | `wikiSourceUpdated` | boolean | `true` only when `wikiSource` is `"updated"`. PRESENT on every `200` — a real replacement and the same-hash no-op alike — and on NO refusal |
 | `wikiSource` | `"updated"`, `"not_linked"`, or `"unchanged"` | what this act did to the document's own `wiki.source_documents` row — see **The wiki corpus** below |
+| `assessment` | object, OPTIONAL | the outcome of the post-replacement assessment and classification of the affected document — see **The post-replacement assessment** below. PRESENT only on an accepted **Class II** replacement of a deployment that configured the contradiction engine or the classifier; ABSENT on the same-hash no-op, on a Class I replacement, on every refusal, and on a deployment that configured neither runtime |
+| `assessment.status` | `"succeeded"` or `"failed"` | whether the post-commit step ran to a result; `failed` is reported on a `200` because the replacement has already committed |
+| `assessment.findingsCreated` | integer, OPTIONAL | how many contradiction finding rows the assessment actually stored — present only when an engine ran, so an unconfigured engine answers no count rather than `0` |
+| `assessment.error` | string, OPTIONAL | on `failed` only: the bounded, scrubbed cause sentence of the failure that was caught |
 
 Schemas, quoted (`packages/llmwiki-kg/ts/src/dto.ts`): `RetiredEdgeRef`
 (`{from, to, type, polarity: nullable, modality: nullable}`), `WIKI_SOURCE_STATES`
-(`["updated", "not_linked", "unchanged"]`, `dto.ts:456`) and `DocumentReplaceResponse`
-(`{documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource}`,
-`dto.ts:475-482`). `from` and `to` are entity **identity keys**, never row uuids. The two
-`wikiSource*` members are APPENDED, so every earlier member keeps its position.
+(`["updated", "not_linked", "unchanged"]`, `dto.ts:456`), `ReplaceAssessment`
+(`{status: "succeeded" | "failed", findingsCreated?: int, error?: string}`, `dto.ts:482-486`) and
+`DocumentReplaceResponse`
+(`{documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource, assessment?}`,
+`dto.ts:508-516`). `from` and `to` are entity **identity keys**, never row uuids. The two
+`wikiSource*` members are APPENDED, so every earlier member keeps its position, and `assessment`
+is APPENDED after them and OPTIONAL, so a deployment that reports nothing keeps the body
+byte-identical to the six-member one.
 
 **The wiki corpus, in the PUT's own transaction.** The wiki compile reads its OWN corpus
 (`wiki.source_documents`), not the graph's document rows, so an accepted replacement also carries
@@ -1943,7 +1952,7 @@ the visible truth of that:
 
 The wiring is injected rather than imported: the replace route takes a `WikiSourceUpdate`
 collaborator (`packages/llmwiki-kg/ts/src/routes/documents/replace-wiki-source.ts`) that runs inside
-the write transaction (`replace-write.ts:200-205`) and a read-only `WikiSourceProbe` that runs
+the write transaction (`replace-write.ts:209-214`) and a read-only `WikiSourceProbe` that runs
 inside the read transaction (`replace-target.ts`). The API host composition root
 (`packages/api/src/host/server.ts:587`) injects both the real updater
 (`updateSourceDocumentContent`) and the real probe (`hasLiveSourceDocument`,
@@ -1953,6 +1962,54 @@ upload document, and the probe answers `false`, so a Class II source replacement
 `409 source_not_updatable` because there is nowhere to persist the bytes. `not_linked` is
 therefore a Class I outcome ONLY; a successful Class II replacement always answers
 `wikiSource: "updated"`.
+
+**The post-replacement assessment (Class II).** An accepted replacement of a **Class II**
+(source/text) document re-extracts its graph rows in the write transaction above, so its findings
+would otherwise have to wait for a second call. After that transaction COMMITS, and with no
+transaction open, the route runs the same three phases a compile runs after its own write
+(`packages/llmwiki-kg/ts/src/routes/documents/replace-assessment.ts`):
+
+1. the semantic contradiction assessment of the change the write declared
+   (`assessCommittedContradictions`, over the entity rows and relationship count the declaration
+   reported, with the Stack's own catalog as the node rules' vocabulary and its declared
+   antisymmetric relationship types);
+2. the decision stage over the candidate spans that declaration produced
+   (`classifySpansStage`, the compiler's own body);
+3. ONE write transaction storing the classification, the findings the assessment reported and the
+   verdicts it recorded (`persistCompileDecisions`, the compile's own tx2 seam).
+
+Nothing here is a second engine or a second classifier: the rows are the ones the replacement's own
+declaration wrote, and every question is asked by the module that owns the rule.
+
+- **`assessment` is ADDITIVE and OPTIONAL.** It is present only when the deployment configured at
+  least one of the two runtimes (the contradiction engine through `LLMWIKI_CONTRADICTION_ENGINE` plus
+  a credential, or the classifier through the same credential alone). A deployment that configured
+  neither measures nothing, writes nothing and omits the member, so the body stays the six-member one.
+- **`status: "succeeded"`** with `findingsCreated` when the engine ran: `findingsCreated` is the
+  count of finding rows actually stored, not a projected number. A configured engine that is off
+  leaves `findingsCreated` absent rather than `0`: an optional field means unknown, never zero.
+- **`status: "failed"`** with `error` when the assessment reported a failure (a vendor that
+  refused, timed out or exhausted its budget, an assessment step that could not complete), when a
+  phase of this step threw, or when the deployment's JEV environment cannot even be READ — a
+  malformed value such as `LLMWIKI_JEV_CLASSIFICATION_NO_MATCH_BELOW=2` makes `parseJevConfig` throw
+  `JevConfigError`, and the two runtime factories are resolved inside the guarded step precisely so
+  that this configuration fault is reported here instead of becoming a 5xx after the committed
+  replacement. The PUT **still answers `200`** with the replacement applied, because
+  the write transaction has already committed, and the caught failure is also logged to stderr —
+  scrubbed through `redactEnvSecrets` and bounded to 200 characters plus `…`. A failed assessment is
+  never reported as `findingsCreated: 0`, and never turns the answer into a 5xx.
+- **The same-hash no-op runs none of it.** Its `200` keeps the exact six-member body with no
+  `assessment` member, no engine call and no classification row: nothing was replaced, so there is
+  nothing to re-assess.
+- **A Class I upload replacement is unchanged.** Only a Class II source document runs the
+  post-commit step, so a Class I body never carries `assessment`.
+- **No refusal carries `assessment`.** Every refusal is decided before the write and before this
+  step, exactly as the refusal table below states.
+
+One limitation, stated rather than hidden: the post-commit step runs no deterministic lint verdict
+and can open no refusal, because the replacement has already committed. A grave (`HIGH`) judgement
+stored here is answered the way any other finding is — through
+`POST /stacks/:stackId/contradiction-blocks/:token/resolve` — and never withholds the replacement.
 
 **Refusals.** Every refusal is decided before any write and leaves the stored bytes, the
 `stack_documents` row, the `document_chunks` rows, the projection, `graph_events` and the wiki
@@ -1996,7 +2053,8 @@ the answer is `200` with nothing written, `chunks` equal to the current stored c
 graph row, no log event and no wiki corpus row moves, and no provider is called, so a repeated PUT
 is idempotent. This holds for BOTH classes: a same-hash Class II replacement is a `200` no-op with
 `wikiSource: "unchanged"` and does not consult the live-wiki-row probe, because there is nothing to
-persist.
+persist. It also runs NO assessment and NO classification, and its body carries no `assessment`
+member even on a deployment whose engine is configured and reachable.
 
 **An accepted replacement**, in the order it happens:
 
@@ -2143,7 +2201,7 @@ These share the ingest story and live on the reachable surfaces. They are **not*
 | Surface | Method | Path | Handler | Why it is adjacent, not ingest |
 | --- | --- | --- | --- | --- |
 | KG | POST | `/stacks/:stackId/documents` | `routes/documents/router.ts:87` (`uploadDocument`) | the upload that produces the `doc_id` phase one needs |
-| KG | PUT | `/stacks/:stackId/documents/:documentId` | `routes/documents/router.ts:105` (`createReplaceHandler`, `routes/documents/replace.ts:279`) | replaces a source in place — new bytes, new chunks, new extraction, and the matching `wiki.source_documents` row in the same transaction — and reconciles what the document no longer states (§6.3). A correction of an ingested source, not an ingest step |
+| KG | PUT | `/stacks/:stackId/documents/:documentId` | `routes/documents/router.ts:126` (`createReplaceHandler`, `routes/documents/replace.ts:382`) | replaces a source in place — new bytes, new chunks, new extraction, and the matching `wiki.source_documents` row in the same transaction — and reconciles what the document no longer states (§6.3). A correction of an ingested source, not an ingest step |
 | KG | POST | `/stacks/:stackId/reclassify` | `routes/reclassify/router.ts:167` | re-decides rows an earlier ingest wrote |
 | KG | POST | `/stacks/:stackId/classification-log/prune` | `routes/classification-log/router.ts:261` | administrative retention bound for ingest failure history |
 | KG | POST | `/stacks/:stackId/synthesize-descriptions` | `routes/synthesize/router.ts:52` | description backfill, not ingest |

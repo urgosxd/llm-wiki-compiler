@@ -21,6 +21,11 @@
  *    200 always reports `wikiSource: "updated"`; when no live row exists (or the injected default
  *    port answers `false`) the route refuses `409 source_not_updatable` before the provider runs,
  *    and the same refusal rolls back a write whose corpus row vanished after the probe.
+ * 5. ASSESS — for a Class II source document ONLY, and with NO transaction open: the assessment
+ *    and the classification of the AFFECTED DOCUMENT (`replace-assessment.ts`), so the findings
+ *    appear without a second call. Their outcome is the additive, optional `assessment` member of
+ *    the 200 body; a failure there is reported on that member and logged, NEVER turned into a 5xx,
+ *    because the replacement has already committed.
  *
  * ## Why the route opens its own transactions instead of taking `wrap`
  *
@@ -32,20 +37,27 @@
  * ## The same-hash no-op
  *
  * If the replacement bytes hash to the document's current `source_hash`, the request is not a
- * replacement at all: nothing is written, no chunk is touched, no provider is called, and the answer
- * is the current stored chunk count with an empty `retiredEdges`. A client that retries a PUT it is
- * unsure about therefore cannot re-extract, re-retire or re-embed anything.
+ * replacement at all: nothing is written, no chunk is touched, no provider is called, no assessment
+ * runs (the `assessment` member stays absent), and the answer is the current stored chunk count
+ * with an empty `retiredEdges`. A client that retries a PUT it is unsure about therefore cannot
+ * re-extract, re-retire, re-embed or re-assess anything.
  */
 import type { NextFunction, Request, Response } from "express";
 
 import type { UploadedFile } from "../../core/files.js";
+import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
+import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import { truncateForExtraction, textOfBytes } from "../ingest/request.js";
 import type { ReplacementExtraction } from "../ingest/replace-extraction.js";
 import { extractReplacement } from "../ingest/replace-extraction.js";
 import type { TransactionRunner } from "../../db.js";
-import { DocumentReplaceResponse, type WikiSourceState } from "../../dto.js";
+import { classificationRuntime } from "../ingest/classify-stage.js";
+import type { ClassificationRuntime } from "../ingest/classify-stage.js";
+import type { ReplaceAssessmentDto, WikiSourceState } from "../../dto.js";
+import { DocumentReplaceResponse } from "../../dto.js";
 import type { RetiredEdgeRef } from "../../core/document-reconciliation.js";
 import { sendValidationError } from "./params.js";
+import { assessReplacement } from "./replace-assessment.js";
 import {
   sendReplaceRefusal,
   sourceNotUpdatableRefusal,
@@ -140,12 +152,17 @@ async function extractFor(
 /**
  * The 200 body: the DTO validated at the boundary, in its declared key order.
  *
+ * `assessment` is the last member and only present when the post-commit step had something to
+ * measure: the same-hash no-op and a deployment that configured neither runtime keep the body
+ * byte-identical to the one every earlier client was built against.
+ *
  * @param res - The response to write.
  * @param documentId - The document that was replaced (or was already identical).
  * @param sourceHash - The SHA-256 of the stored bytes.
  * @param chunks - The stored chunk count the body reports.
  * @param retiredEdges - The relationships this act retired, in the reconciliation's order.
  * @param wikiSource - What happened to the document's wiki corpus row.
+ * @param assessment - The post-commit assessment's outcome, or `undefined` when none was measured.
  */
 function sendReplaced(
   res: Response,
@@ -154,6 +171,7 @@ function sendReplaced(
   chunks: number,
   retiredEdges: readonly RetiredEdgeRef[],
   wikiSource: WikiSourceState,
+  assessment?: ReplaceAssessmentDto,
 ): void {
   res.status(200).json(
     DocumentReplaceResponse.parse({
@@ -163,8 +181,44 @@ function sendReplaced(
       retiredEdges,
       wikiSourceUpdated: wikiSource === "updated",
       wikiSource,
+      ...(assessment === undefined ? {} : { assessment }),
     }),
   );
+}
+
+/**
+ * The post-commit assessment of the affected document, for a Class II source document only.
+ *
+ * Runs AFTER the replacement's write transaction committed, with no transaction open, and never
+ * rejects: a failure of this step is reported on the 200 body rather than raised. The runtime
+ * FACTORIES are handed over unresolved on purpose — reading the JEV environment can throw on a
+ * malformed value, and that throw must be caught by the guarded step, never escape as a 5xx after
+ * the replacement committed.
+ *
+ * @param target - What the read transaction resolved.
+ * @param extracted - What the provider stage produced.
+ * @param outcome - What the committed write declared.
+ * @param deps - The injected collaborators, which carry the two runtime factories.
+ * @returns The member to publish, or `undefined` when nothing was measured or the class is I.
+ */
+async function postCommitAssessment(
+  target: ReplacementTarget,
+  extracted: ReplacementExtraction,
+  outcome: ReplacementOutcome,
+  deps: ReplaceDocumentDependencies,
+): Promise<ReplaceAssessmentDto | undefined> {
+  if (target.documentClass !== "source") return undefined;
+  return await assessReplacement({
+    stackId: target.stackId,
+    documentId: target.documentId,
+    run: deps.run,
+    declaration: outcome.declaration,
+    extraction: extracted.extraction,
+    chunks: extracted.chunks,
+    ontology: target.ontology,
+    resolveClassification: deps.classification ?? classificationRuntime,
+    resolveContradictions: deps.contradictions ?? contradictionRuntime,
+  });
 }
 
 /**
@@ -198,20 +252,44 @@ async function writeAccepted(
 }
 
 /**
- * The accepted replacement: decode the bytes, run the provider stage, then the write transaction.
+ * Answers the accepted replacement's 200 body.
+ *
+ * @param res - The response to write.
+ * @param target - What the read transaction resolved.
+ * @param outcome - What the committed write produced.
+ * @param assessment - The post-commit assessment's outcome, or `undefined` when none was measured.
+ */
+function sendAccepted(
+  res: Response,
+  target: ReplacementTarget,
+  outcome: ReplacementOutcome,
+  assessment: ReplaceAssessmentDto | undefined,
+): void {
+  sendReplaced(
+    res,
+    target.documentId,
+    target.sourceHash,
+    outcome.chunks,
+    outcome.retiredEdges,
+    outcome.wikiSource,
+    assessment,
+  );
+}
+
+/**
+ * The accepted replacement: decode the bytes, run the provider stage, then the write transaction,
+ * then the post-commit assessment of the affected document.
  *
  * @param res - The response.
  * @param file - The validated replacement file.
  * @param target - What the read transaction resolved.
- * @param run - How this deployment opens the write transaction.
- * @param wikiSourceUpdate - The wiki-corpus collaborator the router resolved.
+ * @param deps - The injected runner and wiki-corpus collaborators.
  */
 async function acceptedReplacement(
   res: Response,
   file: UploadedFile,
   target: ReplacementTarget,
-  run: TransactionRunner,
-  wikiSourceUpdate: WikiSourceUpdate,
+  deps: ReplaceDocumentDependencies,
 ): Promise<void> {
   const decoded = await decodedReplacement(res, file.data);
   if (decoded === undefined) return;
@@ -219,7 +297,14 @@ async function acceptedReplacement(
   if (extracted === undefined) return;
   let outcome: ReplacementOutcome | undefined;
   try {
-    outcome = await writeAccepted(run, target, file, extracted, decoded.fullText, wikiSourceUpdate);
+    outcome = await writeAccepted(
+      deps.run,
+      target,
+      file,
+      extracted,
+      decoded.fullText,
+      deps.wikiSourceUpdate,
+    );
   } catch (error: unknown) {
     // A provider-shape fault the PERSISTING boundary refused (a vector the column cannot store) is
     // the same refusal the provider stage answers; the transaction rolled back, so nothing is stored.
@@ -232,14 +317,8 @@ async function acceptedReplacement(
     sendReplaceRefusal(res, sourceNotUpdatableRefusal(target.documentId));
     return;
   }
-  sendReplaced(
-    res,
-    target.documentId,
-    target.sourceHash,
-    outcome.chunks,
-    outcome.retiredEdges,
-    outcome.wikiSource,
-  );
+  const assessment = await postCommitAssessment(target, extracted, outcome, deps);
+  sendAccepted(res, target, outcome, assessment);
 }
 
 /**
@@ -279,13 +358,7 @@ async function replaceDocument(
     );
     return;
   }
-  await acceptedReplacement(
-    res,
-    prepared.prepared.file,
-    resolution.target,
-    deps.run,
-    deps.wikiSourceUpdate,
-  );
+  await acceptedReplacement(res, prepared.prepared.file, resolution.target, deps);
 }
 
 /** The injected collaborators the replacement route needs. */
@@ -305,6 +378,16 @@ export interface ReplaceDocumentDependencies {
    * answers `false` so a deployment with no wiki corpus refuses Class II with `source_not_updatable`.
    */
   readonly wikiSourceProbe: WikiSourceProbe;
+  /**
+   * How the route resolves the classification runtime of the post-commit step; absent falls back to
+   * the environment's own answer ({@link classificationRuntime}), read per request.
+   */
+  readonly classification?: () => ClassificationRuntime | undefined;
+  /**
+   * How the route resolves the contradiction engine's runtime; absent falls back to the
+   * environment's own answer ({@link contradictionRuntime}), read per request.
+   */
+  readonly contradictions?: () => ContradictionRuntime | undefined;
 }
 
 /**
