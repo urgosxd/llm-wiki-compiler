@@ -1,0 +1,114 @@
+# contradiction-force-rejected-autoretire
+
+**Branch:** `fix/contradiction-force-rejected-autoretire` · **Base:** `main` @ `348ed53f0ea53a62a6f8043147c742dd736c98a5`
+
+Single component repo (`llm-wiki-compiler`); no push, core `test-wiki-agent` FROZEN, ratchet baselines intact, never `--no-verify`/`HUSKY=0`.
+
+## Specs
+
+S1. Verbatim, assignment scope + Contexto verificado + Cambio 1 PRESENTACION:
+
+```text
+Project assignment for branch fix/contradiction-force-rejected-autoretire:
+
+Implement UNIT DE FIX (3 cambios + tests rojos + ODD + gates + suite) en llm-wiki-compiler. Base: **`main` @ `348ed53f0ea53a62a6f8043147c742dd736c98a5`**. Rama nueva propia, **sin push**, core `test-wiki-agent` FROZEN, baselines de ratchet intactos, nunca `--no-verify`/`HUSKY=0`, no generic graph mutation, `graph_events` append-only, no CRUD directo en `ontology_*`. Verificar cada file:line antes de tocar; si algo difiere, STOP y reportar. K = `packages/llmwiki-kg/ts/src`.
+
+## Contexto verificado (recon de codigo + prod read-only)
+- Finding HIGH real en prod (`kgf:4acc7b0ba18e3941`): `direct_contradiction` por dos aristas `CONTAINS` mismo from(6ce1524c 'MoSCoW Priority for User Stories') -> to(e245a21b 'HU-13 is Should'), mismo doc, **polarity positive vs negative** (modality ambas asserted), ambas **`ontology_verdict=rejected` (`SUBJECT_TYPE_NOT_IN_DOMAIN`, tipo ofensor DOCUMENT)** pero vivas; el message se veia identico porque `statementOf` no muestra el force.
+- `guards.ts:555,570,577-578` (`sameObject` = `claimA.objectId === claimB.objectId`; `isOpposed` `:323` sobre `OPPOSED_MODALITY_POLARITY_PAIRS` `guards.ts:244-251`); `candidates.ts:239-243` (`visitOfPair` exige force opuesto; aristas identicas no disparan); `candidates.ts:526` (same-object only).
+- `statementOf` `K/core/lint/semantic-contradiction.ts:122-127`; `messageOf` `:165-172`; segundo formateo `:257`; `findingOf` `:196`.
+- Scan/filtro: `neighbourhood-on-transaction.ts:128-140`, `candidates.ts` (`visitOfPair :239-243`, `pairKey :186-200`); multivalued suprime en `evaluate.ts:568,597-598`; persist `compile-stages.ts:195`; upsert `contradiction-store.ts:203-238`, `:415,429-430`; estados `:147-155`; resolve route `stacks.ts:692` / `stacks-contradictions.ts:170`; GET `stacks.ts:691` -> `stacks-contradictions.ts:141,154` -> `contradiction-store.ts:593`; HIGH blocks `contradiction-store.ts:501`, `mcp/contradiction-blocks.ts:249`; `stored-contradictions.ts:185` (solo HIGH).
+- Stack de prod: ontologia declarada, `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` con PART_OF; epistemologia: la supresion multi-valorado y el cap ya funcionan — NO romperlos.
+
+## Cambios requeridos
+### 1. PRESENTACION — `statementOf` muestra el force
+`statementOf` (`K/core/lint/semantic-contradiction.ts:122-127`) debe mostrar **modality/polarity** cuando dos aserciones difieren en eso — p.ej. `"S" CONTAINS "O" [negative/asserted]` (o formato que elijas, consistente con `messageOf :165-172` y el otro formateo `:257`). Criterio: dos aristas que difieren solo en force NO deben renderizar texto identico; las que coinciden en force pueden quedar iguales o con el force (elegi y documenta). Actualizar TODOS los tests/pins de prosa/message exacto que se rompan; documentar en `docs/ingest-api-contract.md`/health si aplica; **verificar que no se rompe la prosa pineada del consumidor/Pair si la hay** (buscar pins del string `makes two assertions`).
+```
+
+S2. Verbatim, Cambio 2 SCAN:
+
+```text
+### 2. SCAN — excluir aristas `ontology_verdict=rejected`
+Excluir del scan de contradicciones las aristas con `ontology_verdict=rejected` (evaluar TODAS las rejected, no solo `SUBJECT_TYPE_NOT_IN_DOMAIN`, y documentar la decision). Encontrar el/los lugares donde se traen/filtran las aristas del scan (`neighbourhood-on-transaction.ts:128-140` / `candidates.ts` / SQL) y agregar el filtro ahi (preferir el punto mas temprano: el SQL o el filter de aristas vivas). **Test rojo:** par `CONTAINS` con objeto tipo DOCUMENT fuera de domain, aristas `rejected` positive+negative (como el caso prod) **NO genera candidatos ni findings ni verdicts**; par con aristas aceptadas (`ontology_verdict` null/accepted) SI. Borde: arista rejected no debe afectar el pairing de otras aristas validas del mismo sujeto.
+```
+
+S3. Verbatim, Cambio 3 AUTO-RETIRO:
+
+```text
+### 3. AUTO-RETIRO de findings que ya no son candidatos
+Al terminar el assessment (`persist compile-stages.ts:195` / `contradiction-store.ts:203-238`), los findings `reported` de ese stack cuyo par **ya no es candidato** (aristas retiradas/rejected, o par ahora suprimido por multi-valorado/exclusivo) deben **dejar de figurar como `reported`**: disenar la transicion de status y `resolved_at` (p.ej. status `auto_retired` o `superseded`, con historico conservado — NO borrar filas). Criterios:
+- `GET /stacks/:id/contradictions` (`contradiction-store.ts:593`) y la UI deben reflejarlo como **no-pendiente** (documentar el contrato: campo status nuevo y si se filtra/ordena); **revisar el CHECK de la tabla** (`db/schema.sql` en `kg_contradiction_findings.status`) — si necesita migracion para un literal nuevo, agregar migration registrada en `scripts/apply-schemas.sh` + `schema.sql` + registry (y justificar); si preferis reusar un estado existente, justificar.
+- Los **HIGH blocks** de findings auto-retirados no deben quedar abiertos (`contradiction-store.ts:501`, `mcp/contradiction-blocks.ts:249`), ni las preguntas/contested.
+- **Test rojo:** finding `reported` + aristas rejected/o par multi-valorado -> tras re-assess queda auto-retirado (historico conservado, `resolved_at` seteado); finding con par vigente queda `reported`. Borde: findings de otros stacks intactos; re-assess no re-abre un auto-retirado si el par sigue no-candidato (idempotente); findings **resueltos a mano** (`resolve`) NO se pisan; un finding auto-retirado cuyo par vuelve a ser candidato: decidir (documentar) y pinear con test.
+```
+
+S4. Verbatim, Cambio 4 ODD, tests, gates, suite + Reporte:
+
+```text
+### 4. ODD, tests, gates, suite
+- Feature doc `odd/tasks/<slug>.md` (Specs `S#` citando este contrato, Tasks, **`## Pair` addendum** con los 3 cambios + status de auto-retiro, Log L1 = este pedido verbatim); census si algun pin lo exige; close-out.
+- Tests primero (RED observado por cada uno de los 3), GREEN, luego gates: `tsc --noEmit`, `typecheck:foundation`, `typecheck:kg`, `typecheck:tests` (solo 2 base), `lint` (exactamente 9 base, ninguna en archivos tocados), `FALLOW_BASE=348ed53f corepack pnpm run fallow:ci` (0 introduced), `fallow:kg`, `build`.
+- **FULL SUITE** con paridad vs `348ed53f` (**Test Files 1471 passed | 4 skipped (1475); Tests 10632 passed | 5 skipped (10637); 0 failed**) — capturar turbo exit a archivo, run dir retenido; comando turbo `//#test`.
+- **Verifier independiente** (Risk item 3: nuevo status/contrato en findings, filtro de scan, cambio de message; y cualquier migracion). Commits en slices con Conventional Commit; el ultimo cierra la feature. No push.
+
+Reporte: branch + HEAD sha, commits, `diff --stat`, RED/GREEN por cambio, gates, full suite + run dir + turbo exit + paridad, **semantica exacta de auto-retiro (status literal, resolved_at, efectos en GET/blocks/MCP, migracion si la hubo)**, FAILED/SKIPPED/UNPROVEN, Risk.
+```
+
+## Pair
+
+Status auto-retiro: pending design (T4)
+
+Single component repo: `llm-wiki-compiler` (core `test-wiki-agent` is FROZEN and out of scope for this branch). This Pair addendum records the 3 changes and the auto-retiro status.
+
+- **Change 1 — PRESENTACION (T2, S1):** `statementOf` shows modality/polarity when two assertions differ in force, consistent with `messageOf` and the second formatter; prose/message pins and docs updated.
+- **Change 2 — SCAN (T3, S2):** the contradiction scan excludes edges with `ontology_verdict=rejected` (all rejection reasons, not only `SUBJECT_TYPE_NOT_IN_DOMAIN`); accepted/null edges keep pairing.
+- **Change 3 — AUTO-RETIRO (T4, S3):** `reported` findings of the stack whose pair is no longer a candidate stop being `reported` after assessment (status transition + `resolved_at`, history kept, no row deletion; HIGH blocks, questions and contested closed). Status literal and migration decision are pending design (T4) and will be recorded here.
+
+## Tasks
+
+| Task | Spec | Route | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S4 | gentle-ai-worker | done | pending close-out — create feature contract (this task) |
+| T2 | S1 | gentle-ai-worker | pending | pending close-out — statementOf shows modality/polarity force |
+| T3 | S2 | gentle-ai-worker | pending | pending close-out — scan excludes ontology_verdict=rejected edges |
+| T4 | S3 | gentle-ai-worker | pending | pending close-out — auto-retire findings whose pair is no longer a candidate |
+| T5 | S4 | gentle-ai-worker | pending | pending close-out — RED/GREEN evidence + all static gates + full suite parity |
+| T6 | S4 | gentle-ai-verify | pending | pending close-out — independent feature verification (Risk item 3) |
+| T7 | S4 | gentle-ai-worker | pending | pending close-out — close-out fill SHAs/verdicts (docs-only) |
+
+## Log
+
+L1. Verbatim assignment request:
+
+```text
+Project assignment for branch fix/contradiction-force-rejected-autoretire:
+
+Implement UNIT DE FIX (3 cambios + tests rojos + ODD + gates + suite) en llm-wiki-compiler. Base: **`main` @ `348ed53f0ea53a62a6f8043147c742dd736c98a5`**. Rama nueva propia, **sin push**, core `test-wiki-agent` FROZEN, baselines de ratchet intactos, nunca `--no-verify`/`HUSKY=0`, no generic graph mutation, `graph_events` append-only, no CRUD directo en `ontology_*`. Verificar cada file:line antes de tocar; si algo difiere, STOP y reportar. K = `packages/llmwiki-kg/ts/src`.
+
+## Contexto verificado (recon de codigo + prod read-only)
+- Finding HIGH real en prod (`kgf:4acc7b0ba18e3941`): `direct_contradiction` por dos aristas `CONTAINS` mismo from(6ce1524c 'MoSCoW Priority for User Stories') -> to(e245a21b 'HU-13 is Should'), mismo doc, **polarity positive vs negative** (modality ambas asserted), ambas **`ontology_verdict=rejected` (`SUBJECT_TYPE_NOT_IN_DOMAIN`, tipo ofensor DOCUMENT)** pero vivas; el message se veia identico porque `statementOf` no muestra el force.
+- `guards.ts:555,570,577-578` (`sameObject` = `claimA.objectId === claimB.objectId`; `isOpposed` `:323` sobre `OPPOSED_MODALITY_POLARITY_PAIRS` `guards.ts:244-251`); `candidates.ts:239-243` (`visitOfPair` exige force opuesto; aristas identicas no disparan); `candidates.ts:526` (same-object only).
+- `statementOf` `K/core/lint/semantic-contradiction.ts:122-127`; `messageOf` `:165-172`; segundo formateo `:257`; `findingOf` `:196`.
+- Scan/filtro: `neighbourhood-on-transaction.ts:128-140`, `candidates.ts` (`visitOfPair :239-243`, `pairKey :186-200`); multivalued suprime en `evaluate.ts:568,597-598`; persist `compile-stages.ts:195`; upsert `contradiction-store.ts:203-238`, `:415,429-430`; estados `:147-155`; resolve route `stacks.ts:692` / `stacks-contradictions.ts:170`; GET `stacks.ts:691` -> `stacks-contradictions.ts:141,154` -> `contradiction-store.ts:593`; HIGH blocks `contradiction-store.ts:501`, `mcp/contradiction-blocks.ts:249`; `stored-contradictions.ts:185` (solo HIGH).
+- Stack de prod: ontologia declarada, `LLMWIKI_CONTRADICTION_MULTI_VALUED_PREDICATES` con PART_OF; epistemologia: la supresion multi-valorado y el cap ya funcionan — NO romperlos.
+
+## Cambios requeridos
+### 1. PRESENTACION — `statementOf` muestra el force
+`statementOf` (`K/core/lint/semantic-contradiction.ts:122-127`) debe mostrar **modality/polarity** cuando dos aserciones difieren en eso — p.ej. `"S" CONTAINS "O" [negative/asserted]` (o formato que elijas, consistente con `messageOf :165-172` y el otro formateo `:257`). Criterio: dos aristas que difieren solo en force NO deben renderizar texto identico; las que coinciden en force pueden quedar iguales o con el force (elegi y documenta). Actualizar TODOS los tests/pins de prosa/message exacto que se rompan; documentar en `docs/ingest-api-contract.md`/health si aplica; **verificar que no se rompe la prosa pineada del consumidor/Pair si la hay** (buscar pins del string `makes two assertions`).
+### 2. SCAN — excluir aristas `ontology_verdict=rejected`
+Excluir del scan de contradicciones las aristas con `ontology_verdict=rejected` (evaluar TODAS las rejected, no solo `SUBJECT_TYPE_NOT_IN_DOMAIN`, y documentar la decision). Encontrar el/los lugares donde se traen/filtran las aristas del scan (`neighbourhood-on-transaction.ts:128-140` / `candidates.ts` / SQL) y agregar el filtro ahi (preferir el punto mas temprano: el SQL o el filter de aristas vivas). **Test rojo:** par `CONTAINS` con objeto tipo DOCUMENT fuera de domain, aristas `rejected` positive+negative (como el caso prod) **NO genera candidatos ni findings ni verdicts**; par con aristas aceptadas (`ontology_verdict` null/accepted) SI. Borde: arista rejected no debe afectar el pairing de otras aristas validas del mismo sujeto.
+### 3. AUTO-RETIRO de findings que ya no son candidatos
+Al terminar el assessment (`persist compile-stages.ts:195` / `contradiction-store.ts:203-238`), los findings `reported` de ese stack cuyo par **ya no es candidato** (aristas retiradas/rejected, o par ahora suprimido por multi-valorado/exclusivo) deben **dejar de figurar como `reported`**: disenar la transicion de status y `resolved_at` (p.ej. status `auto_retired` o `superseded`, con historico conservado — NO borrar filas). Criterios:
+- `GET /stacks/:id/contradictions` (`contradiction-store.ts:593`) y la UI deben reflejarlo como **no-pendiente** (documentar el contrato: campo status nuevo y si se filtra/ordena); **revisar el CHECK de la tabla** (`db/schema.sql` en `kg_contradiction_findings.status`) — si necesita migracion para un literal nuevo, agregar migration registrada en `scripts/apply-schemas.sh` + `schema.sql` + registry (y justificar); si preferis reusar un estado existente, justificar.
+- Los **HIGH blocks** de findings auto-retirados no deben quedar abiertos (`contradiction-store.ts:501`, `mcp/contradiction-blocks.ts:249`), ni las preguntas/contested.
+- **Test rojo:** finding `reported` + aristas rejected/o par multi-valorado -> tras re-assess queda auto-retirado (historico conservado, `resolved_at` seteado); finding con par vigente queda `reported`. Borde: findings de otros stacks intactos; re-assess no re-abre un auto-retirado si el par sigue no-candidato (idempotente); findings **resueltos a mano** (`resolve`) NO se pisan; un finding auto-retirado cuyo par vuelve a ser candidato: decidir (documentar) y pinear con test.
+### 4. ODD, tests, gates, suite
+- Feature doc `odd/tasks/<slug>.md` (Specs `S#` citando este contrato, Tasks, **`## Pair` addendum** con los 3 cambios + status de auto-retiro, Log L1 = este pedido verbatim); census si algun pin lo exige; close-out.
+- Tests primero (RED observado por cada uno de los 3), GREEN, luego gates: `tsc --noEmit`, `typecheck:foundation`, `typecheck:kg`, `typecheck:tests` (solo 2 base), `lint` (exactamente 9 base, ninguna en archivos tocados), `FALLOW_BASE=348ed53f corepack pnpm run fallow:ci` (0 introduced), `fallow:kg`, `build`.
+- **FULL SUITE** con paridad vs `348ed53f` (**Test Files 1471 passed | 4 skipped (1475); Tests 10632 passed | 5 skipped (10637); 0 failed**) — capturar turbo exit a archivo, run dir retenido; comando turbo `//#test`.
+- **Verifier independiente** (Risk item 3: nuevo status/contrato en findings, filtro de scan, cambio de message; y cualquier migracion). Commits en slices con Conventional Commit; el ultimo cierra la feature. No push.
+
+Reporte: branch + HEAD sha, commits, `diff --stat`, RED/GREEN por cambio, gates, full suite + run dir + turbo exit + paridad, **semantica exacta de auto-retiro (status literal, resolved_at, efectos en GET/blocks/MCP, migracion si la hubo)**, FAILED/SKIPPED/UNPROVEN, Risk.
+```
+
+L2. T1 closed by gentle-ai-worker (S4, feature contract creation). Slice boundary: DOC-ONLY creation of `odd/tasks/contradiction-force-rejected-autoretire.md` — no source, test, or other document touched, no commit made (`Commit: pending close-out`). Structural readback observed: header present with title, branch `fix/contradiction-force-rejected-autoretire`, and base `main` @ `348ed53f0ea53a62a6f8043147c742dd736c98a5`; `## Specs` S1-S4 verbatim blocks concatenate byte-identically to the L1 assignment block (`specs join == log: True`); `## Pair` contains `Status auto-retiro: pending design (T4)`; `## Tasks` table has T1..T7; `## Log` had only L1 before this entry. Next step: T2 implementation (S1, `statementOf` shows modality/polarity force).
