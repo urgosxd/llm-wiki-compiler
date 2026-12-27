@@ -412,7 +412,7 @@ nothing. `lintKgStack` composes the verdict by calling `lintVerdict`
 read — it filters on `threatOf(finding) === "HIGH"`
 (`packages/foundation/src/lint-verdict.ts:117`) — so a `HIGH`, from whichever producer declares one
 next, is `review`, and the gate answers it as this route's 409 (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#refuse-unless-clear`; status at
-`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). The fixture still proves the mechanism
+`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:233`). The fixture still proves the mechanism
 without inventing a rule to reach it: `lint-verdict.test.ts` supplies the declaring finding, and
 `packages/api/src/host/wiki-hold-path-proof.test.ts` drives the refusal over real rows with a
 tier-lifted finding. One exemption is stated rather than hidden: a Stack whose

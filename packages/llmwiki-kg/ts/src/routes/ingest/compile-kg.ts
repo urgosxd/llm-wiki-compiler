@@ -21,9 +21,12 @@
  * A document the read stage cannot compile is `skipped`, never failed, and carries the additive
  * `reason` that explains it: `no_chunks` when it has no stored chunk rows, `no_document_row` when its
  * document row was not found (mapped from `document-missing`, unreachable for a listed live
- * document). Any other document failure is caught, reported as `failed` with its error, and the
- * loop continues with the remaining documents. A Stack with zero live `stack_documents` rows
- * answers `200` with `documents: []` and zero totals — there is no separate empty mode.
+ * document). A `no-chunks` read attempts the provider-free HEAL first (`healDocumentChunks`): when a
+ * live wiki corpus row matches the document's stored identity, its chunk rows are re-created with
+ * the host chunker and the compile continues as if they had always been there. Any other document
+ * failure is caught, reported as `failed` with its error, and the loop continues with the remaining
+ * documents. A Stack with zero live `stack_documents` rows answers `200` with `documents: []` and
+ * zero totals — there is no separate empty mode.
  *
  * ## Envelope
  *
@@ -47,12 +50,12 @@ import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import type { TransactionRunner } from "./compile-chunks.js";
 import {
   persistedFindingCount,
-  readDocumentForCompile,
   runDocumentCompile,
 } from "./compile-document-core.js";
 import type { DocumentCompileRead } from "./compile-document-core.js";
 import { sendCompileBusy, sendCompileError } from "./compile-error-envelope.js";
 import { generationProviderRefusal } from "./generation-provider.js";
+import { readForCompileWithHeal } from "./heal-chunks.js";
 import {
   CompileKgDocument,
   CompileKgResult,
@@ -277,7 +280,7 @@ async function compileOneDocument(
     synthesizeDescriptions: null,
   };
   try {
-    const read = await context.run((tx) => readDocumentForCompile(tx, params));
+    const read = await context.run((tx) => readForCompileWithHeal(tx, params));
     if (read.kind !== "ready") return skippedEntryFor(doc, read, elapsed(started));
     const compiled = await runDocumentCompile({
       read,

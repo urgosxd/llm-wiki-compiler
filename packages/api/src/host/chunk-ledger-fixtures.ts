@@ -31,7 +31,10 @@
  * key, so the key is the one argument a call can get wrong and a `401` makes that visible.
  */
 import { writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { sql } from "drizzle-orm";
+import type { DatabaseHandle } from "@repo/foundation";
 import { expect } from "vitest";
 import type { HostWorld, WireAnswer } from "./retraction-harness.js";
 
@@ -137,6 +140,28 @@ async function deleteDocument(
   return { status: res.status, text: await res.text() };
 }
 
+/** POST the whole-stack KG compile, carrying the credential its door demands. */
+async function compileKg(world: Addressable, apiKey: string): Promise<WireAnswer> {
+  const res = await WIRE_FETCH(`${world.origin}/stacks/${world.stackId}/compile-kg`, {
+    method: "POST",
+    headers: { "x-api-key": apiKey },
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+/** POST one document's KG compile, carrying the credential its door demands. */
+async function compileDocument(
+  world: Addressable,
+  docId: string,
+  apiKey: string,
+): Promise<WireAnswer> {
+  const res = await WIRE_FETCH(
+    `${world.origin}/stacks/${world.stackId}/documents/${docId}/compile`,
+    { method: "POST", headers: { "x-api-key": apiKey } },
+  );
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
 /** One request shape per door, over one listener, carrying the credential that door demands. */
 export interface LedgerWire {
   /** POST one ingest body, ordinary or `retract: true`. */
@@ -155,11 +180,15 @@ export interface LedgerWire {
     docId: string,
     apiKey?: string,
   ): Promise<{ readonly status: number; readonly text: string }>;
+  /** POST the whole-stack KG compile for the world's Stack. */
+  compileKg(world: Addressable, apiKey: string): Promise<WireAnswer>;
+  /** POST one document's KG compile. */
+  compileDocument(world: Addressable, docId: string, apiKey: string): Promise<WireAnswer>;
 }
 
 /** The suite's wire: one definition of every request a door makes. */
 export function createLedgerWire(): LedgerWire {
-  return { postIngest, graphOf, documentsOf, deleteDocument };
+  return { postIngest, graphOf, documentsOf, deleteDocument, compileKg, compileDocument };
 }
 
 /**
@@ -171,7 +200,7 @@ export function createLedgerWire(): LedgerWire {
  * @param repeats - How many answers to queue.
  * @returns The world, the absolute path of every file, and the first one's ledger identity.
  */
-async function bootLedgerWorld(
+export async function bootLedgerWorld(
   prefix: string,
   files: Readonly<Record<string, string>>,
   answer: unknown,
@@ -249,14 +278,19 @@ export async function graphWithNodes(
   return graph;
 }
 
-/** Replace the extraction double's queue, so a RE-ingest is answered by ITS own graph. */
-export async function rearmLedgerExtraction(answer: unknown, repeats: number): Promise<void> {
+/** Replace the extraction double's queue, so a later phase is answered by ITS own graph. */
+export async function armExtraction(answers: readonly unknown[]): Promise<void> {
   const { installFetchStub, setToolResponse, uninstallFetchStub } = await import(
     "../../../llmwiki-kg/ts/src/core/extraction-harness.js"
   );
   uninstallFetchStub();
   installFetchStub();
-  setToolResponse(Array.from({ length: repeats }, () => answer));
+  setToolResponse(answers);
+}
+
+/** Replace the extraction double's queue with one answer repeated, as a re-ingest needs. */
+export async function rearmLedgerExtraction(answer: unknown, repeats: number): Promise<void> {
+  await armExtraction(Array.from({ length: repeats }, () => answer));
 }
 
 /** Uninstall the provider doubles, then release every host and scratch root a case left. */
@@ -267,4 +301,96 @@ export async function cleanupLedgerWorlds(): Promise<void> {
   const { cleanupRetractionHosts } = await import("./retraction-harness.js");
   uninstallFetchStub();
   await cleanupRetractionHosts();
+}
+
+/** One `document_chunks` row as the heal suites compare it, embedding rendered as text. */
+export interface PersistedChunk {
+  readonly chunkIndex: number;
+  readonly content: string;
+  readonly contentHash: string;
+  readonly tokenCount: number | null;
+  readonly chunkerStrategy: string;
+  readonly embedding: string | null;
+}
+
+/** Opens the fixture database, runs one transaction bound to `stackId`, and closes the handle. */
+async function onTenant(stackId: string, work: (tx: DatabaseHandle) => Promise<void>): Promise<void> {
+  const { withDatabase } = await import("./retraction-harness.js");
+  await withDatabase((db) =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('app.stack_id', ${stackId}, true)`);
+      await work(tx);
+    }),
+  );
+}
+
+/** Every live document id of a Stack, in the compile's listed order. */
+export async function liveDocumentIds(stackId: string): Promise<readonly string[]> {
+  const { withDatabase } = await import("./retraction-harness.js");
+  const rows = await withDatabase((db) =>
+    db.execute<{ id: string }>(sql`
+      select id from stack_documents
+      where stack_id = ${stackId} and forgotten_at is null and superseded_at is null
+      order by ingested_at, id
+    `),
+  );
+  return rows.map((row) => row.id);
+}
+
+/** The chunk columns a heal must recreate for one document, ordered by `chunk_index`. */
+export async function persistedChunksOf(
+  stackId: string,
+  documentId: string,
+): Promise<readonly PersistedChunk[]> {
+  const { withDatabase } = await import("./retraction-harness.js");
+  const rows = await withDatabase((db) =>
+    db.execute<Record<string, unknown>>(sql`
+      select chunk_index, content, content_hash, token_count, chunker_strategy,
+             embedding::text as embedding
+      from document_chunks
+      where stack_id = ${stackId} and document_id = ${documentId}
+      order by chunk_index
+    `),
+  );
+  return rows.map((row) => ({
+    chunkIndex: Number(row["chunk_index"]),
+    content: String(row["content"]),
+    contentHash: String(row["content_hash"]),
+    tokenCount: row["token_count"] === null ? null : Number(row["token_count"]),
+    chunkerStrategy: String(row["chunker_strategy"]),
+    embedding: row["embedding"] === null ? null : String(row["embedding"]),
+  }));
+}
+
+/** Deletes every chunk row of one document, manufacturing a legacy document. */
+export async function removeChunkRows(stackId: string, documentId: string): Promise<void> {
+  await onTenant(stackId, async (tx) => {
+    await tx.execute(sql`
+      delete from document_chunks where stack_id = ${stackId} and document_id = ${documentId}
+    `);
+  });
+}
+
+/** Inserts a live document row that has no wiki corpus row and no chunk rows. */
+export async function insertSourcelessDocument(stackId: string): Promise<string> {
+  const id = randomUUID();
+  await onTenant(stackId, async (tx) => {
+    await tx.execute(sql`
+      insert into stack_documents (id, stack_id, filename, storage_path, size_bytes, source_hash)
+      values (${id}, ${stackId}, 'orphan.txt', ${`uploads/${stackId}/${id}.txt`}, 12, ${randomUUID()})
+    `);
+  });
+  return id;
+}
+
+/** Declares a Stack ontology, so an absent `ontology_contract` resolves to `open`. */
+export async function declareWorldOntology(stackId: string, relation: string): Promise<void> {
+  await onTenant(stackId, async (tx) => {
+    await tx.execute(sql`
+      update stacks set ontology = jsonb_build_object(
+        'entityTypes', jsonb_build_array('DOCUMENTO'),
+        'relationshipTypes', jsonb_build_array(${relation}::text)
+      ) where id = ${stackId}
+    `);
+  });
 }

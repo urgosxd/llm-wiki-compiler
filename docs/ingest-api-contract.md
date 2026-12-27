@@ -982,6 +982,13 @@ rows in place and never duplicates them. `embedding` is written `NULL`: the host
 vector, so vector readers (`where embedding is not null`) keep their current view. A body that is
 empty or whitespace-only yields no chunks, and a compile with no chunks writes no document row.
 
+A document ingested BEFORE this write existed holds no `document_chunks` rows; the two compile
+routes heal it lazily (`healDocumentChunks`, `packages/llmwiki-kg/ts/src/routes/ingest/heal-chunks.ts`;
+see §6.2 and §6.4). The heal is not a second ingest writer: it reads the document's live
+`wiki.source_documents` row joined on `storage_path = source_identity` (same `stack_id`, live rows
+only, no hash match), re-chunks the recovered body with the same host chunker, writes `embedding`
+NULL and calls no provider.
+
 `source_hash` is a **content-derived column, not the identity**, and its preimage still differs
 between the producers that write it: the compiler hashes `source | NUL | body`, while upload (§6) and
 `PUT` (§6.3) hash the raw bytes. Neither digest addresses anything.
@@ -1736,21 +1743,44 @@ export const CompileQuery = z.object({
   dry_run: pydanticBoolean().optional(),
 });
 ```
-(`models.ts:199-201`; read only by this route — parsed by `parseDryRun` at `compile.ts:330-338`,
-called from `readCompileRequest` at `:388`)
+(`models.ts:199-201`; read only by this route — parsed by `parseDryRun` at `compile.ts:383-391`,
+called from `readCompileRequest` at `:441`)
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
 | all §6.1 fields | — | — | — | — | `request.ts:169-198` |
-| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:330-338` (`parseDryRun`), read at `:388`, details concatenated at `:391-397` |
+| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:383-391` (`parseDryRun`), read at `:441`, details concatenated at `:443-448` |
 
-**Document compile lock.** After the read stage and the plan/cap checks, the route takes the
-document's compile lock through the shared non-blocking advisory-lock module (`core/compile-lock.ts`;
-`runLockedCompile`, `compile.ts:509-523`). A key already held answers `409`
-`{"error":{"code":"busy","message":"another compile is in progress"}}` before any provider
-call or write, and the lock is released in `finally`; a whole-stack compile (§6.4) holds the same
-per-document key. That `409 busy` body is the one shape on this route that uses the contract
-`{error:{code,message}}` envelope instead of `{detail}`.
+**Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
+through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
+`compile.ts:614-636`) **before** its read stage, so a key already held answers `409`
+`{"error":{"code":"busy","message":"another compile is in progress"}}` before anything is read or
+healed and before any provider call or write — the lock is released in `finally`. A whole-stack
+compile (§6.4) holds the same per-document key. That `409 busy` body is the one shape on this route
+that uses the contract `{error:{code,message}}` envelope instead of `{detail}`.
+
+**The legacy heal (`heal-chunks.ts`).** A `no-chunks` read is not answered at once: the route first
+attempts the provider-free heal (`packages/llmwiki-kg/ts/src/routes/ingest/heal-chunks.ts`, whose
+shared seam `readForCompileWithHeal` the whole-stack route uses; this route composes
+`planChunkHeal` and `writeChunkHeal` itself, `readHealingLegacy` at `compile.ts:306-320`). The join
+is the identity pair the API already publishes — `stack_documents.storage_path =
+wiki.source_documents.source_identity` for the same `stack_id`, with LIVE rows on both sides
+(`forgotten_at is null`, `superseded_at is null`, `retracted_at is null`) and never a hash match.
+The seed text is the corpus row's full markdown with `buildDocument`'s leading frontmatter block and
+its trailing newline stripped, which recovers the body the host ingest chunked; it is re-chunked
+deterministically with the AUTHORITATIVE host chunker (`splitText` defaults, `countTokens`, SHA-256
+hex per chunk, `chunker_strategy: "sentence"`), written with `embedding` NULL and `on conflict
+(document_id, chunk_index) do update`. The heal calls no embedding or extraction provider and costs
+no request.
+
+**A refused request writes nothing.** Because the heal is PLANNED first and written only after the
+extraction-request budget passes, an over-cap request answers `413` with zero `document_chunks` rows
+created, and a held compile lock answers `409 busy` with zero rows created. `409` for no chunks is
+therefore still answered only when no live corpus row matches or the recovered body yields no chunk
+— with the SAME prose `detail` body below, unchanged, and no machine-readable reason. A deployment
+without the wiki schema (`42P01`) is treated as no source match, never a `500`. A `?dry_run=true`
+request heals nothing (a dry run writes no stored row), so a legacy document it cannot plan without
+writing keeps this `409`.
 
 **Success `200` (real run):** `CompileResult` (`models.ts:179-208`) — note `chunks_read` instead of
 `chunks_created`, and no `truncated`. The nine keys `CompileCore` declares come first, in this order,
@@ -1866,7 +1896,7 @@ write — and the body's `code` is what separates the third: the verdict gate ro
 this one left them stored.
 
 **Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:220-226`), never refused for cost —
-the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:415-447`):
+the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:468-500`):
 
 ```json
 { "dry_run": true, "planned_chunks": 12, "planned_chat_requests": 12, "cap": 1000, "would_refuse": false }
@@ -1881,13 +1911,13 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `runLockedCompile`, `compile.ts:509-523` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `compileDocument`, `compile.ts:624-630` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
 | `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:201-206` | **Must branch** | Nothing |
-| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
-| `500` | `{"detail":"<cap problem>"}` | `compile.ts:206` (`INVALID_CAP_STATUS`), sent at `:422` | Fatal (deployment defect) | Nothing |
-| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:198` (`OVER_CAP_STATUS`), sent at `:444` inside the try/catch at `:437-446` | **Must branch** — raise the cap or ingest less | Nothing |
-| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:214`, `:497`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
-| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:576-579` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
+| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `compile.ts:256-263`, sent at `:350-356` after the heal attempt | **Must branch** — run phase one first | Nothing |
+| `500` | `{"detail":"<cap problem>"}` | `compile.ts:225` (`INVALID_CAP_STATUS`), sent at `:475` | Fatal (deployment defect) | Nothing |
+| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:217` (`OVER_CAP_STATUS`), sent at `:497` inside the try/catch at `:490-499` | **Must branch** — raise the cap or ingest less | Nothing |
+| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:233`, `:550`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
+| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:590-593` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 
@@ -2131,6 +2161,18 @@ duplicate it. The request carries no `ontology_contract` or `synthesize_descript
 the conditional contract default applies (open for a Stack that declared an ontology, strict for
 one that declared none).
 
+**Legacy heal.** Before a document is skipped, a `no-chunks` read attempts the provider-free heal
+§6.2 documents (`readForCompileWithHeal`, then `healDocumentChunks`): a live document whose chunk
+rows are missing is re-populated from its live `wiki.source_documents` row (join
+`stack_id` + `source_identity = stack_documents.storage_path`, live rows only, never a hash match)
+with the authoritative host chunker (`splitText` defaults, `countTokens`, SHA-256 hex,
+`chunker_strategy: "sentence"`), `embedding` NULL, `on conflict (document_id, chunk_index) do
+update`. No provider is called and no request is billed; a deployment without the wiki schema
+(`42P01`) is treated as no source match. When the heal writes rows the compile continues on them
+and, if all else is well, reports the document `compiled`; when no live corpus row matches or the
+recovered body yields no chunk, the entry stays `skipped` with `reason: "no_chunks"`. A second run
+is idempotent: the rows already exist, so no heal is attempted and no duplicate row is written.
+
 **Locks.** A new non-blocking, session-scoped PostgreSQL advisory lock module
 (`packages/llmwiki-kg/ts/src/core/compile-lock.ts`) supplies the Stack and per-document keys. The
 whole-stack run takes the Stack key plus every live document's key before compiling anything; a
@@ -2172,12 +2214,13 @@ written):
   `"no_document_row"` — and never `error`. `reason` is PRESENT ONLY on a skipped entry: a compiled or
   failed entry omits the key rather than sending it `null`. The key sits last in the declared order,
   after `error`, so every key that existed before keeps its place.
-- `reason` names the two ways the read stage cannot compile a document. `"no_chunks"` is
-  `readDocumentForCompile`'s `no-chunks` answer: the document has no stored `document_chunks` rows
-  (an un-ingested document, or one whose empty or whitespace-only body persisted no chunk).
-  `"no_document_row"` is its `document-missing` answer, MAPPED FROM `failed` TO `skipped` with this
-  reason: a listed live document always has its `stack_documents` row, so the branch is unreachable
-  over HTTP today and exists for a caller holding a stale id.
+- `reason` names the two ways the read stage cannot compile a document AFTER the legacy heal was
+  attempted. `"no_chunks"` is `readDocumentForCompile`'s `no-chunks` answer: the document has no
+  stored `document_chunks` rows (an un-ingested document, or one whose empty or whitespace-only body
+  persisted no chunk), and the heal found no live corpus row or no chunk in it. `"no_document_row"`
+  is its `document-missing` answer, MAPPED FROM `failed` TO `skipped` with this reason: a listed live
+  document always has its `stack_documents` row, so the branch is unreachable over HTTP today and
+  exists for a caller holding a stale id. A `document-missing` read never attempts a heal.
 - `totals` carries NO per-reason counters: it keeps exactly `documents`, `compiled`, `skipped`,
   `failed`, `findingsCreated` and `durationMs`, and `totals.skipped` already counts every skipped
   entry whatever its reason.
@@ -2199,9 +2242,11 @@ written):
 empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route
 persists and cannot invent them."}` (`noStoredChunksDetail`, `compile.ts`). It carries **no
 machine-readable reason**: no `detail.reason` field and no `"no_chunks"` string anywhere in the
-body. That shape is deliberately unchanged, so `compile-kg`'s machine-readable `documents[].reason`
-has no counterpart on §6.2: a client that needs to branch on why nothing was compiled reads the
-enum here and, on §6.2, can branch on the `409` status alone.
+body. That shape is deliberately unchanged — and it is the SAME body a failed heal earns, so a
+legacy document with no live corpus row reads exactly as it did before the heal existed — so
+`compile-kg`'s machine-readable `documents[].reason` has no counterpart on §6.2: a client that needs
+to branch on why nothing was compiled reads the enum here and, on §6.2, can branch on the `409`
+status alone.
 
 **Refusals.** This route answers the contract `{error:{code,message}}` envelope; the sibling KG
 routes keep `{detail}`:
@@ -2327,7 +2372,7 @@ finding, and which one a caller sees depends on the door it came through:
 1. **The KG compile route refuses structurally, and it cannot be resolved.**
    `POST /stacks/:stackId/documents/:doc_id/compile` answers
    `409 {"detail": "<sentence>"}` — no `code`, no `pending`, no token
-   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:576-579` sends it, and the gate's throw happens
+   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:550` sends it, and the gate's throw happens
    INSIDE the write transaction — `refuseUnlessClear` in
    `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts` — so the whole write is rolled back). The sentence names the
    finding's `kgf:` id, its rule, `HIGH threat`, its subject and the rule's own message, and offers

@@ -190,7 +190,7 @@ and calls no linter: it chunks and embeds (`pipeline.ts:174`), writes the chunk 
 second request whose transaction boundaries belong to `lintCompile`
 (`core/lint/compile-lint.ts:146-151`): tx1 writes the graph, then evaluates the verdict and may
 throw (`:148-149`), which rolls tx1 back, and the route maps that refusal to `409`
-(`routes/ingest/compile.ts:214` `const VERDICT_REFUSED_STATUS = 409;`, `:497`). The third route,
+(`routes/ingest/compile.ts:233` `const VERDICT_REFUSED_STATUS = 409;`, `:550`). The third route,
 `POST /stacks/:stackId/compile-kg`, runs that same compile phase for every live document of the
 Stack sequentially (`routes/ingest/compile-kg.ts`); it does not add a second lint path. Separately,
 a post-commit `HIGH` contradiction withholds at `409` and **keeps** its rows
@@ -622,7 +622,7 @@ nothing (`api.ts:585-587` documents both).
 | operation | how it is reached | why internal |
 |---|---|---|
 | `POST /stacks/:stackId/documents/:doc_id/ingest` | KG Express router (`routes/ingest/router.ts:192`), API-key guarded (`:190` `router.use(deps.apiKey)`) | `x-internal: true` in the OpenAPI artifact (5 occurrences, `docs/openapi/ingest.openapi.json`) |
-| `POST /stacks/:stackId/documents/:doc_id/compile` | KG Express router (`:196`) | same; this is where `lintCompile` → `lintKgStack` gate runs (`compile-chunks.ts:400`). Since T1 of `recompile-all-kg` it also takes the per-document compile lock and answers `409 {error:{code:"busy",message:"another compile is in progress"}}` when it is held (`compile.ts:509-523`). |
+| `POST /stacks/:stackId/documents/:doc_id/compile` | KG Express router (`:196`) | same; this is where `lintCompile` → `lintKgStack` gate runs (`compile-chunks.ts:400`). Since T1 of `recompile-all-kg` it also takes the per-document compile lock and answers `409 {error:{code:"busy",message:"another compile is in progress"}}` when it is held (`compile.ts:614-636`). |
 | `POST /stacks/:stackId/compile-kg` | KG Express router (`:199`), same API-key guard | same; runs the identical compile phase (and its `lintCompile` gate) once per live document through `compile-document-core.ts` |
 | `runIngestJob` | `packages/wiki/src/services/ingest/jobs/run.ts:505` (exported, called only by `api.ts:254`) | function, not a route |
 | `ingestDimensions` | `packages/wiki/src/dimensions/coordinator.ts:1189` (exported) | function |

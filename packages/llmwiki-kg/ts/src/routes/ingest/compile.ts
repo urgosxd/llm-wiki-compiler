@@ -34,6 +34,24 @@
  *    the chunk rows — is not part of that seam at all, because these chunks are already
  *    stored and this route holds no embedding to write.
  *
+ * ## The legacy heal, and where it stops
+ *
+ * A live document with zero chunk rows is healed before the refusal: when a live
+ * `wiki.source_documents` row matches its stored identity, the rows the host ingest would have
+ * written are re-created deterministically, with no provider call and no embedding, and the compile
+ * proceeds on them (see `./heal-chunks.ts`). With no live corpus row the route keeps the EXISTING
+ * `409` prose `detail` body unchanged — there is no machine-readable reason on this route. A
+ * `?dry_run=true` request heals nothing: a dry run writes no stored row, so a legacy document it
+ * cannot plan without writing keeps the same refusal it always had.
+ *
+ * ## A refused request writes nothing (S3, S8)
+ *
+ * Two stages sit AHEAD of the heal for a real run: the document's compile lock, taken before the
+ * read (a held key answers `409 busy` with nothing read or healed), and the extraction-request
+ * budget, judged on the planned chunk count BEFORE the heal writes its rows (an over-cap request
+ * answers `413` with zero `document_chunks` rows created). The heal is planned, the budget is
+ * asked, and only then are the rows written — in the same read transaction that then re-reads them.
+ *
  * ## The transaction shape
  *
  * One READ transaction, then the provider stage with nothing open, then the seam's own
@@ -169,8 +187,9 @@ import {
   readDocumentForCompile,
   runDocumentCompile,
 } from "./compile-document-core.js";
-import type { CompileRead } from "./compile-document-core.js";
+import type { CompileRead, DocumentCompileRead } from "./compile-document-core.js";
 import { sendCompileBusy } from "./compile-error-envelope.js";
+import { planChunkHeal, writeChunkHeal } from "./heal-chunks.js";
 import { CompilePlan, CompileQuery } from "./models.js";
 import type { CompileCoreDto } from "./models.js";
 import {
@@ -274,22 +293,56 @@ export interface CompileRouterDependencies {
 }
 
 /**
- * The read stage: the document row, its stored chunks and the Stack's vocabulary.
+ * Reads a legacy document for a REAL run, healing it only when the extraction budget allows it.
  *
- * Sends the refusal itself and returns `undefined` when the request cannot be compiled,
- * so the caller just stops — the same shape ingest's read stage has.
+ * The budget is judged on the planned chunk count BEFORE the heal writes anything, so a `413`
+ * refusal leaves zero `document_chunks` rows behind. `undefined` means a refusal was already sent.
  *
  * @param tx - The read transaction the runner opened.
  * @param params - The validated request.
- * @param res - Response, used for the 404 and the 409.
+ * @param res - Response, written when the budget refuses the heal's cost.
+ * @returns The read answer, or `undefined` once the refusal was sent.
+ */
+async function readHealingLegacy(
+  tx: Database,
+  params: IngestParams,
+  res: Response,
+): Promise<DocumentCompileRead | undefined> {
+  const read = await readDocumentForCompile(tx, params);
+  if (read.kind !== "no-chunks") return read;
+  const plan = await planChunkHeal(tx, params.stackId, params.docId);
+  if (plan.kind !== "plan") return read;
+  if (sendPlanOrRefusal(res, plan.chunks.length, false, resolveExtractionRequestCap())) {
+    return undefined;
+  }
+  await writeChunkHeal(tx, params.stackId, params.docId, plan.chunks);
+  return await readDocumentForCompile(tx, params);
+}
+
+/**
+ * The read stage: the document row, its stored chunks and the Stack's vocabulary.
+ *
+ * Sends the refusal itself and returns `undefined` when the request cannot be compiled,
+ * so the caller just stops — the same shape ingest's read stage has. A real run reads through
+ * {@link readHealingLegacy}, which heals a legacy document only once the budget allows it; a
+ * `dry_run` reads plainly and writes nothing.
+ *
+ * @param tx - The read transaction the runner opened.
+ * @param params - The validated request.
+ * @param res - Response, used for the 404, the 409, the 413 and the 500.
+ * @param dryRun - True for a `dry_run` request, which heals nothing.
  * @returns What phase two needs, or `undefined` when a response was already sent.
  */
 async function loadCompileRead(
   tx: Database,
   params: IngestParams,
   res: Response,
+  dryRun: boolean,
 ): Promise<CompileRead | undefined> {
-  const read = await readDocumentForCompile(tx, params);
+  const read = dryRun
+    ? await readDocumentForCompile(tx, params)
+    : await readHealingLegacy(tx, params, res);
+  if (read === undefined) return undefined;
   if (read.kind === "document-missing") {
     sendDocumentNotFound(res, params);
     return undefined;
@@ -499,27 +552,47 @@ async function compiledOrRefused(
   }
 }
 
-/**
- * Takes the document's compile lock, runs the compile seam, and releases the lock in `finally`.
- *
- * @param stages - What this run resolved and the collaborators it holds.
- * @param locks - The compile lock; a taken document key answers `409 busy` before compiling.
- * @returns What `commitWith` answered, or `undefined` when a refusal already responded.
- */
-async function runLockedCompile(
-  stages: CompileStages,
-  locks: CompileLock,
-): Promise<CompiledChunks<CompileCoreDto> | undefined> {
-  const held = await locks.tryAcquire([documentCompileLockKey(stages.params.docId)]);
-  if (held === undefined) {
-    sendCompileBusy(stages.res);
-    return undefined;
+/** Everything one validated request needs to run its read, budget and compile stages. */
+interface CompileAttempt {
+  readonly request: CompileRequest;
+  readonly res: Response;
+  readonly run: TransactionRunner;
+  readonly readFindings: FindingReader;
+  readonly classification: ClassificationRuntime | undefined;
+}
+
+/** Runs the read, budget and compile stages of one validated request and writes its response. */
+async function runCompileStages(attempt: CompileAttempt): Promise<void> {
+  const { request, res, run } = attempt;
+  const read = await run((tx) => loadCompileRead(tx, request.params, res, request.dryRun === true));
+  if (read === undefined) return;
+  // The brake (S1, S2): `read.chunks.length` IS the planned extraction request count,
+  // because extraction sends one chat request per chunk and these chunks are already in
+  // hand. Whatever the plan or the refusal decides, it decides it before a provider is
+  // called and writes nothing.
+  if (sendPlanOrRefusal(res, read.chunks.length, request.dryRun, resolveExtractionRequestCap())) {
+    return;
   }
-  try {
-    return await compiledOrRefused(stages);
-  } finally {
-    await held.release();
+  const compiled = await compiledOrRefused({
+    chunks: read.chunks,
+    input: read.input,
+    params: request.params,
+    run,
+    readFindings: attempt.readFindings,
+    classification: attempt.classification,
+    res,
+  });
+  // A refusal already answered for itself and wrote nothing.
+  if (compiled === undefined) return;
+  // The COMMIT above has landed, so no client can see pre-commit state after it. A grave judgement
+  // is answered HERE and not inside the seam, because the seam's transaction has already committed:
+  // this refusal withholds the run and leaves every row of it stored, which its body says out loud.
+  const withheld = withheldCompileRefusal(request.params.stackId, compiled.contradictions);
+  if (withheld !== undefined) {
+    res.status(WITHHELD_STATUS).json(withheld);
+    return;
   }
+  res.status(200).json(compileResponse(compiled));
 }
 
 /**
@@ -527,14 +600,15 @@ async function runLockedCompile(
  *
  * The stages run in the order documented at the top of this module, split across
  * transactions by the injected runner so that NO transaction is open while the
- * extraction model — or the classifier — is being called (S44).
+ * extraction model — or the classifier — is being called (S44). A real run takes the
+ * document's compile lock BEFORE its read; a `dry_run` takes none and writes nothing.
  *
  * @param req - The request.
  * @param res - The response.
  * @param run - How this deployment opens a short transaction.
  * @param readFindings - How the gate reads the Stack's lint findings, on the transaction the graph
  *   write uses.
- * @param locks - The compile lock; a taken document key answers `409 busy` before compiling.
+ * @param locks - The compile lock; a taken document key answers `409 busy` before reading.
  * @param classification - The decision runtime, or `undefined` when unconfigured.
  */
 async function compileDocument(
@@ -547,38 +621,18 @@ async function compileDocument(
 ): Promise<void> {
   const request = readCompileRequest(req, res);
   if (request === undefined) return;
-  const read = await run((tx) => loadCompileRead(tx, request.params, res));
-  if (read === undefined) return;
-  // The brake (S1, S2): `read.chunks.length` IS the planned extraction request count,
-  // because extraction sends one chat request per chunk and these chunks are already in
-  // hand. Whatever the plan or the refusal decides, it decides it before a provider is
-  // called and writes nothing.
-  if (sendPlanOrRefusal(res, read.chunks.length, request.dryRun, resolveExtractionRequestCap())) {
+  const held = request.dryRun === true
+    ? undefined
+    : await locks.tryAcquire([documentCompileLockKey(request.params.docId)]);
+  if (request.dryRun !== true && held === undefined) {
+    sendCompileBusy(res);
     return;
   }
-  const compiled = await runLockedCompile(
-    {
-      chunks: read.chunks,
-      input: read.input,
-      params: request.params,
-      run,
-      readFindings,
-      classification,
-      res,
-    },
-    locks,
-  );
-  // A refusal already answered for itself and wrote nothing.
-  if (compiled === undefined) return;
-  // The COMMIT above has landed, so no client can see pre-commit state after it. A grave judgement
-  // is answered HERE and not inside the seam, because the seam's transaction has already committed:
-  // this refusal withholds the run and leaves every row of it stored, which its body says out loud.
-  const withheld = withheldCompileRefusal(request.params.stackId, compiled.contradictions);
-  if (withheld !== undefined) {
-    res.status(WITHHELD_STATUS).json(withheld);
-    return;
+  try {
+    await runCompileStages({ request, res, run, readFindings, classification });
+  } finally {
+    await held?.release();
   }
-  res.status(200).json(compileResponse(compiled));
 }
 
 /**

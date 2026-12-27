@@ -319,7 +319,7 @@ answered. `lintKgStack` folds its
 findings into the verdict (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), a `HIGH` among
 them would come out `review` (`packages/foundation/src/lint-verdict.ts:117`), and on the compile
 route that verdict is the 409 the gate answers (`refuseUnlessClear`,
-`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:385`; status at `routes/ingest/compile.ts:191`).
+`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:385`; status at `routes/ingest/compile.ts:233`).
 A fixture-annotated finding is how a test reaches the tier without a cyclic graph — never a rule
 invented to reach it (S11).
 
@@ -403,7 +403,7 @@ rule left absent. `lintKgStack` composes the verdict by calling `lintVerdict`
 whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
 returns `review` for a finding that declares the blocking tier — which no shipped rule does today —
 and that decision is the one the compile route answers as `409`
-(`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`).
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:233`).
 
 **The questions a finding owes and the `res_` token that holds it are a published consumer contract of their own: see [Finding questions and the run token](finding-questions-contract.md).**
 

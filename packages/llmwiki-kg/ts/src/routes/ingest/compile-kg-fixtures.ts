@@ -12,9 +12,13 @@
 import "../../core/extraction-provider-env.js";
 
 import type { Express } from "express";
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterEach, beforeEach } from "vitest";
+
+import { splitText } from "../../core/chunking.js";
+import { countTokens } from "../../core/tokenizer.js";
 
 import { createRequireApiKey } from "../../auth.js";
 import { parseConfig } from "../../config.js";
@@ -27,10 +31,12 @@ import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   TEST_DATABASE_URL,
   createDocument,
+  createStack,
   database,
   deleteFixtureRows,
   ingestUrl,
 } from "../ingest-harness.js";
+import type { Database } from "../../db.js";
 import { buildIngestApp, buildWiringApp } from "./ingest-compile-helpers.js";
 
 /** The lock the fixture apps take: the production lock, bound to this process's own database. */
@@ -171,4 +177,165 @@ export async function relabelDocument(
       update stack_documents set id = ${newId} where id = ${oldId} and stack_id = ${stackId}
     `),
   );
+}
+
+/** One `document_chunks` row as the legacy-heal suites compare it, embedding rendered as text. */
+export interface HealChunkRow {
+  readonly chunkIndex: number;
+  readonly content: string;
+  readonly contentHash: string;
+  readonly tokenCount: number | null;
+  readonly chunkerStrategy: string;
+  readonly embedding: string | null;
+}
+
+/** The frontmatter block `buildDocument` writes, so a seeded corpus row has the real shape. */
+const FIXTURE_FRONTMATTER =
+  '---\ntitle: "Fixture"\nsource: "manual:fixture"\ningestedAt: "2026-01-01T00:00:00.000Z"\n---';
+
+/** `wiki.source_documents.content` for one body: `` `${frontmatter}\n\n${body}\n` ``. */
+function wikiDocumentOf(body: string): string {
+  return `${FIXTURE_FRONTMATTER}\n\n${body}\n`;
+}
+
+/**
+ * Seeds one `wiki.source_documents` row matching a document's stored identity.
+ *
+ * `content_hash` is filler: the heal never joins on a hash, so the row only has to be a live
+ * corpus row the identity match finds.
+ */
+async function seedWikiSource(
+  stackId: string,
+  sourceIdentity: string,
+  content: string,
+  retracted = false,
+): Promise<void> {
+  const retractedAt = retracted ? new Date().toISOString() : null;
+  const hash = createHash("sha256").update(content, "utf8").digest("hex");
+  await boundWrite(stackId, (tx) =>
+    tx.execute(sql`
+      insert into wiki.source_documents
+        (stack_id, source_identity, title, filename, content, content_hash, size_bytes,
+         changed_at, retracted_at)
+      values (${stackId}, ${sourceIdentity}, 'Fixture', 'fixture.md', ${content}, ${hash},
+              ${Buffer.byteLength(content, "utf8")}, now(), ${retractedAt}::timestamptz)
+    `),
+  );
+}
+
+/** Runs one statement on a transaction with this Stack's tenant bound. */
+async function boundWrite<T>(stackId: string, write: (tx: Database) => Promise<T>): Promise<T> {
+  return await withFixtureTenant(database(), { stackId }, write);
+}
+
+/** The `storage_path` a document row holds, which IS the corpus `source_identity`. */
+async function documentStoragePath(stackId: string, documentId: string): Promise<string> {
+  const rows = await boundWrite(stackId, (tx) =>
+    tx.execute<{ storage_path: string }>(sql`
+      select storage_path from stack_documents
+      where id = ${documentId} and stack_id = ${stackId}
+    `),
+  );
+  return rows[0]?.storage_path ?? "";
+}
+
+/** Every chunk row of one document, in `chunk_index` order. */
+export async function chunkRowsOf(
+  stackId: string,
+  documentId: string,
+): Promise<HealChunkRow[]> {
+  const rows = await boundWrite(stackId, (tx) =>
+    tx.execute<Record<string, unknown>>(sql`
+      select chunk_index, content, content_hash, token_count, chunker_strategy,
+             embedding::text as embedding
+      from document_chunks
+      where document_id = ${documentId} and stack_id = ${stackId}
+      order by chunk_index
+    `),
+  );
+  return rows.map((row) => ({
+    chunkIndex: Number(row["chunk_index"]),
+    content: String(row["content"]),
+    contentHash: String(row["content_hash"]),
+    tokenCount: row["token_count"] === null ? null : Number(row["token_count"]),
+    chunkerStrategy: String(row["chunker_strategy"]),
+    embedding: row["embedding"] === null ? null : String(row["embedding"]),
+  }));
+}
+
+/** Deletes every chunk row of one document, manufacturing a legacy document. */
+async function deleteChunkRows(stackId: string, documentId: string): Promise<void> {
+  await boundWrite(stackId, (tx) =>
+    tx.execute(sql`
+      delete from document_chunks where document_id = ${documentId} and stack_id = ${stackId}
+    `),
+  );
+}
+
+/** The rows a heal must recreate for one body: the host chunker's literal output, no vector. */
+export function expectedChunkRows(body: string): HealChunkRow[] {
+  return splitText(body)
+    .filter((content) => content !== "")
+    .map((content, chunkIndex) => ({
+      chunkIndex,
+      content,
+      contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
+      tokenCount: countTokens(content),
+      chunkerStrategy: "sentence",
+      embedding: null,
+    }));
+}
+
+/** A body long enough that the host chunker yields more than one row. */
+export const LEGACY_HEAL_BODY =
+  "El auditor revisa el informe y anota la norma anterior. ".repeat(120);
+
+/** One triplet answer, so every compile over the fixture body writes a graph row. */
+const HEAL_ANSWER = {
+  triplets: [
+    {
+      subject: { type: "document", name: "informe" },
+      relation: { type: "cita" },
+      object: { type: "policy", name: "norma anterior" },
+    },
+  ],
+  entities: [],
+};
+
+/** One answer per chunk the compile will read, so no extraction runs dry. */
+export function healAnswersFor(chunks: number): unknown[] {
+  return Array.from({ length: chunks }, () => HEAL_ANSWER);
+}
+
+/** A document ingested through the route, then stripped of its chunk rows. */
+export async function legacyHealDocument(
+  app: Express,
+): Promise<{ stackId: string; documentId: string; chunks: number }> {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const documentId = await ingestStored(app, stackId, LEGACY_HEAL_BODY, "legacy.txt");
+  const before = await chunkRowsOf(stackId, documentId);
+  await deleteChunkRows(stackId, documentId);
+  return { stackId, documentId, chunks: before.length };
+}
+
+/** Seeds the live corpus row matching one document's stored identity. */
+export async function seedMatchingSource(
+  stackId: string,
+  documentId: string,
+  options: { readonly retracted?: boolean; readonly body?: string; readonly rawContent?: string } = {},
+): Promise<void> {
+  const storagePath = await documentStoragePath(stackId, documentId);
+  const document = options.rawContent ?? wikiDocumentOf(options.body ?? LEGACY_HEAL_BODY);
+  await seedWikiSource(stackId, storagePath, document, options.retracted === true);
+}
+
+/** Seeds a live corpus row under a FOREIGN Stack carrying the document's own source identity. */
+export async function seedCrossStackSource(
+  foreignStackId: string,
+  stackId: string,
+  documentId: string,
+): Promise<void> {
+  const storagePath = await documentStoragePath(stackId, documentId);
+  await seedWikiSource(foreignStackId, storagePath, wikiDocumentOf(LEGACY_HEAL_BODY));
 }
