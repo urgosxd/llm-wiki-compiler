@@ -89,7 +89,7 @@ import type { Database } from "../../db.js";
 import type { SemanticSeverityBand } from "../semantic/questions.js";
 import { SEVERITY_BANDS } from "../semantic/questions.js";
 import { readContradictionBlocks } from "./contradiction-quarantine-store.js";
-import { readContradictionFindings } from "./contradiction-store.js";
+import { AUTO_RETIRED_STATUS, readContradictionFindings } from "./contradiction-store.js";
 import type { StoredContradictionFinding } from "./contradiction-store.js";
 import type { KgFinding, KgIdentifiedFinding, KgTier } from "./findings.js";
 import { lintKgStack } from "./lint-stack.js";
@@ -145,11 +145,13 @@ function bandOf(stored: string | null): SemanticSeverityBand | undefined {
  *
  * A `HIGH` is the class a human owes an answer for, so its list carries the one question the judged
  * sentence already states, and it is uncapped: every `HIGH` travels, because capping would leave a
- * block nobody was told about. A non-grave judgement is reported and asks nothing, so it carries an
- * EMPTY list rather than no member — the producer decided, and `[]` is how a decided "nothing to
- * ask" is spelled. That distinction is load-bearing: the rules' own findings, composed by
- * `lintKgStack` and published beside these, carry NO such member, and a consumer must read the KEY
- * PRESENCE, not the length.
+ * block nobody was told about. A non-grave judgement is reported and asks nothing, and so is a
+ * HIGH finding the assessment sweep auto-retired (`auto_retired`): the row stays published as
+ * history, but there is nothing left to answer, so its list is EMPTY too. Both carry an EMPTY list
+ * rather than no member — the producer decided, and `[]` is how a decided "nothing to ask" is
+ * spelled. That distinction is load-bearing: the rules' own findings, composed by `lintKgStack`
+ * and published beside these, carry NO such member, and a consumer must read the KEY PRESENCE,
+ * not the length.
  *
  * The two halves need no second generator: the text is the row's own `message`, which is the
  * sentence the contradictions member of a job record publishes as its question text.
@@ -182,7 +184,9 @@ function composedFindingOf(row: StoredContradictionFinding, token: string | unde
     severityBand: row.severityBand ?? undefined,
     explanation: row.explanation ?? undefined,
     questions:
-      row.threat === "HIGH" ? [{ findingId: row.findingId, text: row.message }] : [],
+      row.threat === "HIGH" && row.status !== AUTO_RETIRED_STATUS
+        ? [{ findingId: row.findingId, text: row.message }]
+        : [],
     ...(token === undefined ? {} : { token }),
   };
 }

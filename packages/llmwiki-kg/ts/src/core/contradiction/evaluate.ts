@@ -531,6 +531,16 @@ interface CandidateEvaluation {
   readonly suppressedCandidates: number;
 }
 
+/** The predicate declarations that decide whether a distinct-object collision is suppressed. */
+interface PredicateDeclarations {
+  /** The predicates declared single-valued; they keep precedence over the multi-valued list. */
+  readonly exclusivePredicates?: readonly string[] | undefined;
+  /** The predicates declared multi-valued; a distinct-object collision is skipped under them. */
+  readonly multiValuedPredicates?: readonly string[] | undefined;
+  /** The antisymmetric axiom, whose inverted pairs outrank the multi-valued skip. */
+  readonly antisymmetricPredicates?: readonly string[] | undefined;
+}
+
 /**
  * Whether a candidate is a DISTINCT-OBJECT collision its predicate's declaration settles.
  *
@@ -541,17 +551,20 @@ interface CandidateEvaluation {
  * The exclusive declaration keeps its precedence: a predicate on both lists is
  * single-valued and never skipped.
  *
- * @param candidate - The pair admission is deciding about.
- * @param deps - The injected declarations.
+ * Exported so the assessment-driven auto-retirement sweep asks the SAME suppression question
+ * (`./contradiction-retirement.ts`) instead of keeping a second copy of the precedence.
+ *
+ * @param pair - The pair admission is deciding about (the two edges only; no key needed).
+ * @param declarations - The exclusive, multi-valued and antisymmetric declarations in force.
  * @returns `true` only when the pair is settled without a request.
  */
-function suppressesAsMultiValued(
-  candidate: ContradictionCandidate,
-  deps: EvaluateCandidatesDeps,
+export function suppressesAsMultiValued(
+  pair: Pick<ContradictionCandidate, "touchedEdge" | "peerEdge">,
+  declarations: PredicateDeclarations,
 ): boolean {
-  const { touchedEdge, peerEdge } = candidate;
+  const { touchedEdge, peerEdge } = pair;
   if (touchedEdge.toEntityId === peerEdge.toEntityId) return false;
-  if (isExclusivePredicate(touchedEdge.type, deps.exclusivePredicates)) return false;
+  if (isExclusivePredicate(touchedEdge.type, declarations.exclusivePredicates)) return false;
   // An inverted pair of a declared antisymmetric type is an ordering contradiction, and its two
   // objects always differ, so the multi-valued skip would swallow it before the guard ran. The
   // antisymmetric declaration outranks the multi-valued one here, using the guard's own test so
@@ -560,12 +573,12 @@ function suppressesAsMultiValued(
     isInvertedOrdering(
       normalizeEdge(touchedEdge, touchedEdge.stackId),
       normalizeEdge(peerEdge, peerEdge.stackId),
-      deps.antisymmetricPredicates,
+      declarations.antisymmetricPredicates,
     )
   ) {
     return false;
   }
-  return isDeclaredMultiValued(touchedEdge.type, deps.multiValuedPredicates);
+  return isDeclaredMultiValued(touchedEdge.type, declarations.multiValuedPredicates);
 }
 
 /**

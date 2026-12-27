@@ -59,11 +59,17 @@
  *
  * ## A recorded decision, never an applied one
  *
- * {@link resolveContradictionFinding} is the only writer of `status` and `resolved_at`, and those
+ * {@link resolveContradictionFinding} is the writer of a HUMAN `status` and `resolved_at`, and those
  * two columns are the ONLY things this function writes. Six of the seven verdicts are names for a
  * decision a human reached — this unit does not delete, rewrite or re-version a single entity or
  * relationship. That is said here, in the module that writes the column, because a status called
  * `supersede` that changes nothing about the graph is exactly the kind of name that lies later.
+ *
+ * The ONE other writer is assessment-driven and lives beside this module
+ * (`./contradiction-retirement.ts`): the sweep that moves a still-`reported` finding whose edge
+ * pair is no longer a candidate to {@link AUTO_RETIRED_STATUS}, setting `resolved_at`. That state
+ * is TERMINAL — the upsert above never touches `status` or `resolved_at`, so a later assessment
+ * that produces the finding again refreshes its content and `runs` but never reopens it.
  *
  * `refuted` is the exception the rest of the package spells out: the boundary routes it through
  * `./contradiction-refutation.ts`, which flips the row with this same function and then APPENDS
@@ -134,6 +140,17 @@ const STORED_COLUMNS = sql.raw(
  * resolution a refusal instead of a silent overwrite of the first one (D4).
  */
 export const REPORTED_STATUS = "reported";
+
+/**
+ * The state the assessment-driven sweep moves a finding to when its edge pair is no longer a
+ * candidate (S3, `./contradiction-retirement.ts`).
+ *
+ * Deliberately NOT a member of {@link RESOLUTION_STATUSES}: it is not a human verdict, so no
+ * resolution may write it or move a row out of it. Terminal — never auto-reopened — and kept out
+ * of the column vocabulary list only in the sense that the column still carries no check
+ * constraint; the literal is stored as plain text like every other status.
+ */
+export const AUTO_RETIRED_STATUS = "auto_retired";
 
 /**
  * The seven verdicts a resolution may record, in the order a client should read them.
@@ -247,7 +264,8 @@ export interface StoredContradictionFinding {
   /** The `ev1:` fingerprint of the change set the latest assessment judged
    * (`./contradiction-evidence.js`). */
   readonly evidenceFingerprint: string;
-  /** The row's lifecycle state; `reported` until a human decides otherwise. */
+  /** The row's lifecycle state: `reported`, a human verdict, or `auto_retired` when the sweep
+   * found its pair is no longer a candidate. */
   readonly status: string;
   /** When a human's verdict was recorded, or `null` while the row is still only `reported`. */
   readonly resolvedAt: string | null;

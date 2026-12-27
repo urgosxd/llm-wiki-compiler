@@ -854,9 +854,29 @@ own answer and the assessor's deterministic sentence about it, stored in the fou
 is why the row used to say `HIGH` without saying what the judgement was. They are `null` for a row
 written before that migration and for any producer that is not a judgement, and `resolvedAt` is the
 row's own `resolved_at` — `null` while the finding is still only `reported`, and the instant a
-human's verdict was recorded afterwards. It is NOT `lastSeenAt` under another name: that column
-moves on every re-assessment, which answers "when did the graph last disagree" rather than "when
-did a person settle it".
+human's verdict or the assessment sweep auto-retired it. It is NOT `lastSeenAt` under another
+name: that column moves on every re-assessment, which answers "when did the graph last disagree"
+rather than "when did a person settle it".
+
+**`status` carries one non-human terminal state: `auto_retired`.** When an assessment runs and one
+of this Stack's `reported` edge-pair findings no longer names a candidate pair (both edges live and
+not `rejected` — `accepted` or unjudged, the same values the scan admits — admitted by the candidate
+rules under the Stack's effective ontology including the default `PRECEDES` antisymmetric floor, not
+suppressed by the declared predicate cardinality),
+the persistence seam moves the row to `status: "auto_retired"` with `resolvedAt` set and keeps the
+row, its affected rows and its verdicts as history — no row is deleted and no migration was added
+(`status` is plain text with no CHECK by design). A `node` finding or a finding whose affected rows
+are not exactly two relationship rows is left untouched, and another Stack's findings are never
+read. `auto_retired` is NOT a resolution verdict and is absent from `RESOLUTION_STATUSES`:
+`resolve_contradiction` on such a row answers `already_resolved` (`409`), because the state is
+terminal — a later assessment never auto-reopens it, and the re-upsert refreshes `message`/`runs`
+without touching `status` or `resolvedAt`. `list_contradictions` still serves every row in the same
+order, adds no key and accepts no filter, so an `auto_retired` row is read as non-pending by its
+`status` and non-null `resolvedAt`. An open HIGH block on an auto-retired finding is closed to
+`justified` (the only state that lifts the quarantine hold and leaves the default open queue), with
+no `ResolutionRecorded` event; a HIGH row auto-retired asks nothing in the composed report
+(`questions: []`, no `token`), and its verdict rows stay stored but stop marking edges `contested`
+(`GET /domain/kg/stacks/{stackId}/graph`).
 
 **The answers, told apart.** An empty array means this Stack's assessment has stored no
 contradiction, which is a successful answer; a Stack id that names NO row is refused with the
@@ -1071,10 +1091,11 @@ finding row, `resolveContradictionFinding`
 which flips the row with that same function and then appends the events.
 
 **The statuses are a closed union, not a database constraint.**
-`reported | keep_both | mark_disputed | supersede | reject_claim | request_more_evidence |
-human_review | refuted` is the column's vocabulary (`ContradictionFindingStatus`), and only the
-SEVEN verdicts are accepted as a resolution: `reported` names the state before any human decided, so
-resolving a row back to it is refused. The table carries no `check` constraint on purpose — a new one
+`reported | auto_retired | keep_both | mark_disputed | supersede | reject_claim |
+request_more_evidence | human_review | refuted` is what the column can hold today:
+`reported` names the state before anyone decided, `auto_retired` is the assessment sweep's
+terminal state (not a resolution; see `list_contradictions`), and only the SEVEN verdicts are
+accepted as a resolution: resolving a row back to `reported`, or into `auto_retired`, is refused. The table carries no `check` constraint on purpose — a new one
 over live rows is a migration failure waiting for the first value an older derivation left behind —
 so the union is enforced by the type system and by the two boundaries that parse a caller's input:
 an MCP `status` outside the seven is an argument error, and an HTTP body naming one is a `422` on

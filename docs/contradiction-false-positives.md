@@ -147,10 +147,13 @@ closes one.
   (`packages/llmwiki-kg/ts/src/core/stack_graph.ts`, `StackGraphEdgeMark`) serves
   `{ resolution: "contested", rules }` or `{ resolution: "unknown" }`, and `"uncontested"` is emitted
   nowhere. A row that names the edge with no contradicting classification is `unknown` too, because a
-  clean evaluation of one PAIR is not a clean EDGE. Nodes carry no mark at all: a verdict anchors
-  relationship rows, and inferring an entity's state from its incident edges would manufacture a claim
-  the data does not contain. Recorded in `docs/mcp-payload-pins.md` (A mark that asserts one state, and
-  a summary that names a judgement instead of a row).
+  clean evaluation of one PAIR is not a clean EDGE. A verdict whose finding the assessment sweep
+  auto-retired (`kg_contradiction_findings.status = 'auto_retired'`, because the pair stopped being
+  a candidate) is excluded from the mark: the verdict row stays stored, but it no longer asserts
+  anything about the edge. Nodes carry no mark at all: a verdict anchors relationship rows, and
+  inferring an entity's state from its incident edges would manufacture a claim the data does not
+  contain. Recorded in `docs/mcp-payload-pins.md` (A mark that asserts one state, and a summary that
+  names a judgement instead of a row).
 - **Detection stays offline in the linter, and no read path detects or chooses.** Retrieval cannot
   detect contradiction even in principle: similarity and opposition are orthogonal axes, so two
   contradictory claims are near-identical in subject and predicate and opposite in force, and a
@@ -182,6 +185,16 @@ closes one.
   `docs/mcp-payload-pins.md` (A mark that asserts one state, and a summary that names a judgement
   instead of a row) and in `docs/kg-mcp.md` (The tools the flow-parity work added, and the
   contradiction reader).
+- **An auto-retired finding closes its open HIGH block to `justified`, with no resolution event.**
+  When the assessment sweep finds a `reported` edge-pair finding's pair is no longer a candidate
+  (edges retired or rejected, or the predicate declaration now suppresses the collision), the finding
+  becomes `auto_retired` and any open HIGH block on it becomes `justified` — the only block status
+  that lifts the quarantine hold and leaves the default open queue — so the withheld rows are served
+  again. No `ResolutionRecorded` event is appended: that event is the human-answer record with only
+  `justified`/`rejected` and one pinned producer, and no human answered; the finding's own `status`
+  and `resolved_at` are the recorded fact. A human-resolved finding and an already answered block
+  are never rewritten, and `auto_retired` is terminal: a later candidate re-assessment refreshes the
+  row's `runs` without reopening it, its questions stay empty and its verdicts stay uncontesting.
 - **The aggregate states its own population, and refuses to answer over zero rows.**
   `contradiction_veracity` counts over `kg_contradiction_verdicts` — `contradiction_cases` has no
   production writer, so a count over it would report a clean Stack nobody wrote. It carries the table

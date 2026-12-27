@@ -1893,7 +1893,9 @@ only a status: from that moment the entity and relationship rows the finding jud
 served by `POST /aks/v1/context`, `GET /aks/v1/traverse`, `GET /aks/v1/entities`,
 `GET /aks/v1/entities/:name` and `GET /domain/kg/stacks/:stackId/graph`, until a human justifies the
 block (`POST /stacks/:stackId/contradiction-blocks/:token/resolve`); a rejection leaves them hidden
-because the contradiction still stands. `GET /aks/v1/export` and the rendered pages stay wide, and
+because the contradiction still stands. An open block whose finding the assessment sweep auto-retired
+(`status: "auto_retired"`, the pair is no longer a candidate) is closed to `justified` without a
+human answer, so the withheld rows are served again and the finding stops asking questions. `GET /aks/v1/export` and the rendered pages stay wide, and
 `GET /aks/v1/export` is the archival copy rather than a retrieval answer.
 Every other
 judgement answers `200` with the twelve fields above. `409` therefore has three shapes on this

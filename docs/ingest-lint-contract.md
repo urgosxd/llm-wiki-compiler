@@ -1219,7 +1219,9 @@ reported, omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
   `findingId` is the `kgf:` handle `resolve_contradiction` takes, and `token` is the `res_` block
   handle `resolve_contradiction_block` takes, collected by the write that stored the finding and
   present only while the block is open. The finding travels with it — `message` quotes BOTH stored
-  assertions verbatim, and `subject` is the pair's order-independent identity.
+  assertions verbatim, and `subject` is the pair's order-independent identity. A `HIGH` row the
+  assessment sweep auto-retired (`status = 'auto_retired'`) asks nothing: it stays in the composed
+  report as history with `questions: []` and no `token`.
 - **`reported` carries the non-grave judgements, capped at the same 1000**
   (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts`) with `omittedCount` beside it and `0` when
   nothing was dropped. Ordering is threat descending, then `rule`, then `subject`, all by code unit,

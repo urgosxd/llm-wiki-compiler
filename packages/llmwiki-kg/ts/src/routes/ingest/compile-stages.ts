@@ -43,6 +43,7 @@ import type { GraphChange } from "../../core/contradiction/types.js";
 import { reportedBaseUrl } from "../../core/jev/redact.js";
 import type { LintPhaseResults } from "../../core/lint/compile-lint.js";
 import { contradictionEvidenceFingerprint } from "../../core/lint/contradiction-evidence.js";
+import { retireStaleContradictionFindings } from "../../core/lint/contradiction-retirement.js";
 import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
 import type { PersistedContradictionFindings } from "../../core/lint/contradiction-store.js";
 import { persistContradictionVerdicts } from "../../core/lint/contradiction-verdict-store.js";
@@ -202,6 +203,9 @@ export async function persistCompileDecisions(
   // Every BILLED evaluation gets its row in THIS transaction, a withheld one included, so a
   // rollback loses the audit trail with the findings it describes and the two cannot disagree.
   await persistContradictionVerdicts(tx, stackId, assessed?.verdicts ?? []);
+  // Only an assessment that RAN may sweep: a skipped or unavailable assessment judged nothing, so
+  // retiring rows on its behalf would assert a graph it never looked at (S3).
+  if (assessed !== undefined) await retireStaleContradictionFindings(tx, stackId);
   return stored;
 }
 

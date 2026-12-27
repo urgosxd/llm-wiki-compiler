@@ -105,6 +105,10 @@ export const StackGraphNode = z.object({
  *   the pair that was never evaluated is still unevaluated. Calling that edge `contested`
  *   would be the opposite lie, and calling it `uncontested` the first one again.
  *
+ * A verdict whose finding the assessment sweep auto-retired (`kg_contradiction_findings.status =
+ * 'auto_retired'`) is excluded: the pair was judged, then stopped being a candidate, so it asserts
+ * nothing about the edge any more. The verdict row itself stays stored (append-only).
+ *
  * NODES CARRY NO MARK AT ALL. A verdict anchors `ontology_relationships` rows and nothing else,
  * so inferring a node's state from its incident edges would manufacture a claim the data does
  * not contain. The node half is recorded as undeliverable rather than faked.
@@ -445,6 +449,12 @@ async function loadEdgeMarks(
       and (
         verdict.claim_a_id = any(${anchors}::text[])
         or verdict.claim_b_id = any(${anchors}::text[])
+      )
+      and not exists (
+        select 1 from kg_contradiction_findings finding
+        where finding.stack_id = verdict.stack_id
+          and finding.finding_id = verdict.finding_id
+          and finding.status = 'auto_retired'
       )
   `);
   return rulesByEdge(rows, new Set(edgeIds));

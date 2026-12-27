@@ -237,10 +237,26 @@ function assertsOpposition(left: RelationshipEdge, right: RelationshipEdge): boo
  * @returns `true` when the pair is admitted and this is its single visit.
  */
 function visitOfPair(edge: RelationshipEdge, peer: RelationshipEdge): boolean {
+  if (!admitsPair(edge, peer)) return false;
   if (edge.toEntityId !== peer.toEntityId) {
     return compareCodeUnits(edge.toEntityId, peer.toEntityId) < 0;
   }
-  return assertsOpposition(edge, peer) && compareEdges(edge, peer) < 0;
+  return compareEdges(edge, peer) < 0;
+}
+
+/**
+ * Whether two edges form an admitted pair under the grouping rule: same Stack, subject and
+ * predicate, and either different objects or one object with asserted opposition.
+ *
+ * @param left - One edge of the pair.
+ * @param right - The other edge.
+ * @returns `true` when the pair is admitted.
+ */
+function admitsPair(left: RelationshipEdge, right: RelationshipEdge): boolean {
+  if (left.stackId !== right.stackId) return false;
+  if (left.fromEntityId !== right.fromEntityId) return false;
+  if (left.type !== right.type) return false;
+  return left.toEntityId !== right.toEntityId || assertsOpposition(left, right);
 }
 
 /**
