@@ -983,8 +983,8 @@ vector, so vector readers (`where embedding is not null`) keep their current vie
 empty or whitespace-only yields no chunks, and a compile with no chunks writes no document row.
 
 A document ingested BEFORE this write existed holds no `document_chunks` rows; the two compile
-routes heal it lazily (`healDocumentChunks`, `packages/llmwiki-kg/ts/src/routes/ingest/heal-chunks.ts`;
-see §6.2 and §6.4). The heal is not a second ingest writer: it reads the document's live
+routes heal it lazily (`readForCompileWithHeal`, backed by `planChunkHeal` and `writeChunkHeal`, in
+`packages/llmwiki-kg/ts/src/routes/ingest/heal-chunks.ts`; see §6.2 and §6.4). The heal is not a second ingest writer: it reads the document's live
 `wiki.source_documents` row joined on `storage_path = source_identity` (same `stack_id`, live rows
 only, no hash match), re-chunks the recovered body with the same host chunker, writes `embedding`
 NULL and calls no provider.
@@ -2162,7 +2162,7 @@ the conditional contract default applies (open for a Stack that declared an onto
 one that declared none).
 
 **Legacy heal.** Before a document is skipped, a `no-chunks` read attempts the provider-free heal
-§6.2 documents (`readForCompileWithHeal`, then `healDocumentChunks`): a live document whose chunk
+§6.2 documents (`readForCompileWithHeal`, built on `planChunkHeal` and `writeChunkHeal`): a live document whose chunk
 rows are missing is re-populated from its live `wiki.source_documents` row (join
 `stack_id` + `source_identity = stack_documents.storage_path`, live rows only, never a hash match)
 with the authoritative host chunker (`splitText` defaults, `countTokens`, SHA-256 hex,

@@ -21,7 +21,7 @@
  * A document the read stage cannot compile is `skipped`, never failed, and carries the additive
  * `reason` that explains it: `no_chunks` when it has no stored chunk rows, `no_document_row` when its
  * document row was not found (mapped from `document-missing`, unreachable for a listed live
- * document). A `no-chunks` read attempts the provider-free HEAL first (`healDocumentChunks`): when a
+ * document). A `no-chunks` read attempts the provider-free HEAL first (`readForCompileWithHeal`): when a
  * live wiki corpus row matches the document's stored identity, its chunk rows are re-created with
  * the host chunker and the compile continues as if they had always been there. Any other document
  * failure is caught, reported as `failed` with its error, and the loop continues with the remaining
