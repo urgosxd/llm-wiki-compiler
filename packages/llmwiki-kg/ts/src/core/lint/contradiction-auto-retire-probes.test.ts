@@ -34,7 +34,7 @@ import {
   resolveBlockForProbe,
   seedGraph,
   storedOf,
-} from "./contradiction-auto-retire-fixtures.js";
+} from "../../testing/contradiction-auto-retire-fixtures.js";
 import { persistContradictionFindings } from "./contradiction-store.js";
 import type { ContradictionFindingInput } from "./contradiction-store.js";
 

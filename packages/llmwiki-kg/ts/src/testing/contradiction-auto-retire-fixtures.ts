@@ -1,5 +1,5 @@
 /**
- * @file packages/llmwiki-kg/ts/src/core/lint/contradiction-auto-retire-fixtures.ts
+ * @file packages/llmwiki-kg/ts/src/testing/contradiction-auto-retire-fixtures.ts
  * @description The Stack fixtures, compile-seam drivers and row assertions the two auto-retirement
  * suites share (S3): one opposed pair, one distinct-object pair, one reversal pair, the real
  * assessment + `persistCompileDecisions` round, and the public readers that prove the sweep's
@@ -9,28 +9,29 @@
  *
  * `contradiction-auto-retire.test.ts` and `contradiction-auto-retire-probes.test.ts` drive the same
  * seam over the same shapes; private copies drifted from each other and tripped the duplication
- * gate. Shared once here, beside `core/contradiction/contradiction-test-fixtures.ts`, so both
- * suites seed, assess, persist and read identically. Fixtures, drivers and the small invariant
- * assertions every case repeats; no production behavior lives here.
+ * gate. Shared once here, under `testing/` beside `kg-axis-suite.ts`, so both suites seed, assess,
+ * persist and read identically while the kg-events writer scan still sees production files only.
+ * Fixtures, drivers and the small invariant assertions every case repeats; no production behavior
+ * lives here.
  */
 import { expect } from "vitest";
 
-import { persistCompileDecisions } from "../../routes/ingest/compile-stages.js";
-import { idOf } from "../../testing/kg-axis-suite.js";
-import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
-import { contradictionAnswer } from "../contradiction/contradiction-test-fixtures.js";
-import { parseContradictionEngineConfig } from "../contradiction/engine-config.js";
-import type { GraphChange } from "../contradiction/types.js";
-import { scriptedJevClient } from "../jev/doubles.js";
-import type { JevDecisionResponse } from "../jev/types.js";
-import { readStackGraph } from "../stack_graph.js";
-import { readContradictionBlocks, resolveContradictionBlock } from "./contradiction-quarantine-store.js";
-import { readContradictionFindings } from "./contradiction-store.js";
-import type { StoredContradictionFinding } from "./contradiction-store.js";
-import { readContradictionVerdicts } from "./contradiction-verdict-store.js";
-import { assessCommittedContradictions } from "./semantic-contradiction.js";
-import type { ContradictionAssessment } from "./semantic-contradiction.js";
-import { lintKgStackWithContradictions } from "./stored-contradictions.js";
+import { persistCompileDecisions } from "../routes/ingest/compile-stages.js";
+import { idOf } from "./kg-axis-suite.js";
+import type { KgAxisFixture } from "./kg-axis-suite.js";
+import { contradictionAnswer } from "../core/contradiction/contradiction-test-fixtures.js";
+import { parseContradictionEngineConfig } from "../core/contradiction/engine-config.js";
+import type { GraphChange } from "../core/contradiction/types.js";
+import { scriptedJevClient } from "../core/jev/doubles.js";
+import type { JevDecisionResponse } from "../core/jev/types.js";
+import { readStackGraph } from "../core/stack_graph.js";
+import { readContradictionBlocks, resolveContradictionBlock } from "../core/lint/contradiction-quarantine-store.js";
+import { readContradictionFindings } from "../core/lint/contradiction-store.js";
+import type { StoredContradictionFinding } from "../core/lint/contradiction-store.js";
+import { readContradictionVerdicts } from "../core/lint/contradiction-verdict-store.js";
+import { assessCommittedContradictions } from "../core/lint/semantic-contradiction.js";
+import type { ContradictionAssessment } from "../core/lint/semantic-contradiction.js";
+import { lintKgStackWithContradictions } from "../core/lint/stored-contradictions.js";
 
 /** The model id the scripted runtime carries; nothing resolves it. */
 const MODEL = "jev-test";

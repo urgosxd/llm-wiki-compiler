@@ -46,7 +46,7 @@ import {
   seedOpposed,
   storedOf,
   verdictsOf,
-} from "./contradiction-auto-retire-fixtures.js";
+} from "../../testing/contradiction-auto-retire-fixtures.js";
 
 it("retires the finding when its two edges become rejected, keeping the row", async () => {
   await withKgAxisFixture("autoretire-rejected", async (fixture) => {
