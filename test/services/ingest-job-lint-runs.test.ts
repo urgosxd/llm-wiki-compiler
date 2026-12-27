@@ -35,6 +35,7 @@
  * be exactly the magic number the ledger exists to make unnecessary.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -82,6 +83,41 @@ afterAll(async () => {
 const CLEAN = "# Note\n\nProse long enough to clear the ingest floor, with no citation in it.\n";
 
 /**
+ * The one chunk the host chunker produces for {@link CLEAN}, in the REAL `ChunkResult` shape
+ * the kg dimension's `prepare` hands to `commit`.
+ *
+ * `commit` persists `handle.chunks` into `public.document_chunks`, so a hand-built fixture has to
+ * carry the fields that writer binds, not a legacy `{ text, embedding, index }` shape: the SQL
+ * template would render empty bindings and Postgres would reject the statement. The chunker lives
+ * in the KG package, which the dimension-boundary gate forbids this root-side file from importing,
+ * so the host chunker's output for `CLEAN` is stated here: `splitText` yields this single chunk
+ * (its trailing newline dropped), `contentHash` is the UTF-8 SHA-256 hex of that text (computed,
+ * not transcribed), `tokenCount` is the 18 `countTokens` returns for it, and `chunkerStrategy` is
+ * the host chunker's own `"sentence"`.
+ */
+const CLEAN_CHUNK = CLEAN.trimEnd();
+const CLEAN_CHUNK_TOKENS = 18;
+
+/**
+ * One host-shaped chunk for the document this suite builds.
+ *
+ * @returns A chunk whose every `document_chunks` column carries a real value.
+ */
+function hostChunk() {
+  return {
+    // A label, not the authoritative id: Postgres owns that and `commit` adopts it.
+    documentId: "prepared-for-the-ledger-suite",
+    stackId: STACK_ID,
+    chunkIndex: 0,
+    content: CLEAN_CHUNK,
+    contentHash: createHash("sha256").update(CLEAN_CHUNK, "utf8").digest("hex"),
+    tokenCount: CLEAN_CHUNK_TOKENS,
+    embedding: [0.1],
+    chunkerStrategy: "sentence",
+  };
+}
+
+/**
  * The prepared write this suite hands the kg dimension, in the shape its own `prepare` builds.
  *
  * Extraction is the half this suite does not measure -- it costs two providers -- and it is not what
@@ -98,7 +134,7 @@ function preparedGraphWrite(input: DimensionInput): PreparedWrite {
       // A label, not the authoritative id: Postgres owns that and `commit` adopts it.
       documentId: "prepared-for-the-ledger-suite",
       registration: { source: input.source, body: input.body, title: input.title },
-      chunks: [{ text: input.body, embedding: [0.1], index: 0 }],
+      chunks: [hostChunk()],
       entities: [],
       relationships: [],
       rejected: [],

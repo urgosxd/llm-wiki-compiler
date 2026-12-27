@@ -182,6 +182,15 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * setup through a dynamic `sql.identifier(column)` over a `"superseded_at" | "forgotten_at"`
  * union — it names the designation, matches no write rule because the column is computed, and so
  * leaves `EXPECTED_DESIGNATION_WRITERS` exactly as measured.
+ *
+ * The legacy-chunk heal (S3, S8 of `compile-kg-host-chunks`) adds one more READER:
+ * `routes/ingest/heal-chunks.ts` joins a live document's `storage_path` to the wiki corpus row,
+ * so its `storagePathOf` lookup carries `superseded_at is null` beside `forgotten_at is null` to
+ * skip a superseded document, and its header comment names the mark. It writes no designation —
+ * the statement is a `select`, and the chunks it writes are keyed by the document id alone — so
+ * it is not a hit of any write rule and `EXPECTED_DESIGNATION_WRITERS` stays as measured. The
+ * served sentence names the writers of the mark, and a reader arriving does not change that
+ * claim, so neither served string changes.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/document-consolidation.ts",
@@ -208,6 +217,7 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "routes/documents/replace-write.ts",
   "routes/ingest/compile-kg-fixtures.ts",
   "routes/ingest/compile-kg.ts",
+  "routes/ingest/heal-chunks.ts",
   "routes/stacks-document-supersession.ts",
   "routes/stacks-relationship-supersession.ts",
   "routes/stacks-relationships-list.ts",
