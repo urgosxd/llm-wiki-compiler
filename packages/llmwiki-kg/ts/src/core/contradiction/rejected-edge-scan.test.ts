@@ -115,23 +115,50 @@ async function seedProdPair(fixture: KgAxisFixture): Promise<{ from: string; to:
   return { from: idOf(ids, "MoSCoW Priority for User Stories"), to: idOf(ids, "HU-13 is Should"), ids };
 }
 
+/** Assert the scan ran to an assessment that kept no finding and recorded no verdict. */
+function expectAssessedNoFindings(scan: ScanResult): void {
+  expect(scan.requests).toBe(0);
+  expect(scan.assessment.kind).toBe("assessed");
+  if (scan.assessment.kind !== "assessed") return;
+  expect(scan.assessment.findings).toEqual([]);
+  expect(scan.assessment.verdicts).toEqual([]);
+}
+
+/** Assert every observable stage of a scan that admitted no edge and judged nothing. */
+function expectNoCandidatesJudged(scan: ScanResult): void {
+  expect(scan.edges).toEqual([]);
+  expect(scan.selection.totalCandidates).toBe(0);
+  expect(scan.selection.candidates).toEqual([]);
+  expectAssessedNoFindings(scan);
+}
+
+/** Assert one billed assessment kept exactly one finding and one verdict. */
+function expectOneFindingJudged(scan: ScanResult): void {
+  expect(scan.requests).toBe(1);
+  expect(scan.assessment.kind).toBe("assessed");
+  if (scan.assessment.kind !== "assessed") return;
+  expect(scan.assessment.findings).toHaveLength(1);
+  expect(scan.assessment.verdicts).toHaveLength(1);
+}
+
+/** Seed the prod pair with both edges rejected and scan it, optionally narrowed to one side or reason. */
+async function scanRejectedProdPair(
+  fixture: KgAxisFixture,
+  options: { readonly reason?: string; readonly touchedSide?: "to" } = {},
+): Promise<ScanResult> {
+  const { from, to, ids } = await seedProdPair(fixture);
+  const rejected = options.reason === undefined
+    ? { verdict: "rejected" as const }
+    : { verdict: "rejected" as const, reason: options.reason };
+  await insertEdge(fixture, { from, to, polarity: "positive", ...rejected });
+  await insertEdge(fixture, { from, to, polarity: "negative", ...rejected });
+  return await scanOf(fixture, ids, 2, options.touchedSide === "to" ? [to] : undefined);
+}
+
 describe("the contradiction scan excludes every rejected edge (S2)", () => {
   it("yields no candidate, finding or verdict for the prod-shaped rejected opposed pair", async () => {
     await withKgAxisFixture("rejected-edge-prod-pair", async (fixture) => {
-      const { from, to, ids } = await seedProdPair(fixture);
-      await insertEdge(fixture, { from, to, polarity: "positive", verdict: "rejected" });
-      await insertEdge(fixture, { from, to, polarity: "negative", verdict: "rejected" });
-
-      const scan = await scanOf(fixture, ids, 2);
-
-      expect(scan.edges).toEqual([]);
-      expect(scan.selection.totalCandidates).toBe(0);
-      expect(scan.selection.candidates).toEqual([]);
-      expect(scan.requests).toBe(0);
-      expect(scan.assessment.kind).toBe("assessed");
-      if (scan.assessment.kind !== "assessed") return;
-      expect(scan.assessment.findings).toEqual([]);
-      expect(scan.assessment.verdicts).toEqual([]);
+      expectNoCandidatesJudged(await scanRejectedProdPair(fixture));
     });
   });
 });
@@ -147,13 +174,10 @@ describe("the accepted control pair is still scanned (S2)", () => {
 
       expect(scan.edges).toHaveLength(2);
       expect(scan.selection.totalCandidates).toBe(1);
-      expect(scan.requests).toBe(1);
-      expect(scan.assessment.kind).toBe("assessed");
+      expectOneFindingJudged(scan);
       if (scan.assessment.kind !== "assessed") return;
-      expect(scan.assessment.findings).toHaveLength(1);
       expect(scan.assessment.findings[0]?.rule).toBe("kg.semantic-contradiction");
       expect(scan.assessment.findings[0]?.threat).toBe("HIGH");
-      expect(scan.assessment.verdicts).toHaveLength(1);
     });
   });
 });
@@ -176,11 +200,7 @@ describe("a mixed-endpoint pair keeps only the accepted edge (S2)", () => {
       expect(scan.edges.map((edge) => edge.id)).toEqual([accepted]);
       expect(scan.selection.totalCandidates).toBe(0);
       expect(scan.selection.candidates).toEqual([]);
-      expect(scan.requests).toBe(0);
-      expect(scan.assessment.kind).toBe("assessed");
-      if (scan.assessment.kind !== "assessed") return;
-      expect(scan.assessment.findings).toEqual([]);
-      expect(scan.assessment.verdicts).toEqual([]);
+      expectAssessedNoFindings(scan);
     });
   });
 });
@@ -197,20 +217,7 @@ describe("every rejection reason excludes the pair (S2)", () => {
   for (const [index, reason] of REJECTION_REASONS.entries()) {
     it(`excludes a rejected pair whose reason is ${reason}`, async () => {
       await withKgAxisFixture(`rejected-reason-${String(index)}`, async (fixture) => {
-        const { from, to, ids } = await seedProdPair(fixture);
-        await insertEdge(fixture, { from, to, polarity: "positive", verdict: "rejected", reason });
-        await insertEdge(fixture, { from, to, polarity: "negative", verdict: "rejected", reason });
-
-        const scan = await scanOf(fixture, ids, 2);
-
-        expect(scan.edges).toEqual([]);
-        expect(scan.selection.totalCandidates).toBe(0);
-        expect(scan.selection.candidates).toEqual([]);
-        expect(scan.requests).toBe(0);
-        expect(scan.assessment.kind).toBe("assessed");
-        if (scan.assessment.kind !== "assessed") return;
-        expect(scan.assessment.findings).toEqual([]);
-        expect(scan.assessment.verdicts).toEqual([]);
+        expectNoCandidatesJudged(await scanRejectedProdPair(fixture, { reason }));
       });
     });
   }
@@ -219,19 +226,7 @@ describe("every rejection reason excludes the pair (S2)", () => {
 describe("only the to-side endpoint touched still excludes the rejected pair (S2)", () => {
   it("yields no edge, candidate, request, finding or verdict for a to-side-only change", async () => {
     await withKgAxisFixture("rejected-edge-to-side", async (fixture) => {
-      const { from, to, ids } = await seedProdPair(fixture);
-      await insertEdge(fixture, { from, to, polarity: "positive", verdict: "rejected" });
-      await insertEdge(fixture, { from, to, polarity: "negative", verdict: "rejected" });
-
-      const scan = await scanOf(fixture, ids, 2, [to]);
-
-      expect(scan.edges).toEqual([]);
-      expect(scan.selection.totalCandidates).toBe(0);
-      expect(scan.requests).toBe(0);
-      expect(scan.assessment.kind).toBe("assessed");
-      if (scan.assessment.kind !== "assessed") return;
-      expect(scan.assessment.findings).toEqual([]);
-      expect(scan.assessment.verdicts).toEqual([]);
+      expectNoCandidatesJudged(await scanRejectedProdPair(fixture, { touchedSide: "to" }));
     });
   });
 });
@@ -261,11 +256,7 @@ describe("a rejected edge never disturbs valid pairing (S2)", () => {
       expect(scan.selection.totalCandidates).toBe(1);
       const candidate = scan.selection.candidates[0];
       expect([candidate?.touchedEdge.id, candidate?.peerEdge.id].sort()).toEqual([...valid].sort());
-      expect(scan.requests).toBe(1);
-      expect(scan.assessment.kind).toBe("assessed");
-      if (scan.assessment.kind !== "assessed") return;
-      expect(scan.assessment.findings).toHaveLength(1);
-      expect(scan.assessment.verdicts).toHaveLength(1);
+      expectOneFindingJudged(scan);
     });
   });
 });
