@@ -195,7 +195,9 @@ test("marks a document with no stored chunks skipped and compiles the rest", asy
     "filename",
     "status",
     "durationMs",
+    "reason",
   ]);
+  expect(entries[1]?.reason).toBe("no_chunks");
   expect(entries[1]?.error).toBeUndefined();
   expect(body.totals).toMatchObject({
     documents: 2,

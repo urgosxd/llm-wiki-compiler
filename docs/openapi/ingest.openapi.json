@@ -1491,7 +1491,7 @@
         "x-source-anchor": "router.post(\"/stacks/:stackId/compile-kg\"",
         "x-reachable-today": true,
         "x-internal": true,
-        "description": "INTERNAL. A FRONTEND MUST NOT CALL IT — same KG Express sub-app, same trust boundary (X-API-Key, fail-open when unset) and the same /stacks mount as POST /stacks/{stackId}/documents/{docId}/compile, so no viewer origin policy applies here either.\n\nWHOLE-STACK COMPILE: runs the existing per-document compile phase (extraction, deterministic verdict/write, contradiction assessment, classification and audit — the same path the document compile route runs) for EVERY LIVE document of the Stack (not superseded: superseded_at is null; not forgotten: forgotten_at is null), sequentially, with no request body and no Content-Type required.\n\nSTAGE ORDER: validate :stackId (400 invalid_request) -> KG-local Stack liveness lookup and live-document listing (404 unknown_stack / 404 stack_inactive / 503 stack_lookup_failed) -> take the Stack compile lock and every live document's compile lock, non-blocking and all-or-none (409 busy before compiling anything) -> check the generation provider (503 provider_unavailable when its configuration is missing) -> compile each live document in order -> release every lock in finally -> 200. The document compile route takes its own document's lock from the same advisory-lock module, so a single-document compile and a whole-stack compile exclude each other per document.\n\n200 BODY: {stackId, documents:[{documentId, filename, status: \"compiled\"|\"skipped\"|\"failed\", findingsCreated?, edgesRetired?, concepts?, durationMs?, error?}], totals:{documents, compiled, skipped, failed, findingsCreated, durationMs}} in that declared key order, validated by CompileKgResult. A document with no stored chunks is status \"skipped\", not failed. Any other document failure is caught, recorded as status \"failed\" with its error, and the loop continues with the remaining live documents; the run still answers 200 with totals.failed counting it. A post-commit grave contradiction is a failed entry carrying its refusal message, with its persisted finding counted.\n\nREFUSAL ENVELOPE: unlike the sibling KG routes this route answers the contract {error:{code,message}} envelope: 400 invalid_request (malformed :stackId, not 422), 404 unknown_stack, 404 stack_inactive, 409 busy, 503 stack_lookup_failed, 503 provider_unavailable, 500 internal_error only for unexpected failures. See docs/ingest-api-contract.md §6.4.",
+        "description": "INTERNAL. A FRONTEND MUST NOT CALL IT — same KG Express sub-app, same trust boundary (X-API-Key, fail-open when unset) and the same /stacks mount as POST /stacks/{stackId}/documents/{docId}/compile, so no viewer origin policy applies here either.\n\nWHOLE-STACK COMPILE: runs the existing per-document compile phase (extraction, deterministic verdict/write, contradiction assessment, classification and audit — the same path the document compile route runs) for EVERY LIVE document of the Stack (not superseded: superseded_at is null; not forgotten: forgotten_at is null), sequentially, with no request body and no Content-Type required.\n\nSTAGE ORDER: validate :stackId (400 invalid_request) -> KG-local Stack liveness lookup and live-document listing (404 unknown_stack / 404 stack_inactive / 503 stack_lookup_failed) -> take the Stack compile lock and every live document's compile lock, non-blocking and all-or-none (409 busy before compiling anything) -> check the generation provider (503 provider_unavailable when its configuration is missing) -> compile each live document in order -> release every lock in finally -> 200. The document compile route takes its own document's lock from the same advisory-lock module, so a single-document compile and a whole-stack compile exclude each other per document.\n\n200 BODY: {stackId, documents:[{documentId, filename, status: \"compiled\"|\"skipped\"|\"failed\", findingsCreated?, edgesRetired?, concepts?, durationMs?, error?, reason?}], totals:{documents, compiled, skipped, failed, findingsCreated, durationMs}} in that declared key order, validated by CompileKgResult. A document the read stage cannot compile is status \"skipped\", not failed, and carries the additive reason \"no_chunks\" (no stored chunk rows) or \"no_document_row\" (its document row was not found); reason is absent on compiled and failed entries, and totals carries no per-reason counters. A Stack with zero live stack_documents rows answers 200 with documents: [] and zero totals. Any other document failure is caught, recorded as status \"failed\" with its error, and the loop continues with the remaining live documents; the run still answers 200 with totals.failed counting it. A post-commit grave contradiction is a failed entry carrying its refusal message, with its persisted finding counted.\n\nREFUSAL ENVELOPE: unlike the sibling KG routes this route answers the contract {error:{code,message}} envelope: 400 invalid_request (malformed :stackId, not 422), 404 unknown_stack, 404 stack_inactive, 409 busy, 503 stack_lookup_failed, 503 provider_unavailable, 500 internal_error only for unexpected failures. See docs/ingest-api-contract.md §6.4.",
         "parameters": [
           {
             "name": "stackId",
@@ -1506,7 +1506,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Every live document of the Stack was attempted, sequentially. Each entry reports compiled, skipped (no stored chunks) or failed (with error), and totals aggregate the run.",
+            "description": "Every live document of the Stack was attempted, sequentially. Each entry reports compiled, skipped (with its additive reason: no_chunks or no_document_row) or failed (with error), and totals aggregate the run with no per-reason counters. A Stack with zero live documents answers documents: [] and zero totals.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2934,8 +2934,8 @@
       },
       "CompileKgDocument": {
         "type": "object",
-        "description": "One live document's entry in a whole-stack compile (POST /stacks/{stackId}/compile-kg), in the contract's declared key order. Optional members are present only when they say something true.",
-        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:18",
+        "description": "One live document's entry in a whole-stack compile (POST /stacks/{stackId}/compile-kg), in the contract's declared key order. Optional members are present only when they say something true: error on a failed entry, reason on a skipped entry, and the counters plus durationMs on an attempted one.",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:25",
         "x-source-anchor": "export const CompileKgDocument",
         "required": [
           "documentId",
@@ -2957,7 +2957,7 @@
               "skipped",
               "failed"
             ],
-            "description": "compiled = the compile phase ran; skipped = the document has no stored chunks (not a failure); failed = the compile failed and error carries its sentence."
+            "description": "compiled = the compile phase ran; skipped = the read stage could not compile the document (not a failure; reason carries why); failed = the compile failed and error carries its sentence."
           },
           "findingsCreated": {
             "type": "integer",
@@ -2977,13 +2977,21 @@
           "error": {
             "type": "string",
             "description": "Present on a failed entry: the failure sentence."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "no_chunks",
+              "no_document_row"
+            ],
+            "description": "PRESENT ONLY on status \"skipped\": why the document was skipped — \"no_chunks\" when it has no stored chunk rows, \"no_document_row\" when its document row was not found. Absent on compiled and failed entries, and totals carries no per-reason counters."
           }
         }
       },
       "CompileKgTotals": {
         "type": "object",
         "description": "Aggregate counters of one whole-stack compile, in the contract's declared key order.",
-        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:33",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:41",
         "x-source-anchor": "const CompileKgTotals",
         "required": [
           "documents",
@@ -3019,7 +3027,7 @@
       "CompileKgResult": {
         "type": "object",
         "description": "The 200 body of POST /stacks/{stackId}/compile-kg: {stackId, documents, totals} in the contract's declared key order, validated by CompileKgResult at the boundary.",
-        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:51",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-models.ts:59",
         "x-source-anchor": "export const CompileKgResult",
         "required": [
           "stackId",

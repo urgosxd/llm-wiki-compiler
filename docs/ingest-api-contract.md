@@ -2167,9 +2167,22 @@ written):
 }
 ```
 
-- `status` is `compiled`, `skipped` (the document has no stored chunks — not a failure) or `failed`
-  (the entry carries `error`). A skipped entry carries only `documentId`, `filename`, `status` and
-  `durationMs`.
+- `status` is `compiled`, `skipped` or `failed` (the entry carries `error`). A skipped entry carries
+  `documentId`, `filename`, `status`, `durationMs` and the additive `reason` — `"no_chunks"` or
+  `"no_document_row"` — and never `error`. `reason` is PRESENT ONLY on a skipped entry: a compiled or
+  failed entry omits the key rather than sending it `null`. The key sits last in the declared order,
+  after `error`, so every key that existed before keeps its place.
+- `reason` names the two ways the read stage cannot compile a document. `"no_chunks"` is
+  `readDocumentForCompile`'s `no-chunks` answer: the document has no stored `document_chunks` rows
+  (an un-ingested document, or one whose empty or whitespace-only body persisted no chunk).
+  `"no_document_row"` is its `document-missing` answer, MAPPED FROM `failed` TO `skipped` with this
+  reason: a listed live document always has its `stack_documents` row, so the branch is unreachable
+  over HTTP today and exists for a caller holding a stale id.
+- `totals` carries NO per-reason counters: it keeps exactly `documents`, `compiled`, `skipped`,
+  `failed`, `findingsCreated` and `durationMs`, and `totals.skipped` already counts every skipped
+  entry whatever its reason.
+- A Stack with zero live `stack_documents` rows answers `200` with `documents: []` and every counter
+  at `0` — there is no separate empty-stack mode and no per-document error.
 - `findingsCreated` is the count the contradiction assessment persisted for that document;
   `edgesRetired` is `0` (this compile phase retires no edge); `concepts` is the document's
   `entities_extracted`. `durationMs` is per document, and in `totals` the wall time of the compile
@@ -2179,6 +2192,16 @@ written):
   run still answers `200` with that document marked `failed` and its `error` set. A post-commit
   grave contradiction (the `compile_withheld_by_contradiction` condition of §6.2) is reported as a
   `failed` entry carrying its refusal message, with its persisted finding counted.
+
+**Doc-compile parity gap (§6.2).** The single-document compile route answers its no-chunks case
+`409` with a prose-only body — `{"detail":"Document <docId> has no stored chunks in Stack
+<stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an
+empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route
+persists and cannot invent them."}` (`noStoredChunksDetail`, `compile.ts`). It carries **no
+machine-readable reason**: no `detail.reason` field and no `"no_chunks"` string anywhere in the
+body. That shape is deliberately unchanged, so `compile-kg`'s machine-readable `documents[].reason`
+has no counterpart on §6.2: a client that needs to branch on why nothing was compiled reads the
+enum here and, on §6.2, can branch on the `409` status alone.
 
 **Refusals.** This route answers the contract `{error:{code,message}}` envelope; the sibling KG
 routes keep `{detail}`:

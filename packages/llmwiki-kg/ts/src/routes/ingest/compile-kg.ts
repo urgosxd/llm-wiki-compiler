@@ -18,16 +18,21 @@
  * forgotten documents are not part of the run. Each live document runs the same compile phase the
  * single-document route runs (`readDocumentForCompile` + `runDocumentCompile`, both over
  * `compileChunks`): extraction, verdict/write, contradiction assessment, classification and audit.
- * A document with no stored chunks is `skipped`, never failed; any other document failure is caught,
- * reported as `failed` with its error, and the loop continues with the remaining documents.
+ * A document the read stage cannot compile is `skipped`, never failed, and carries the additive
+ * `reason` that explains it: `no_chunks` when it has no stored chunk rows, `no_document_row` when its
+ * document row was not found (mapped from `document-missing`, unreachable for a listed live
+ * document). Any other document failure is caught, reported as `failed` with its error, and the
+ * loop continues with the remaining documents. A Stack with zero live `stack_documents` rows
+ * answers `200` with `documents: []` and zero totals — there is no separate empty mode.
  *
  * ## Envelope
  *
  * This route answers the contract envelope `{error:{code,message}}` — the one deliberate divergence
  * from the sibling KG routes' `{detail}` envelope (recorded in `odd/tasks/recompile-all-kg.md` L2).
  * The body carries exactly `{stackId, documents:[{documentId, filename, status, findingsCreated?,
- * edgesRetired?, concepts?, durationMs?, error?}], totals:{documents, compiled, skipped, failed,
- * findingsCreated, durationMs}}` in the declared key order.
+ * edgesRetired?, concepts?, durationMs?, error?, reason?}], totals:{documents, compiled, skipped,
+ * failed, findingsCreated, durationMs}}` in the declared key order. `reason` is present only on a
+ * skipped entry and `totals` carries no per-reason counters: `totals.skipped` already counts them.
  */
 import { sql } from "drizzle-orm";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
@@ -45,13 +50,19 @@ import {
   readDocumentForCompile,
   runDocumentCompile,
 } from "./compile-document-core.js";
+import type { DocumentCompileRead } from "./compile-document-core.js";
 import { sendCompileBusy, sendCompileError } from "./compile-error-envelope.js";
 import { generationProviderRefusal } from "./generation-provider.js";
 import {
   CompileKgDocument,
   CompileKgResult,
 } from "./compile-kg-models.js";
-import type { CompileKgDocumentDto, CompileKgResultDto, CompileKgTotalsDto } from "./compile-kg-models.js";
+import type {
+  CompileKgDocumentDto,
+  CompileKgResultDto,
+  CompileKgSkipReason,
+  CompileKgTotalsDto,
+} from "./compile-kg-models.js";
 import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
 import { parseStackId } from "./request.js";
 import type { IngestParams } from "./request.js";
@@ -63,7 +74,7 @@ const STACK_ID_REFUSAL =
   "`stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read.";
 
 /** A live document as the Stack lookup returned it. */
-interface LiveDocument {
+export interface LiveDocument {
   readonly id: string;
   readonly filename: string;
 }
@@ -198,14 +209,51 @@ function failedEntry(
   });
 }
 
-/** The entry for a document with no stored chunks. */
-function skippedEntry(doc: LiveDocument, started: number): CompileKgDocumentDto {
+/** The entry for a document the read stage could not compile, carrying its skip reason. */
+function skippedEntry(
+  doc: LiveDocument,
+  reason: CompileKgSkipReason,
+  durationMs: number,
+): CompileKgDocumentDto {
   return CompileKgDocument.parse({
     documentId: doc.id,
     filename: doc.filename,
     status: "skipped",
-    durationMs: elapsed(started),
+    durationMs,
+    reason,
   });
+}
+
+/**
+ * The skip reason one non-ready compile read earns.
+ *
+ * `document-missing` is mapped to `skipped` with `no_document_row` rather than `failed`: a listed
+ * live document always has its row, so the answer is exact for a caller holding a stale id.
+ *
+ * @param read - The read stage's answer when it is not ready to compile.
+ * @returns The additive `reason` the skipped entry carries.
+ */
+function skipReasonOf(read: Exclude<DocumentCompileRead, { kind: "ready" }>): CompileKgSkipReason {
+  return read.kind === "no-chunks" ? "no_chunks" : "no_document_row";
+}
+
+/**
+ * The skipped entry one non-ready compile read earns, with its additive `reason` and no `error`.
+ *
+ * Exported as the pure seam the skip mapping is pinned through: an HTTP listing never yields a
+ * `document-missing` read, so that branch has no wire path of its own.
+ *
+ * @param doc - The live document the entry names.
+ * @param read - The read stage's answer when it is not ready to compile.
+ * @param durationMs - The entry's own elapsed milliseconds.
+ * @returns The validated skipped entry.
+ */
+export function skippedEntryFor(
+  doc: LiveDocument,
+  read: Exclude<DocumentCompileRead, { kind: "ready" }>,
+  durationMs: number,
+): CompileKgDocumentDto {
+  return skippedEntry(doc, skipReasonOf(read), durationMs);
 }
 
 /**
@@ -230,10 +278,7 @@ async function compileOneDocument(
   };
   try {
     const read = await context.run((tx) => readDocumentForCompile(tx, params));
-    if (read.kind === "document-missing") {
-      return failedEntry(doc, started, `Document ${doc.id} not found in Stack ${stackId}`);
-    }
-    if (read.kind === "no-chunks") return skippedEntry(doc, started);
+    if (read.kind !== "ready") return skippedEntryFor(doc, read, elapsed(started));
     const compiled = await runDocumentCompile({
       read,
       params,

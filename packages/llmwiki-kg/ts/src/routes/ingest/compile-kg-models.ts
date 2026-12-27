@@ -9,11 +9,18 @@ import { pydanticUuid } from "../../errors.js";
 /** The three outcomes one live document can have in a whole-stack compile. */
 const COMPILE_KG_STATUSES = ["compiled", "skipped", "failed"] as const;
 
+/** Why a whole-stack compile skipped one document: no stored chunks, or no document row found. */
+export const COMPILE_KG_SKIP_REASONS = ["no_chunks", "no_document_row"] as const;
+
+/** One skip reason. */
+export type CompileKgSkipReason = (typeof COMPILE_KG_SKIP_REASONS)[number];
+
 /**
  * One document's entry, in the contract's declaration order.
  *
  * The optional members are present only when they say something true: `error` on a `failed`
- * document, and the counters plus `durationMs` on a document the run actually attempted.
+ * document, `reason` on a `skipped` one, and the counters plus `durationMs` on a document the run
+ * actually attempted. `reason` is appended last so every key that existed before keeps its place.
  */
 export const CompileKgDocument = z.object({
   documentId: pydanticUuid(),
@@ -24,6 +31,7 @@ export const CompileKgDocument = z.object({
   concepts: z.number().int().optional(),
   durationMs: z.number().int().optional(),
   error: z.string().optional(),
+  reason: z.enum(COMPILE_KG_SKIP_REASONS).optional(),
 });
 
 /** One document's entry. */
