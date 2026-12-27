@@ -42,6 +42,14 @@
  * projected node list (`selectNodeCandidates`) still passes it directly, and then no read happens
  * here at all.
  *
+ * ## Rejected edges are not part of the scan
+ *
+ * An edge whose `ontology_verdict` is `rejected` was never admitted to the graph, so it is excluded
+ * here — at the earliest read, before candidate derivation — whatever the rejection reason
+ * (`SUBJECT_TYPE_NOT_IN_DOMAIN` or any other). Only `rejected` is excluded: `accepted` and every
+ * null-like/unjudged value stay candidates. The filter lives in this statement, not in the shared
+ * `retirement-filter.ts` helper, which serves every live-edge read.
+ *
  * Read-only (S9): this module issues `select`s and writes nothing.
  */
 import { sql } from "drizzle-orm";
@@ -118,6 +126,8 @@ export function relationshipEdgesOnTransaction(tx: Database): RelationshipEdgeSo
     async edgesFor(change: GraphChange): Promise<readonly RelationshipEdge[]> {
       if (change.touchedEntityIds.length === 0) return [];
       const touched = toPostgresArrayLiteral(change.touchedEntityIds);
+      // Exclude every rejected edge regardless of rejection reason: a rejected edge was never
+      // admitted to the graph, so it can neither contradict nor be paired with.
       const rows = await tx.execute<EdgeRow>(sql`
         select relationship.id::text as id,
                relationship.from_entity_id::text as from_entity_id,
@@ -135,6 +145,7 @@ export function relationshipEdgesOnTransaction(tx: Database): RelationshipEdgeSo
             relationship.from_entity_id = any(${touched}::uuid[])
             or relationship.to_entity_id = any(${touched}::uuid[])
           )
+          and relationship.ontology_verdict is distinct from 'rejected'
           ${retirementClause("relationship")}
         order by relationship.id
       `);
