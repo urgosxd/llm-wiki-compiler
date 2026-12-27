@@ -1863,6 +1863,12 @@ No new wire field is emitted for any of this; the classification reaches a clien
 text with no CHECK constraint by design — the same vocabulary rule the other classifications
 follow.
 
+A contradiction finding's `message` names both stored assertions, sorted by code unit, each rendered
+as `"subject" TYPE "object" [polarity/modality]`. The bracketed force suffix is present whenever the
+row stores either axis, with `unstated` for an axis it does not store (for example
+`[negative/unstated]`), and omitted when both axes are unset, so two assertions differing only in
+force never render identical text.
+
 The three **outcomes** are told apart by the first two fields, not by a third wire value:
 `assessed` + `0` is a graph judged and CLEAR, `assessed` + `n > 0` is a graph that contradicts itself
 (each finding is stored at threat `HIGH`, tier `provider-judgement`), and `not-assessed` is a run that

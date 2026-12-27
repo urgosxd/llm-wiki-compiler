@@ -35,7 +35,7 @@ import {
 } from "../contradiction/contradiction-test-fixtures.js";
 import type { CandidateAssessment } from "../contradiction/evaluate.js";
 import { selectNodeCandidates } from "../contradiction/node-candidates.js";
-import type { ContradictionCandidate } from "../contradiction/types.js";
+import type { ContradictionCandidate, RelationshipEdge } from "../contradiction/types.js";
 import { stampFindingIds } from "./finding-id.js";
 import {
   KG_SEMANTIC_CONTRADICTION_RULE,
@@ -104,6 +104,90 @@ describe("S1 — a partial_conflict finding never claims a direct contradiction"
 
     expect(partial.message).toContain("judged these statements a partial conflict:");
     expect(partial.message).not.toContain("direct contradiction");
+  });
+});
+
+/**
+ * One edge of the prod-shaped pair: same subject, predicate and object, differing only in force.
+ *
+ * @param polarity - The row's stored polarity, when it states one.
+ * @param modality - The row's stored modality, when it states one.
+ * @returns The edge, with human-readable endpoint names so the statement is the readable one.
+ */
+function forcedEdge(polarity?: "positive" | "negative", modality?: "asserted" | "required"): RelationshipEdge {
+  return {
+    id: "e1",
+    stackId: CHANGE.stackId,
+    fromEntityId: "ent-checkout",
+    toEntityId: "ent-redis",
+    type: "CONTAINS",
+    fromName: "checkout",
+    toName: "redis",
+    ...(polarity === undefined ? {} : { polarity }),
+    ...(modality === undefined ? {} : { modality }),
+  };
+}
+
+/**
+ * The message one pair of forced edges renders.
+ *
+ * @param touched - The first edge of the pair.
+ * @param peer - The second edge of the pair.
+ * @returns The finding message the pair composes.
+ */
+function messageFor(touched: RelationshipEdge, peer: RelationshipEdge): string {
+  return findingOf({
+    candidate: { touchedEdge: touched, peerEdge: peer, key: "k" },
+    assessment: contradictionAssessment(0.9),
+  }).message;
+}
+
+describe("S1 — the finding message renders the force that tells two assertions apart", () => {
+  it("renders two assertions differing only in force as two distinct statements", () => {
+    const message = messageFor(forcedEdge("negative", "asserted"), forcedEdge("positive", "asserted"));
+
+    expect(message).toContain(
+      '"checkout" CONTAINS "redis" [negative/asserted] and "checkout" CONTAINS "redis" [positive/asserted]',
+    );
+  });
+
+  it("keeps the statement shape when both edges state no force", () => {
+    const message = messageFor(forcedEdge(), forcedEdge());
+
+    expect(message).toContain(': "checkout" CONTAINS "redis" and "checkout" CONTAINS "redis"');
+    expect(message).not.toContain("[");
+  });
+
+  it("renders `unstated` for an axis a row does not state", () => {
+    const message = messageFor(forcedEdge("negative"), forcedEdge("positive", "required"));
+
+    expect(message).toContain(
+      '"checkout" CONTAINS "redis" [negative/unstated] and "checkout" CONTAINS "redis" [positive/required]',
+    );
+  });
+
+  it("keeps the force suffix on both clauses when both assertions agree in force", () => {
+    const message = messageFor(forcedEdge("positive", "asserted"), forcedEdge("positive", "asserted"));
+
+    expect(message).toContain(
+      '"checkout" CONTAINS "redis" [positive/asserted] and "checkout" CONTAINS "redis" [positive/asserted]',
+    );
+  });
+
+  it("renders a modality-only difference as two distinct statements", () => {
+    const message = messageFor(forcedEdge("positive", "asserted"), forcedEdge("positive", "required"));
+
+    expect(message).toContain(
+      '"checkout" CONTAINS "redis" [positive/asserted] and "checkout" CONTAINS "redis" [positive/required]',
+    );
+  });
+
+  it("keeps the judged sentence prefix intact around the quoted assertions", () => {
+    const message = messageFor(forcedEdge("negative", "asserted"), forcedEdge("positive", "asserted"));
+
+    expect(message).toMatch(
+      /^relationship type "CONTAINS" makes two assertions about "checkout" that the semantic classifier judged a direct contradiction: /,
+    );
   });
 });
 

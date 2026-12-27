@@ -841,6 +841,13 @@ null. Both arrays are sorted in code units and are `[]` when the finding names n
 none, never "not measured" — so `refutedRelationshipIds` is always a subset of
 `affectedRelationshipIds`. A caller offering which side to refute reads `affectedRelationshipIds`;
 a caller showing what was retired reads `refutedRelationshipIds`.
+
+The finding's `message` names both stored assertions, sorted by code unit, each rendered as
+`"subject" TYPE "object" [polarity/modality]`. The bracketed force suffix is present whenever the
+row stores either axis, with `unstated` for an axis it does not store (for example
+`[negative/unstated]`), and omitted when both axes are unset — so two assertions differing only in
+force never render the same text.
+
 Nothing is invented: `confidence`, `classification`, `severityBand` and `explanation` are the model's
 own answer and the assessor's deterministic sentence about it, stored in the four nullable columns
 `migration_contradiction_judgement.sql` adds — they were dropped before persistence until S3, which

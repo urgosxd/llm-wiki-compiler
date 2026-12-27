@@ -114,15 +114,31 @@ interface SemanticContradictionDeps {
 }
 
 /**
+ * The force suffix one stored assertion carries, when the row states any.
+ *
+ * Two edges differing only in force render as two different assertions, so the sentence can name
+ * what tells them apart. Each axis falls back to `unstated` when the row stored only the other;
+ * a row that states neither carries NO suffix, keeping the shape the statement had before force
+ * was rendered at all.
+ *
+ * @param edge - One stored assertion.
+ * @returns The bracketed `[polarity/modality]` suffix, or the empty string when no force is stored.
+ */
+function forceSuffixOf(edge: RelationshipEdge): string {
+  if (edge.polarity === undefined && edge.modality === undefined) return "";
+  return ` [${edge.polarity ?? "unstated"}/${edge.modality ?? "unstated"}]`;
+}
+
+/**
  * One edge as a reader recognizes it: names when the source supplied them, ids when it did not.
  *
  * @param edge - One stored assertion.
- * @returns Its subject and object, quoted, with the predicate between them.
+ * @returns Its subject and object, quoted, with the predicate and any stored force.
  */
 function statementOf(edge: RelationshipEdge): string {
   const subject = edge.fromName ?? edge.fromEntityId;
   const object = edge.toName ?? edge.toEntityId;
-  return `"${subject}" ${edge.type} "${object}"`;
+  return `"${subject}" ${edge.type} "${object}"${forceSuffixOf(edge)}`;
 }
 
 /**
