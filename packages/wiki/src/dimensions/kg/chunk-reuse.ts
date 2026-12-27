@@ -6,18 +6,21 @@
  *
  * ## Why the ledger is a table of its own
  *
- * `public.document_chunks` carries a `content_hash` column documented for exactly this skip,
- * but the compiler's ingest path never writes that table: only the vendored HTTP route calls
- * `persistChunks` (`packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts:128`), and the kg
- * dimension's `commit` registers a document, consolidates entities and consolidates
- * relationships and nothing else. A reader over `document_chunks` would therefore answer
- * "nothing reused" on every run of the only path there is.
+ * `public.document_chunks` carries a `content_hash` column documented for exactly this skip, and
+ * this dimension now WRITES it: the host persists the chunks it already computed inside the same
+ * transaction as `registerDocumentRow` (`chunk-persist.ts`, Option B, authorized by the Chief —
+ * see the reversal below). The ledger is still a table of its own because the skip is scoped by
+ * SOURCE before any document row exists, while `document_chunks` rows are keyed to the document
+ * row the compile registered; `wiki.kg_extracted_chunks` holds `(stack_id, source, content_hash)`
+ * and nothing else, and no existing reader sees it.
  *
- * Writing chunk rows into `document_chunks` from here was rejected for a stronger reason:
- * rows appearing in a table the graph's own retrieval, reclassify and description readers
- * currently find EMPTY on this path would change THEIR behaviour as a side effect of a speed
- * change. So the ledger is hash-only -- `wiki.kg_extracted_chunks` holds
- * `(stack_id, source, content_hash)` and nothing else -- and no existing reader sees it.
+ * Writing chunk rows into `document_chunks` from here was rejected for a stronger reason: rows
+ * appearing in a table the graph's own retrieval, reclassify and description readers found EMPTY
+ * on this path would change THEIR behaviour as a side effect of a speed change. **That rejection
+ * was REVERSED on Chief authorization (Option B):** the host writes the rows it already computed,
+ * in the same transaction that registers the document, because those rows are what the compile
+ * read paths consume. The `kg_extracted_chunks` ledger keeps its own role as the source-scoped
+ * skip record and is unchanged.
  *
  * ## Why this module owns the SQL but not the connection
  *

@@ -10,8 +10,9 @@
  *
  *   - a provider outage was swallowed into a successful commit with an empty
  *     graph, and
- *   - passage retrieval answered `ok: true` with `chunks: []` forever, because
- *     this path never wrote `document_chunks`.
+ *   - passage retrieval answered `ok: true` with `chunks: []` forever, because no
+ *     KG reader served `document_chunks` (this path did not persist them at the time;
+ *     it does now — Option B — and the reader still serves no passages).
  *
  * `kg-dimension.test.ts` could not catch either: it replaces the whole vendored
  * core with mocks, so it proves the adapter calls functions and nothing about

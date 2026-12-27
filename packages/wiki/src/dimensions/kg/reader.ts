@@ -15,10 +15,11 @@
  *
  * It answers entities and typed edges, and deliberately nothing else. It used to
  * advertise passage retrieval too, and that capability was never real: this
- * dimension chunks and embeds a document during `prepare`, then throws the chunks
- * away without writing `document_chunks`, because only the vendored HTTP route
- * calls `upsertChunk`. So `read({ text })` answered `ok: true` with `chunks: []`
- * for every query, forever.
+ * reader never queried `document_chunks` (and when it was written this dimension
+ * threw the chunks it computed during `prepare` away without persisting them — it
+ * persists them now, in the same compile transaction as the document row, but no
+ * KG reader serves passages from them). So `read({ text })` answered `ok: true`
+ * with `chunks: []` for every query, forever.
  *
  * A caller could not distinguish "nothing matched" from "never wired", which is
  * the same silent lie as a provider outage reported as an empty graph. The
@@ -179,8 +180,8 @@ async function readRelationshipPart(
  * Answer one question against the knowledge graph.
  *
  * A text query is refused up front, before any database work, because this
- * dimension cannot answer it: the passages a text query asks for are never
- * stored by this path. Refusing early is also what keeps the answer honest — a
+ * dimension cannot answer it: this reader serves no passages, stored or not.
+ * Refusing early is also what keeps the answer honest — a
  * caller that ignores the code still cannot mistake it for "no matches".
  *
  * Entities and relationships then need only Postgres, so they are read

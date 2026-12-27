@@ -121,6 +121,7 @@ import {
 import type { CompileChangeInput, ExtractionOutcome, ExtractionResult, KgIdentifiedFinding, Ontology } from "@repo/kg";
 
 import { readBlockSource } from "./block-source-read.js";
+import { persistHostChunks } from "./chunk-persist.js";
 import { createLedgerReader, recordExtractedChunkHashes } from "./chunk-reuse.js";
 import { KgCompileRefusal } from "./compile-refusal.js";
 import { lintRunOf } from "../../services/ingest/jobs/types.js";
@@ -584,6 +585,10 @@ async function writeGraphRows(
     stackId: options.stackId, source: handle.registration.source,
     body: handle.registration.body, title: handle.registration.title,
   });
+  // THE CHUNK ROWS (Option B), in the SAME transaction as the document they belong to: the host
+  // already computed these chunks in `prepare`, and persisting them here is what lets the compile
+  // read paths find them. Rows are keyed to the REAL id above, never the prepare placeholder.
+  await persistHostChunks(tx, handle.documentId, options.stackId, handle.chunks);
   const nameToId = await consolidateEntityRows(tx, options.stackId, handle.documentId, handle.entities);
   const outcome = await consolidateRelationshipRows(tx, options.stackId, handle.relationships, nameToId);
   // THE BLOCKS OF THIS SOURCE, as entities of their own kind (S1, S2, S5): phase 1 captured them into

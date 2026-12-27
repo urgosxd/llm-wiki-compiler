@@ -475,16 +475,26 @@ describe.skipIf(!reachable || !appRole)("the ledger read as the application role
 });
 
 describe.skipIf(!reachable)("what the ledger records", () => {
-  it("still writes no document_chunks row on this path", async () => {
-    await sequence();
+  it("writes one document_chunks row per computed chunk on this path", async () => {
+    const { first } = await sequence();
 
-    // The reason the ledger is a separate table: rows appearing here would change what the
-    // graph's own retrieval, reclassify and description readers find on the compile path, and
-    // that would be an algorithm change bought with a speed change.
-    const rows = await db.execute<{ n: number }>(
-      `select count(*)::int as n from document_chunks where stack_id = '${stackId}'`,
+    // Option B (S1): the compile persists the chunks it computed inside the
+    // registerDocumentRow transaction, so `document_chunks` is no longer empty on this path;
+    // the fresh, repeated and edited re-ingests all upsert the SAME (document_id, chunk_index)
+    // rows in place instead of stacking duplicates.
+    const rows = await db.execute<{ n: number; d: number; lo: number; hi: number }>(
+      `select count(*)::int as n, count(distinct chunk_index)::int as d,
+              min(chunk_index)::int as lo, max(chunk_index)::int as hi
+         from document_chunks
+        where stack_id = '${stackId}'
+          and document_id = (select id from stack_documents
+                              where stack_id = '${stackId}'
+                                and storage_path = '${REUSE_SOURCE}')`,
     );
-    expect(rows[0]?.n).toBe(0);
+    expect(rows[0]?.n).toBe(first.chunkCount);
+    expect(rows[0]?.d).toBe(first.chunkCount);
+    expect(rows[0]?.lo).toBe(0);
+    expect(rows[0]?.hi).toBe(first.chunkCount - 1);
   }, TEST_TIMEOUT_MS);
 
   it("records no duplicate ledger row for a repeated ingest", async () => {

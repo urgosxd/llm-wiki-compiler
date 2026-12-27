@@ -200,9 +200,13 @@ a post-commit `HIGH` contradiction withholds at `409` and **keeps** its rows
 `stack_documents` (`packages/llmwiki-kg/ts/src/core/document-consolidation.ts:879`) and the four
 graph tables — `ontology_entities` (`:306`), `ontology_relationships` (`:670`),
 `entity_source_documents` (`core/graph-support.ts:85`), `relationship_source_documents` (`:121`).
-They do not share the rest: `wiki.*` is written only by Surface A, and `document_chunks` only by
-Surface B (`routes/ingest/compile-chunks.ts:847`; `packages/wiki/src/dimensions/kg/chunk-reuse.ts:9-14`
-states the compiler's ingest path never writes that table). Reproduced:
+They do not share the rest: `wiki.*` is written only by Surface A, while `document_chunks` is
+written by Surface B (`routes/ingest/compile-chunks.ts:847`) AND by Surface A's kg dimension — the
+host ingest persists the chunks it already computed in the same transaction as
+`registerDocumentRow` (`packages/wiki/src/dimensions/kg/chunk-persist.ts`, called from
+`writeGraphRows` in `packages/wiki/src/dimensions/kg/index.ts`, with `embedding` NULL; the reversal
+of the earlier rejection is recorded in `packages/wiki/src/dimensions/kg/chunk-reuse.ts`).
+Reproduced:
 
 ```
 $ grep -rnE 'insert into wiki\.|update wiki\.' --include=*.ts packages/llmwiki-kg/ts/src
@@ -211,7 +215,8 @@ $ grep -rnE 'insert into wiki\.|update wiki\.' --include=*.ts packages/llmwiki-k
 
 **UI consequence:** a Stack's graph rows can come from BOTH doors, so a graph view keyed to one
 stack shows kg rows whose origin is not the ingest job the user is watching — and a document
-ingested through Surface A has no `document_chunks` row at all.
+ingested through Surface A now also holds the host-computed `document_chunks` rows (embedding
+NULL), while a document ingested through Surface B alone carries no `wiki.*` rows.
 
 **The Surface A loop runs the ENABLED dimensions, not always two.** `orderCanonically`
 (`coordinator.ts:1101-1103`) sorts whatever the resolver returned (applied at `:1167`), and the

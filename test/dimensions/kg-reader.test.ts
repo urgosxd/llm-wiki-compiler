@@ -13,12 +13,14 @@
  *
  * ## Chunk retrieval is CUT, and that is what these tests pin
  *
- * The dimension used to advertise passages it could never return: it chunks and
- * embeds text, then throws the chunks away without writing `document_chunks`, so
- * `read({ text })` answered `ok: true` with `chunks: []` for every query, forever.
- * A caller had no way to tell "nothing matched" from "this capability was never
- * wired". The capability is now removed and the absence is REPORTED, which is the
- * only honest answer a dimension can give for something it does not do.
+ * The dimension used to advertise passages it could never return: its reader served
+ * no passages at all (and at the time it threw away the chunks it computed instead of
+ * writing `document_chunks`; the compile now persists them — Option B — but this
+ * reader still serves none), so `read({ text })` answered `ok: true` with `chunks: []`
+ * for every query, forever. A caller had no way to tell "nothing matched" from "this
+ * capability was never wired". The capability is now removed and the absence is
+ * REPORTED, which is the only honest answer a dimension can give for something it
+ * does not do.
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";

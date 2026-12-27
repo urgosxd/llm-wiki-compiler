@@ -971,6 +971,17 @@ therefore updates that row in place — `source_hash`, `size_bytes`, `content_ty
 `ingested_at` and `storage_path` are left alone. It does not insert a second document, so a
 re-ingest cannot fork a second row at one path.
 
+A compiled ingest also persists the chunks it computed into `public.document_chunks`, in the SAME
+transaction as that `stack_documents` row (`persistHostChunks`,
+`packages/wiki/src/dimensions/kg/chunk-persist.ts`, called from `writeGraphRows` in
+`packages/wiki/src/dimensions/kg/index.ts`). The rows are the host chunker's own output —
+`splitText` boundaries, `countTokens` per chunk, a SHA-256 hex digest of each chunk's UTF-8 text,
+and `chunker_strategy: "sentence"` — written one statement per row with
+`on conflict (document_id, chunk_index) do update`, so re-ingesting the same source rewrites its
+rows in place and never duplicates them. `embedding` is written `NULL`: the host path stores no
+vector, so vector readers (`where embedding is not null`) keep their current view. A body that is
+empty or whitespace-only yields no chunks, and a compile with no chunks writes no document row.
+
 `source_hash` is a **content-derived column, not the identity**, and its preimage still differs
 between the producers that write it: the compiler hashes `source | NUL | body`, while upload (§6) and
 `PUT` (§6.3) hash the raw bytes. Neither digest addresses anything.

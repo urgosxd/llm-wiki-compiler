@@ -80,10 +80,13 @@ const NOTHING_TO_RETIRE = async (): Promise<void> => {};
  *
  * It mirrors the KG's `FINGERPRINT_TABLES` (`routes/ingest-harness.ts`) for the KG-side half and
  * adds the wiki dimension's own two, plus the extraction ledger this dimension's `commit` records.
- * Three tables that list names are deliberately absent, and each for a reason: `document_chunks` is
- * never written by either `commit` (only the vendored HTTP route upserts chunks), and `kg_evidence`
- * and `kg_classification_log` belong to the classification and backfeed routes, which this path
- * does not call. A table nobody writes cannot distinguish a clean refusal from a dirty one.
+ * Two tables that list names are deliberately absent, and each for a reason: `kg_evidence` and
+ * `kg_classification_log` belong to the classification and backfeed routes, which this path does
+ * not call. `document_chunks` is absent because the graph here is a DOUBLE that writes no chunk
+ * rows; the shipped kg compile now persists `document_chunks` in the same transaction as
+ * `registerDocumentRow` (Option B), so this fingerprint does not cover that table — a known gap of
+ * this snapshot, not a claim that no path writes it. A table nobody writes cannot distinguish a
+ * clean refusal from a dirty one.
  */
 const FINGERPRINT_TABLES = [
   "wiki.pages",
