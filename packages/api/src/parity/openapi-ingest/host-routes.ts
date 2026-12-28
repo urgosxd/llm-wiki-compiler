@@ -33,6 +33,9 @@ export const PARAM = "{param}";
 /** The mutation mount's dispatcher — one ordered list of `if` branches. */
 const API_SOURCE = "packages/api/src/host/api.ts";
 
+/** The module that declares and claims the three compile-job operations. */
+const COMPILE_ROUTES_SOURCE = "packages/api/src/host/compile-jobs/compile-job-routes.ts";
+
 /** The module `api.ts` delegates the pending-resolution surface to. */
 const RESOLUTIONS_SOURCE = "packages/api/src/host/api-resolutions.ts";
 
@@ -186,6 +189,22 @@ function previewOperations(text: string, collection: string): readonly HostOpera
 }
 
 /**
+ * The single compile-job read, built from the prefix constant its path parser slices.
+ *
+ * The collection POST and GET are exact branches the shared extractor already reads; this is
+ * the one parameterised compile-job operation, matched exactly as the recovery routes are.
+ *
+ * @param text - `compile-job-routes.ts`'s text.
+ * @returns The `GET /api/compile/jobs/{param}` operation.
+ */
+function compileJobReadOperations(text: string): readonly HostOperation[] {
+  const prefix = constantOf(text, "COMPILE_JOB_PATH_PREFIX");
+  const router = text.split("\n").find((line) => line.includes('req.method === "GET"') && line.includes("compileJobIdFromPath"));
+  if (router === undefined) throw new Error("compile-job-routes.ts no longer routes a compile-job read through compileJobIdFromPath");
+  return [{ method: "GET", template: `${prefix}${PARAM}` }];
+}
+
+/**
  * The two ingest-job reads, which the VIEWER claims rather than the mutation mount.
  *
  * @param text - `api-ingest-jobs.ts`'s text.
@@ -207,8 +226,11 @@ function viewerJobsOperations(text: string): readonly HostOperation[] {
  */
 export function extractHostOperations(): readonly HostOperation[] {
   const api = readSource(API_SOURCE);
+  const compileRoutes = readSource(COMPILE_ROUTES_SOURCE);
   const operations: readonly HostOperation[] = [
     ...exactBranchOperations(api),
+    ...exactBranchOperations(compileRoutes),
+    ...compileJobReadOperations(compileRoutes),
     ...negatedGuardOperations(api),
     ...recoveryOperations(api),
     ...resolutionOperations(readSource(RESOLUTIONS_SOURCE)),

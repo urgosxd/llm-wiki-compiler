@@ -30,6 +30,7 @@ import {
   stackCompileLockKey,
   type CompileLock,
 } from "../../../../llmwiki-kg/ts/src/core/compile-lock.js";
+import { mapKgLintPayload } from "./compile-job-kg-lint.js";
 import type { CompileJobStep, CompileStepOutcome } from "./compile-job-seams.js";
 
 /** The handler `createCompileKgHandler` builds; its parameter types name req/res. */
@@ -255,18 +256,11 @@ function parseRecord(text: string | undefined): Record<string, unknown> | undefi
   }
 }
 
-/** The verdict decision carried by a parsed KG lint payload, if any. */
-function verdictDecisionOf(parsed: Record<string, unknown> | undefined): string | undefined {
-  const verdict = parsed?.["verdict"];
-  if (!isRecord(verdict)) return undefined;
-  return typeof verdict["decision"] === "string" ? verdict["decision"] : undefined;
-}
-
 /**
  * Map the `lintKg` tool result onto the `lintKg` step outcome.
  *
  * @param result - Tool result `lintKg` answered with.
- * @returns The settled step outcome with finding and axis counts.
+ * @returns The settled step outcome with finding and axis counts and the KG lint snapshot.
  */
 function outcomeFromLintKgResult(result: LintKgResult): CompileStepOutcome {
   const text = firstText(result);
@@ -279,22 +273,25 @@ function outcomeFromLintKgResult(result: LintKgResult): CompileStepOutcome {
     };
   }
   const parsed = parseRecord(text);
-  const findings = Array.isArray(parsed?.["findings"]) ? parsed["findings"] : [];
+  const mapped = mapKgLintPayload(parsed?.["findings"]);
   const axes = Array.isArray(parsed?.["axes"]) ? parsed["axes"] : [];
-  const counts = { findings: findings.length, axes: axes.length };
-  if (verdictDecisionOf(parsed) === "review") {
+  const counts = { findings: mapped.findings.length, axes: axes.length };
+  const lint = mapped.lint;
+  if (lint.verdict === "review") {
     return {
       status: "warning",
-      summary: `kg lint flagged ${findings.length} finding(s), verdict review`,
+      summary: `kg lint flagged ${mapped.findings.length} finding(s), verdict review`,
       counts,
       reasons: ["kg lint verdict: review"],
+      lint,
     };
   }
   return {
     status: "ok",
-    summary: `kg lint reported ${findings.length} finding(s) over ${axes.length} axis record(s)`,
+    summary: `kg lint reported ${mapped.findings.length} finding(s) over ${axes.length} axis record(s)`,
     counts,
     reasons: [],
+    lint,
   };
 }
 

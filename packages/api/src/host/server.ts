@@ -77,25 +77,13 @@ import { handleMcpHttp, isMcpHttpPath } from "./mcp-http.js";
 import { createJobRegistry, type JobRegistry, type RecoverableJobRegistry } from "@repo/wiki/job-registry";
 import { createDurableJobRegistry, createIngestJobMirrorQueue, resolveMirrorFlushTimeoutMs, type DurableJobRegistry, type IngestJobMirrorQueue } from "@repo/wiki/job-durable-registry";
 import { listIngestJobs, readIngestJob } from "@repo/wiki/job-store";
-import {
-  listStackIds,
-  settleAbandonedJobs,
-  type ReapOptions,
-  type ReapOutcome,
-} from "@repo/wiki/job-reaper";
+import { listStackIds, settleAbandonedJobs, type ReapOptions, type ReapOutcome } from "@repo/wiki/job-reaper";
 import { resolveIngestJobStuckAfterMs } from "@repo/wiki/job-status";
 import { stackExists } from "@repo/wiki/stack-store";
 import type { DurableJobReads } from "@repo/wiki/viewer-api-ingest-jobs";
-import {
-  AKS_STACK_ID_ENV_VAR,
-  createDimensionsDatabase,
-  isDatabaseConfigured,
-  proseCandidatesPortFor,
-} from "@repo/wiki/dimensions-activation";
-import {
-  StackAuthorityError,
-  unnamedJobStackRefusal,
-} from "@repo/wiki/dimensions-stack-authority";
+import { AKS_STACK_ID_ENV_VAR, createDimensionsDatabase, isDatabaseConfigured, proseCandidatesPortFor } from "@repo/wiki/dimensions-activation";
+import { StackAuthorityError, unnamedJobStackRefusal } from "@repo/wiki/dimensions-stack-authority";
+import { compileJobRouteDepsFor } from "./compile-jobs/compile-job-wiring.js";
 import { resolveTenant, tenantSlugOf, type TenantEntry } from "./tenants.js";
 import { writeJsonError } from "@repo/wiki/viewer-respond";
 import type { ViewerSnapshot } from "@repo/wiki/viewer-types";
@@ -849,11 +837,13 @@ export async function startHost(options: HostOptions): Promise<HostHandle> {
     viewerConfig?: ApiDeps["viewerConfig"];
     dimensionsPort: IngestDimensionsPort;
     jobMirrorQueue: ApiDeps["jobMirrorQueue"];
+    compileJobs?: ApiDeps["compileJobs"];
   } = {
     ingestJobs,
     // The SAME queue the registry mirrors through, so a delete waits for that job's own
     // pending write. A route draining a different queue would order nothing at all.
     jobMirrorQueue,
+    compileJobs: compileJobRouteDepsFor(process.env, jobMirrorQueue, reportMirrorFailure),
     // Composed, never omitted: see `HostOptions.dimensionsPort`. A host always holds
     // a real port, so the mutation mount's required-port refusal is unreachable from
     // here and the container cannot ship dimension-less.

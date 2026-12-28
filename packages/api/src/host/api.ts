@@ -69,12 +69,7 @@
 
 import type { IncomingMessage, ServerResponse } from "http";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
-import {
-  namedStackRefusal,
-  stackLookupFailedRefusal,
-  unnamedStackRefusal,
-  writeStackRefusal,
-} from "@repo/wiki/viewer-respond";
+import { namedStackRefusal, stackLookupFailedRefusal, unnamedStackRefusal, writeStackRefusal } from "@repo/wiki/viewer-respond";
 import type { StackRefusal } from "@repo/wiki/viewer-respond";
 import { INGEST_DIMENSIONS, ingestSource } from "@repo/wiki/ingest-service";
 import { compileAndReport } from "@repo/wiki/compiler";
@@ -98,13 +93,9 @@ import { stackResolution } from "@repo/wiki/stack-store";
 import { lint } from "../../../wiki/src/linter/index.js";
 import type { createDimensionsPort } from "../dimensions/port.js";
 import { compileReportOf } from "./compile-report.js";
-import {
-  handleResolutionRequest,
-  isResolutionRequest,
-  readJsonBody,
-  respondToThrow,
-} from "./api-resolutions.js";
+import { handleResolutionRequest, isResolutionRequest, readJsonBody, respondToThrow } from "./api-resolutions.js";
 import { handleRetractionRequest } from "./api-retraction.js";
+import { claimCompileJobRoutes, type CompileJobRouteHostDeps } from "./compile-jobs/compile-job-routes.js";
 import { DEFAULT_ONTOLOGY_CONTRACT, retryRequestOf, settleOntologyContract } from "./api-ontology-contract.js";
 
 /**
@@ -196,6 +187,7 @@ export interface ApiDeps {
    * honest for a mount whose jobs are written directly.
    */
   readonly jobMirrorQueue?: IngestJobMirrorQueue;
+  readonly compileJobs?: CompileJobRouteHostDeps["compileJobs"];
   /**
    * Clock the recovery routes measure the stuck bound against.
    *
@@ -924,6 +916,7 @@ export async function handleApiRequest(
   // and the mutation mount is where a request's Stack is settled. It writes nothing, and it is
   // claimed before the resolution surface so the dispatcher stays one ordered list of paths.
   if (await claimLintRoute(root, req, res, pathname, deps)) return true;
+  if (await claimCompileJobRoutes(root, req, res, pathname, deps, passesOriginPolicy, queryStackOf)) return true;
   // @cite-anchor: resolution-dispatch
   // The pending-resolution surface is its own module: it is claimed here so this file stays the
   // single dispatch point for the mount, and the origin policy runs before any of its routes.

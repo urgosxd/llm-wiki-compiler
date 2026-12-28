@@ -377,6 +377,208 @@
         "x-security": "origin-policy"
       }
     },
+    "/api/compile/jobs": {
+      "post": {
+        "tags": ["jobs"],
+        "operationId": "createCompileJob",
+        "summary": "Accept a whole-Stack recompile as a durable compile job",
+        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:238",
+        "x-source-anchor": "req.method === \"POST\" && pathname === \"/api/compile/jobs\"",
+        "x-reachable-today": true,
+        "description": "Creates a durable compile job for the named Stack and answers 202 immediately; the five ordered steps (wiki, kg, lintKg, lintCorpus, prose) run detached in-process. A held Stack compile lock answers 409 busy without creating a job; an unwired host answers 503 jobs_unavailable before any Stack lookup. The prose step of a recompile-all job runs scope \"all\" (bounded by LLMWIKI_CONTRADICTION_MAX_PAIRS) and its findings stay in the contradiction table served by GET /stacks/:id/contradictions; the job carries counts only, never a duplicate prose DTO.",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack to recompile. With a database configured, a request that names no Stack is refused by name.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The accepted job: {jobId, kind, stackId, status: queued, createdAt, steps}.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CompileJobAccepted" }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "x-client-action": "fatal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "404": {
+            "description": "{error:{code: unknown_stack}} or {error:{code: stack_inactive}}. Branch: name an active Stack.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "409": {
+            "description": "{error:{code: busy}} when another compile holds the Stack lock (no job is created), or {error:{code: stack_unnamed}} when the request named no Stack. Branch on the code.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "500": {
+            "description": "internal_error, OR the dispatcher's EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}} when this host wires no compile-job store/runner, or {error:{code: stack_lookup_failed}}. Branch.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      },
+      "get": {
+        "tags": ["jobs"],
+        "operationId": "listCompileJobs",
+        "summary": "Recent compile jobs of one Stack, newest transition first",
+        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:243",
+        "x-source-anchor": "req.method === \"GET\" && pathname === \"/api/compile/jobs\"",
+        "x-reachable-today": true,
+        "description": "Lists up to 50 durable compile jobs for the named Stack, newest transition first, each projected through CompileJobView with statusReason and stalledSince derived on read. Retention matches the ingest queue: 50-job listing cap and a settle-never-delete reaper, no TTL.",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack to list. With a database configured, a request that names no Stack is refused by name.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ \"jobs\": [CompileJobView...] }, capped at 50.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["jobs"],
+                  "properties": {
+                    "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/CompileJobView" } }
+                  },
+                  "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:176",
+                  "x-source-anchor": "jobs: jobs.map((job) => compileJobViewOf(job, stackId, options))"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "x-client-action": "fatal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "404": {
+            "description": "{error:{code: unknown_stack}} or {error:{code: stack_inactive}}. Branch.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "409": {
+            "description": "{error:{code: stack_unnamed}}. Branch: retry with ?stackId=.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "500": {
+            "description": "internal_error, OR the dispatcher's EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}} when this host wires no compile-job store, or {error:{code: stack_lookup_failed}}. Branch.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/compile/jobs/{jobId}": {
+      "get": {
+        "tags": ["jobs"],
+        "operationId": "getCompileJob",
+        "summary": "One compile job's derived view, with statusReason and stalledSince attached on read",
+        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:36",
+        "x-source-anchor": "COMPILE_JOB_PATH_PREFIX = \"/api/compile/jobs/\"",
+        "x-reachable-today": true,
+        "description": "Returns one CompileJobView for the named Stack, with statusReason and stalledSince derived on read (never persisted). A job id from another Stack answers 404 job_not_found; an unwired host answers 503 jobs_unavailable before Stack settlement.",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The job id, of the form cmp_<ULID>.",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack the job belongs to. A job id from another Stack is not served under this one.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One CompileJobView, with statusReason and stalledSince derived on read.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CompileJobView" }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "x-client-action": "fatal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "404": {
+            "description": "{error:{code: job_not_found}} for an unknown id, or {error:{code: unknown_stack}} / {error:{code: stack_inactive}}. Branch on the code.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "409": {
+            "description": "{error:{code: stack_unnamed}}. Branch: retry with ?stackId=.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "500": {
+            "description": "internal_error, OR the dispatcher's EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}} when this host wires no compile-job store, or {error:{code: stack_lookup_failed}}. Branch.",
+            "x-client-action": "branch",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
     "/api/ingest/jobs": {
       "get": {
         "tags": [
@@ -2325,6 +2527,123 @@
             "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:1507",
             "x-source-anchor": "readonly ontologyContract: IngestOntologyContract;"
           }
+        }
+      },
+      "CompileJobStatus": {
+        "type": "string",
+        "description": "A compile job's overall status: running while the five steps execute, then done, partial (a skipped/warning step without a failure), failed (a failed/busy step) or busy.",
+        "enum": ["running", "done", "failed", "busy", "partial"],
+        "x-source": "packages/wiki/src/services/compile-jobs/types.ts:21",
+        "x-source-anchor": "export type CompileJobStatus"
+      },
+      "CompileStepName": {
+        "type": "string",
+        "description": "The five ordered compile-job steps, in execution order.",
+        "enum": ["wiki", "kg", "lintKg", "lintCorpus", "prose"],
+        "x-source": "packages/wiki/src/services/compile-jobs/types.ts:24",
+        "x-source-anchor": "export type CompileStepName"
+      },
+      "CompileStepStatus": {
+        "type": "string",
+        "description": "The status vocabulary one compile-job step reports.",
+        "enum": ["ok", "warning", "skipped", "failed", "busy", "running", "queued"],
+        "x-source": "packages/wiki/src/services/compile-jobs/types.ts:27",
+        "x-source-anchor": "export type CompileStepStatus"
+      },
+      "CompileStep": {
+        "type": "object",
+        "description": "One compile-job step snapshot, always in the exact seven-field wire shape.",
+        "x-source": "packages/wiki/src/services/compile-jobs/types.ts:46",
+        "x-source-anchor": "export interface CompileStep {",
+        "required": ["name", "status", "startedAt", "endedAt", "summary", "counts", "reasons"],
+        "properties": {
+          "name": { "$ref": "#/components/schemas/CompileStepName" },
+          "status": { "$ref": "#/components/schemas/CompileStepStatus" },
+          "startedAt": { "type": ["string", "null"] },
+          "endedAt": { "type": ["string", "null"] },
+          "summary": { "type": "string" },
+          "counts": { "type": "object", "additionalProperties": { "type": "number" } },
+          "reasons": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "DimensionLintState": {
+        "type": "object",
+        "description": "Per-dimension lint counts carried by a compile job.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:392",
+        "x-source-anchor": "export interface DimensionLintState {",
+        "required": ["findingCount", "findingsByThreat", "untieredCount", "blocked"],
+        "properties": {
+          "findingCount": { "type": "number" },
+          "findingsByThreat": { "type": "object", "additionalProperties": { "type": "number" } },
+          "untieredCount": { "type": "number" },
+          "blocked": { "type": "boolean" }
+        }
+      },
+      "DimensionFindingsPage": {
+        "type": "object",
+        "description": "One dimension's findings, ordered and capped at 1000 (MAX_FINDINGS_PER_DIMENSION). The invariant findings.length + omittedCount === findingCount holds per dimension.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:843",
+        "x-source-anchor": "export interface DimensionFindingsPage {",
+        "required": ["findings", "truncated", "omittedCount"],
+        "properties": {
+          "findings": { "type": "array", "items": { "type": "object", "description": "A trimmed JobLintFinding (rule, severity, optional threat, message, optional file/line)." } },
+          "truncated": { "type": "boolean" },
+          "omittedCount": { "type": "number" }
+        }
+      },
+      "CompileJobLint": {
+        "type": "object",
+        "description": "The compile job's lint snapshot across every dimension that ran (kg from lintKg, wiki from lintCorpus).",
+        "x-source": "packages/wiki/src/services/compile-jobs/types.ts:80",
+        "x-source-anchor": "export interface CompileJobLint {",
+        "required": ["verdict", "byDimension", "findingsByDimension"],
+        "properties": {
+          "verdict": { "type": "string", "enum": ["proceed", "review", "dismiss"] },
+          "byDimension": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/DimensionLintState" } },
+          "findingsByDimension": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/DimensionFindingsPage" } }
+        }
+      },
+      "CompileJobView": {
+        "type": "object",
+        "description": "One compile job as every reader sees it (S4): the stored snapshot plus kind, source and stackId projected on read, with statusReason and stalledSince derived on read.",
+        "x-source": "packages/wiki/src/services/compile-jobs/view.ts:29",
+        "x-source-anchor": "export interface CompileJobView {",
+        "required": ["id", "kind", "stackId", "source", "status", "createdAt", "updatedAt", "steps", "dimensions", "lint"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "const": "compile" },
+          "stackId": { "type": "string" },
+          "source": { "const": "recompile" },
+          "status": { "$ref": "#/components/schemas/CompileJobStatus" },
+          "createdAt": { "type": "string" },
+          "updatedAt": { "type": "string" },
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CompileStep" } },
+          "dimensions": { "type": "array", "items": { "type": "object", "description": "A DimensionOutcome projected by compileReportOf." } },
+          "lint": { "$ref": "#/components/schemas/CompileJobLint" },
+          "statusReason": {
+            "type": "object",
+            "required": ["reason", "kind"],
+            "properties": {
+              "reason": { "type": "string" },
+              "kind": { "type": "string", "enum": ["observed", "derived"] }
+            }
+          },
+          "stalledSince": { "type": "string" }
+        }
+      },
+      "CompileJobAccepted": {
+        "type": "object",
+        "description": "The 202 body of POST /api/compile/jobs: the job id, its kind/stack, a queued status and the five queued steps.",
+        "x-source": "packages/wiki/src/services/compile-jobs/view.ts:47",
+        "x-source-anchor": "export interface CompileJobAccepted {",
+        "required": ["jobId", "kind", "stackId", "status", "createdAt", "steps"],
+        "properties": {
+          "jobId": { "type": "string" },
+          "kind": { "const": "compile" },
+          "stackId": { "type": "string" },
+          "status": { "const": "queued" },
+          "createdAt": { "type": "string" },
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CompileStep" } }
         }
       },
       "ErrorEnvelope": {

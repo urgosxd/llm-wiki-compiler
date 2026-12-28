@@ -27,6 +27,7 @@ import type {
 import type { CompileLock } from "../../../../llmwiki-kg/ts/src/core/compile-lock.js";
 import type { CompileJobRunContext, CompileJobRunner } from "./api-compile-jobs.js";
 import { createKgStep, createLintKgStep } from "./compile-job-kg-steps.js";
+import { mergeCompileJobLint } from "./compile-job-kg-lint.js";
 import type {
   CompileJobStep,
   CompileJobStepContext,
@@ -227,7 +228,7 @@ function settledSnapshot(
     updatedAt: at,
     steps,
     ...(outcome.dimensions === undefined ? {} : { dimensions: outcome.dimensions }),
-    ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
+    ...(outcome.lint === undefined ? {} : { lint: mergeCompileJobLint(job.lint, outcome.lint) }),
   };
 }
 

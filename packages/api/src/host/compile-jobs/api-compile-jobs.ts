@@ -32,7 +32,7 @@ import {
 } from "../../../../wiki/src/services/compile-jobs/view.js";
 
 /** What the host answers when it cannot track compile jobs. */
-const UNAVAILABLE_MESSAGE = "this host does not track compile jobs";
+export const COMPILE_JOBS_UNAVAILABLE_MESSAGE = "this host does not track compile jobs";
 
 /** What a held compile lock answers with, matching `POST /api/compile`. */
 const BUSY_MESSAGE = "another compile is in progress";
@@ -199,7 +199,7 @@ export async function acceptAsyncCompile(
   const db = deps.db;
   const runner = deps.runCompileJob;
   if (db === undefined || runner === undefined) {
-    writeJsonError(request.res, 503, "jobs_unavailable", UNAVAILABLE_MESSAGE);
+    writeJsonError(request.res, 503, "jobs_unavailable", COMPILE_JOBS_UNAVAILABLE_MESSAGE);
     return;
   }
   const lock = deps.compileLock ?? defaultCompileLock;
