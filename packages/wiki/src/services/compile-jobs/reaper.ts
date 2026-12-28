@@ -12,7 +12,7 @@ import { sql } from "drizzle-orm";
 import { withTenant } from "../../dimensions/wiki/page-store.js";
 import type { JobStatusOptions } from "../ingest/jobs/status.js";
 import { parseStoredCompileJob, saveCompileJob, type StoredCompileJobRow } from "./store.js";
-import { isCompileJobStalled } from "./status.js";
+import { abandonedCompileReasonOf, isCompileJobStalled } from "./status.js";
 import type { CompileJob, CompileStep } from "./types.js";
 
 /** The database handle shape, taken from the store write this module composes. */
@@ -35,16 +35,6 @@ const MAX_CANDIDATE_SCAN = 500;
 
 /** Step states a reap may still settle; finished steps are preserved. */
 const IN_FLIGHT_STEP_STATUSES: ReadonlySet<string> = new Set(["running", "queued"]);
-
-/**
- * The reason a reader will be handed for a reaped compile job.
- *
- * @param job - The snapshot the decision was taken on.
- * @returns The reason, quoting the row's own last transition.
- */
-function abandonedCompileReasonOf(job: CompileJob): string {
-  return `abandoned: no update since ${job.updatedAt}; the process that owned it stopped`;
-}
 
 /** Mark the first in-flight step failed with the abandonment reason, keeping the rest. */
 function settledStepsOf(

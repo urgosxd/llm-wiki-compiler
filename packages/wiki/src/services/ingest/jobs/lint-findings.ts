@@ -245,10 +245,13 @@ function compareJobLintFindings(left: JobLintFinding, right: JobLintFinding): nu
  * the completeness of that count — hence of this page — is stated once, on
  * `DimensionLintState.measurement`, never here.
  *
+ * Exported so the compile-job view reuses this exact ordering and cap rather than
+ * growing a second copy of the reducers beside the ingest job (L2).
+ *
  * @param findings - The findings this dimension is stamped on, in the run's own order.
  * @returns The page the job carries for that dimension.
  */
-function findingsPageOf(findings: readonly ReportedFinding[]): DimensionFindingsPage {
+export function findingsPageOf(findings: readonly ReportedFinding[]): DimensionFindingsPage {
   const ordered = findings.map(jobLintFindingOf).sort(compareJobLintFindings);
   const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
   const omittedCount = ordered.length - kept.length;

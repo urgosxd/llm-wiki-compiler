@@ -19,13 +19,25 @@ import {
 } from "../../packages/wiki/src/services/compile-jobs/store.js";
 import { mintCompileJobId } from "../../packages/wiki/src/services/compile-jobs/id.js";
 import type { CompileJob } from "../../packages/wiki/src/services/compile-jobs/types.js";
-import { stackHarnessRunner, wikiReachable } from "../fixtures/stack-harness.js";
-
-/** The table these cases cannot run without, probed once through the shared helper. */
-const harnessReachable = await wikiReachable("compile-job-store");
+import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { stackHarnessRunner } from "../fixtures/stack-harness.js";
 
 /** A run over throwaway Stacks labelled for this file. */
 const withCompileStack = stackHarnessRunner("compile-job-store");
+
+/**
+ * Refuse to continue without a database: an unreachable harness proves nothing.
+ *
+ * Called at the TOP of every case, before any assertion, so a missing database fails
+ * loudly instead of reporting a green suite that never measured the durable store.
+ *
+ * @param harness - The throwaway Stack this case owns.
+ */
+function requireDatabase(harness: KgPostgresHarness): void {
+  expect(harness.reachable, "no database reached this worker: the durable store is void").toBe(
+    true,
+  );
+}
 
 /** Creation instant shared by the cases below; fixed so nothing depends on "now". */
 const BASE_AT = "2024-06-01T00:00:00.000Z";
@@ -69,9 +81,10 @@ function finishedSnapshot(created: CompileJob): CompileJob {
   };
 }
 
-describe.skipIf(!harnessReachable)("durable compile-job identity", () => {
+describe("durable compile-job identity", () => {
   it("mints a cmp_<ULID> id and reads the job back from the database", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const job = await createCompileJob(harness.db, harness.stackId, { now: new Date(BASE_AT) });
       const names = job.steps.map((step) => step.name);
 
@@ -84,10 +97,12 @@ describe.skipIf(!harnessReachable)("durable compile-job identity", () => {
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("durable compile-job tenant isolation", () => {
+describe("durable compile-job tenant isolation", () => {
   it("keeps one Stack's row invisible to another tenant", async () => {
     await withCompileStack(async (owner) => {
+      requireDatabase(owner);
       await withCompileStack(async (stranger) => {
+        requireDatabase(stranger);
         const job = await createCompileJob(owner.db, owner.stackId, { now: new Date(BASE_AT) });
 
         expect(await readCompileJob(stranger.db, stranger.stackId, job.id)).toBeUndefined();
@@ -98,9 +113,10 @@ describe.skipIf(!harnessReachable)("durable compile-job tenant isolation", () =>
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("durable compile-job jsonb round-trip", () => {
+describe("durable compile-job jsonb round-trip", () => {
   it("round-trips steps, lint and dimensions through the jsonb columns", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const created = await createCompileJob(harness.db, harness.stackId, {
         now: new Date(BASE_AT),
       });
@@ -114,9 +130,10 @@ describe.skipIf(!harnessReachable)("durable compile-job jsonb round-trip", () =>
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("durable compile-job monotonic guard", () => {
+describe("durable compile-job monotonic guard", () => {
   it("refuses an older snapshot and applies an equal or newer updated_at", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const created = await createCompileJob(harness.db, harness.stackId, {
         now: new Date(BASE_AT),
       });
@@ -135,9 +152,10 @@ describe.skipIf(!harnessReachable)("durable compile-job monotonic guard", () => 
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("durable compile-job listing cap", () => {
+describe("durable compile-job listing cap", () => {
   it("lists at most 50 jobs per Stack, newest first", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const base = Date.parse(BASE_AT);
       for (let index = 0; index < 52; index += 1) {
         await createCompileJob(harness.db, harness.stackId, {

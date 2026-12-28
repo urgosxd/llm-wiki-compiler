@@ -16,13 +16,23 @@ import {
 } from "../../packages/wiki/src/services/compile-jobs/store.js";
 import { withCompileJobStatus } from "../../packages/wiki/src/services/compile-jobs/status.js";
 import type { CompileJob } from "../../packages/wiki/src/services/compile-jobs/types.js";
-import { stackHarnessRunner, wikiReachable } from "../fixtures/stack-harness.js";
-
-/** The table these cases cannot run without, probed once. */
-const harnessReachable = await wikiReachable("compile-job-reaper");
+import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { stackHarnessRunner } from "../fixtures/stack-harness.js";
 
 /** A run over throwaway Stacks labelled for this file. */
 const withCompileStack = stackHarnessRunner("compile-job-reaper");
+
+/**
+ * Refuse to continue without a database: an unreachable harness proves nothing.
+ *
+ * Called at the TOP of every case, before any assertion, so a missing database fails
+ * loudly instead of reporting a green suite that never reaped a stored row.
+ *
+ * @param harness - The throwaway Stack this case owns.
+ */
+function requireDatabase(harness: KgPostgresHarness): void {
+  expect(harness.reachable, "no database reached this worker: the reap is void").toBe(true);
+}
 
 /** The instant the reap happens. */
 const READ_AT = new Date("2024-06-01T00:00:00.000Z");
@@ -81,9 +91,10 @@ function runningSnapshot(id: string, updatedAt: string): CompileJob {
   };
 }
 
-describe.skipIf(!harnessReachable)("settling a stalled compile job", () => {
+describe("settling a stalled compile job", () => {
   it("settles a stalled compile job without deleting it", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const job = await createCompileJob(harness.db, harness.stackId, {
         now: new Date(SILENT_SINCE),
         steps: runningSnapshot("unused", SILENT_SINCE).steps,
@@ -117,9 +128,10 @@ describe.skipIf(!harnessReachable)("settling a stalled compile job", () => {
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("compile reaper refusals", () => {
+describe("compile reaper refusals", () => {
   it("leaves settled rows and rows inside or on the bound untouched", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const settledJob: CompileJob = { ...runningSnapshot("cmp_SETTLED", SILENT_SINCE), status: "done" };
       await saveCompileJob(harness.db, harness.stackId, settledJob);
       const recent = await createCompileJob(harness.db, harness.stackId, {
@@ -146,10 +158,12 @@ describe.skipIf(!harnessReachable)("compile reaper refusals", () => {
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("compile reaper tenant isolation", () => {
+describe("compile reaper tenant isolation", () => {
   it("does not touch another Stack's identical-looking stalled row", async () => {
     await withCompileStack(async (owner) => {
+      requireDatabase(owner);
       await withCompileStack(async (stranger) => {
+        requireDatabase(stranger);
         const shared = runningSnapshot("cmp_01J8ZQK4N7Q9V0R2T4X6B8D0FR", SILENT_SINCE);
         await saveCompileJob(owner.db, owner.stackId, shared);
         await saveCompileJob(stranger.db, stranger.stackId, shared);

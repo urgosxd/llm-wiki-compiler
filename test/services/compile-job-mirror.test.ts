@@ -18,13 +18,23 @@ import {
   queuedCompileSteps,
   type CompileJob,
 } from "../../packages/wiki/src/services/compile-jobs/types.js";
-import { stackHarnessRunner, wikiReachable } from "../fixtures/stack-harness.js";
-
-/** The table these cases cannot run without, probed once. */
-const harnessReachable = await wikiReachable("compile-job-mirror");
+import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { stackHarnessRunner } from "../fixtures/stack-harness.js";
 
 /** A run over throwaway Stacks labelled for this file. */
 const withCompileStack = stackHarnessRunner("compile-job-mirror");
+
+/**
+ * Refuse to continue without a database: an unreachable harness proves nothing.
+ *
+ * Called at the TOP of every case, before any assertion, so a missing database fails
+ * loudly instead of reporting a green suite that never measured the mirror.
+ *
+ * @param harness - The throwaway Stack this case owns.
+ */
+function requireDatabase(harness: KgPostgresHarness): void {
+  expect(harness.reachable, "no database reached this worker: the mirror is void").toBe(true);
+}
 
 /** Creation instant shared by the cases below. */
 const BASE_AT = "2024-06-01T00:00:00.000Z";
@@ -50,9 +60,10 @@ function snapshot(updatedAt: string): CompileJob {
   };
 }
 
-describe.skipIf(!harnessReachable)("compile-job mirror queue reuse", () => {
+describe("compile-job mirror queue reuse", () => {
   it("queues every transition on the shared ingest queue and flushes it", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const real = createIngestJobMirrorQueue();
       const tracked: string[] = [];
       const queue: IngestJobMirrorQueue = {
@@ -81,10 +92,12 @@ describe.skipIf(!harnessReachable)("compile-job mirror queue reuse", () => {
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("compile-job mirror stack memory", () => {
+describe("compile-job mirror stack memory", () => {
   it("remembers the Stack a job was created in across later transitions", async () => {
     await withCompileStack(async (owner) => {
+      requireDatabase(owner);
       await withCompileStack(async (stranger) => {
+        requireDatabase(stranger);
         const mirror = createCompileJobMirror({
           db: owner.db,
           stackId: stranger.stackId,
@@ -103,9 +116,10 @@ describe.skipIf(!harnessReachable)("compile-job mirror stack memory", () => {
   }, 60_000);
 });
 
-describe.skipIf(!harnessReachable)("compile-job mirror error sink", () => {
+describe("compile-job mirror error sink", () => {
   it("reports a failed write to the error sink and still finishes the flush", async () => {
     await withCompileStack(async (harness) => {
+      requireDatabase(harness);
       const errors: unknown[] = [];
       const failingDb = {
         transaction: async () => {
