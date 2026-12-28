@@ -47,6 +47,9 @@ vi.mock("@repo/kg", async () => {
     consolidateEntityRows,
     consolidateRelationshipRows,
     registerDocumentRow,
+    // The prose-pass hook wraps the after-commit step; a pass-through of the step is the honest
+    // double here, so the adapter's sequencing is measured with no second pass layered on.
+    withProsePass: (step: unknown, _request: unknown) => step,
     // The finding read the graph dimension's `commit` performs on the coordinator's transaction.
     // Stubbed for the same reason the rest of the core is replaced wholesale: this suite measures
     // the adapter's sequencing, and the real read would query a transaction handle it does not have.

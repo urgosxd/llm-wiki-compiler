@@ -362,3 +362,26 @@ async function idleInTransactionCount(fixture: KgAxisFixture): Promise<number> {
       expect(await findingsOf(fixture)).toHaveLength(1);
     });
   });
+
+  it("hands the coordinator's scope to the wrapped assessment", async () => {
+    await withKgAxisFixture("prose-pass-scope", async (fixture) => {
+      const report: Awaited<ReturnType<CommittedAssessmentAfterCommit>> = {
+        contradictions: { dimension: "kg", status: "evaluated", findings: [], openBlocks: [] },
+      };
+      const seen: unknown[] = [];
+      const step = withProsePass(async (scope) => {
+        seen.push(scope);
+        return report;
+      }, {
+        stackId: fixture.stackId,
+        databaseUrl: freshDatabaseUrl(),
+        pageSlug: "policy",
+        port: gatedPort([candidate()]),
+        env: {},
+      });
+      const scope = { tx: undefined };
+
+      expect(await step(scope)).toEqual(report);
+      expect(seen).toEqual([scope]);
+    });
+  });

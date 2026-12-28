@@ -47,14 +47,15 @@
  * ## The compile-time hook, and why its failures never fail the compile
  *
  * `withProsePass` composes the prose pass around the after-commit assessment the KG dimension
- * already hands the coordinator, so the prose trigger runs in the same post-commit step with no
- * caller transaction open. It resolves the runtime itself, opens its own short connection and
- * hands the pass its transaction runner (the pass opens two short transactions and holds none
- * across the billed call, the same pattern `committedAssessmentAfterCommit` uses), feeding the
- * compiled page as the `changed` gate. The assessment's report is returned UNCHANGED. A failure of
- * the prose pass — a provider refusal, a malformed answer, a database hiccup — writes no finding
- * and is swallowed: this runs after the caller's transaction committed, and a reporting extension
- * must never turn a committed compile into a failed run. The explicit backfill route calls
+ * already hands the coordinator, keeping the step's scope contract (the coordinator's `CommitScope`
+ * is forwarded unchanged), so the prose trigger runs in the same post-commit step with no caller
+ * transaction open. It resolves the runtime itself, opens its own short connection and hands the
+ * pass its transaction runner (the pass opens two short transactions and holds none across the
+ * billed call, the same pattern `committedAssessmentAfterCommit` uses), feeding the compiled page
+ * as the `changed` gate. The assessment's report is returned UNCHANGED. A failure of the prose pass
+ * — a provider refusal, a malformed answer, a database hiccup — writes no finding and is swallowed:
+ * this runs after the caller's transaction committed, and a reporting extension must never turn a
+ * committed compile into a failed run. The explicit backfill route calls
  * `runProseContradictionPass` directly instead, so ITS caller does see a failure.
  */
 import { sql } from "drizzle-orm";
@@ -350,19 +351,38 @@ async function runCompileProsePass(request: ProseCompilePassRequest): Promise<vo
 }
 
 /**
+ * The commit scope the coordinator hands an after-commit step.
+ *
+ * Structurally the wiki-side `CommitScope` (`{ tx: unknown }`): the KG package may not import the
+ * wiki's port types, and the step only forwards the scope it is handed.
+ */
+export interface ProsePassCommitScope {
+  /** The coordinator hands no transaction to a post-commit step (`tx: undefined`). */
+  readonly tx: unknown;
+}
+
+/** The after-commit step shape `withProsePass` wraps and returns: the coordinator calls it with a scope. */
+export type ProsePassStep = (
+  scope?: ProsePassCommitScope,
+) => ReturnType<CommittedAssessmentAfterCommit>;
+
+/**
  * Compose the prose pass around an after-commit assessment, for the compile-time trigger.
+ *
+ * The returned step keeps the wrapped assessment's exact signature: it receives the coordinator's
+ * commit scope, forwards it unchanged to the assessment, then runs the prose pass and returns the
+ * assessment's own report unchanged.
  *
  * @param assessment - The graph assessment step the coordinator already invokes.
  * @param request - The compiled Stack, page, connection and injected port.
- * @returns A step that runs the assessment, then the prose pass, and returns the assessment's own
- *   report unchanged.
+ * @returns A step with the same scope contract that runs the assessment, then the prose pass.
  */
 export function withProsePass(
-  assessment: CommittedAssessmentAfterCommit,
+  assessment: ProsePassStep,
   request: ProseCompilePassRequest,
-): CommittedAssessmentAfterCommit {
-  return async () => {
-    const report = await assessment();
+): ProsePassStep {
+  return async (scope) => {
+    const report = await assessment(scope);
     await runCompileProsePass(request);
     return report;
   };
