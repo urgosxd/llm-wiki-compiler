@@ -422,6 +422,11 @@ export type {
   CommittedGraphAssessmentRequest,
 } from "./core/lint/committed-graph-assessment.js";
 
+// The compile-time prose trigger: the compiler's `kg` dimension composes it around the after-commit
+// assessment it already hands the coordinator, so the prose pass runs after the graph assessment,
+// opens its own short transaction and never fails the committed compile.
+export { withProsePass } from "./core/contradiction/prose-pass.js";
+
 // The Stack-id rule both dimensions validate against (spec S1).
 //
 // Exported through this barrel because the compiler is the other consumer that has

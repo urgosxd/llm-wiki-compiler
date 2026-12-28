@@ -879,6 +879,21 @@ finding (its own branch answers `refuted` without requiring a relationship side)
 `reported` finding whose affected rows are exactly two `row_kind = 'relationship'` rows, and a prose
 finding names none; it also never reads the graph's cardinality declarations for one.
 
+**Where a prose finding comes from, and the one explicit backfill surface.** The prose pass runs at
+compile time, composed into the KG dimension's post-commit step (`withProsePass`,
+`packages/llmwiki-kg/ts/src/core/contradiction/prose-pass.ts`), with a `changed` change set naming
+only the compiled source's page. A whole-Stack audit is the explicit, HTTP-only
+`POST /stacks/:stackId/contradictions/prose-audit` (`packages/llmwiki-kg/ts/src/routes/stacks-prose-audit.ts`),
+which has no MCP twin (the nineteen-tool registry is unchanged) and answers the pass's own summary
+`{stackId, candidatesRead, pairsJudged, findingsKept, engineOff}`. A deployment that configured no
+contradiction engine answers that route `200` with `engineOff: true` and zero counts; a KG-only
+deployment with no injected wiki reader port answers the named no-op default with zero candidates.
+A pair whose derived finding id is already stored is skipped without a vendor call, so a second
+identical audit bills nothing, writes no duplicate row and bumps `runs` while keeping
+`first_seen_at` and any non-`reported` status. The stated limitation: a pair that produced NO finding
+leaves no row and is re-judged on a later audit. A prose-pass failure at compile time writes no
+finding and never fails the committed compile.
+
 The finding's `message` names both stored assertions, sorted by code unit, each rendered as
 `"subject" TYPE "object" [polarity/modality]`. The bracketed force suffix is present whenever the
 row stores either axis, with `unstated` for an axis it does not store (for example

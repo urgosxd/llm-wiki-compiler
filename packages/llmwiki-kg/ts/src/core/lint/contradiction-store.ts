@@ -708,6 +708,52 @@ async function readFindingRelationshipSides(
 }
 
 /**
+ * The stored judgement of one finding, as a re-audit needs it to refresh a row without re-billing.
+ *
+ * Only the two fields a prose finding's rebuilt explanation and confidence carry: the re-audit
+ * that skips a vendor call for an already-stored finding reuses what the row already says, so the
+ * upsert refreshes `runs` and `last_seen_at` without rewriting the verdict's own values.
+ */
+export interface StoredFindingJudgement {
+  /** The stored `classification` column, or `null` when the row holds none. */
+  readonly classification: string | null;
+  /** The stored `confidence` column, or `null` when the row holds none. */
+  readonly confidence: number | null;
+}
+
+/**
+ * Read every finding id of one Stack with the judgement fields it already stores.
+ *
+ * One statement, tenant-bound like the reader below: the prose pass asks it to decide which pairs
+ * are already stored (skip the vendor call) and, for those, which stored judgement refreshes the
+ * row. A second query per finding would be a second snapshot and a second cost for one question.
+ *
+ * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
+ * @param stackId - The Stack whose stored finding judgements are wanted.
+ * @returns Finding id to its stored judgement; empty when the Stack has no row.
+ */
+export async function readContradictionFindingJudgements(
+  tx: Database,
+  stackId: string,
+): Promise<ReadonlyMap<string, StoredFindingJudgement>> {
+  await bindTenant(tx, stackId, null);
+  const rows = await tx.execute<{
+    readonly finding_id: string;
+    readonly classification: string | null;
+    readonly confidence: number | null;
+  }>(sql`
+    select finding_id, classification, confidence from kg_contradiction_findings
+    where stack_id = ${stackId}
+  `);
+  return new Map(
+    rows.map((row) => [
+      row.finding_id,
+      { classification: row.classification, confidence: row.confidence },
+    ]),
+  );
+}
+
+/**
  * Read one Stack's stored findings back.
  *
  * Ordered by finding id in CODE UNITS after the read, never by the database's collation and never by

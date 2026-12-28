@@ -199,6 +199,15 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       " than a step that produces, lints or decides anything.",
   },
   {
+    routes: [{ method: "POST", path: "/stacks/:stackId/contradictions/prose-audit" }],
+    reason:
+      "The explicit whole-Stack prose backfill audit" +
+      " (packages/llmwiki-kg/ts/src/routes/stacks-prose-audit.ts): runs the prose pass over every" +
+      " wiki page claim of one Stack against its cited source spans, an explicit audit rather than a" +
+      " step of the ingest-to-findings flow, and it has no MCP twin — the exact-nineteen tool" +
+      " registry stays untouched.",
+  },
+  {
     routes: [{ method: "POST", path: "/stacks/:stackId/compile-kg" }],
     reason:
       "The whole-stack KG compile" +

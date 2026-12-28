@@ -75,7 +75,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { defaultOntology, loadStoredOntology } from "@repo/kg";
+import { defaultOntology, loadStoredOntology, withProsePass } from "@repo/kg";
 import {
   admittedExtraction,
   chunkAndEmbed,
@@ -118,6 +118,7 @@ import {
   assertWithinExtractionRequestCap,
   resolveExtractionRequestCap,
 } from "@repo/foundation/extraction-request-cap";
+import { resolveProseCandidatesPort, type ProseCandidatesPort } from "@repo/foundation/prose-candidates-port";
 import type { CompileChangeInput, ExtractionOutcome, ExtractionResult, KgIdentifiedFinding, Ontology } from "@repo/kg";
 
 import { readBlockSource } from "./block-source-read.js";
@@ -254,6 +255,14 @@ interface KgHandle {
    * exist now". Absent on a run that wrote nothing, where there is nothing to assess either.
    */
   change?: CompileChangeInput;
+  /**
+   * Slug of the compiled page that holds this source's blocks, assigned by `writeGraphRows`.
+   *
+   * It is the page `wiki.pages.source_identity = source` names — the compile's OWN touched page,
+   * which is what feeds the prose pass's `changed` change-set gate; `null` when the source produced
+   * no page, so the pass judges nothing for it rather than falling back to the whole corpus.
+   */
+  pageSlug?: string | null;
   readonly chunks: readonly ChunkResult[];
   readonly entities: readonly ExtractedEntity[];
   readonly relationships: readonly ExtractedRelationship[];
@@ -408,6 +417,14 @@ export interface KgDimensionOptions {
    * surface reports — and what it is handed — without paying for a provider.
    */
   readonly assessAfterCommit?: CommittedGraphAssessor;
+  /**
+   * The prose-candidate port the compile-time prose pass reads through.
+   *
+   * Constructed by the wiki side (`proseCandidatesPortFor` in `activation.ts`) over its own reader
+   * and handed to this dimension, because the KG side may never import the wiki's reader. Omitted
+   * means `noProseCandidates`, the named no-op default for a caller with no wiki corpus.
+   */
+  readonly proseCandidates?: ProseCandidatesPort;
 }
 
 /**
@@ -561,7 +578,7 @@ function detectOnlyHandle(
 function afterCommitOf(options: KgDimensionOptions, handle: KgHandle): ReturnType<typeof committedAssessmentAfterCommit> {
   const change = handle.change ?? { entityIds: new Map<string, string>(), writtenRelationships: 0 };
   const step = options.assessAfterCommit ?? committedAssessmentAfterCommit;
-  return step({ stackId: options.stackId, documentId: handle.documentId, change, databaseUrl: options.databaseUrl ?? kgConfig.DATABASE_URL, ...(handle.ontology === undefined ? {} : { classVocabulary: handle.ontology, antisymmetricRelationshipTypes: handle.ontology.antisymmetricRelationshipTypes }) });
+  return withProsePass(step({ stackId: options.stackId, documentId: handle.documentId, change, databaseUrl: options.databaseUrl ?? kgConfig.DATABASE_URL, ...(handle.ontology === undefined ? {} : { classVocabulary: handle.ontology, antisymmetricRelationshipTypes: handle.ontology.antisymmetricRelationshipTypes }) }), { stackId: options.stackId, databaseUrl: options.databaseUrl ?? kgConfig.DATABASE_URL, pageSlug: handle.pageSlug ?? null, port: resolveProseCandidatesPort(options.proseCandidates) });
 }
 
 /**
@@ -598,10 +615,8 @@ async function writeGraphRows(
   // never reads `wiki.*`. A handle with no resolved declaration is one `prepare` never produced (it
   // always resolves one) and a block entity's class cannot be guessed, so nothing is created from it.
   const blocks = await readBlockSource(tx, options.stackId, handle.registration.source);
-  const blockEntities = handle.ontology === undefined ? undefined : await createBlockEntities(tx, {
-    stackId: options.stackId, documentId: handle.documentId, pageSlug: blocks.pageSlug,
-    ontology: handle.ontology, blocks: blocks.blocks,
-  });
+  handle.pageSlug = blocks.pageSlug;
+  const blockEntities = handle.ontology === undefined ? undefined : await createBlockEntities(tx, { stackId: options.stackId, documentId: handle.documentId, pageSlug: blocks.pageSlug, ontology: handle.ontology, blocks: blocks.blocks });
   // The block entities join the change set the assessment reads, by the same name→id rule every other
   // entity row arrives with.
   for (const [name, id] of blockEntities ?? []) nameToId.set(name, id);

@@ -383,20 +383,21 @@ was written**: at the head measured in §1 the preview route did not exist at al
 and the OpenAPI path. A re-run of the documented grep could not have caught it; the tenth pair above
 had to be read out of the module's own `previewTokenOf`.
 
-### 3.2 KG service surface — 45 routes in `createApp()`, 3 ingest-related
+### 3.2 KG service surface — 46 routes in `createApp()`, 3 ingest-related
 
 ```
 $ grep -rnE 'router\.(get|post|put|patch|delete|all)\(' --include=*.ts packages/llmwiki-kg/ts/src/routes --exclude='*.test.ts' | wc -l
-44
+45
 ```
 
-The count was re-measured at the head of this revision, where `POST /stacks/:stackId/compile-kg`
-(§6.4) joins `createIngestRouter` (base `abc9c53f` measured 43 registrations; 44 now), beside the
-`PUT /stacks/:stackId/documents/:documentId` (§6.3) that joined the documents router earlier. The
+The count was re-measured at the head of this revision: the documented grep prints **45**
+registrations across eleven route modules (base `abc9c53f` measured 43, since joined by
+`POST /stacks/:stackId/compile-kg` §6.4 on `createIngestRouter` and
+`POST /stacks/:stackId/contradictions/prose-audit` §6.5 on `createStacksRouter`; the
+`PUT /stacks/:stackId/documents/:documentId` §6.3 joined the documents router earlier). The
 per-mount rows below are the derivation as this section first recorded it; the enumeration has
-grown since (44 registrations across eleven route modules now), and the count and the two
-ingest-router rows were re-read here. A full per-router re-enumeration is owed by whoever next
-edits this section.
+grown since (45 registrations now), and the count and the two ingest-router rows were re-read
+here. A full per-router re-enumeration is owed by whoever next edits this section.
 
 Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243` applied:
 
@@ -420,16 +421,16 @@ classification-log routers are mounted by `createIngestRouter` on itself
 only — both still answer at the absolute paths they declare, because each module carries its full
 path.
 
-**The arithmetic.** The `44` the grep prints is **44 registrations, one per matched line**; the
+**The arithmetic.** The `45` the grep prints is **45 registrations, one per matched line**; the
 multi-line `router.post(` at `routes/synthesize/router.ts:53` is its own registration (its path is
 on `:54`, and `:52` is a second, separate one written on a single line), so nothing is
 double-counted and nothing has to be subtracted. Then add the one route a `router.*` grep cannot
 see:
 
-**44 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
-= 45 routes mounted by `createApp()`.**
+**45 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
+= 46 routes mounted by `createApp()`.**
 
-`createKgApp` — the KG package's own standalone app — adds a 46th route *on top of those*,
+`createKgApp` — the KG package's own standalone app — adds a 47th route *on top of those*,
 `app.all(MCP_HTTP_PATH, …)` → `/mcp` (`packages/llmwiki-kg/ts/src/app.ts:81-87`). That belongs to
 the KG process's own listener (`packages/llmwiki-kg/ts/src/index.ts:41`), **not to this host**: the
 host builds `createApp()` directly (`packages/api/src/host/server.ts:578-580`) and serves its own
@@ -1835,6 +1836,8 @@ variable leaves every pass at the single house default (`DEFAULT_MAX_CANDIDATE_P
 that judged nothing, so no report can state a ceiling the code did not use. The prose pass
 reads the same number: its unique claim-paragraph × cited-span pairs are capped at
 `LLMWIKI_CONTRADICTION_MAX_PAIRS`, defaulting to the same `DEFAULT_MAX_CANDIDATE_PAIRS`.
+At compile time the pass reads only the compiled page's claims (`changed` gate); the explicit
+`POST /stacks/:stackId/contradictions/prose-audit` (§6.5) reads the whole Stack (`all` gate).
 
 Two cardinality declarations decide which pairs the engine can ask about at all, and both are
 environment settings on the same engine
@@ -2282,6 +2285,58 @@ attempted as a normal document compile, so any cap enforcement lives on the per-
 
 ---
 
+### 6.5 `POST /stacks/:stackId/contradictions/prose-audit` (whole-Stack prose backfill audit)
+
+**Request: the path parameter only — no body and no `Content-Type` required.** Registered beside the
+other `/stacks/:stackId/contradictions` routes (`packages/llmwiki-kg/ts/src/routes/stacks.ts`), with
+the handler in `packages/llmwiki-kg/ts/src/routes/stacks-prose-audit.ts`. It keeps the router's own
+`X-API-Key` guard but is registered WITHOUT `deps.wrap`: the billed pass must run with no
+transaction open (`S44`), so the route uses the router's bounded transaction runner — one short
+transaction validates the Stack, the pass opens its own short read transaction for the stored
+judgements and live document ids, the vendor calls run between transactions, and a second short
+transaction persists the findings. Its refusals use the router's `{detail}` envelope
+(422 on a malformed `:stackId` path axis, 404 `{"detail":"Stack '<id>' not found"}` when no Stack
+row carries the id).
+
+**What it does.** It runs the prose contradiction pass over the WHOLE Stack — the explicit `all`
+change set (`PROSE_AUDIT_CHANGE_SET`, `packages/llmwiki-kg/ts/src/core/contradiction/prose-pass.ts`)
+— reading wiki page claim candidates through the injected `ProseCandidatesPort`. The composition
+root (`packages/api/src/host/server.ts`) injects the wiki reader (`readProseCandidates`) over its
+database handle; a KG-only deployment that injected no port answers the named no-op default
+(`noProseCandidates`) — 200 with zero candidates, never an implicit empty list. Judged findings are
+persisted through `persistContradictionFindings` (one row per finding, `rule: "prose-contradiction"`,
+`class: "prose"`, `threat: "MEDIUM"`), and the body is the pass's own summary, unwrapped:
+
+```json
+{ "stackId": "<uuid>", "candidatesRead": 3, "pairsJudged": 2, "findingsKept": 1, "engineOff": false }
+```
+
+`candidatesRead` is how many candidates the port returned for the change set; `pairsJudged` is how
+many unique claim × span pairs this call actually sent to the vendor; `findingsKept` is how many
+findings the call handed the store (newly kept plus rows refreshed from their stored judgement);
+`engineOff` is `true` when the contradiction engine runtime is unconfigured (switch off or blank
+`TYPESAFE_API_KEY`). In that case the route answers `200` with `engineOff: true` and every count at
+`0` — a clean no-op, never an error.
+
+**Idempotence, and its limit.** A pair whose derived finding id is already stored for the Stack is
+not sent to the vendor: its stored judgement refreshes the row through the store's upsert, so a
+second identical call charges no new `decide()` call, writes no duplicate finding, bumps `runs`,
+keeps `first_seen_at` and never resets a non-`reported` status (a human's `refuted` verdict stays
+`refuted`). Pairs that produced NO finding — `SUPPORTED`, `INSUFFICIENT_EVIDENCE`, or a
+`CONTRADICTED` answer below the 0.7 floor — leave no row, so they are re-judged (and re-billed) on a
+later call; there is no negative cache in this version.
+
+**The compile-time trigger.** The same pass runs at compile time, without a caller request: the
+wiki-side KG dimension (`packages/wiki/src/dimensions/kg/index.ts`) composes it around its
+after-commit semantic assessment through `withProsePass`, feeding the `changed` change set that names
+only the compiled source's page (`{ scope: "changed", pageSlugs: [<compiled page>] }`) — never an
+"everything" list. The pass opens two short transactions on the runner and holds none across the
+billed call; a prose-pass failure there writes no finding and never fails the committed compile.
+The explicit audit route above is the only way to audit a whole Stack that no compile has touched
+since the trigger existed.
+
+---
+
 ## 7. Adjacent routes (documented, but not part of the contract)
 
 
@@ -2294,6 +2349,7 @@ These share the ingest story and live on the reachable surfaces. They are **not*
 | KG | PUT | `/stacks/:stackId/documents/:documentId` | `routes/documents/router.ts:126` (`createReplaceHandler`, `routes/documents/replace.ts:382`) | replaces a source in place — new bytes, new chunks, new extraction, and the matching `wiki.source_documents` row in the same transaction — and reconciles what the document no longer states (§6.3). A correction of an ingested source, not an ingest step |
 | KG | POST | `/stacks/:stackId/reclassify` | `routes/reclassify/router.ts:167` | re-decides rows an earlier ingest wrote |
 | KG | POST | `/stacks/:stackId/classification-log/prune` | `routes/classification-log/router.ts:261` | administrative retention bound for ingest failure history |
+| KG | POST | `/stacks/:stackId/contradictions/prose-audit` | `routes/stacks-prose-audit.ts` (`createProseAuditHandler`) | explicit whole-Stack prose backfill audit (§6.5): reruns the prose contradiction pass over every wiki claim of one Stack; idempotent and free for already-stored findings, no MCP twin |
 | KG | POST | `/stacks/:stackId/synthesize-descriptions` | `routes/synthesize/router.ts:52` | description backfill, not ingest |
 
 ---

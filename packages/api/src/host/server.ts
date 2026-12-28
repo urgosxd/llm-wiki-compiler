@@ -90,6 +90,7 @@ import {
   AKS_STACK_ID_ENV_VAR,
   createDimensionsDatabase,
   isDatabaseConfigured,
+  proseCandidatesPortFor,
 } from "@repo/wiki/dimensions-activation";
 import {
   StackAuthorityError,
@@ -584,7 +585,7 @@ export interface HostHandle {
  * (`hasLiveSourceDocument`), and joining them is what an API host is for.
  */
 function createGraphApp(): GraphApp {
-  return createApp({ wikiSourceUpdate: updateSourceDocumentContent, wikiSourceProbe: hasLiveSourceDocument });
+  return createApp({ wikiSourceUpdate: updateSourceDocumentContent, wikiSourceProbe: hasLiveSourceDocument, proseCandidates: proseCandidatesPortFor(createDimensionsDatabase(process.env).db) });
 }
 
 /**

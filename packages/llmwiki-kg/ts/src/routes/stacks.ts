@@ -7,11 +7,17 @@ import {
   missingActiveColumnCause,
   missingActiveColumnRefusal,
 } from "@repo/foundation/stack-migration";
+import {
+  resolveProseCandidatesPort,
+  type ProseCandidatesPort,
+} from "@repo/foundation/prose-candidates-port";
 
 import { requireApiKey, type ApiKeyMiddleware } from "../auth.js";
 import {
   withRequestTransaction,
+  withTransaction,
   type Database,
+  type TransactionRunner,
   type TransactionalHandler,
 } from "../db.js";
 import { StackCreate, StackResponse, StackUpdate } from "../dto.js";
@@ -31,6 +37,7 @@ import {
 } from "./stack-request.js";
 import type { StackIdParse } from "./stack-request.js";
 import { listStackContradictions, resolveStackContradiction } from "./stacks-contradictions.js";
+import { createProseAuditHandler } from "./stacks-prose-audit.js";
 import {
   listStackContradictionBlocks,
   resolveStackContradictionBlock,
@@ -652,11 +659,26 @@ export interface StacksRouterDependencies {
   readonly wrap: (handler: TransactionalHandler) => RequestHandler;
   /** Router-level auth; defaults to the process-wide `requireApiKey`. */
   readonly apiKey: ApiKeyMiddleware;
+  /**
+   * The wiki claim-candidate port the explicit prose backfill audit reads through.
+   *
+   * Defaults to `noProseCandidates`, the named no-op for a KG-only deployment; the composition root
+   * (`packages/api/src/host/server.ts`) injects the wiki reader over its database handle.
+   */
+  readonly proseCandidates?: ProseCandidatesPort | undefined;
+  /**
+   * Bounded transaction runner the prose-audit route opens its short transactions on.
+   *
+   * The audit route is NOT wrapped by `wrap`: a billed vendor call must run with no transaction open.
+   * Defaults to the process-wide runner; production `resolveRouterDependencies` fills it too.
+   */
+  readonly run?: TransactionRunner;
 }
 
 const DEFAULT_DEPENDENCIES: StacksRouterDependencies = {
   wrap: withRequestTransaction,
   apiKey: requireApiKey,
+  run: withTransaction,
 };
 
 /**
@@ -674,6 +696,7 @@ export function createStacksRouter(
   const router = Router();
 
   router.use(deps.apiKey);
+  const proseCandidates = resolveProseCandidatesPort(deps.proseCandidates);
 
   router.post("/", deps.wrap(createStack));
   router.get("/", deps.wrap(listStacks));
@@ -690,6 +713,10 @@ export function createStacksRouter(
   // two transports cannot disagree about a row, a column or a refusal.
   router.get("/:stackId/contradictions", deps.wrap(listStackContradictions));
   router.post("/:stackId/contradictions/:findingId/resolve", deps.wrap(resolveStackContradiction));
+  // The explicit whole-Stack prose backfill audit: the prose pass imported and its own summary
+  // served, with no MCP twin (the exact-nineteen tool registry stays untouched). Registered WITHOUT
+  // `deps.wrap`: the billed pass must run with no transaction open, so it uses the bounded runner.
+  router.post("/:stackId/contradictions/prose-audit", createProseAuditHandler({ run: deps.run, port: proseCandidates }));
   // The EVALUATIONS those findings were concluded from: one row per candidate the engine was billed
   // for, the withheld ones included. A route of its own rather than a field on the reader above, so
   // a client cannot mistake a rejected judgement for a contradiction it has to resolve.
@@ -702,10 +729,7 @@ export function createStacksRouter(
   // disagrees about, a block says acting on it was suspended — so they are two routes, and both
   // serve the MCP tool's own payload so the transports cannot disagree.
   router.get("/:stackId/contradiction-blocks", deps.wrap(listStackContradictionBlocks));
-  router.post(
-    "/:stackId/contradiction-blocks/:token/resolve",
-    deps.wrap(resolveStackContradictionBlock),
-  );
+  router.post("/:stackId/contradiction-blocks/:token/resolve", deps.wrap(resolveStackContradictionBlock));
   // The READ-ONLY relationship list: the edge identity and the retire/supersede marks the graph
   // payload withholds, so a client can retire the right row and show what was retired.
   router.get("/:stackId/relationships", deps.wrap(listStackRelationships));

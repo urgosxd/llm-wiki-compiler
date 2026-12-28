@@ -191,8 +191,13 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
  * it is not a hit of any write rule and `EXPECTED_DESIGNATION_WRITERS` stays as measured. The
  * served sentence names the writers of the mark, and a reader arriving does not change that
  * claim, so neither served string changes.
+ *
+ * The prose pass adds one more READER: `core/contradiction/prose-pass.ts` selects live
+ * `stack_documents` rows (`superseded_at is null`) to resolve a cited source's `documentId` and
+ * assigns nothing, so `EXPECTED_DESIGNATION_WRITERS` stays as measured.
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
+  "core/contradiction/prose-pass.ts",
   "core/document-consolidation.ts",
   "core/health/report.ts",
   "core/health/staleness.ts",

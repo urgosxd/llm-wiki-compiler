@@ -62,8 +62,10 @@ import {
   resolveDatabaseUrl,
 } from "@repo/kg";
 import type { DatabaseHandle, DimensionsPort, DimensionsRequest } from "@repo/foundation";
+import type { ProseCandidatesPort } from "@repo/foundation/prose-candidates-port";
 import { createKgDimension } from "./kg/index.js";
 import { createWikiStoreDimension } from "./wiki/database.js";
+import { readProseCandidates } from "./wiki/prose-candidates.js";
 import type { Dimension, DimensionName } from "./types.js";
 
 /** Environment variable naming the enabled dimensions, comma-separated. */
@@ -405,6 +407,22 @@ export function resolveStackId(env: NodeJS.ProcessEnv = process.env): string {
   return requireStackId(env, "wiki");
 }
 
+/**
+ * The wiki-side prose-candidates port over a database handle: the reader the KG prose pass asks.
+ *
+ * Constructed on the wiki side and handed to the KG dimension through `KgDimensionOptions` for the
+ * same reason the `wikiSourceUpdate` bridge is: the KG side may never import the wiki's reader, and
+ * the wiki side may not reach the KG's engine, so the composition root joins them. The returned
+ * port reads only (no finding, no write, no vendor call) and honors the change-set gate the caller
+ * puts on every request.
+ *
+ * @param db - The handle the wiki reader reads `wiki.pages` and `wiki.source_documents` through.
+ * @returns The port the prose pass consumes.
+ */
+export function proseCandidatesPortFor(db: DatabaseHandle): ProseCandidatesPort {
+  return { read: (request) => readProseCandidates(db, request) };
+}
+
 export function resolveDimensions(options: ResolveDimensionsOptions): Dimension[] {
   const env = options.env ?? process.env;
   const names = enabledDimensionNames(env);
@@ -429,6 +447,7 @@ export function resolveDimensions(options: ResolveDimensionsOptions): Dimension[
         stackId,
         stackName,
         databaseUrl,
+        proseCandidates: proseCandidatesPortFor(options.db),
         ...(options.kgDryRun === true ? { dryRun: true } : {}),
         ...(options.ontologyContract === undefined
           ? {}

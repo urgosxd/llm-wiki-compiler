@@ -377,8 +377,10 @@ reads `LLMWIKI_CONTRADICTION_MAX_PAIRS` (`:151`) and falls back to `DEFAULT_MAX_
 (`:88`), whose single home is `200`
 (`packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts:93`). So it is a runtime option read
 from the environment: `200` when the variable is unset, and whatever your shell says otherwise. One
-ceiling bounds BOTH passes (`engine-config.ts:31-39`), applied to the edge pass at
-`evaluate.ts:595-603` and to the node pass at `:702-706`.
+ceiling bounds all THREE pair sources (`engine-config.ts:31-39`): the edge pass at
+`evaluate.ts:595-603`, the node pass at `:702-706`, and the prose pass, whose one judgement call per
+unique claim-paragraph × cited-span pair lives in `core/semantic/prose-assess.ts` and is fed by the
+compile-time trigger and the explicit backfill audit.
 
 The same runtime reads two cardinality declarations from the environment
 (`engine-config.ts:186-187`): `LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` and
@@ -392,12 +394,17 @@ would over-state the bill. The operator reference is
 **Billed calls at that ceiling.** One `decide()` per admitted pair: `assessSemanticConflict` makes
 exactly one call (`packages/llmwiki-kg/ts/src/core/semantic/assess.ts:351`), and each pass awaits one
 per admitted candidate in sequence (`evaluate.ts:551-552` for the edge pass, `:645-649` for the node
-pass). Both passes run in one assessment, so at the ceiling:
+pass). There are three pair sources — the edge pass, the node pass and the prose pass — so at the
+ceiling:
 
 ```text
-200 edge pairs + 200 node pairs  = 400 admitted pairs
-400 admitted pairs x 1 decide()  = 400 billed decide() calls
+200 edge pairs + 200 node pairs + 200 prose pairs = 600 admitted pairs
+600 admitted pairs x 1 decide()                   = 600 billed decide() calls
 ```
+
+A configured `LLMWIKI_CONTRADICTION_MAX_PAIRS=1` therefore costs up to three billed `decide()`
+calls: one edge pair plus one node pair plus one prose pair. A prose pair whose derived finding id
+is already stored is skipped before any call, so a re-audit of an unchanged corpus bills nothing.
 
 **What one `decide()` can spend in request time.** The adapter's retry policy is the only retry:
 `TRANSIENT_ATTEMPTS` is `3` (`packages/llmwiki-kg/ts/src/core/llm/retry.ts:45`) and
@@ -406,7 +413,7 @@ pass). Both passes run in one assessment, so at the ceiling:
 
 ```text
 3 attempts x 30 s              = 90 s per decide()
-400 decide() x 90 s            = 36 000 s per run at the ceiling
+600 decide() x 90 s            = 54 000 s per run at the ceiling
 ```
 
 That last number is the honest shape of the ceiling, and this run cannot meet it: `testTimeout` is
@@ -420,6 +427,11 @@ predicate produce one edge pair and no node pair (`engine-graph-live.e2e.ts:143`
 1 admitted pair x 1 decide() per pair = 1 billed decide() call
 1 decide() x 3 attempts x 30 s        = 90 s worst case
 ```
+
+This suite drives `assessCommittedContradictions`, whose passes are the edge and node passes; it
+runs no prose pass (the prose pass needs a wiki claim corpus). Across all three pair sources a
+configured ceiling of `1` still permits up to 3 billed `decide()` calls — one edge, one node and one
+prose pair — and the default `200` per pass permits up to `600`.
 
 The suite asserts that count rather than assuming it: `measured.decisions` is read from the
 wrapper's own counter and compared to `EXPECTED_BILLED_PAIRS` (`:502`). Raising
