@@ -81,6 +81,8 @@ import type { ContradictionFindingInput, StoredFindingJudgement } from "../lint/
 import { assessProseCandidates } from "../semantic/prose-assess.js";
 import type { ProseAssessmentOutcome } from "../semantic/prose-assess.js";
 import { bindTenant } from "../stack_resolver.js";
+import { proseCandidatePairs } from "../semantic/prose-candidates.js";
+import type { DroppedByClass } from "./candidates.js";
 import { buildProseFinding, PROSE_CONTRADICTED_CLASSIFICATION } from "./prose-findings.js";
 import type { ProseJudgement } from "./prose-findings.js";
 
@@ -127,6 +129,39 @@ export interface ProsePassSummary {
   readonly engineOff: boolean;
 }
 
+/**
+ * What one pass measured beyond the served summary (S3): pages and claims evaluated, created vs
+ * updated findings, pairs the pair ceiling dropped by class, and errors (0 on a settled pass).
+ *
+ * The prose pass shares the engine's pair ceiling: at most
+ * `min(LLMWIKI_CONTRADICTION_MAX_PAIRS, unique pending pairs post-dedupe)` vendor calls per pass,
+ * default 200, lowered by configuring `LLMWIKI_CONTRADICTION_MAX_PAIRS`.
+ */
+export interface ProsePassCounters {
+  /** Distinct `pageSlug` values among the candidates the port read. */
+  readonly pagesEvaluated: number;
+  /** Claim occurrences the port read for the change set. */
+  readonly claimsEvaluated: number;
+  /** Unique claim x span pairs after `claimHash` dedupe, across all candidates read. */
+  readonly pairsDeduped: number;
+  /** Pending pairs the pair ceiling removed before any vendor call. */
+  readonly pairsDroppedByCap: number;
+  /** The dropped pairs split the way `CandidateSelection` reports them; prose pairs are undecidable. */
+  readonly droppedByClass: DroppedByClass;
+  /** Findings whose derived id was not stored before this pass. */
+  readonly findingsCreated: number;
+  /** Findings that refreshed an already-stored row (billed or reused). */
+  readonly findingsUpdated: number;
+  /** Errors captured by a caller driving this pass; a settled pass reports 0. */
+  readonly errors: number;
+}
+
+/** What the detailed entry point answers: the served summary plus the measured counters. */
+export interface ProsePassOutcome {
+  readonly summary: ProsePassSummary;
+  readonly counters: ProsePassCounters;
+}
+
 /** What the compile-time hook needs: the Stack, connection, compiled page and the injected port. */
 export interface ProseCompilePassRequest {
   /** The Stack whose compiled page is audited. */
@@ -146,6 +181,25 @@ export interface ProseCompilePassRequest {
 /** The empty summary: the engine is off, or the port answered no candidate at all. */
 function noOpSummary(stackId: string, engineOff: boolean): ProsePassSummary {
   return { stackId, candidatesRead: 0, pairsJudged: 0, findingsKept: 0, engineOff };
+}
+
+/** The zero counters a no-op pass reports. */
+function emptyCounters(): ProsePassCounters {
+  return {
+    pagesEvaluated: 0,
+    claimsEvaluated: 0,
+    pairsDeduped: 0,
+    pairsDroppedByCap: 0,
+    droppedByClass: { decidable: 0, undecidable: 0 },
+    findingsCreated: 0,
+    findingsUpdated: 0,
+    errors: 0,
+  };
+}
+
+/** The outcome for a pass that read, judged and wrote nothing. */
+function noOpOutcome(stackId: string, engineOff: boolean): ProsePassOutcome {
+  return { summary: noOpSummary(stackId, engineOff), counters: emptyCounters() };
 }
 
 /** The runtime this pass runs with: the injected one, or the environment's own decision. */
@@ -257,6 +311,8 @@ interface PassPlan {
   readonly pending: readonly ProseCandidate[];
   readonly reused: readonly ReusedCandidate[];
   readonly documents: ReadonlyMap<string, string>;
+  /** Every finding id already stored for the Stack, so created vs updated is measured exactly. */
+  readonly storedIds: ReadonlySet<string>;
 }
 
 /**
@@ -281,7 +337,43 @@ async function planPass(
     else reused.push({ candidate, judgement });
   }
   const documents = await readDocumentIdsBySourceIdentity(tx, stackId);
-  return { pending, reused, documents };
+  return { pending, reused, documents, storedIds: new Set(stored.keys()) };
+}
+
+/** Split the kept findings into created and refreshed rows by the ids stored before the pass. */
+function findingsSplit(
+  kept: readonly ContradictionFindingInput[],
+  storedIds: ReadonlySet<string>,
+): { readonly created: number; readonly updated: number } {
+  let created = 0;
+  let updated = 0;
+  for (const finding of kept) {
+    if (storedIds.has(finding.id)) updated += 1;
+    else created += 1;
+  }
+  return { created, updated };
+}
+
+/** Measure the counters from the candidates read, the plan and the findings the pass kept. */
+function countersOf(
+  candidates: readonly ProseCandidate[],
+  plan: PassPlan,
+  maxPairs: number,
+  kept: readonly ContradictionFindingInput[],
+): ProsePassCounters {
+  const pendingPairs = proseCandidatePairs(plan.pending).length;
+  const dropped = Math.max(0, pendingPairs - Math.max(0, maxPairs));
+  const split = findingsSplit(kept, plan.storedIds);
+  return {
+    pagesEvaluated: new Set(candidates.map((candidate) => candidate.pageSlug)).size,
+    claimsEvaluated: candidates.length,
+    pairsDeduped: proseCandidatePairs(candidates).length,
+    pairsDroppedByCap: dropped,
+    droppedByClass: { decidable: 0, undecidable: dropped },
+    findingsCreated: split.created,
+    findingsUpdated: split.updated,
+    errors: 0,
+  };
 }
 
 /**
@@ -307,10 +399,35 @@ export async function runProseContradictionPass(
   changeSet: ProseCandidatesChangeSet,
   options: ProsePassOptions = {},
 ): Promise<ProsePassSummary> {
+  return (await runProseContradictionPassDetailed(run, stackId, port, changeSet, options)).summary;
+}
+
+/**
+ * Run one prose pass and answer both the served summary and the measured counters (S3).
+ *
+ * Same phases, billing bound and failure propagation as `runProseContradictionPass`: the legacy
+ * entry point delegates here and returns only `summary`, so its shape and the backfill route stay
+ * unchanged. The pair ceiling bounds billed calls to `min(maxPairs, unique pending pairs)` and the
+ * dropped remainder is reported by class (`droppedByClass`).
+ *
+ * @param run - The transaction runner; two short transactions and none across the billed call.
+ * @param stackId - The Stack to audit.
+ * @param port - The injected candidate port.
+ * @param changeSet - The gate: `changed` at compile time, `all` for recompile-all and backfill.
+ * @param options - Optional environment and runtime overrides.
+ * @returns The legacy summary plus the measured counters.
+ */
+export async function runProseContradictionPassDetailed(
+  run: TransactionRunner,
+  stackId: string,
+  port: ProseCandidatesPort,
+  changeSet: ProseCandidatesChangeSet,
+  options: ProsePassOptions = {},
+): Promise<ProsePassOutcome> {
   const runtime = runtimeOf(options);
-  if (runtime === undefined) return noOpSummary(stackId, true);
+  if (runtime === undefined) return noOpOutcome(stackId, true);
   const candidates = await port.read({ stackId, changeSet });
-  if (candidates.length === 0) return noOpSummary(stackId, false);
+  if (candidates.length === 0) return noOpOutcome(stackId, false);
   const plan = await run((tx) => planPass(tx, stackId, candidates));
   const outcome = await judgePending(plan.pending, stackId, runtime, plan.documents);
   const refreshed = plan.reused.map(({ candidate, judgement }) =>
@@ -321,13 +438,14 @@ export async function runProseContradictionPass(
     const fingerprint = proseEvidenceFingerprint(kept);
     await run((tx) => persistContradictionFindings(tx, stackId, kept, fingerprint));
   }
-  return {
+  const summary: ProsePassSummary = {
     stackId,
     candidatesRead: candidates.length,
     pairsJudged: outcome.judgedPairs,
     findingsKept: kept.length,
     engineOff: false,
   };
+  return { summary, counters: countersOf(candidates, plan, runtime.config.maxPairs, kept) };
 }
 
 /** Run the compile-time pass in its own short transaction, swallowing every failure. */
