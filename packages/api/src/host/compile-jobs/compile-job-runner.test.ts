@@ -251,7 +251,7 @@ function observingCompiler(
     compile?.progress({ completed: 1, total: 4 });
     compile?.detail({ chunks: 2 });
     options.jobObserver?.ingest.stage("fetching");
-    compile?.stage("page-generation");
+    compile?.stage("page_generation");
     compile?.progress(null);
     compile?.detail(null);
     return result;
@@ -270,7 +270,7 @@ function expectObserverProgress(commits: readonly CompileJob[]): void {
   expect(
     running.some(
       (c) =>
-        c.steps[0]?.summary.includes("page-generation") &&
+        c.steps[0]?.summary.includes("page_generation") &&
         Object.keys(c.steps[0]?.counts ?? {}).length === 0,
     ),
   ).toBe(true);

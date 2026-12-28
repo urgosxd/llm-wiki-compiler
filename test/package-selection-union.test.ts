@@ -151,6 +151,13 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/pnpm-migration-wiring.test.ts",
   "test/provenance-metadata-shape.test.ts",
   "test/query-candidate-id-absent.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: added by T1 of compile-job as the shape pin
+  // over `wiki.compile_job` in the migration SQL and its registration in the shell runner. It
+  // imports no repo module - only node:fs and vitest - and reads the migration and
+  // scripts/apply-schemas.sh as TEXT through readFileSync/import.meta.url, so no @repo/* package
+  // filter can select it and it runs in the full suite only. There is nothing to fix; a test
+  // written this way lands here by construction.
+  "test/schema/compile-job-migration.test.ts",
   // LEGITIMATELY ORPHAN, investigated not pasted: added by e2f4c614 as the union pin over
   // scripts/apply-schemas.sh, which it reads as TEXT through readFileSync/statSync under
   // path. It imports no repo module - only node:fs, node:path and vitest - and its subject is

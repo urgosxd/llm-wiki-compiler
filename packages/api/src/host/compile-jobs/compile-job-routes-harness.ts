@@ -11,6 +11,7 @@ import { vi } from "vitest";
 import type { ApiDeps } from "../api.js";
 import { handleApiRequest } from "../api.js";
 import { recordingResponse } from "../../../../../test/fixtures/ingest-job-status-surface.js";
+import { AKS_VAR } from "../../graph-dsn-harness.js";
 import type { KgPostgresHarness } from "../../../../../test/fixtures/kg-postgres.js";
 import type { CompileLock } from "../../../../llmwiki-kg/ts/src/core/compile-lock.js";
 import type {
@@ -76,7 +77,7 @@ async function withHarnessEnv<T>(
   body: () => Promise<T>,
 ): Promise<T> {
   const saved = { ...process.env };
-  process.env["AKS_DATABASE_URL"] = harness.url;
+  process.env[AKS_VAR] = harness.url;
   process.env["AKS_STACK_ID"] = harness.stackId;
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) delete process.env[key];
