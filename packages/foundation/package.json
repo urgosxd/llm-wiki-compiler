@@ -16,6 +16,7 @@
     "./extraction-request-cap": "./src/extraction-request-cap.ts",
     "./health-report": "./src/health-report.ts",
     "./contradiction-key": "./src/contradiction-key.ts",
+    "./prose-candidates-port": "./src/prose-candidates-port.ts",
     "./docx-to-markdown": "./src/docx-to-markdown.ts",
     "./graph-events": "./src/graph-events/index.ts"
   },
