@@ -286,10 +286,10 @@ Hoy responde 409 `no_refutable_claim` porque un finding de prosa no tiene lado r
 | Task | Spec | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1-S8 | gentle-ai-worker | done | 06cb583c |
-| T2 | S2, S4 | gentle-ai-worker — blocked by Q1 | pending | pending |
-| T3 | S2, S3, S4 | gentle-ai-worker — blocked by Q2 | pending | pending |
-| T4 | S2, S3, S6 | gentle-ai-worker — blocked by Q3/Q4/Q5/Q9 | pending | pending |
-| T5 | S2, S3, S5 | gentle-ai-worker — blocked by Q7 | pending | pending |
+| T2 | S2, S4 | gentle-ai-worker | pending — Q1 decided | pending |
+| T3 | S2, S3, S4 | gentle-ai-worker | pending — Q2 decided | pending |
+| T4 | S2, S3, S6 | gentle-ai-worker | pending — Q3/Q4/Q5/Q9 decided | pending |
+| T5 | S2, S3, S5 | gentle-ai-worker | pending — Q7 decided | pending |
 | T6 | S3, S6 | gentle-ai-verify | pending — blocked by all open questions answered and T2-T5 done | pending |
 
 ## Log
@@ -370,3 +370,18 @@ Sigue sin implementar codigo; actualiza solo el doc y reporta. Sin push.
 L5. T1 amendment closed by gentle-ai-worker (Manager cross-contract notice, L4: question 4 of the coupling contract). Slice boundary: DOCS-ONLY targeted amendment to `odd/tasks/prose-contradiction.md` — added the `### Contrato de resolve/accept de prosa: refuted, estados y refusals` subsection after answer 4 (:170-181), Q9 in `## Preguntas abiertas` (:275-282), the Q9 block note on the T4 row (:291), and L4 verbatim (:354-368); no source, test, `docs/` edit, vendor/LLM call, or commit made (`Commit: pending close-out`). T1 remains done; verbatim L1/L2 and S1-S8 untouched. Structural readback observed after this amendment: `git status --short` = `?? odd/tasks/prose-contradiction.md` (only entry); `wc -l odd/tasks/prose-contradiction.md` = 370 lines; `grep -c '^S[0-9]' odd/tasks/prose-contradiction.md` = 8; `git diff --stat` = empty (the file is untracked, so the diff shows nothing); `grep -n '^#' odd/tasks/prose-contradiction.md` shows `### Contrato de resolve/accept de prosa: refuted, estados y refusals` :170, `### 5. Threat y ciclo de vida` :183, `### Q9. "refuted" sobre un finding de prosa` :275, `## Tasks` :284, `## Log` :295, with the verbatim L1 headings inside the Log fence at :302, :305, :315, :321 (`## Log` remains last in document order). Next step: the Lead's assess/verify/ship.
 
 L6. T1 closed by gentle-ai-worker (close-out of the contract document; supersedes the `pending close-out` placeholder in the T1 row). The document is committed on branch `odd/prose-contradiction-contract` at `06cb583c7cfa100accb5c14935f70cab628275fe` (`docs(odd): add prose-contradiction contract`, 1 file changed, 370 insertions, 0 deletions). Pre-commit gates observed passing on that commit: `fallow:ci` 0 dead-code / 0 complexity / 0 duplication; `tsc -p tsconfig.foundation-strict.json --noEmit`; `commit-msg`; no `--no-verify` used. Independent read-only verification: the L1 block is byte-identical to the retained Manager brief (sha256 `bbc081549d700e4fec81c1fb422d4c9b21ac32f020f2e178c5aef5416c1d68c4`); 53/54 exact code citations resolve and the single exception (`packages/wiki/src/linter/types.ts:98`, file now 63 lines) is the deliberately historical one self-flagged in the document; only `odd/tasks/prose-contradiction.md` changed in the worktree. Assess returned RDD off / risk medium / writer self-verification plan. Next step: Manager decisions on Q1, Q2, Q3/Q4/Q5/Q9 and Q7 before T2-T5 may start.
+
+L7. Verbatim, Manager decision block:
+
+```text
+## DECISIONES APROBADAS POR EL MANAGER
+- **Q1:** extender el **semantic engine con el port de candidatos de prosa** (reusa guards/policy/verdict store; respeta frontera wiki<->kg). NO regla en `packages/wiki/src/linter/`, NO auditoria solo-backfill.
+- **Q2:** reusar **`kg_contradiction_findings` + columna nullable `prose jsonb`**; se preservan las **21 keys y su orden**, `prose` se agrega al final y solo cuando no es null. Nada de tabla wiki.* ni hermana. (Evaluar si hace falta migracion: agregar columna nullable + registrar en `scripts/apply-schemas.sh`+`schema.sql`+registry si el repo lo exige; justificar.)
+- **Q3:** **0 llamadas de vendor aprobadas**; implementacion con tests deterministas (scripted client). Si al terminar hace falta probe real, reportar numero exacto de llamadas y esperar aprobacion. Diseno aprobado: **1 llamada JEV por par** (parrafo con cita x rango citado), dedupe por `claimHash`, cache `content_hash+model`, tope `LLMWIKI_CONTRADICTION_MAX_PAIRS`.
+- **Q4/Q5/Q6:** umbral 0.7 + `keepsFinding`, `INSUFFICIENT_EVIDENCE` nunca finding; prompt en ingles, comparacion en idioma de la fuente; claim = parrafo con la cita (mismo recorte que `packages/wiki/src/eval/citation-support.ts:100-120`), cita que no resuelve => no es contradiccion.
+- **Q7:** **compile-time con change-set gating + backfill por auditoria explicita** (idempotente y sin costo si ya esta cacheado).
+- **Q9 (refuted en prosa) — Opcion A:** `refuted` = veredicto solo del finding -> `status='refuted'` + `resolved_at` + `ResolutionRecorded` (`decision:"rejected"`, reason, actor), **ningun `EdgeRetired`**; `refutedBy` no aplica (si viene no vacio -> 422 `not_an_affected_relationship`), `reason`+`actor` obligatorios; refutar nunca edita pagina/claim/arista.
+- **Confirmados:** shape `prose?: {documentId?, page?, line?, claim?, citation?, fragment?}` anidado, todo opcional, sin `findingKind` (discriminador = `rule`); `rule: "prose-contradiction"`, `class: "prose"`, `tier: "provider-judgement"`, `classification: "contradicted"`; `findingId` sigue `kgf:<16hex>` por `deriveFindingId`; resolve/accept reusados tal cual **sin cambiar keys** (resolve 7 keys, accept 7 keys, findings DTO 21 keys); `documentId` = uuid de `stack_documents` via `storage_path` (`wiki.pages.source_identity` = `source_documents.source_identity` = `stack_documents.storage_path`), null si no resuelve; **`auto_retired` no puede tocar prosa** (pinealo con test); `prose` nunca lleva `threat` HIGH ni block (siempre MEDIUM).
+```
+
+These decisions resolve Q1, Q2, Q3/Q4/Q5, Q7 and Q9 and unblock T2-T5.
