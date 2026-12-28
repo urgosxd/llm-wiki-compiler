@@ -37,7 +37,7 @@
  * prove that no OTHER rule the lint can fire is missing one, and that is the defect in its general
  * form: `RULE_ANCHORS` was total over the six constants one earlier unit happened to import while
  * the package exported eight. So the second case derives the exported `KG_*_RULE` set from the
- * package's own sources and requires the registry's key set to be exactly that set — a tenth rule
+ * package's own sources and requires the registry's key set to be exactly that set — a fifteenth rule
  * nobody registers fails at build time instead of refusing a served finding at runtime.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -46,8 +46,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { createTransactionRunner } from "../db.js";
 import { countAcceptances } from "../core/lint/finding-acceptances.js";
+import { persistContradictionFindings } from "../core/lint/contradiction-store.js";
+import type { ContradictionFindingInput } from "../core/lint/contradiction-store.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "../core/lint/prose-contradiction-rule.js";
 import { KG_SEMANTIC_TYPE_MISMATCH_RULE } from "../core/lint/semantic-contradiction.js";
 import {
   KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
@@ -227,6 +231,44 @@ describe("RULE_ANCHORS — totality against every rule the lint exports", () => 
       KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
       KG_SEMANTIC_TYPE_MISMATCH_RULE,
     ]);
+  });
+});
+
+describe("RULE_ANCHORS — the prose rule a prose finding carries", () => {
+  it("classifies it as a non-row anchor and accepts a stored prose finding by its id", async () => {
+    await withKgAxisFixture("accept-prose-rule", async (fixture) => {
+      const finding: ContradictionFindingInput = {
+        id: "kgf:1111222233334444",
+        rule: KG_PROSE_CONTRADICTION_RULE,
+        severity: "warning",
+        threat: "MEDIUM",
+        tier: "provider-judgement",
+        class: "prose",
+        subject: '["concept-page",7,"doc.md",1,2,"abc"]',
+        message: "the claim on concept-page contradicts the span doc.md names",
+        classification: "contradicted",
+        severityBand: "moderate",
+        prose: { page: "concept-page", line: 7, citation: "doc.md:1-2" },
+      };
+      await createTransactionRunner(fixture.db)((tx) =>
+        persistContradictionFindings(tx, fixture.stackId, [finding], "ev1:0000000000000000"),
+      );
+
+      const answer = toolAnswer(
+        await acceptFinding(
+          { stackId: fixture.stackId, findingId: finding.id },
+          { database: fixture.db },
+        ),
+      );
+
+      const anchor = anchorOf(KG_PROSE_CONTRADICTION_RULE);
+      expect(anchor?.rowAnchored).toBe(false);
+      expect(anchor?.anchor.trim()).not.toBe("");
+      expect(anchor?.why.trim()).not.toBe("");
+      expect(answer.flagged).toBeUndefined();
+      expect(answer.payload.outcome).toBe("accepted");
+      expect(answer.payload.rule).toBe(KG_PROSE_CONTRADICTION_RULE);
+    });
   });
 });
 

@@ -46,6 +46,7 @@ import { newStack, twoEntities } from "../../schema-open-classification-harness.
 import { withClient } from "../../testing/per-run-database.js";
 import { suiteDatabase } from "../../testing/suite-database.js";
 import { contradictionEvidenceFingerprint } from "./contradiction-evidence.js";
+import { retireStaleContradictionFindings } from "./contradiction-retirement.js";
 import {
   persistContradictionFindings,
   readContradictionFindings,
@@ -56,6 +57,7 @@ import type {
   PersistedContradictionFindings,
   StoredContradictionFinding,
 } from "./contradiction-store.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "./prose-contradiction-rule.js";
 
 /** This process's database, and the gate for every case below. */
 const probe = await suiteDatabase("The contradiction findings store needs a Postgres database.");
@@ -100,8 +102,14 @@ const QUARANTINE_SQL = await readFile(
   "utf-8",
 );
 
+/** The operator file that adds the nullable `prose` payload a prose finding carries (T3). */
+const PROSE_SQL = await readFile(
+  new URL("../../../../db/migration_contradiction_prose.sql", import.meta.url),
+  "utf-8",
+);
+
 /** Every file an operator's database applies, in registration order, to reach this shape. */
-const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}\n${JUDGEMENT_SQL}\n${QUARANTINE_SQL}`;
+const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}\n${JUDGEMENT_SQL}\n${QUARANTINE_SQL}\n${PROSE_SQL}`;
 
 /** The columns the table must carry, in the order `information_schema` lists them. */
 const EXACT_COLUMNS = [
@@ -115,6 +123,7 @@ const EXACT_COLUMNS = [
   "first_seen_at",
   "last_seen_at",
   "message",
+  "prose",
   "resolved_at",
   "rule",
   "runs",
@@ -166,6 +175,55 @@ const OTHER_FINDING: ContradictionFindingInput = {
   id: "kgf:fedcba9876543210",
   subject: "OWNS",
 };
+
+/** One prose finding, as the prose rule hands it over (T3). */
+const PROSE_FINDING: ContradictionFindingInput = {
+  id: "kgf:1111222233334444",
+  rule: KG_PROSE_CONTRADICTION_RULE,
+  severity: "warning",
+  threat: "MEDIUM",
+  tier: "provider-judgement",
+  class: "prose",
+  subject: '["concept-page",7,"doc.md",1,2,"abc"]',
+  message: "the claim on concept-page contradicts the span doc.md names",
+  confidence: 0.86,
+  classification: "contradicted",
+  severityBand: "moderate",
+  explanation: "contradicted: severity band moderate",
+  prose: {
+    documentId: null,
+    page: "concept-page",
+    line: 7,
+    claim: "The claim.",
+    citation: "doc.md:1-2",
+    fragment: "The source span.",
+  },
+};
+
+/** The 21 keys every stored finding serves, in the row's own order (append-only from here). */
+const SERVED_KEYS = [
+  "stackId",
+  "findingId",
+  "rule",
+  "threat",
+  "tier",
+  "class",
+  "subject",
+  "message",
+  "confidence",
+  "classification",
+  "severityBand",
+  "explanation",
+  "evidenceFingerprint",
+  "status",
+  "resolvedAt",
+  "runs",
+  "firstSeenAt",
+  "lastSeenAt",
+  "documentId",
+  "affectedRelationshipIds",
+  "refutedRelationshipIds",
+];
 
 /** The same finding after a second compile judged it again, in different words. */
 const JUDGED_AGAIN: ContradictionFindingInput = {
@@ -429,6 +487,86 @@ describe("the migration that creates the findings table", () => {
     // And the table the migration created is the one the store writes, so the whole path works.
     await persist(stackId, [FINDING], FINGERPRINT_ONE);
     expect(only(await stored(stackId)).findingId).toBe(FINDING.id);
+  });
+});
+
+describe("the prose payload a prose finding carries", () => {
+  it("serves a KG finding with exactly its 21 keys in order and no prose key", async () => {
+    const stackId = await freshStack("findings-kg-keys");
+    await persist(stackId, [FINDING], FINGERPRINT_ONE);
+
+    const row = only(await stored(stackId));
+    expect(Object.keys(row)).toEqual(SERVED_KEYS);
+    expect("prose" in row).toBe(false);
+  });
+
+  it("appends prose LAST on a prose finding, after the same 21 keys", async () => {
+    const stackId = await freshStack("findings-prose-keys");
+    await persist(stackId, [PROSE_FINDING], FINGERPRINT_ONE);
+
+    expect(Object.keys(only(await stored(stackId)))).toEqual([...SERVED_KEYS, "prose"]);
+  });
+
+  it("round-trips a prose finding and every field of its prose object", async () => {
+    const stackId = await freshStack("findings-prose-roundtrip");
+    await persist(stackId, [PROSE_FINDING], FINGERPRINT_ONE);
+
+    const row = only(await stored(stackId));
+    expect([row.rule, row.class, row.tier, row.threat]).toEqual([
+      "prose-contradiction",
+      "prose",
+      "provider-judgement",
+      "MEDIUM",
+    ]);
+    expect([row.classification, row.severityBand]).toEqual(["contradicted", "moderate"]);
+    expect(row.prose).toEqual(PROSE_FINDING.prose);
+  });
+});
+
+describe("the stored prose value the reader validates", () => {
+  it("accepts class prose beside entity and relationship", async () => {
+    const stackId = await freshStack("findings-class-prose");
+    await persist(stackId, [FINDING, PROSE_FINDING], FINGERPRINT_ONE);
+
+    const rows = await stored(stackId);
+    expect(rows.map((row) => [row.findingId, row.class])).toEqual([
+      [FINDING.id, "relationship"],
+      [PROSE_FINDING.id, "prose"],
+    ]);
+    const [first] = rows;
+    expect(first?.prose).toBeUndefined();
+  });
+
+  it("drops an unusable stored value and keeps only the six known, well-typed keys", async () => {
+    const stackId = await freshStack("findings-prose-shape");
+    await persist(stackId, [PROSE_FINDING], FINGERPRINT_ONE);
+    // `client.json` marks each value as jsonb: a pre-stringified parameter makes the driver cache
+    // the inferred type and double-encode the second write.
+    await onDatabase(
+      (client) => client`
+        update kg_contradiction_findings set prose = ${client.json("not an object")}
+        where stack_id = ${stackId}`,
+    );
+    expect("prose" in only(await stored(stackId))).toBe(false);
+
+    await onDatabase(
+      (client) => client`
+        update kg_contradiction_findings
+        set prose = ${client.json({ page: "kept", line: "bad", unknown: 1 })}
+        where stack_id = ${stackId}`,
+    );
+    expect(only(await stored(stackId)).prose).toEqual({ page: "kept" });
+  });
+});
+
+describe("the prose finding's own lifecycle", () => {
+  it("is never retired by the auto_retired sweep", async () => {
+    const stackId = await freshStack("findings-prose-sweep");
+    await persist(stackId, [PROSE_FINDING], FINGERPRINT_ONE);
+
+    await inTransaction((tx) => retireStaleContradictionFindings(tx, stackId));
+
+    expect(only(await stored(stackId)).status).toBe("reported");
   });
 });
 

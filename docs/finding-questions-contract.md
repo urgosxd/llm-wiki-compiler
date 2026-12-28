@@ -116,7 +116,11 @@ Two handles are published, and each is answered through its own closed vocabular
   `human_review`, `refuted`. Six record a verdict and change nothing else; `refuted` is the one that
   applies through the event log — it requires a non-blank `reason` and `actor` and retires the named
   relationship side(s), named by `refutedBy` when the finding affects more than one. Surface:
-  `resolve_contradiction` (`POST /stacks/:stackId/contradictions/:findingId/resolve`).
+  `resolve_contradiction` (`POST /stacks/:stackId/contradictions/:findingId/resolve`). **The prose
+  exception:** on a prose finding (`class: "prose"`, `rule: "prose-contradiction"`) `refuted` retires
+  NO relationship side and appends NO `ResolutionRecorded` event — it records only that finding's own
+  `status` and `resolvedAt`, because a prose finding names no relationship row (`refutedBy` does not
+  apply to it; a non-empty one is refused).
 - **by `token`** — the finding's own handle, when it publishes one. Submit one resolution from this
   closed two: `justified`, `rejected`, with a required non-blank `reason` and a required non-blank
   `actor` (the actor is caller-supplied: provided, not verified). Surface:
@@ -146,6 +150,8 @@ Four facts a consumer must not work around:
   and `proceed` otherwise. No third decision is produced by this producer.
 - The one kind in the closed list accompanies the blocking class: it is published only on a `HIGH`
   finding composed from a stored judgement.
+- A **prose finding** is always `MEDIUM` (`threat: "MEDIUM"`), so it publishes `[]`: no question
+  entries and no `token`.
 - Everything else informs. A composed finding at any other threat carries `[]` and moves no decision.
 - **Key presence is not the blocking signal.** Blocking is a property of the threat value and of the
   report's verdict, and a `HIGH` finding can publish no `questions` key at all — a rule-derived

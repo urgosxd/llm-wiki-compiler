@@ -28,10 +28,13 @@
  *
  * Only a finding whose affected rows are EXACTLY two relationship rows is eligible. Node findings
  * and findings with any other affected-row shape are left as they are — their candidacy is not this
- * edge-pair sweep's question. Human-resolved rows are invisible to the sweep because it only reads
- * `status = 'reported'`, and the UPDATE repeats that predicate, so a decision a human recorded is
- * never overwritten and a second sweep is idempotent (the row is no longer `reported`, so it is
- * neither selected nor rewritten).
+ * edge-pair sweep's question. A PROSE finding (`class = 'prose'`) is never eligible either, whatever
+ * affected rows it carries: the sweep's predicate excludes the class by construction, because a
+ * prose finding's lifecycle is its own and the graph's cardinality declarations must not retire it
+ * (`prose-contradiction` rule; `docs/kg-mcp.md` §`list_contradictions`). Human-resolved rows are
+ * invisible to the sweep because it only reads `status = 'reported'`, and the UPDATE repeats that
+ * predicate, so a decision a human recorded is never overwritten and a second sweep is idempotent
+ * (the row is no longer `reported`, so it is neither selected nor rewritten).
  *
  * ## Why the transition is TERMINAL, and why the block becomes `justified`
  *
@@ -265,23 +268,19 @@ async function antisymmetricTypesOf(
 }
 
 /**
- * Sweep one Stack's reported findings and auto-retire the ones whose pair is no longer a candidate.
+ * Read every still-`reported` finding's affected rows for one Stack, each relationship side joined
+ * to its edge.
  *
- * @param tx - The caller's transaction; the tenant is bound here.
- * @param stackId - The Stack whose findings are swept; another Stack's rows never contribute.
- * @param config - The predicate declarations; parsed from the assessment's env source by default.
+ * A PROSE finding (`class = 'prose'`) is excluded in the predicate itself: its lifecycle is its own
+ * and this sweep must never retire one, whatever affected rows it carries. The exclusion lives here
+ * rather than only in the edge-pair shape filter so the class can never enter the sweep at all.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack being swept.
+ * @returns One row per finding and affected row, ordered by finding and row id.
  */
-export async function retireStaleContradictionFindings(
-  tx: Database,
-  stackId: string,
-  config: ContradictionEngineConfig = parseContradictionEngineConfig(),
-): Promise<void> {
-  await bindTenant(tx, stackId, null);
-  const declarations: SweepDeclarations = {
-    config,
-    antisymmetricRelationshipTypes: await antisymmetricTypesOf(tx, stackId),
-  };
-  const rows = await tx.execute<ReportedSideRow>(sql`
+async function reportedSideRows(tx: Database, stackId: string): Promise<readonly ReportedSideRow[]> {
+  return await tx.execute<ReportedSideRow>(sql`
     select finding.finding_id as finding_id,
            affected.row_kind as row_kind,
            relationship.id::text as edge_id,
@@ -302,8 +301,29 @@ export async function retireStaleContradictionFindings(
      and affected.row_kind = 'relationship'
     where finding.stack_id = ${stackId}
       and finding.status = ${REPORTED_STATUS}
+      and finding.class <> 'prose'
     order by finding.finding_id, affected.row_kind, affected.row_id
   `);
+}
+
+/**
+ * Sweep one Stack's reported findings and auto-retire the ones whose pair is no longer a candidate.
+ *
+ * @param tx - The caller's transaction; the tenant is bound here.
+ * @param stackId - The Stack whose findings are swept; another Stack's rows never contribute.
+ * @param config - The predicate declarations; parsed from the assessment's env source by default.
+ */
+export async function retireStaleContradictionFindings(
+  tx: Database,
+  stackId: string,
+  config: ContradictionEngineConfig = parseContradictionEngineConfig(),
+): Promise<void> {
+  await bindTenant(tx, stackId, null);
+  const declarations: SweepDeclarations = {
+    config,
+    antisymmetricRelationshipTypes: await antisymmetricTypesOf(tx, stackId),
+  };
+  const rows = await reportedSideRows(tx, stackId);
   for (const [findingId, sides] of sidesByFinding(rows)) {
     if (!isEdgePair(sides)) continue;
     if (stillCandidate(sides, stackId, declarations)) continue;

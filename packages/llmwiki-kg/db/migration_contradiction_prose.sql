@@ -1,0 +1,48 @@
+-- ============================================================
+-- Migration: the prose payload a prose contradiction finding carries
+-- ============================================================
+-- Run once against an existing database, after `schema.sql` and after every earlier
+-- `migration_contradiction_*.sql` file, or -- which is what an operator actually does -- let
+-- `scripts/apply-schemas.sh` apply it in the order that file registers.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with the same
+-- effect. `schema.sql` is the container's own init script, so a fresh volume gets this column from
+-- it and never runs this file; this file is the upgrade a database that already exists needs. Keep
+-- both in step, for the reason `migration_claim_supersession.sql` states, and note that
+-- `scripts/schema-parity-check.ts` compares a live database against every registered file, so drift
+-- between the two shows up as a parity failure instead of as a silent difference.
+--
+-- ## Why a NEW file instead of an edit to `migration_contradiction_findings.sql`
+--
+-- That file has already run on every database that holds findings, so adding a column to its
+-- `create table` would change nothing there: the table exists, `create table if not exists` is a
+-- no-op, and the upgraded deployment would silently miss the column. A migration is a record of what
+-- ran; adding to a table is a later statement. Same reasoning as
+-- `migration_contradiction_resolution.sql` and `migration_contradiction_judgement.sql` one file
+-- over.
+--
+-- ## What the column is, and why it is NULLABLE jsonb
+--
+-- A prose contradiction finding (rule `prose-contradiction`, class `prose`) is about a wiki page
+-- paragraph and the source span its citation names, so the human-readable identity of the
+-- disagreement travels beside the finding: the page slug, the 1-based line of the claim paragraph,
+-- the claim, the citation marker and the resolved source fragment, plus the `stack_documents` row
+-- the cited source resolved to (or null). The column holds that object, and every one of its six
+-- keys is optional so an absent fact is an absent key and never an invented value.
+--
+-- Nullable and with NO default, because every KG finding written before this file carries NO prose
+-- payload at all and must keep serving exactly its 21 keys: a null column is the honest "this
+-- finding is not about prose", and a default would fabricate a prose shape on graph rows that have
+-- none. Nothing here adds a CHECK constraint -- the closed vocabularies live in TypeScript
+-- (`core/lint/contradiction-store.ts`), the same convention the two sibling contradiction tables
+-- state -- and the read path validates the stored jsonb into the DTO's prose object, dropping a
+-- value it cannot interpret instead of refusing the finding.
+--
+-- ## Non-destructive by construction
+--
+-- One `add column if not exists`, nullable, no default, no backfill, no UPDATE, no rewrite of any
+-- row and no change to any other table or index. Re-running this file on an up-to-date database is
+-- a no-op, which is what lets `scripts/apply-schemas.sh` keep it in the list unconditionally.
+alter table kg_contradiction_findings add column if not exists prose jsonb;

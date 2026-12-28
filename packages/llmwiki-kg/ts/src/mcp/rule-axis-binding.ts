@@ -72,6 +72,7 @@ import {
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "../core/lint/prose-contradiction-rule.js";
 import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
 import { KG_SEMANTIC_TYPE_MISMATCH_RULE } from "../core/lint/semantic-contradiction.js";
 import type { RuleId } from "./accept-finding.js";
@@ -232,5 +233,15 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
       "committed diff and none of the axes — each measured over the Stack's stored rows — can be " +
       "composed after it; its subject is one entity name, but what disagrees is the catalog's " +
       "DEFINITION of that entity's class, which is a declaration and not a population of rows",
+  },
+  [KG_PROSE_CONTRADICTION_RULE]: {
+    kind: "absence",
+    reason:
+      "it is the prose rule the semantic engine judges over a wiki page paragraph and the source " +
+      "span its citation names (core/lint/prose-contradiction-rule.ts), and no axis this report " +
+      "composes measures a page paragraph: every record counts a population of stored entity or " +
+      "relationship rows (A5 connectivity, A6 co-occurrence, A8 the declaration's own types, A9 " +
+      "the pairs a type admits, A10 the paths it may close), and this finding's subject is a page " +
+      "line and its citation, which the KG schema does not hold",
   },
 };

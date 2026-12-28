@@ -96,6 +96,8 @@ import {
   KG_ORPHAN_ENTITY_THREAT,
   KG_ORPHAN_ENTITY_TIER,
 } from "./orphan-entity.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "./prose-contradiction-rule.js";
+import { RULE_THREATS, SEMANTIC_RULE_IDS } from "./rule-catalog.js";
 import { findingOf, KG_SEMANTIC_CONTRADICTION_RULE } from "./semantic-contradiction.js";
 import {
   KG_ONTOLOGY_ACYCLICITY_RULE,
@@ -496,6 +498,29 @@ describe("the census as observed — every builder and a real lint agree with th
       severity: "error",
       tier: "provider-judgement",
       threat: "HIGH",
+    });
+  });
+});
+
+describe("the prose rule — provider-judgement with a written threat and no rule default", () => {
+  it("is semantic, declares no default threat, and reads MEDIUM only from a written one", () => {
+    expect(SEMANTIC_RULE_IDS).toContain(KG_PROSE_CONTRADICTION_RULE);
+    expect(Object.keys(RULE_THREATS)).not.toContain(KG_PROSE_CONTRADICTION_RULE);
+    const prose: KgFinding = {
+      rule: KG_PROSE_CONTRADICTION_RULE,
+      severity: "warning",
+      tier: "provider-judgement",
+      class: "prose",
+      subject: "concept-page:7",
+      message: "the claim contradicts the cited span",
+      engine: "semantic",
+      assumption: "open-world",
+      threat: "MEDIUM",
+    };
+    expect(entryOf(prose)).toEqual({
+      severity: "warning",
+      tier: "provider-judgement",
+      threat: "MEDIUM",
     });
   });
 });

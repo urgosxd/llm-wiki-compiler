@@ -147,7 +147,7 @@ it draws a lie.
 | Does it have a verdict field on its result type? | **No.** `LintSummary` has no verdict (`packages/wiki/src/linter/types.ts:37`). | **Yes.** `KgLintResult.verdict` (`lint-stack.ts:140`). |
 | Are its findings persisted per finding? | **No.** Computed, counted, discarded (§5). | **No.** Recomputed on every lint from stored rows; nothing per finding is written. Not persisted on the wiki ingest path either — only `wiki.ingest_job.payload.lint` aggregates survive (§5). The one KG table that holds a finding row is the billed contradiction judgement (`kg_contradiction_findings`, `packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts:363`), written by the assessment, not by `lintKgStack`. |
 | Result type | `LintSummary` + `LintResult[]` (`linter/types.ts:8`, `:37`) | `KgLintResult` + `KgIdentifiedFinding[]` (`lint-stack.ts:83`, `findings.ts:294`) |
-| Rule identifiers | 26 distinct emitted `rule` strings, not enumerable from the registry (§2) | 12 ids in the census (`rule-tier-census.test.ts`), 13 exported `kg.*` string constants (§2) |
+| Rule identifiers | 26 distinct emitted `rule` strings, not enumerable from the registry (§2) | 14 exported rule-id string constants — 11 deterministic `kg.*` rules plus 3 semantic ids (`kg.semantic-contradiction`, `kg.semantic-type-mismatch`, `prose-contradiction`) — of which the census table covers 12 (§2) |
 | Location field | `file: string` (required) + `line?: number` (optional) (`types.ts:8-16`) | `class` (`findings.ts:217`) + `subject` (`findings.ts:219`), both required; **no file, no line** |
 
 ---
@@ -502,7 +502,8 @@ selection, reached from `:599`.
   and the composed variant `lintKgStackWithContradictions`
   (`packages/llmwiki-kg/ts/src/core/lint/stored-contradictions.ts:165`).
 
-**Rule identifiers (kg).** Exported string constants, all `kg.*`:
+**Rule identifiers (kg).** Exported string constants — eleven `kg.*` rules plus the prose rule's
+`prose-contradiction`:
 
 | id literal | source |
 |---|---|
@@ -519,6 +520,7 @@ selection, reached from `:599`.
 | `"kg.relationship-max-count-exceeded"` | `core/rdf/rules.ts:225` |
 | `"kg.semantic-contradiction"` | `core/lint/semantic-contradiction.ts:85` |
 | `"kg.semantic-type-mismatch"` | `core/lint/semantic-contradiction.ts:88` (alternate emitted id) |
+| `"prose-contradiction"` | `core/lint/prose-contradiction-rule.ts:38` (prose rule: `class: "prose"`, no `kg.` prefix — a wiki-page paragraph, not a graph row) |
 
 ### Verification note — counts, and how each was obtained
 
@@ -550,24 +552,26 @@ Obtained from source in this worktree, reproduced commands included:
   plus seven `"event-store-*"`; `checkOrphanedPages`
   emits `"orphaned-page"` from two sites). A UI that groups by rule id groups by the **26**, not the
   17; a UI that wants "which rule ran" has the 17 function names from `declaredRuleTiers()`.
-- **12 kg rule ids in the census, 13 exported `kg.*` constants.**
+- **12 kg rule ids in the census, 14 exported rule-id constants (11 deterministic + 3 semantic).**
   ```
   $ grep -rho 'export const KG_[A-Z_]*RULE = "[^"]*"' packages/llmwiki-kg/ts/src/core/lint/*.ts packages/llmwiki-kg/ts/src/core/rdf/rules.ts | wc -l
-  13
-  $ sed -n '135,146p' packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts | grep -c '^  KG_'
+  14
+  $ sed -n '136,149p' packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts | grep -c '^  KG_'
   12
   ```
-  The census list is `packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts:134-147`
+  The census list is `packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts:135-149`
   (`/** The twelve rules the census covers, each id named by the constant its own module exports. */`),
-  and the `sed` above prints exactly that array so the second count is the array's own length. The
-  one extra exported constant is the semantic alternate (`kg.semantic-type-mismatch`,
-  `semantic-contradiction.ts:88`), which the census reaches through the primary id;
-  `kg.semantic-node-conflict` was removed by `odd/tasks/node-pass-cull.md` S1, so the pair moved from
-  14 to 13.
-  **Both numbers moved in this slice, by one, deliberately:** `kg.relationship-max-count-exceeded`
-  split the cardinality adapter's single rule into two. Each count also read one LOWER in the note
-  as first written, because `kg.orphan-entity-rejected-only` landed after it and nobody re-derived
-  them — the measured pair above is the one to trust.
+  and the `sed` above prints exactly that array so the second count is the array's own length. Two
+  exported constants are not in that array: the semantic alternate (`kg.semantic-type-mismatch`,
+  `semantic-contradiction.ts:88`), which the census reaches through the primary id, and the prose
+  rule (`prose-contradiction`, `prose-contradiction-rule.ts:38`), a semantic rule whose threat is the
+  producer's written judgement (always `MEDIUM`, never a rule default) and which is pinned in its own
+  case beside the table instead of a census row; `kg.semantic-node-conflict` was removed by
+  `odd/tasks/node-pass-cull.md` S1.
+  **The exported-constant count moved to 14 when the prose rule landed (T3):** the eleven deterministic
+  `kg.*` ids are unchanged (the cardinality adapter's one rule split into two in an earlier slice),
+  and the semantic set is now three (`kg.semantic-contradiction`, `kg.semantic-type-mismatch`,
+  `prose-contradiction`). Each count in this note is the literal output of the command above it.
 - **No per-dimension lint test script exists in any `package.json`.** Reproduced search:
   ```
   $ grep -rn "lint" package.json packages/wiki/package.json \
@@ -755,9 +759,11 @@ The criterion, applied identically on both sides:
 | `event-chain-broken` | `MEDIUM` | the same, over the event store's nine integrity states |
 | `orphaned-page`, `missing-summary`, `duplicate-concept`, `empty-page`, `orphan-concept`, `missing-link`, `malformed-claim-citation` | `LOW` | observations about the corpus or the model |
 
-The KG semantic rules (`kg.semantic-contradiction`, `kg.semantic-type-mismatch`) declare **no
+The KG semantic rules (`kg.semantic-contradiction`, `kg.semantic-type-mismatch`,
+`prose-contradiction`) declare **no
 default and are absent from the map**: their tier is the
-engine's per-finding judgement. The wiki `provider-judgement` and `derived-view` entries declare
+engine's per-finding judgement (the prose rule's is a written `MEDIUM` judgement, never `HIGH` and
+never blocking). The wiki `provider-judgement` and `derived-view` entries declare
 none either — a model's verdict belongs to the model, and a lagging derived view has no gravity to
 state — so their findings stay untiered and are counted in `untieredCount`. For the same reason a
 `malformed-claim-citation` finding produced by the classifier (`classifyDocumentThreats`) carries no

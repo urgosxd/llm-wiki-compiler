@@ -642,3 +642,24 @@ Refuting a claim NEVER closes an open `HIGH` block. The `refuted` act does not c
 stays open — and its rows stay withheld — until someone answers it through
 `resolve_contradiction_block`. The historical evidence of a refutation is the event log (`EdgeRetired`
 plus one `ResolutionRecorded` with decision `rejected`) and the finding's own `status`/`resolved_at`.
+
+**The `prose` key is appended LAST and only when non-null.** A prose finding adds one more key after
+`refutedRelationshipIds`: `prose`, an object whose six fields are all optional — `documentId`, `page`,
+`line`, `claim`, `citation` and `fragment`. Do not move it among the 21 keys above and do not emit it
+on a KG finding: the key is ABSENT whenever the stored `prose` jsonb is null, which is every KG row,
+so their payload stays byte-identical in the order pinned above. The server validates the stored jsonb
+on read and keeps only those six known, well-typed fields; a stored value that is not an object, or
+that keeps none of them, drops the key rather than failing the read. `documentId` is a string or
+`null` (the `stack_documents` row the cited source resolved to, `null` when it did not).
+
+**A prose finding is the one exception to the refuted rule above.** The prose shape is
+`rule: "prose-contradiction"`, `class: "prose"`, `tier: "provider-judgement"`,
+`classification: "contradicted"`, `threat: "MEDIUM"` and `severityBand: "moderate"`, and it names
+no `ontology_relationships` row (`affectedRelationshipIds: []`). `refuted` on a prose finding records
+`status: "refuted"` and `resolved_at` and NOTHING else: it appends no `ResolutionRecorded` event and
+retires no `EdgeRetired` edge, and `reason`/`actor` are verified in the request body only and never
+persisted for prose. `refutedBy` does not apply to prose (a non-empty one is refused `422
+not_an_affected_relationship`) and the 409 `no_refutable_claim` does not apply to a prose finding.
+The `auto_retired` sweep never retires a prose finding: it considers only a reported finding whose
+affected rows are exactly two relationship rows, and a prose finding carries none. The resolve answer
+keeps its seven keys for every finding, prose included.

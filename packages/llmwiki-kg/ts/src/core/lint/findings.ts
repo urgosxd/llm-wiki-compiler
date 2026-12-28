@@ -159,6 +159,26 @@ export type KgTier = "deterministic" | "provider-judgement" | "derived-view";
 export type KgFindingClass = "entity" | "relationship";
 
 /**
+ * Which class a finding names when it crosses the store and DTO boundary: one of the two KG tables,
+ * or the prose class a wiki page paragraph carries.
+ *
+ * ## Why `KgFindingClass` stays closed and this union is the boundary's
+ *
+ * `KgFindingClass` is the class-as-table vocabulary: `CLASS_TABLES` (`./classes.ts`) maps each
+ * member to the table a rule reads with `sql.raw`, and `CLASS_WORDING`
+ * (`./type-composition-axis.ts`) gives each one a noun, so widening THAT union would widen a raw
+ * identifier path and an axis vocabulary the KG report counts. A prose finding is about no KG table
+ * at all — its subject is a page paragraph and its citation — so it is a finding class the
+ * STORE serves and a composed report carries, and never a table a rule reads.
+ *
+ * The boundary union is what `KgFinding.class`, `StoredContradictionFinding.class` and
+ * `ContradictionFindingInput.class` name, so a stored prose row composes into a report and an
+ * acceptance can find it by its `kgf:` id without either side learning to treat `prose` as a
+ * table.
+ */
+export type FindingClass = KgFindingClass | "prose";
+
+/**
  * Which of the two reasoning systems decided a finding — the reasoning, not the library.
  *
  * `deterministic` is everything a declared constraint settles: the rules this package evaluates in
@@ -240,8 +260,8 @@ export interface KgFinding {
   readonly severity: KgSeverity;
   /** Where the finding came from: `deterministic` today, and the other two reserved. */
   readonly tier: KgTier;
-  /** Which table the finding is about; never inferable from the row, so it travels here. */
-  readonly class: KgFindingClass;
+  /** Which class the finding names: a KG table, or the prose class the store serves. */
+  readonly class: FindingClass;
   /** The identity a reader recognizes: the type value, or a relationship's type and endpoints. */
   readonly subject: string;
   /** What the rule found, in one sentence, naming the subject and the declaration it judged. */

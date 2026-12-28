@@ -36,7 +36,7 @@
  *    two readers, never two sentences that could drift.
  *
  * What this file CANNOT assert alone is that the tuple names every id the package can mint: a rule
- * module that exported a thirteenth id would not be in {@link DETERMINISTIC_RULE_IDS} until somebody
+ * module that exported another id would not be in {@link DETERMINISTIC_RULE_IDS} until somebody
  * typed it here. That half is closed where the ids are actually catalogued for consumers —
  * `packages/llmwiki-kg/ts/src/mcp/accept-finding.ts`'s hand-written `RuleId` union — by a TYPE-level
  * assertion in `rule-threat-census.test.ts`: `RuleId` minus these two halves must be `never`, so a
@@ -77,6 +77,7 @@ import {
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_THREAT,
 } from "../rdf/rules.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "./prose-contradiction-rule.js";
 import {
   KG_SEMANTIC_CONTRADICTION_RULE,
   KG_SEMANTIC_TYPE_MISMATCH_RULE,
@@ -99,6 +100,7 @@ import {
 export const SEMANTIC_RULE_IDS = [
   KG_SEMANTIC_CONTRADICTION_RULE,
   KG_SEMANTIC_TYPE_MISMATCH_RULE,
+  KG_PROSE_CONTRADICTION_RULE,
 ] as const;
 
 /** One id the semantic engine produces: its threat is a judgement, never a rule default. */

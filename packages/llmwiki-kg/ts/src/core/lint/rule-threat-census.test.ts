@@ -160,10 +160,11 @@ describe("the KG tier axis — the catalogue is total, and the two engines canno
     expect(new Set(classified).size).toBe(classified.length);
     // The counts this assignment is reported with: eleven deterministic ids (which already include
     // the rejected-only state the merge brought in and the maximum-exceeded state that split the
-    // cardinality adapter's one rule in two), and two semantic ones after
-    // `odd/tasks/node-pass-cull.md` S1 removed `kg.semantic-node-conflict`.
+    // cardinality adapter's one rule in two), and three semantic ones after
+    // `odd/tasks/node-pass-cull.md` S1 removed `kg.semantic-node-conflict` and T3 added the prose
+    // rule.
     expect(DETERMINISTIC_RULE_IDS).toHaveLength(11);
-    expect(SEMANTIC_RULE_IDS).toHaveLength(2);
+    expect(SEMANTIC_RULE_IDS).toHaveLength(3);
   });
 
   it("declares one tier for every deterministic id and none for a semantic one", () => {

@@ -27,6 +27,7 @@ import {
   resolveContradictionFinding,
 } from "./contradiction-store.js";
 import type { ContradictionFindingInput } from "./contradiction-store.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "./prose-contradiction-rule.js";
 import {
   acceptEdges,
   assessedOpposed,
@@ -208,6 +209,39 @@ it("closes the open block, empties questions and drops contested while verdicts 
     expect(composed.questions).toEqual([]);
     expect(composed.token).toBeUndefined();
     expect(await verdictsOf(fixture)).toHaveLength(1);
+  });
+});
+
+it("never auto-retires a prose finding, even one naming two rejected relationship rows", async () => {
+  await withKgAxisFixture("autoretire-prose", async (fixture) => {
+    const { ids, edgeIds } = await seedOpposed(fixture);
+    await rejectEdges(fixture, edgeIds);
+    const affectedRows = edgeIds.map((rowId) => ({ kind: "relationship" as const, rowId }));
+    const base = {
+      severity: "warning",
+      threat: "MEDIUM",
+      tier: "provider-judgement",
+      message: "a reported finding naming the same two edges",
+      affectedRows,
+    } as const;
+    const kgFinding: ContradictionFindingInput = {
+      ...base, id: "kgf:3333333333333333", rule: "kg.semantic-contradiction",
+      class: "relationship", subject: "subject CONTAINS object",
+    };
+    const proseFinding: ContradictionFindingInput = {
+      ...base, id: "kgf:4444444444444444", rule: KG_PROSE_CONTRADICTION_RULE,
+      class: "prose", subject: '["concept-page",7,"doc.md",1,2,"abc"]',
+      prose: { page: "concept-page", line: 7, citation: "doc.md:1-2" },
+    };
+    await fixture.db.transaction((tx) =>
+      persistContradictionFindings(
+        tx, fixture.stackId, [kgFinding, proseFinding], "ev1:0000000000000000"));
+
+    await assessAndPersist(fixture, changeOf(fixture, ids));
+
+    const byId = new Map((await storedOf(fixture)).map((row) => [row.findingId, row]));
+    expectAutoRetired(byId.get(kgFinding.id)!);
+    expectReported(byId.get(proseFinding.id)!);
   });
 });
 

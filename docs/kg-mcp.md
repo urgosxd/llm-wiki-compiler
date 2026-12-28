@@ -98,7 +98,7 @@ flow-parity tools are
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
 [accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)), and the
 contradiction surface has its own three
-([below](#list_contradictions-the-stored-contradictions-in-both-shapes),
+([below](#list_contradictions-the-stored-contradictions-in-three-shapes),
 [below](#list_contradiction_verdicts-what-the-engine-was-billed-for) and
 [below](#resolve_contradiction-the-verdict-a-human-records)), and the quarantine it opens has its
 own pair ([below](#list_contradiction_blocks-the-queue-a-grave-judgement-opened) and
@@ -598,8 +598,9 @@ vanished into a counter would be the dropped-row failure this projection exists 
 That id is deliberately not A9's: a caller filtering on `kg.relationship-domain-range` must be
 able to see that a coverage diagnostic is not a verdict about its declaration. It is a served
 finding like any other, so `accept_finding` records a decision about it: the rule registry
-classifies all thirteen rules the lint can fire — this diagnostic, `kg.relationship-cycle`, the
-declared-requirement rule and the `kg.semantic-contradiction` the contradiction engine reports
+classifies all fourteen rules the lint can fire — this diagnostic, `kg.relationship-cycle`, the
+declared-requirement rule, the `kg.semantic-contradiction` the contradiction engine reports and the
+`prose-contradiction` rule the prose pass reports
 included — and the acceptance is keyed
 by finding id, so a rule whose subject names no stored row
 is still acceptable (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:210`). A rule id the
@@ -691,16 +692,16 @@ transaction: the advisory lock is `pg_advisory_xact_lock` taken as that transact
 statement, so the lock and the insert are one handle and therefore one DSN by construction. The
 answer is `outcome: "accepted"`, and the detector never learns of it.
 
-**All thirteen rules the registry names are accept-capable, and a rule outside them is still refused
+**All fourteen rules the registry names are accept-capable, and a rule outside them is still refused
 by name.** The acceptance is keyed by finding id, so it needs no row to land on; what the rule
 registry records is which row anchor a rule would have needed — for `kg.relationship-cycle` a
 cycle key over the edges of a type the declaration calls acyclic, for
 `kg.relationship-unattributed-result` the focus node of a result this projection could not resolve,
-neither of which any single row carries. It is a total map over the thirteen rule constants — a rule
+neither of which any single row carries. It is a total map over the fourteen rule constants — a rule
 added to that union without an entry is a compile error
 (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:210`) — and the totality is guarded by a test
 and not by that union alone: a case derives the exported `KG_*_RULE` constants from the package's
-own sources and requires the registry's keys to be exactly that set, so a fourteenth rule nobody
+own sources and requires the registry's keys to be exactly that set, so a fifteenth rule nobody
 registers fails at build time instead of refusing a served finding. A rule id the registry does not
 classify still answers `unsupported_finding_rule:<rule>` (`:135-137`) rather than being stored in
 silence. That guard sits on the registry and not on the report for one reason: a lint rule that
@@ -800,7 +801,7 @@ one it names. A caller that wants the narrowed view calls `lint_kg`.
 nothing holds, because `[]` for a Stack that does not exist tells a client the graph is clean — the
 same lie `lint_kg` once told with a clean report.
 
-#### `list_contradictions`: the stored contradictions, in both shapes
+#### `list_contradictions`: the stored contradictions, in three shapes
 
 `list_contradictions` answers the contradiction findings one Stack has **stored**, as a JSON array
 and nothing else (`packages/llmwiki-kg/ts/src/mcp/tools.ts` is its whole entry, the handler at
@@ -821,12 +822,21 @@ caller once, in one response body, and was unreachable afterwards. That is also 
 `contradiction_cases` operation stopped being declared absent: it is served here, over both
 transports (`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`).
 
-**Both shapes arrive from the one reader**, and that is the point of a single tool rather than two:
-an edge pair is `class: "relationship"` under `kg.semantic-contradiction`, and a node is
-`class: "entity"` under `kg.semantic-type-mismatch`; rows stored before
-`odd/tasks/node-pass-cull.md` S1 removed the node-node family may still carry the historical
-`kg.semantic-node-conflict` rule. They are rows of the same table written by the same store, so a
-client filters on `class` and `rule` instead of choosing a tool.
+**Three shapes arrive from the one reader**, and that is the point of a single tool rather than two:
+an edge pair is `class: "relationship"` under `kg.semantic-contradiction`, a node is
+`class: "entity"` under `kg.semantic-type-mismatch`, and a prose finding is `class: "prose"` under
+`prose-contradiction`; rows stored before `odd/tasks/node-pass-cull.md` S1 removed the node-node
+family may still carry the historical `kg.semantic-node-conflict` rule. They are rows of the same
+table written by the same store, so a client filters on `class` and `rule` instead of choosing a
+tool. The prose rule is the discriminator — there is no `findingKind` key.
+
+**A prose finding is one shape of the same table**, and it states its own provenance and weight:
+`rule: "prose-contradiction"`, `class: "prose"`, `tier: "provider-judgement"`,
+`classification: "contradicted"`, `threat: "MEDIUM"` and `severityBand: "moderate"`. It is emitted
+only for a confident `contradicted` answer about a wiki page paragraph against the source span its
+citation names (its own prose gate, separate from the KG contradiction gate: `classification`
+must be `contradicted` at a confidence of at least `0.7`). `threat` is always `MEDIUM`, so a prose
+finding opens no quarantine block and never refuses an ingest.
 
 **Every column the row holds is served**, in the store's own order: `stackId`, `findingId`, `rule`,
 `threat`, `tier`, `class`, `subject`, `message`, `confidence`, `classification`, `severityBand`,
@@ -841,6 +851,33 @@ null. Both arrays are sorted in code units and are `[]` when the finding names n
 none, never "not measured" — so `refutedRelationshipIds` is always a subset of
 `affectedRelationshipIds`. A caller offering which side to refute reads `affectedRelationshipIds`;
 a caller showing what was retired reads `refutedRelationshipIds`.
+
+**The `prose` key is APPENDED after `refutedRelationshipIds` and is present only when the stored
+value is non-null.** It is the last key of every prose finding and is absent from every KG finding,
+so the 21 keys above keep their exact order and a KG row serialises byte-identically to what it
+served before the column existed (`docs/mcp-payload-pins.md`). Its value is an object whose six
+fields are all optional: `documentId` (a string or `null` — the `stack_documents` row the cited
+source resolved to, `null` when it did not), `page` (the page slug), `line` (the 1-based line of the
+claim paragraph), `claim` (the claim paragraph), `citation` (the citation marker the claim carried)
+and `fragment` (the exact source span the citation names). The server validates the stored jsonb on
+read and keeps only those six known, well-typed fields: a stored value that is not an object — or
+that keeps none of them — drops the key rather than failing the read, because a prose value nothing
+can interpret must not refuse the finding's own facts. The column is `kg_contradiction_findings.prose`
+(`migration_contradiction_prose.sql`, nullable `jsonb`, mirrored in `schema.sql`).
+
+**A prose finding's `refuted` verdict is the finding's own**, and differs from the KG path: it
+records `status: "refuted"` and `resolvedAt` on the finding row and STOPS there — it appends NO
+`ResolutionRecorded` event to the graph event log and retires NO `EdgeRetired` edge, because a
+prose finding names no `ontology_relationships` row (`affectedRelationshipIds` is `[]`). `reason`
+and `actor` are still required non-blank in the request body for `refuted`, and the resolve answer
+keeps its seven keys unchanged; a prose finding's `refuted` verifies those two in the request only
+and does not persist them anywhere. `refutedBy` does not apply to prose: a non-empty one is refused
+`422 not_an_affected_relationship`, and the 409 `no_refutable_claim` does not apply to a prose
+finding (its own branch answers `refuted` without requiring a relationship side).
+
+**The `auto_retired` sweep never retires a prose finding.** The sweep only considers a still-
+`reported` finding whose affected rows are exactly two `row_kind = 'relationship'` rows, and a prose
+finding names none; it also never reads the graph's cardinality declarations for one.
 
 The finding's `message` names both stored assertions, sorted by code unit, each rendered as
 `"subject" TYPE "object" [polarity/modality]`. The bracketed force suffix is present whenever the

@@ -115,7 +115,7 @@ import {
 } from "./contradiction-quarantine-store.js";
 import type { RecordedContradictionBlock } from "./contradiction-quarantine-store.js";
 import { compareText } from "./findings.js";
-import type { KgFindingClass, KgSeverity, KgTier } from "./findings.js";
+import type { FindingClass, KgSeverity, KgTier } from "./findings.js";
 
 /** The closed vocabulary the `threat` column holds, as `@repo/foundation` declares it. */
 const STORED_THREATS: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
@@ -124,13 +124,14 @@ const STORED_THREATS: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
 const STORED_TIERS: readonly KgTier[] = ["deterministic", "provider-judgement", "derived-view"];
 
 /** The closed vocabulary the `class` column holds (`core/lint/findings.ts`). */
-const STORED_CLASSES: readonly KgFindingClass[] = ["entity", "relationship"];
+const STORED_CLASSES: readonly FindingClass[] = ["entity", "relationship", "prose"];
 
 /** The columns one stored finding carries, for the read below. */
 const STORED_COLUMNS = sql.raw(
   "stack_id, finding_id, rule, threat, tier, class, subject, message," +
     " confidence, classification, severity_band, explanation," +
-    " evidence_fingerprint, status, resolved_at, runs, first_seen_at, last_seen_at, document_id",
+    " evidence_fingerprint, status, resolved_at, runs, first_seen_at, last_seen_at, document_id," +
+    " prose",
 );
 
 /**
@@ -182,6 +183,94 @@ export type ContradictionResolutionStatus = (typeof RESOLUTION_STATUSES)[number]
 
 
 /**
+ * The prose detail a prose finding carries: the page paragraph, its citation and the exact source
+ * span the citation resolved to. Every field is optional, and the object is ABSENT from every KG
+ * finding — its presence is what makes a row a prose finding beside `rule` and `class: "prose"`.
+ *
+ * `documentId` is the `stack_documents` row the page's source resolved to, or `null` when it did
+ * not resolve (the same convention the finding's own `documentId` uses). The other five are the
+ * human-readable identity of the disagreement: the page slug, the 1-based line of the claim
+ * paragraph, the claim text, the citation marker and the source fragment it named.
+ */
+export interface FindingProse {
+  /** The `stack_documents` row the cited source resolved to, or `null` when it did not. */
+  readonly documentId?: string | null | undefined;
+  /** The page slug (or title) the claim was found on. */
+  readonly page?: string | undefined;
+  /** The 1-based line of the claim paragraph in the page body. */
+  readonly line?: number | undefined;
+  /** The claim paragraph text, with its citation markers stripped. */
+  readonly claim?: string | undefined;
+  /** The citation marker the claim carried (`file:lines`). */
+  readonly citation?: string | undefined;
+  /** The exact source span the citation resolved to. */
+  readonly fragment?: string | undefined;
+}
+
+/**
+ * The mutable shape {@link proseOf} builds before returning it as a {@link FindingProse}.
+ *
+ * Separate from the exported interface only because every field is assigned one at a time, and an
+ * object whose optional fields are readonly is not writable while it is being validated.
+ */
+type MutableProse = {
+  documentId?: string | null;
+  page?: string;
+  line?: number;
+  claim?: string;
+  citation?: string;
+  fragment?: string;
+};
+
+/** The prose fields whose stored value must be a string, beside `documentId` and `line`. */
+const PROSE_TEXT_FIELDS = ["page", "claim", "citation", "fragment"] as const;
+
+/** Whether a stored `prose` value is a plain jsonb object (never an array or a scalar). */
+function isStoredObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Copy the four string-valued prose fields the record carries; an absent or bad one is dropped. */
+function assignTextFields(prose: MutableProse, record: Record<string, unknown>): void {
+  for (const key of PROSE_TEXT_FIELDS) {
+    const value = record[key];
+    if (typeof value === "string") prose[key] = value;
+  }
+}
+
+/** Copy `line` when it is a finite number. */
+function assignLine(prose: MutableProse, value: unknown): void {
+  if (typeof value === "number" && Number.isFinite(value)) prose.line = value;
+}
+
+/** Copy `documentId` when it is a string or an explicit `null`. */
+function assignDocumentId(prose: MutableProse, value: unknown): void {
+  if (typeof value === "string" || value === null) prose.documentId = value;
+}
+
+/**
+ * Validate a stored `prose` jsonb value into the DTO's prose object, without `any` and without
+ * throwing on an unexpected shape.
+ *
+ * The column is untyped jsonb with no check constraint (the table's convention), so a hand-edited
+ * row or a future producer could hold anything. A value that is not a plain object, or that keeps
+ * none of the six known fields with a valid type, is DROPPED: the key is absent from the served
+ * finding, which is the same reading a row written before the column existed has. An unreadable
+ * prose value must never refuse the whole finding — the finding's own facts are still true.
+ *
+ * @param value - Whatever the driver returned for the `prose` column.
+ * @returns The validated prose object, or `undefined` when the stored value is unusable.
+ */
+function proseOf(value: unknown): FindingProse | undefined {
+  if (!isStoredObject(value)) return undefined;
+  const prose: MutableProse = {};
+  assignDocumentId(prose, value["documentId"]);
+  assignLine(prose, value["line"]);
+  assignTextFields(prose, value);
+  return Object.keys(prose).length === 0 ? undefined : prose;
+}
+
+/**
  * One finding as the contradiction rule hands it over.
  *
  * Structurally satisfied by `ContradictionFindingRecord` (`core/lint/semantic-contradiction.ts`), which
@@ -211,8 +300,8 @@ export interface ContradictionFindingInput {
   readonly threat: Threat;
   /** Where the finding came from: a contradiction is `provider-judgement`. */
   readonly tier: KgTier;
-  /** Which table the finding is about. */
-  readonly class: KgFindingClass;
+  /** Which class the finding names: a KG table, or the prose class the store serves. */
+  readonly class: FindingClass;
   /** The identity a reader recognizes. */
   readonly subject: string;
   /** What the engine judged, in one sentence. */
@@ -233,6 +322,8 @@ export interface ContradictionFindingInput {
    * that. Present for every finding the contradiction engine kept.
    */
   readonly affectedRows?: readonly AffectedRowInput[] | undefined;
+  /** The prose detail a prose finding carries; absent on every KG finding. */
+  readonly prose?: FindingProse | undefined;
 }
 
 /** One finding as it came back out of the table. */
@@ -247,8 +338,8 @@ export interface StoredContradictionFinding {
   readonly threat: Threat;
   /** Where the finding came from. */
   readonly tier: KgTier;
-  /** Which table the finding is about. */
-  readonly class: KgFindingClass;
+  /** Which class the finding names: a KG table, or the prose class the store serves. */
+  readonly class: FindingClass;
   /** The identity a reader recognizes. */
   readonly subject: string;
   /** The judged sentence, as the latest assessment wrote it. */
@@ -292,6 +383,12 @@ export interface StoredContradictionFinding {
    * code units; `[]` when none is retired (S5).
    */
   readonly refutedRelationshipIds?: readonly string[] | undefined;
+  /**
+   * The prose detail a prose finding carries, APPENDED after the 21 keys above and present only
+   * when the stored `prose` jsonb holds a usable object. ABSENT on every KG finding, which is what
+   * keeps the 21-key payload byte-identical for every row written before the column existed.
+   */
+  readonly prose?: FindingProse | undefined;
 }
 
 /**
@@ -325,6 +422,8 @@ type StoredFindingRow = {
   readonly first_seen_at: string;
   readonly last_seen_at: string;
   readonly document_id: string | null;
+  /** The prose jsonb column, unvalidated: {@link proseOf} narrows it on the way out. */
+  readonly prose: unknown;
 };
 
 /** One finding's relationship sides: every affected edge, and the subset already retired. */
@@ -374,6 +473,7 @@ function asStoredFinding(
   row: StoredFindingRow,
   sides?: FindingRelationshipSides,
 ): StoredContradictionFinding {
+  const prose = proseOf(row.prose);
   return {
     stackId: row.stack_id,
     findingId: row.finding_id,
@@ -396,6 +496,9 @@ function asStoredFinding(
     documentId: row.document_id,
     affectedRelationshipIds: sides?.affectedRelationshipIds ?? [],
     refutedRelationshipIds: sides?.refutedRelationshipIds ?? [],
+    // APPENDED last and only when non-null: the 21 keys above keep their exact order on every row,
+    // so a KG finding serialises byte-identically to what it served before the column existed.
+    ...(prose === undefined ? {} : { prose }),
   };
 }
 
@@ -421,15 +524,16 @@ async function upsertFinding(
   evidenceFingerprint: string,
   documentId: string | undefined,
 ): Promise<number> {
+  const prose = finding.prose === undefined ? null : JSON.stringify(finding.prose);
   const rows = await tx.execute<{ finding_id: string }>(sql`
     insert into kg_contradiction_findings
       (stack_id, finding_id, rule, threat, tier, class, subject, message, evidence_fingerprint,
-       confidence, classification, severity_band, explanation, document_id)
+       confidence, classification, severity_band, explanation, document_id, prose)
     values (${stackId}, ${finding.id}, ${finding.rule}, ${finding.threat}, ${finding.tier},
             ${finding.class}, ${finding.subject}, ${finding.message}, ${evidenceFingerprint},
             ${finding.confidence ?? null}, ${finding.classification ?? null},
             ${finding.severityBand ?? null}, ${finding.explanation ?? null},
-            ${documentId ?? null})
+            ${documentId ?? null}, ${prose}::jsonb)
     on conflict (stack_id, finding_id) do update set
       threat = excluded.threat,
       tier = excluded.tier,
@@ -444,6 +548,8 @@ async function upsertFinding(
       -- The latest provenance WINS, and an assessment that carried none keeps the one on the row:
       -- a null here is a write path holding no document, not evidence that the document vanished.
       document_id = coalesce(excluded.document_id, kg_contradiction_findings.document_id),
+      -- Same rule as document_id: an assessment that carried no prose keeps the one on the row.
+      prose = coalesce(excluded.prose, kg_contradiction_findings.prose),
       last_seen_at = now(),
       runs = kg_contradiction_findings.runs + 1
     returning finding_id

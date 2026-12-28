@@ -1134,6 +1134,18 @@ alter table kg_contradiction_findings add column if not exists classification te
 alter table kg_contradiction_findings add column if not exists severity_band text;
 alter table kg_contradiction_findings add column if not exists explanation text;
 
+-- The prose detail a prose contradiction finding carries: one nullable `jsonb` object holding the
+-- page paragraph, its citation and the exact source span the citation resolved to (six optional
+-- keys: `documentId`, `page`, `line`, `claim`, `citation`, `fragment`). NULL on every KG finding,
+-- which is what keeps the findings DTO's 21-key order untouched: the server APPENDS `prose` last
+-- and only when non-null (`core/lint/contradiction-store.ts`). Nullable with NO default, so a row
+-- written before this statement reads NULL and a fresh row that is not about prose stores NULL;
+-- no CHECK constraint, because the closed vocabularies live in TypeScript.
+-- `migration_contradiction_prose.sql` is the operator's copy of this statement, and a NEW file for
+-- the same reason the statements above have one: a migration an operator already ran is never
+-- rewritten.
+alter table kg_contradiction_findings add column if not exists prose jsonb;
+
 -- Tenancy for the table above, in the same uniform id-only form every tenant relation uses.
 -- `migration_rls_tenancy.sql` lists the tables that existed when it was written, so this one would
 -- otherwise be the only `stack_id`-keyed relation in the schema with no policy -- and the tenant

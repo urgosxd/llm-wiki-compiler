@@ -6,9 +6,9 @@
  * exist in `packages/llmwiki-kg/db/schema.sql` (GROUPs 14 to 16, the container's init script,
  * which is all a fresh volume ever gets) and in the `migration_contradiction_*.sql` files (the
  * upgrades an existing database runs), with the findings table's later columns arriving through
- * `migration_contradiction_resolution.sql`, `migration_contradiction_judgement.sql` and
- * `migration_contradiction_quarantine.sql` — files of their own because a migration an operator
- * already ran is never rewritten. Nothing failed if the copies drifted, so the drift would be
+ * `migration_contradiction_resolution.sql`, `migration_contradiction_judgement.sql`,
+ * `migration_contradiction_quarantine.sql` and `migration_contradiction_prose.sql` — files of their
+ * own because a migration an operator already ran is never rewritten. Nothing failed if the copies drifted, so the drift would be
  * discovered as "the upgraded deployment is missing the column" months later.
  *
  * A second table is a STRUCTURAL contract and not a content pin: the verdict table is declared by a
@@ -99,14 +99,20 @@ const VERDICTS = "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql";
 const QUARANTINE = "packages/llmwiki-kg/db/migration_contradiction_quarantine.sql";
 
 /**
+ * The PROSE migration: the findings table's nullable `prose` jsonb column, registered immediately
+ * after the quarantine file, in the order `scripts/apply-schemas.sh` registers them.
+ */
+const PROSE = "packages/llmwiki-kg/db/migration_contradiction_prose.sql";
+
+/**
  * Everything the upgrade path applies to reach today's shape, in registration order.
  *
  * Concatenated rather than compared file by file: the catalog a database ends up with is the
  * property under test, and which file contributed which column is the migration list's business
- * (`scripts/apply-schemas.sh` names all five, in this order).
+ * (`scripts/apply-schemas.sh` names all six, in this order).
  */
 async function upgradeCopy(): Promise<string> {
-  const files = [MIGRATION, RESOLUTION, JUDGEMENT, VERDICTS, QUARANTINE];
+  const files = [MIGRATION, RESOLUTION, JUDGEMENT, VERDICTS, QUARANTINE, PROSE];
   const texts = await Promise.all(files.map((file) => sqlText(file)));
   return texts.join("\n");
 }

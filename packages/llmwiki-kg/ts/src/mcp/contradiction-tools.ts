@@ -32,18 +32,21 @@ import {
 import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
 
 /**
- * The `list_contradictions` description: the STORED contradictions, in both shapes, and nothing new.
+ * The `list_contradictions` description: the STORED contradictions, in three shapes, and nothing new.
  *
  * The field list is spelled out because it is the whole reason the tool exists: the table was
- * write-only, so a client could not name a single one of these columns. "Both shapes" is stated
- * because the two rules write the same table — an edge pair as `relationship`, a node as `entity` —
- * and a client that expected one tool per shape would look for a transport that does not exist.
- * The last sentence separates the empty answer from a refusal, as `list_findings` does.
+ * write-only, so a client could not name a single one of these columns. "Three shapes" is stated
+ * because the rules write the same table — an edge pair as `relationship`, a node as `entity` and a
+ * wiki-page claim as `prose` under `prose-contradiction` — and a client that expected one tool per
+ * shape would look for a transport that does not exist. The `prose` object is named as appended
+ * last and present only on a prose finding, matching `docs/kg-mcp.md` §`list_contradictions`. The
+ * last sentence separates the empty answer from a refusal, as `list_findings` does.
  */
 const LIST_CONTRADICTIONS_DESCRIPTION =
-  "List the contradiction findings one AKS Knowledge Stack has STORED, as a JSON array of rows: findingId, rule, threat, tier, class, subject, message, evidenceFingerprint, status, resolvedAt, runs, firstSeenAt, lastSeenAt, documentId, affectedRelationshipIds and refutedRelationshipIds." +
+  "List the contradiction findings one AKS Knowledge Stack has STORED, as a JSON array of rows: findingId, rule, threat, tier, class, subject, message, evidenceFingerprint, status, resolvedAt, runs, firstSeenAt, lastSeenAt, documentId, affectedRelationshipIds, refutedRelationshipIds and, on a prose finding only, prose appended LAST." +
   " affectedRelationshipIds are all the finding's affected relationship ids, and refutedRelationshipIds the subset currently retired (retired_at set); both are empty arrays when none, and documentId is null when the assessment carried no document." +
-  " Both shapes come from one table - an edge pair as class relationship and a node as class entity - and nothing is re-judged: no LLM call is made and nothing is written." +
+  " A prose finding (rule prose-contradiction, class prose) carries an optional prose object of six optional fields - documentId, page, line, claim, citation and fragment - present only when the stored value is non-null; every KG finding omits the key." +
+  " Three shapes come from one table - an edge pair as class relationship, a node as class entity, and a wiki-page claim as class prose - and nothing is re-judged: no LLM call is made and nothing is written." +
   " An empty array means no assessment stored a contradiction for this Stack, which is a successful answer. " +
   REQUIRED_STACK_DESCRIPTION;
 

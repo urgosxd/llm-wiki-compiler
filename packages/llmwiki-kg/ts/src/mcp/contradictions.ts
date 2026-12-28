@@ -80,12 +80,13 @@ async function readOneStack(tx: Database, stackId: string): Promise<StackRead> {
  * `stackIdProblem` produces, so this tool refuses in the same words as its siblings. Only a
  * well-formed id reaches the database.
  *
- * The answer is the findings array and nothing else — no count, no envelope. Both SHAPES arrive
+ * The answer is the findings array and nothing else — no count, no envelope. Three SHAPES arrive
  * through this one call: an edge-pair finding is `class: "relationship"` under
- * `kg.semantic-contradiction`, and a node finding is `class: "entity"` under
- * `kg.semantic-type-mismatch`; historical rows may still carry the removed
- * `kg.semantic-node-conflict` (`odd/tasks/node-pass-cull.md` S1). They come from one table and one
- * reader, so there is no second tool for the node half.
+ * `kg.semantic-contradiction`, a node finding is `class: "entity"` under
+ * `kg.semantic-type-mismatch`, and a prose finding is `class: "prose"` under
+ * `prose-contradiction` with its optional `prose` object appended last; historical rows may still
+ * carry the removed `kg.semantic-node-conflict` (`odd/tasks/node-pass-cull.md` S1). They come from
+ * one table and one reader, so there is no second tool for the node or prose half.
  *
  * @param args - The tool arguments; only `stackId` is read.
  * @param dependencies - Where the read goes through; the package's pool when none is injected.

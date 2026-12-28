@@ -182,6 +182,14 @@ readonly SCHEMA_FILES=(
   # mirrored-only because an operator file the runner never applies is a deployment that silently
   # misses the table.
   "packages/llmwiki-kg/db/migration_contradiction_quarantine.sql"
+  # The PROSE payload of a prose contradiction finding: one nullable `prose jsonb` column on the
+  # findings table, holding the page paragraph, its citation and the exact source span the citation
+  # resolved to (six optional keys), NULL on every KG finding. Registered HERE, immediately after the
+  # quarantine file that last shaped the same table, because an operator file the runner never
+  # applies is a deployment whose prose findings silently lose their page, line and citation -- and
+  # it is ALSO mirrored into `schema.sql`, which is what a fresh volume actually executes. Nullable
+  # with no default: every existing row keeps its shape and keeps serving its 21 keys unchanged.
+  "packages/llmwiki-kg/db/migration_contradiction_prose.sql"
   # Which documents stated a relationship. A new TABLE that references `ontology_relationships`,
   # `stack_documents` and `stacks`, all created by `schema.sql` first above, so it needs no later
   # file -- and it is ALSO mirrored into `schema.sql`, which is what a fresh volume actually
