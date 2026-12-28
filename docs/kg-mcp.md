@@ -894,6 +894,16 @@ identical audit bills nothing, writes no duplicate row and bumps `runs` while ke
 leaves no row and is re-judged on a later audit. A prose-pass failure at compile time writes no
 finding and never fails the committed compile.
 
+**Two things the prose detector cannot witness are limits of v1, not gaps in the pass.** Source
+integrity is the first: the detector reads the stored `wiki.source_documents.content` and slices
+the lines the citation names, so a source whose stored line is truncated or otherwise defective is
+a SOURCE defect, not a contradiction — the detector cannot repair or judge a source defect, and an
+unresolved or out-of-range citation yields no prose finding (it stays a linter finding).
+Non-ingested human decisions are the second: a decision that was never ingested as a source is not
+evidence the detector can cite, because the truth a prose finding states is stored source against
+prose. A prose finding therefore names only the claim and the stored span its citation resolves
+to, never a repaired source or an external decision.
+
 The finding's `message` names both stored assertions, sorted by code unit, each rendered as
 `"subject" TYPE "object" [polarity/modality]`. The bracketed force suffix is present whenever the
 row stores either axis, with `unstated` for an axis it does not store (for example

@@ -122,4 +122,6 @@ The eval harness (`runEval()`) measures citation quality across the entire wiki 
 
 The **prose-contradiction detector** is a separate judgement from the citation-support eval judge. It reuses the same paragraph and cited-span slicing — each prose paragraph against the exact lines its `^[file:lines]` citation names — but answers `SUPPORTED` / `CONTRADICTED` / `INSUFFICIENT_EVIDENCE` instead of scoring support 0–2, and only a confident `CONTRADICTED` answer becomes a `MEDIUM` `prose-contradiction` finding. A citation that does not resolve yields no prose finding; it stays a linter finding.
 
+Two limits bound what the prose-contradiction detector can witness in v1. **Source integrity is out of scope**: the detector reads the stored `wiki.source_documents.content` for the lines a citation names, so a source whose stored line is truncated or otherwise defective is a source defect, not a contradiction - the detector cannot repair or judge a source defect, and an unresolved or out-of-range citation yields no prose finding. **Non-ingested human decisions are out of scope too**: a decision that was never ingested as a source is not evidence the detector can cite, because the truth it compares is stored source against prose.
+
 You can set minimum thresholds for all of these in `.llmwiki/eval/thresholds.yaml` to gate CI pipelines on citation quality.
