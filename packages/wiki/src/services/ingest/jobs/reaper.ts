@@ -65,6 +65,7 @@
 
 import { sql } from "drizzle-orm";
 import { withTenant } from "../../../dimensions/wiki/page-store.js";
+import { settleAbandonedCompileJobs } from "../../compile-jobs/reaper.js";
 import { isIngestJob, saveIngestJob } from "./job-store.js";
 import { isSettled, type JobRegistry } from "./registry.js";
 import { isStalled } from "./status.js";
@@ -282,7 +283,12 @@ export async function settleAbandonedJobs(
       else skipped += 1;
     }
   }
-  return { settled, skipped };
+  // The durable compile queue is settled under the SAME clock and bound, never a second policy.
+  const compileOutcome = await settleAbandonedCompileJobs(db, stackIds, options);
+  return {
+    settled: [...settled, ...compileOutcome.settled],
+    skipped: skipped + compileOutcome.skipped,
+  };
 }
 
 /**
