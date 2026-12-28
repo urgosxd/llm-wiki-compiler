@@ -433,6 +433,11 @@ readonly REQUIRED_TENANT_TABLES=(
   "wiki.activity_log"
   "wiki.derived_artifact"
   "wiki.ingest_job"
+  # The durable compile-job queue. Rows carry one Stack's compile steps, lint state and
+  # dimension outcomes, so a missing policy is a cross-tenant read of another Stack's compile
+  # history -- and a cross-tenant REWRITE: a session that could write this table unbound could
+  # replace another tenant's job snapshot. Absent from this list, `--check` could never fail on it.
+  "wiki.compile_job"
   "wiki.kg_extracted_chunks"
   # The wiki topology projection. Its rows are one Stack's own concept-to-concept links with the
   # instants they became and stopped being valid, so a missing policy is a cross-tenant read of

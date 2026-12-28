@@ -1,5 +1,5 @@
 -- ============================================================
--- Durable ingest jobs
+-- Durable ingest and compile jobs
 --
 -- ## Why this table exists
 --
@@ -72,7 +72,53 @@ create policy tenant_isolation on wiki.ingest_job
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
+-- Durable compile jobs. Same shape as the ingest queue above: one row per job,
+-- rewritten whole on every transition, with the reader-filtered `status` promoted
+-- out of the jsonb snapshot. `steps`, `lint` and `dimensions` are stored as jsonb
+-- because each is read as a whole and the step list has variable length.
+create table if not exists wiki.compile_job (
+    stack_id uuid not null references stacks(id) on delete cascade,
+
+    -- `cmp_<ULID>`, minted by the compile-job registry. Unique per Stack, not
+    -- globally, for the same reason as `wiki.ingest_job.job_id`.
+    job_id text not null,
+
+    -- `running`, `done`, `failed`, `busy` or `partial`, promoted for the status index.
+    status text not null,
+
+    -- The ordered step snapshots (`wiki`, `kg`, `lintKg`, `lintCorpus`, `prose`).
+    steps jsonb not null,
+
+    -- The lint snapshot: verdict, per-dimension state and findings pages.
+    lint jsonb not null,
+
+    -- The dimension outcomes (`DimensionOutcome[]`).
+    dimensions jsonb not null,
+
+    created_at timestamptz not null,
+    updated_at timestamptz not null,
+
+    primary key (stack_id, job_id)
+);
+
+-- Newest-first listing is the only read that is not by id.
+create index if not exists idx_compile_job_recent
+    on wiki.compile_job (stack_id, updated_at desc);
+
+-- "Is anything still running for this Stack" is asked on every status read.
+create index if not exists idx_compile_job_status
+    on wiki.compile_job (stack_id, status);
+
+alter table wiki.compile_job enable row level security;
+alter table wiki.compile_job force row level security;
+
+drop policy if exists tenant_isolation on wiki.compile_job;
+create policy tenant_isolation on wiki.compile_job
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
 -- Same grant shape as every other wiki table; the role is created by
 -- `migration_rls_tenancy.sql`, which `apply-schemas.sh` now runs first.
 grant usage on schema wiki to llmwiki_app;
+grant select, insert, update, delete on wiki.compile_job to llmwiki_app;
 grant select, insert, update, delete on all tables in schema wiki to llmwiki_app;
