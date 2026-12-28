@@ -324,6 +324,15 @@ export interface ContradictionFindingInput {
   readonly affectedRows?: readonly AffectedRowInput[] | undefined;
   /** The prose detail a prose finding carries; absent on every KG finding. */
   readonly prose?: FindingProse | undefined;
+  /**
+   * The `stack_documents` row THIS finding came from, when the producer knows one per finding.
+   *
+   * Absent for a producer that holds one document per write call: it passes the call-level
+   * `documentId` of {@link persistContradictionFindings} instead. A prose pass judges claims from
+   * several pages against several cited documents in one call, so an explicit `null` here states
+   * "the cited source did not resolve" per finding, while an absent field defers to the call.
+   */
+  readonly documentId?: string | null | undefined;
 }
 
 /** One finding as it came back out of the table. */
@@ -514,7 +523,8 @@ function asStoredFinding(
  * @param finding - The finding to store.
  * @param evidenceFingerprint - The `ev1:` fingerprint of the change set it was judged against.
  * @param documentId - The `stack_documents` row the write came from, or `undefined` when the path
- *   holds no document; absent provenance is stored as NULL and never as an invented id (S3).
+ *   holds no document; absent provenance is stored as NULL and never as an invented id (S3). A
+ *   finding that carries its own `documentId` overrides it for that row.
  * @returns One, because an upsert either inserts or updates exactly one row.
  */
 async function upsertFinding(
@@ -524,7 +534,7 @@ async function upsertFinding(
   evidenceFingerprint: string,
   documentId: string | undefined,
 ): Promise<number> {
-  const prose = finding.prose === undefined ? null : JSON.stringify(finding.prose);
+  const provenance = finding.documentId === undefined ? documentId : finding.documentId;
   const rows = await tx.execute<{ finding_id: string }>(sql`
     insert into kg_contradiction_findings
       (stack_id, finding_id, rule, threat, tier, class, subject, message, evidence_fingerprint,
@@ -533,7 +543,7 @@ async function upsertFinding(
             ${finding.class}, ${finding.subject}, ${finding.message}, ${evidenceFingerprint},
             ${finding.confidence ?? null}, ${finding.classification ?? null},
             ${finding.severityBand ?? null}, ${finding.explanation ?? null},
-            ${documentId ?? null}, ${prose}::jsonb)
+            ${provenance ?? null}, ${finding.prose === undefined ? null : JSON.stringify(finding.prose)}::jsonb)
     on conflict (stack_id, finding_id) do update set
       threat = excluded.threat,
       tier = excluded.tier,

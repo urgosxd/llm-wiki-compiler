@@ -120,4 +120,6 @@ The eval harness (`runEval()`) measures citation quality across the entire wiki 
 - **Citation support** (`mode: "full"`) - samples up to N `(claim, source span)` pairs and asks a judge model to score each 0–2 (unsupported → fully supported). Results are cached in `.llmwiki/eval/citation-cache.jsonl` so re-runs only judge new pairs.
 - **Claim-level citation rate** - the fraction of all citations that use a line-range form rather than a bare filename.
 
+The **prose-contradiction detector** is a separate judgement from the citation-support eval judge. It reuses the same paragraph and cited-span slicing — each prose paragraph against the exact lines its `^[file:lines]` citation names — but answers `SUPPORTED` / `CONTRADICTED` / `INSUFFICIENT_EVIDENCE` instead of scoring support 0–2, and only a confident `CONTRADICTED` answer becomes a `MEDIUM` `prose-contradiction` finding. A citation that does not resolve yields no prose finding; it stays a linter finding.
+
 You can set minimum thresholds for all of these in `.llmwiki/eval/thresholds.yaml` to gate CI pipelines on citation quality.

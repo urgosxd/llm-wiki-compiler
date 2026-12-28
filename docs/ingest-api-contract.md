@@ -1823,15 +1823,18 @@ environment-configured deployment cannot produce it, because a non-positive
 (`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:150-155`).
 
 `LLMWIKI_CONTRADICTION_MAX_PAIRS` is named for pairs, not for edge pairs, and it bounds
-**both** pair sources: the edge pass and the node pass each hand the classifier at most
-that many candidates, so a configured `1` costs at most one edge pair plus one node pair.
-It is each pass's ceiling, not a cap on the run: the total is the sum across the two passes,
-so the default of 200 per pass permits up to 400 billed `decide()` calls. The
-"pair-ceiling arithmetic" in `contradiction_detail` sums the two passes for that reason,
-and an unset variable leaves both passes at the single house default
-(`DEFAULT_MAX_CANDIDATE_PAIRS`, 200) — the same constant that answers an optionless
-`selectNodeCandidates` call and a run that judged nothing, so no report can state a ceiling
-the code did not use.
+**every** pair source: the edge pass, the node pass and the prose pass each hand the
+classifier at most that many pairs, so a configured `1` costs at most three billed
+`decide()` calls — one edge pair plus one node pair plus one prose pair. It is each pass's
+ceiling, not a cap on the run: the default of 200 per pass permits up to 600 billed
+`decide()` calls across the three passes. The "pair-ceiling arithmetic" in
+`contradiction_detail` sums the edge pass and the node pass for that reason (the prose pass
+is a separate pass with its own ceiling and is not part of that report), and an unset
+variable leaves every pass at the single house default (`DEFAULT_MAX_CANDIDATE_PAIRS`,
+200) — the same constant that answers an optionless `selectNodeCandidates` call and a run
+that judged nothing, so no report can state a ceiling the code did not use. The prose pass
+reads the same number: its unique claim-paragraph × cited-span pairs are capped at
+`LLMWIKI_CONTRADICTION_MAX_PAIRS`, defaulting to the same `DEFAULT_MAX_CANDIDATE_PAIRS`.
 
 Two cardinality declarations decide which pairs the engine can ask about at all, and both are
 environment settings on the same engine

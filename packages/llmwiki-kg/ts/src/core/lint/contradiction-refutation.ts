@@ -33,9 +33,22 @@
  *
  * A refusal is a payload, not a rollback: the caller's transaction keeps going. So the finding row
  * is read, its relationship sides are derived and `refutedBy` is validated before the status flips
- * or an event is appended, and a refused call leaves every table and the log untouched. A finding
- * whose affected rows name no relationship side is refused `no_refutable_claim`: a `refuted` row
- * with no retired edge would be a verdict the log cannot support.
+ * or an event is appended, and a refused call leaves every table and the log untouched. A KG
+ * finding whose affected rows name no relationship side is refused `no_refutable_claim`: a
+ * `refuted` row with no retired edge would be a verdict the log cannot support.
+ *
+ * ## The prose exception (Q9 option A1): a finding-level verdict only
+ *
+ * A prose finding names a page paragraph and a cited span, and has NO `ontology_relationships`
+ * side at all (`affectedRows` is empty). So the branch below reads the row, and when the row is
+ * prose it refuses a NON-EMPTY `refutedBy` with `not_an_affected_relationship`, flips the status
+ * and `resolved_at` through the same store function and appends NO `ResolutionRecorded` and NO
+ * `EdgeRetired`: refuting a prose finding records the human's verdict on the finding and never
+ * edits the page, the claim or any edge. `reason` and `actor` stay required non-blank at the
+ * boundary and are validated there; for a prose finding they are not persisted anywhere, the same
+ * as the other six verdicts, which write only `status` and `resolved_at`
+ * (`core/lint/contradiction-store.ts`). The 409 `no_refutable_claim` stays exactly as it is for a
+ * KG finding with zero relationship sides.
  *
  * ## Why an already-retired edge is idempotent
  *
@@ -62,6 +75,7 @@ import {
   resolveContradictionFinding,
 } from "./contradiction-store.js";
 import type { StoredContradictionFinding } from "./contradiction-store.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "./prose-contradiction-rule.js";
 
 /** The refusal code for a `refutedBy` id that is not one of the finding's relationship sides. */
 const NOT_AN_AFFECTED_RELATIONSHIP = "not_an_affected_relationship";
@@ -263,7 +277,57 @@ async function retireEdges(
 }
 
 /**
+ * Whether a stored finding is a prose finding, which names no relationship side to retire.
+ *
+ * Read off the stored row's own `class` and `rule`, the two fields the store already serves for a
+ * prose row (`class: "prose"` under `rule: "prose-contradiction"`).
+ *
+ * @param finding - The finding row as read.
+ * @returns `true` for a prose finding.
+ */
+function isProseFinding(finding: StoredContradictionFinding): boolean {
+  return finding.class === "prose" || finding.rule === KG_PROSE_CONTRADICTION_RULE;
+}
+
+/**
+ * Refute a prose finding: a finding-level verdict with no event and no edge retirement (A1).
+ *
+ * A non-empty `refutedBy` is refused `not_an_affected_relationship`, because a prose finding has
+ * no relationship side; an empty list and an absent one mean the same thing and are accepted. The
+ * status flip and the re-read are the store's own, and nothing else is written: no
+ * `ResolutionRecorded`, no `EdgeRetired`, no graph projection — the page, the claim and every edge
+ * stay exactly as they were.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack the finding belongs to.
+ * @param finding - The prose finding row as read.
+ * @param request - The validated refutation call.
+ * @returns The finding as the act left it, or the refusal.
+ */
+async function refuteProseFinding(
+  tx: Database,
+  stackId: string,
+  finding: StoredContradictionFinding,
+  request: RefutationRequest,
+): Promise<RefutationOutcome> {
+  if (request.refutedBy !== undefined && request.refutedBy.length > 0) {
+    return refused(
+      finding,
+      NOT_AN_AFFECTED_RELATIONSHIP,
+      "a prose finding names no relationship side to refute.",
+    );
+  }
+  const flipped = await resolveContradictionFinding(tx, stackId, request.findingId, "refuted");
+  if (flipped.kind !== "resolved") return flipped;
+  const refuted = await readContradictionFinding(tx, stackId, request.findingId);
+  return { kind: "refuted", finding: refuted ?? flipped.finding };
+}
+
+/**
  * Refute one stored contradiction finding: flip it, retire the named edges, record the decision.
+ *
+ * A prose finding branches to {@link refuteProseFinding} before the KG side checks: it has no
+ * affected relationship side, so the zero-side `no_refutable_claim` refusal is the KG path's alone.
  *
  * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
  * @param stackId - The Stack the finding belongs to.
@@ -279,6 +343,7 @@ export async function refuteContradictionFinding(
   const finding = await readContradictionFinding(tx, stackId, request.findingId);
   if (finding === undefined) return { kind: "absent" };
   if (finding.status !== REPORTED_STATUS) return { kind: "already_resolved", finding };
+  if (isProseFinding(finding)) return await refuteProseFinding(tx, stackId, finding, request);
 
   const chosen = effectiveRefutedBy(finding, request.refutedBy);
   if ("outcome" in chosen) return chosen.outcome;

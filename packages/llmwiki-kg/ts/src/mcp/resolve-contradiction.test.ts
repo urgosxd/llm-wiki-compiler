@@ -27,6 +27,7 @@ import {
   persistContradictionFindings,
 } from "../core/lint/contradiction-store.js";
 import type { ContradictionFindingInput } from "../core/lint/contradiction-store.js";
+import { KG_PROSE_CONTRADICTION_RULE } from "../core/lint/prose-contradiction-rule.js";
 import {
   consolidateEntityRows,
   consolidateRelationshipRowsDetailed,
@@ -46,6 +47,26 @@ const FINDING: ContradictionFindingInput = {
   class: "relationship",
   subject: "USES",
   message: "USES carries two values the assessor judged contradictory.",
+};
+
+/** The prose finding the prose-refute cases resolve. */
+const PROSE_FINDING: ContradictionFindingInput = {
+  ...FINDING,
+  id: "kgf:2222222222222222",
+  rule: KG_PROSE_CONTRADICTION_RULE,
+  severity: "warning",
+  threat: "MEDIUM",
+  class: "prose",
+  subject: '["policy",7,"notes.md",5,6,"b023d6f70e6d62a4"]',
+  message: "The claim at policy:7 contradicts the cited notes.md lines 5-6.",
+  confidence: 0.86,
+  classification: "contradicted",
+  severityBand: "moderate",
+  explanation: "contradicted: severity band moderate",
+  prose: {
+    documentId: null, page: "policy", line: 7,
+    claim: "The rule holds.", citation: "notes.md:5-6", fragment: "alpha\nbeta",
+  },
 };
 
 /** A well-formed `kgf:` id no row of the fixture carries. */
@@ -369,6 +390,77 @@ describe("the refuted argument boundary on MCP", () => {
         expect(rows[0]?.["resolvedAt"]).toBeNull();
       } finally {
         await close();
+      }
+    });
+  });
+});
+
+/** Store the prose finding through the real write path. */
+async function seedProseFinding(fixture: KgAxisFixture): Promise<void> {
+  await fixture.db.transaction((tx) =>
+    persistContradictionFindings(tx, fixture.stackId, [PROSE_FINDING], fingerprint(fixture.stackId)),
+  );
+}
+
+/** Every event type the Stack's log holds, in log order. */
+async function eventTypesOf(fixture: KgAxisFixture): Promise<readonly string[]> {
+  const entries = await createEventStore(fixture.db).readFrom<Record<string, unknown>>(fixture.stackId, "kg", "0");
+  return entries.map((entry) => entry.eventType);
+}
+
+describe("refuting a prose finding through the tool", () => {
+  it("records the finding-level verdict with no event and the 7 keys unchanged", async () => {
+    await withKgAxisFixture("mcp-refute-prose", async (fixture) => {
+      await seedProseFinding(fixture);
+      const mcp = await connectMcpClient({ database: fixture.db }, "mcp-refute-prose");
+      try {
+        const answer = await callResolve(mcp.client, {
+          stackId: fixture.stackId,
+          findingId: PROSE_FINDING.id,
+          status: "refuted",
+          ...GROUND,
+          refutedBy: [],
+        });
+        expect(Object.keys(answer)).toEqual(["outcome", "findingId", "status", "reason", "resolvedAt", "message", "refutedRelationshipIds"]);
+        expect(answer["outcome"]).toBe("resolved");
+        expect(answer["status"]).toBe("refuted");
+        expect(answer["refutedRelationshipIds"]).toEqual([]);
+        const rows = await servedRows(mcp.client, fixture.stackId);
+        expect(rows[0]?.["status"]).toBe("refuted");
+        expect(rows[0]?.["resolvedAt"]).toBe(answer["resolvedAt"]);
+        expect(Object.keys(rows[0] ?? {}).slice(-1)).toEqual(["prose"]);
+        const events = await eventTypesOf(fixture);
+        expect(
+          events.filter((type) => type === "ResolutionRecorded" || type === "EdgeRetired"),
+        ).toEqual([]);
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
+describe("a non-empty refutedBy on a prose finding through the tool", () => {
+  it("refuses not_an_affected_relationship and keeps the row reported", async () => {
+    await withKgAxisFixture("mcp-refute-prose-refutedby", async (fixture) => {
+      await seedProseFinding(fixture);
+      const mcp = await connectMcpClient({ database: fixture.db }, "mcp-refute-prose-refutedby");
+      try {
+        const answer = await callResolve(mcp.client, {
+          stackId: fixture.stackId,
+          findingId: PROSE_FINDING.id,
+          status: "refuted",
+          ...GROUND,
+          refutedBy: ["99999999-9999-4999-8999-999999999999"],
+        });
+        expect(answer["outcome"]).toBe("refused");
+        expect(answer["reason"]).toBe("not_an_affected_relationship");
+        expect(answer["status"]).toBe("reported");
+        const rows = await servedRows(mcp.client, fixture.stackId);
+        expect(rows[0]?.["status"]).toBe("reported");
+        expect(rows[0]?.["resolvedAt"]).toBeNull();
+      } finally {
+        await mcp.close();
       }
     });
   });
