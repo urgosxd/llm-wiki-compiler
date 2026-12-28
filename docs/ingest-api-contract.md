@@ -521,6 +521,9 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
 | 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:105` | **Adjacent, not part of the 13**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
 | 17 | KG | POST | `"/stacks/:stackId/compile-kg"` | `POST /stacks/:stackId/compile-kg` | `createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:199` | Whole-stack compile: every live document of the Stack, sequentially, under the compile lock, answering the `{error:{code,message}}` contract envelope (§6.4) |
+| 18 | host | POST | `"/api/compile/jobs"` | `POST /api/compile/jobs` | `claimCompileJobRoutes` → `handleCompileJobCreate`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:115` (accepted through `acceptAsyncCompile`, `api-compile-jobs.ts:195`) | Accept a whole-Stack recompile as a durable compile job: `202` with five queued steps, `409 busy` without creating a job, `503 jobs_unavailable` unwired (§5.11) |
+| 19 | host | GET | `"/api/compile/jobs"` | `GET /api/compile/jobs` | `handleCompileJobList`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:166` | List a Stack's compile jobs, newest transition first, capped at 50 (§5.11) |
+| 20 | host | GET | `COMPILE_JOB_PATH_PREFIX` (`"/api/compile/jobs/"`, `compile-job-routes.ts:36`) | `GET /api/compile/jobs/:jobId` | `handleCompileJobRead`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:190` | One compile job's derived view, with `statusReason`/`stalledSince` attached on read (§5.11) |
 
 ---
 
@@ -1575,6 +1578,128 @@ without the trailing `?`, while Node 24 (CI's pin) preserves it — so a client 
 must send it verbatim. The `GET` on `/stacks/x/sources/<identity>` is the sharpest of the declines: it is the
 retraction path with a different method, it is answered by the graph app, and it carries that app's
 `access-control-allow-origin: *` (§2.5).
+
+---
+
+### 5.11 Compile jobs: `POST /api/compile/jobs`, `GET /api/compile/jobs`, `GET /api/compile/jobs/:jobId`
+
+`Provenance: read from code`
+
+**Additive, and outside §3's census.** These three host routes (`claimCompileJobRoutes`,
+`packages/api/src/host/compile-jobs/compile-job-routes.ts:229`) were added after the head §1
+measured; the counts in §3 are the ingest-related routes at that head. `POST /api/compile` (§5.2)
+is unchanged: still synchronous `200` with `{...CompileResult, dimensions}` or `409 busy`.
+
+**A separate job model, not `IngestJob`.** A compile job has no ingest half and no two-dimension
+state machine: its record is one ordered list of five steps plus a lint snapshot and a `dimensions`
+array. It lives in its own table `wiki.compile_job`
+(`packages/wiki/src/dimensions/wiki/migration_wiki_jobs.sql:79`, PK `(stack_id, job_id)`, RLS
+`tenant_isolation` policy at `:116`), never in `wiki.ingest_job`, and its ids are `cmp_<ULID>`
+(`mintCompileJobId`, `packages/wiki/src/services/compile-jobs/id.ts`), not `ing_…`.
+
+**Request.** All three routes read `?stackId=` through the mount's `queryStackOf`
+(`packages/api/src/host/api.ts:565-572`) — the same query-first Stack settlement as
+`POST /api/compile` (§5.2). No body is read, even on `POST`. `:jobId` is one path segment; a
+nested path or a percent-escape is not claimed by this module.
+
+| Field | Type | Required | Default | Bounds | Source |
+| --- | --- | --- | --- | --- | --- |
+| `stackId` (query) | string | conditional | none | `stackIdProblem` → `400 invalid_request`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:565-572`, `:359-368` |
+
+**`POST /api/compile/jobs` — success `202`:** `CompileJobAccepted`
+(`packages/wiki/src/services/compile-jobs/view.ts:47`, built by `compileJobAcceptedOf` at `:110`):
+`{jobId, kind: "compile", stackId, status: "queued", createdAt, steps}`. `steps` is the five queued
+step snapshots in execution order (`wiki`, `kg`, `lintKg`, `lintCorpus`, `prose`). The durable row
+exists before the response is sent (`createCompileJob`,
+`packages/wiki/src/services/compile-jobs/store.ts:146`, records it `running`), and the detached run
+starts after the `202` (`acceptAsyncCompile`,
+`packages/api/src/host/compile-jobs/api-compile-jobs.ts:195`).
+
+*Shape derived from code, values illustrative:*
+
+```json
+{
+  "jobId": "cmp_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "kind": "compile",
+  "stackId": "<uuid>",
+  "status": "queued",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "steps": [
+    { "name": "wiki", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] }
+  ]
+}
+```
+
+**`GET /api/compile/jobs` — success `200`:** `{"jobs": [<CompileJobView>…]}` — durable rows of
+one Stack only, newest transition first (`order by updated_at desc`), capped at **50**
+(`COMPILE_JOBS_LIST_LIMIT = 50`, `compile-job-routes.ts:39`; store clamp `MAX_LIST_LIMIT = 50`,
+`store.ts:31`, `listCompileJobs` at `:197`). Each entry is projected through `compileJobViewOf`
+(`view.ts:82`) with `statusReason`/`stalledSince` attached on read.
+
+**`GET /api/compile/jobs/:jobId` — success `200`:** one `CompileJobView`, not wrapped. An unknown
+id answers `404 job_not_found`, and a job id from another Stack is indistinguishable from an
+unknown id because both queries bind `stack_id` inside `withTenant`.
+
+**`CompileJobView`** (`view.ts:29`): `id`, `kind: "compile"`, `stackId`, `source: "recompile"`,
+`status`, `createdAt`, `updatedAt`, `steps`, `dimensions`, `lint`, optional `statusReason`, optional
+`stalledSince`.
+
+| Member | Shape |
+| --- | --- |
+| `status` | `running \| done \| failed \| busy \| partial`. `failed` when any step is `failed`/`busy`; `partial` when no step failed and one is `skipped`/`warning`; `done` otherwise (`compileJobStatusOf`, `compile-job-runner.ts:123`) |
+| `steps[]` | Exactly `{name, status, startedAt, endedAt, summary, counts, reasons}` (`CompileStep`, `packages/wiki/src/services/compile-jobs/types.ts:46`), never extra keys. `name` ∈ `wiki, kg, lintKg, lintCorpus, prose` in that execution order; `status` ∈ `ok, warning, skipped, failed, busy, running, queued` |
+| `dimensions` | `readonly DimensionOutcome[]`, the same union `POST /api/compile` returns (§5.2, §9.3) |
+| `lint` | `{verdict, byDimension, findingsByDimension}`: `verdict` is `LintDecision` (`proceed \| review \| dismiss`); `byDimension[dim]` is `DimensionLintState` (`findingCount`, `findingsByThreat`, `untieredCount`, `blocked`); `findingsByDimension[dim]` is `DimensionFindingsPage` (`findings`, `truncated`, `omittedCount`), ordered and capped at `MAX_FINDINGS_PER_DIMENSION = 1000` (`lint-findings.ts:151`); the invariant `findings.length + omittedCount === findingCount` holds per dimension (`types.ts:1117-1119`) |
+| `statusReason` | `{reason, kind}` attached by the read through `withCompileJobStatus` (`status.ts:160`), never persisted. `kind: "observed"` for a failed step's reason (and for a stored `busy` status, though `409 busy` never creates a job); `kind: "derived"` for a stall or a reaped row (`describeCompileJobStatus`, `:122`) |
+| `stalledSince` | The last `updatedAt` when the job is non-terminal and silent past `LLMWIKI_INGEST_JOB_STUCK_AFTER_MS` (the shared bound `resolveIngestJobStuckAfterMs`); a reaped row's step carries `abandoned: no update since …; the process that owned it stopped` and `statusReason.kind: "derived"` |
+
+**Per-step deadlines and failure propagation.** Each step runs under its own deadline — `wiki`
+300 s, `kg` 180 s, `lintKg` 60 s, `lintCorpus` 60 s, `prose` 180 s (`STEP_DEADLINES_MS`,
+`compile-job-runner.ts:54`). Expiry settles the step `failed` with `deadline exceeded: step '<name>'
+did not finish within <ms>ms`, and late progress or settlement from the abandoned promise is
+ignored. A step that settles `failed` or `busy` marks every later step `skipped` with reason
+`previous step '<name>' failed` (`skippedSnapshot`, `:236`).
+
+**The `prose` step.** Runs with scope `all` — the whole Stack (`PROSE_AUDIT_CHANGE_SET`) — the only
+compile path that does; synchronous `POST /api/compile`, `compile-kg` (§6.4) and per-document
+compile keep scope `changed`. Cost bound: at most `min(maxPairs, unique pending pairs after
+dedupe)` JEV calls, `maxPairs = 200` by default, lowered by `LLMWIKI_CONTRADICTION_MAX_PAIRS`;
+pairs whose derived finding id is already stored are skipped before billing. Engine off
+(`LLMWIKI_CONTRADICTION_ENGINE !== "1"` or empty `TYPESAFE_API_KEY`) settles the step `skipped`
+with explicit reasons naming the open door (`engineOffOutcome`, `compile-job-prose-step.ts:95`) and
+performs no candidate read and no JEV call. `createProseStep` (`:212`) records counts (pages/claims
+evaluated, findings created/updated, pairs judged/dropped by cap, errors, cost ceiling) and a
+summary; findings stay in the contradiction table served by `GET /stacks/:id/contradictions`, and
+the job never duplicates the prose findings DTO.
+
+**Retention.** No TTL, and no DELETE or retry route for compile jobs. The durable row is written on
+acceptance and mirrored on every transition; the boot reaper (`settleAbandonedJobs`,
+`packages/wiki/src/services/ingest/jobs/reaper.ts:267`, covering `wiki.compile_job` through
+`packages/wiki/src/services/compile-jobs/reaper.ts`) settles stalled rows and never deletes them.
+A job stays readable by id after a process restart; every read goes to `wiki.compile_job` (there is
+no in-memory registry path for compile jobs).
+
+**Errors** (all three routes; envelope `{"error":{"code","message"}}`):
+
+| Status | Body / code | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track compile jobs"}}` | `writeCompileJobsUnavailable`, `compile-job-routes.ts:61`; `api-compile-jobs.ts:35`, `:202` | **Must branch** — this host tracks no compile jobs | Nothing; settled BEFORE Stack settlement and before the lock |
+| `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `passesOriginPolicy`, `packages/api/src/host/api.ts:489` | Fatal | Nothing; runs first |
+| `400` | `invalid_request` / `<stackIdProblem>` | `queryStackOf` → `namedStackOf`, `api.ts:565-572`, `:359-368` | Fatal | Nothing |
+| `409` | `stack_unnamed` | the same prologue (`settledStackOf`, `compile-job-routes.ts:74`, `writeStackRefusal`) | **Must branch** — retry with `?stackId=` | Nothing |
+| `404`/`404`/`503` | `unknown_stack` / `stack_inactive` / `stack_lookup_failed` | `respond.ts:82-113` via `stackRefusalFor` | **Must branch** | Nothing |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` (`POST` only) | `acceptAsyncCompile`, `api-compile-jobs.ts:208` | **Must branch** — retryable; **no job is created** | Nothing |
+| `404` | `{"error":{"code":"job_not_found","message":"no compile job '<jobId>'"}}` (`GET` one only; empty id → `no compile job ''`) | `handleCompileJobRead`, `compile-job-routes.ts:190-203` | **Must branch** — stop polling this id | Nothing |
+| `500` | `internal_error`, OR the dispatcher's empty-bodied fallback | `respondToThrow`, `api-resolutions.ts:148-159`; `writeFallbackError`, `server.ts:704-707` | Fatal | Possibly |
+
+The `409 busy` lock is the Stack compile lock `kg:compile:stack:<stackId>` (`stackCompileLockKey`,
+`packages/llmwiki-kg/ts/src/core/compile-lock.ts:52`), shared with `compile-kg` and per-document
+compile — not the file mutation lock `POST /api/compile` takes. It is released when the detached run
+finishes, whatever the runner did.
+
+**Polling.** Poll `GET /api/compile/jobs/:jobId?stackId=<id>` every 3–5 s with backoff until
+`status` is terminal (`done`, `partial`, `failed`, `busy`). There is no SSE route and no
+move/delete verb for compile jobs; a new `POST /api/compile/jobs` mints a new `cmp_…` job.
 
 ---
 

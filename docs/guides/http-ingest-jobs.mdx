@@ -196,6 +196,65 @@ A refusal writes nothing: the stored row is byte-identical afterwards, and a ref
 
 ---
 
+## Whole-Stack compile jobs
+
+`POST /api/compile` stays synchronous and answers `200` with the compile result. Beside it, a whole-Stack recompile can run as a durable **compile job**: accepted immediately, then reporting its five steps as they settle.
+
+```bash
+curl -sS -X POST 'http://127.0.0.1:4173/api/compile/jobs?stackId=<id>'
+```
+
+```json
+{
+  "jobId": "cmp_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "kind": "compile",
+  "stackId": "<id>",
+  "status": "queued",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "steps": [
+    { "name": "wiki", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] },
+    { "name": "kg", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] },
+    { "name": "lintKg", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] },
+    { "name": "lintCorpus", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] },
+    { "name": "prose", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] }
+  ]
+}
+```
+
+`202 Accepted` means accepted, not done: the five steps run detached, in-process, in this order — `wiki` (compile the wiki), `kg` (compile the knowledge graph), `lintKg`, `lintCorpus`, then `prose`. The request carries `?stackId=` only, no body.
+
+| Route | Success | Refusals |
+| --- | --- | --- |
+| `POST /api/compile/jobs?stackId=<id>` | `202` with the accepted payload above | `409 busy` (no job created), `503 jobs_unavailable` |
+| `GET /api/compile/jobs?stackId=<id>` | `200` `{"jobs": [<CompileJobView>…]}`, newest first, capped at 50 | `503 jobs_unavailable` |
+| `GET /api/compile/jobs/<jobId>?stackId=<id>` | `200` one `CompileJobView` | `404 job_not_found`, `503 jobs_unavailable` |
+
+`409 busy` (`another compile is in progress`) means the Stack compile lock is held — the same lock `compile-kg` and per-document compile take — and **no job is created**. `503 jobs_unavailable` means this host wires no compile-job store or runner. All three routes apply the same origin policy (`403`) and the same Stack refusals as the ingest job reads: `400 invalid_request` for a malformed `stackId`, `409 stack_unnamed` when no Stack is named, `404 unknown_stack` / `404 stack_inactive`, and `503 stack_lookup_failed`. Errors use the `{"error":{"code","message"}}` envelope. A job id that belongs to another Stack answers `404 job_not_found` (`no compile job '<jobId>'`).
+
+### What a compile job carries
+
+`CompileJobView` is `{ id, kind: "compile", stackId, source: "recompile", status, createdAt, updatedAt, steps, dimensions, lint, statusReason?, stalledSince? }`. `status` is one of `running`, `done`, `partial`, `failed`, `busy`: `running` while steps execute; `failed` when any step is `failed` or `busy`; `partial` when no step failed but one is `skipped` or `warning`; `done` otherwise. A failed or timed-out step marks the remaining steps `skipped` with reason `previous step '<name>' failed`.
+
+Each step is exactly `{ name, status, startedAt, endedAt, summary, counts, reasons }`, with `status` one of `ok`, `warning`, `skipped`, `failed`, `busy`, `running`, `queued`. Every step has its own deadline (`wiki` 300 s, `kg` 180 s, `lintKg` 60 s, `lintCorpus` 60 s, `prose` 180 s); a step that outlives it settles `failed` with `deadline exceeded: step '<name>' did not finish within <ms>ms`, and late work never moves it again.
+
+`dimensions` is the same `DimensionOutcome[]` array `POST /api/compile` returns: one entry per known dimension (`wiki`, `kg`) saying whether it ran and succeeded, failed, or was skipped and why. `lint` carries `{ verdict, byDimension, findingsByDimension }`; each dimension's findings page is ordered and capped at 1000 with `truncated` and `omittedCount`, and `findings.length + omittedCount === findingCount` holds per dimension.
+
+`statusReason` and `stalledSince` are attached by the read and never stored: an observed failure carries `kind: "observed"`, and a non-terminal job silent past `LLMWIKI_INGEST_JOB_STUCK_AFTER_MS` (two hours by default) carries `stalledSince` and a derived reason with `kind: "derived"`. A job settled by the boot-time reaper reports `kind: "derived"` too, because nobody observed the failure its abandonment sentence records.
+
+### The prose step
+
+The `prose` step of a compile job runs the semantic contradiction pass with scope `all`, and it is the only compile path that does: synchronous `POST /api/compile`, `compile-kg`, and per-document compile keep scope `changed` and judge only the compiled page. One recompile-all prose step costs at most `min(200, unique pairs after dedupe)` JEV calls; `LLMWIKI_CONTRADICTION_MAX_PAIRS` lowers the ceiling, and a pair whose derived finding id is already stored is skipped before billing.
+
+The step is mandatory and skips with an explicit reason when the contradiction engine is off — `LLMWIKI_CONTRADICTION_ENGINE` is not `1`, or `TYPESAFE_API_KEY` is empty — which makes no candidate read and no JEV call and leaves the job `partial`. Findings keep landing in the existing contradiction table and are served by `GET /stacks/:id/contradictions`; the step records scope, counters and reasons, and never duplicates the findings payload inside the job.
+
+### Polling and retention
+
+Poll `GET /api/compile/jobs/<jobId>` every 3–5 seconds with backoff, and stop when `status` is terminal (`done`, `partial`, `failed`, `busy`). There is no SSE stream for compile jobs, and no delete or retry route: a compile is repeatable, so starting another `POST /api/compile/jobs` mints a new job.
+
+Compile jobs are durable from acceptance in `wiki.compile_job`, so a job stays readable by id across a process restart. Retention matches the durable queue: no TTL, a listing cap of 50 jobs per Stack (newest transition first), and the boot-time reaper settles stalled rows instead of deleting them.
+
+---
+
 ## A blocked ingest answers `409`, and it is answerable
 
 An ingest can stop on a `HIGH` threat finding: the source was classified, nothing was written, and a person has to decide. That is a QUESTION, not a server fault, so it does not answer `500`. `POST /api/ingest` answers **`409`** with the token that resolves it:

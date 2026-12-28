@@ -421,6 +421,19 @@ pass: it judges one unique claim paragraph against the exact source span its cit
 (one JEV call per unique pair, deduped by the claim × span fingerprint) and each pass hands the
 classifier at most that many pairs. A prose finding is always `MEDIUM` and never opens a block.
 
+A whole-Stack recompile job (`POST /api/compile/jobs`) runs the prose pass with scope `all`, and
+it is the only compile path that does: the synchronous `POST /api/compile` and the
+compile-kg/doc-compile trigger keep scope `changed` and judge only the compiled page. One
+recompile-all prose step makes at most `min(200, unique pairs after dedupe)` JEV calls; lower
+that ceiling with `LLMWIKI_CONTRADICTION_MAX_PAIRS`. A pair whose derived finding id is already
+stored is skipped before billing.
+
+The prose step is mandatory in a compile job and skips with an explicit reason when the engine is
+off: `LLMWIKI_CONTRADICTION_ENGINE` is not `1`, or `TYPESAFE_API_KEY` is empty. A skipped step
+makes no candidate read and no JEV call. Findings keep landing in the existing contradiction
+table and are served by `GET /stacks/:id/contradictions`; the job records the scope, counters and
+reasons without duplicating the findings payload.
+
 ### Shared embedding credentials
 
 When `kg` is activated alongside `wiki`, the `kg` dimension resolves its embedding
