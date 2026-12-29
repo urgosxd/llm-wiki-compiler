@@ -715,10 +715,17 @@ a domain refusal is a payload with `isError` unset and `reason` equal to the cod
 error is an `isError` `errorResult`.
 
 The resolve answer is `{ outcome, findingId, status, reason, resolvedAt, message,
-refutedRelationshipIds }`: today's six keys unchanged and `refutedRelationshipIds` LAST on EVERY
-answer — the stored finding's derived retired subset when a row exists, `[]` when no row carries the
-id. Do not make it conditional on a recorded verdict: a refusal about a row that exists carries that
-row's retired subset too.
+refutedRelationshipIds, refutedSourceDocumentIds }`: the seven existing keys keep their names and
+order and `refutedSourceDocumentIds` is LAST on EVERY answer — `refutedRelationshipIds` keeps the
+stored finding's derived retired subset when a row exists and `[]` when no row carries the id (do not
+make it conditional on a recorded verdict: a refusal about a row that exists carries that row's
+retired subset too), while `refutedSourceDocumentIds` names the source documents that backed the
+refuted claims on a recorded verdict. For a KG finding it is the deduplicated, code-unit-sorted
+`document_id` set of the OPEN `relationship_source_documents` rows of the finding's own
+`refutedRelationshipIds`, scoped to the Stack by both `support.stack_id` and `document.stack_id`;
+for a prose finding it is `[prose.documentId]` when non-null and `[]` otherwise. The refusal
+builders carry `[]`: a call that recorded nothing named no source document. `[]` means "none",
+never "not measured" — the key is always present and has no unknown state.
 
 Refuting a claim NEVER closes an open `HIGH` block. The `refuted` act does not call
 `projectResolution` and never writes `kg_contradiction_blocks`: an open block on the same finding
@@ -745,4 +752,5 @@ persisted for prose. `refutedBy` does not apply to prose (a non-empty one is ref
 not_an_affected_relationship`) and the 409 `no_refutable_claim` does not apply to a prose finding.
 The `auto_retired` sweep never retires a prose finding: it considers only a reported finding whose
 affected rows are exactly two relationship rows, and a prose finding carries none. The resolve answer
-keeps its seven keys for every finding, prose included.
+keeps its eight keys for every finding, prose included; a prose refutation answers
+`[prose.documentId]` in `refutedSourceDocumentIds` when non-null and `[]` otherwise.

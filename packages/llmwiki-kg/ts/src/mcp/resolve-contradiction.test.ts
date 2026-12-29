@@ -409,7 +409,7 @@ async function eventTypesOf(fixture: KgAxisFixture): Promise<readonly string[]> 
 }
 
 describe("refuting a prose finding through the tool", () => {
-  it("records the finding-level verdict with no event and the 7 keys unchanged", async () => {
+  it("records the finding-level verdict with no event and the 8 keys in order", async () => {
     await withKgAxisFixture("mcp-refute-prose", async (fixture) => {
       await seedProseFinding(fixture);
       const mcp = await connectMcpClient({ database: fixture.db }, "mcp-refute-prose");
@@ -421,10 +421,11 @@ describe("refuting a prose finding through the tool", () => {
           ...GROUND,
           refutedBy: [],
         });
-        expect(Object.keys(answer)).toEqual(["outcome", "findingId", "status", "reason", "resolvedAt", "message", "refutedRelationshipIds"]);
+        expect(Object.keys(answer)).toEqual(["outcome", "findingId", "status", "reason", "resolvedAt", "message", "refutedRelationshipIds", "refutedSourceDocumentIds"]);
         expect(answer["outcome"]).toBe("resolved");
         expect(answer["status"]).toBe("refuted");
         expect(answer["refutedRelationshipIds"]).toEqual([]);
+        expect(answer["refutedSourceDocumentIds"]).toEqual([]);
         const rows = await servedRows(mcp.client, fixture.stackId);
         expect(rows[0]?.["status"]).toBe("refuted");
         expect(rows[0]?.["resolvedAt"]).toBe(answer["resolvedAt"]);

@@ -26,9 +26,15 @@ import { createEventStore } from "@repo/foundation/graph-events";
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
 import { createRequestTransactionWrapper, type Database } from "../db.js";
+import {
+  consolidateEntityRows,
+  consolidateRelationshipRowsDetailed,
+  registerDocumentRow,
+} from "../core/document-consolidation.js";
 import { contradictionEvidenceFingerprint } from "../core/lint/contradiction-evidence.js";
 import { persistContradictionFindings } from "../core/lint/contradiction-store.js";
 import type { ContradictionFindingInput } from "../core/lint/contradiction-store.js";
+import { edge, node } from "../core/kg-events/shadow-emission-harness.js";
 import { resolveContradiction } from "../mcp/resolve-contradiction.js";
 import { payloadOf } from "../mcp-harness.js";
 import { withKgAxisFixture, type KgAxisFixture } from "../testing/kg-axis-suite.js";
@@ -79,6 +85,33 @@ async function seed(fixture: KgAxisFixture, findings: readonly ContradictionFind
   await fixture.db.transaction(async (tx) => {
     await persistContradictionFindings(tx, fixture.stackId, findings, evidence);
   });
+}
+
+/** One live edge attributed to one document, plus two one-sided findings naming it. */
+async function seedRefutedPair(
+  fixture: KgAxisFixture,
+): Promise<{ readonly edgeId: string; readonly documentId: string }> {
+  const documentId = await fixture.db.transaction(async (tx) => {
+    const registered = await registerDocumentRow(tx, {
+      stackId: fixture.stackId,
+      source: `http-twin-parity/${fixture.stackId}/source.md`,
+      body: "source body",
+      title: "source.md",
+    });
+    const nodes = await consolidateEntityRows(tx, fixture.stackId, registered, [node("Sender"), node("Receiver")]);
+    await consolidateRelationshipRowsDetailed(tx, fixture.stackId, [edge("Sender", "Receiver", "REFERENCES")], nodes);
+    return registered;
+  });
+  const rows = await fixture.client<{ id: string }[]>`
+    select id::text as id from ontology_relationships
+    where stack_id = ${fixture.stackId} and type = 'REFERENCES'`;
+  const edgeId = rows[0]?.id ?? "";
+  const affectedRows = [{ kind: "relationship" as const, rowId: edgeId }];
+  await seed(fixture, [
+    { ...FINDING, threat: "MEDIUM", affectedRows },
+    { ...SIBLING, threat: "MEDIUM", affectedRows },
+  ]);
+  return { edgeId, documentId };
 }
 
 /** The route under test, spelled once so a rename cannot leave a case calling a dead path. */
@@ -148,6 +181,32 @@ describe("POST /stacks/:stackId/contradictions/:findingId/resolve — the twin",
       expect(withoutIdentity(body, SIBLING.id)).toEqual(withoutIdentity(twin, FINDING.id));
       expect(body["findingId"]).toBe(SIBLING.id);
       expect(String(body["resolvedAt"])).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    });
+  });
+});
+
+describe("POST /stacks/:stackId/contradictions/:findingId/resolve — the refuted twin", () => {
+  it("answers the tool's own refuted payload with refutedSourceDocumentIds on a 200", async () => {
+    await withKgAxisFixture("contradiction-resolve-http-refuted-docs", async (fixture) => {
+      const { documentId } = await seedRefutedPair(fixture);
+      const app = appFor(fixture.db);
+      const twin = payloadOf(
+        await resolveContradiction(
+          { stackId: fixture.stackId, findingId: FINDING.id, status: "refuted", reason: "why", actor: "a" },
+          { database: fixture.db },
+        ),
+      ) as Record<string, unknown>;
+
+      const response = await request(app)
+        .post(resolvePath(fixture.stackId, SIBLING.id))
+        .send({ status: "refuted", reason: "why", actor: "a" });
+      expect(response.status).toBe(200);
+      const body = response.body as Record<string, unknown>;
+      expect(Object.keys(body).at(-1)).toBe("refutedSourceDocumentIds");
+      expect(body["refutedSourceDocumentIds"]).toEqual([documentId]);
+      expect(twin["refutedSourceDocumentIds"]).toEqual([documentId]);
+      expect(Object.keys(body)).toEqual(Object.keys(twin));
+      expect(withoutIdentity(body, SIBLING.id)).toEqual(withoutIdentity(twin, FINDING.id));
     });
   });
 });

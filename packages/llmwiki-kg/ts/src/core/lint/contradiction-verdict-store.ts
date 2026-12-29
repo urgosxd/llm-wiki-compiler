@@ -609,6 +609,47 @@ async function readClaimDocuments(
 }
 
 /**
+ * Read the source documents that backed these relationship rows, in ONE statement.
+ *
+ * This is the provenance half of a refuted claim: `refutedRelationshipIds` names the sides a
+ * refutation retired, and these are the OPEN attribution rows behind them. It splices the same
+ * three clauses {@link readClaimDocuments} does — `support.stack_id` and `document.stack_id` so a
+ * row whose support or document belongs to a sibling tenant cannot contribute, and
+ * `openSupportClause` so a document that stopped being a source is not provenance — and compares
+ * the rendered UUID against the text ids so the cast stays on the UUID side.
+ *
+ * Ordered by code unit AFTER the read, never by the database's collation, and deduplicated: one
+ * document that stated two refuted sides is named once.
+ *
+ * EXPORTED because the resolution answer (`mcp/resolve-contradiction.ts`) is its one caller and the
+ * read belongs to this store beside {@link readClaimDocuments}.
+ *
+ * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
+ * @param stackId - The Stack the read is scoped to; another Stack's rows never contribute.
+ * @param relationshipIds - The refuted sides; an empty list issues no statement at all.
+ * @returns The distinct document ids, sorted in code units; `[]` when none.
+ */
+export async function readRelationshipSourceDocumentIds(
+  tx: Database,
+  stackId: string,
+  relationshipIds: readonly string[],
+): Promise<readonly string[]> {
+  if (relationshipIds.length === 0) return [];
+  await bindTenant(tx, stackId, null);
+  const wanted = toPostgresArrayLiteral(relationshipIds);
+  const rows = await tx.execute<{ readonly document_id: string }>(sql`
+    select distinct support.document_id::text as document_id
+    from relationship_source_documents support
+    join stack_documents document on document.id = support.document_id
+    where support.stack_id = ${stackId}
+      and support.relationship_id::text = any(${wanted}::text[])
+      and document.stack_id = ${stackId}
+      and ${openSupportClause("support")}
+  `);
+  return rows.map((row) => row.document_id).sort(compareText);
+}
+
+/**
  * Read the claims these anchors name, in ONE statement.
  *
  * The retirement predicate is spliced for the same reason every other read of the table splices it:

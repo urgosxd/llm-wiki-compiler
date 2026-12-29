@@ -329,10 +329,12 @@ it("refutes a prose finding with no event, no retired edge and no wiki edit (A1)
     const body = response.body as Record<string, unknown>;
     expect(Object.keys(body)).toEqual([
       "outcome", "findingId", "status", "reason", "resolvedAt", "message", "refutedRelationshipIds",
+      "refutedSourceDocumentIds",
     ]);
     expect(body["outcome"]).toBe("resolved");
     expect(body["status"]).toBe("refuted");
     expect(body["refutedRelationshipIds"]).toEqual([]);
+    expect(body["refutedSourceDocumentIds"]).toEqual([world.documentId]);
     const row = await rowOf(fixture, world.findingId);
     expect(row["status"]).toBe("refuted");
     expect(row["resolved_at"]).not.toBeNull();

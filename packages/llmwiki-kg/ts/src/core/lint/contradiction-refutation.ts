@@ -285,7 +285,7 @@ async function retireEdges(
  * @param finding - The finding row as read.
  * @returns `true` for a prose finding.
  */
-function isProseFinding(finding: StoredContradictionFinding): boolean {
+export function isProseFinding(finding: StoredContradictionFinding): boolean {
   return finding.class === "prose" || finding.rule === KG_PROSE_CONTRADICTION_RULE;
 }
 

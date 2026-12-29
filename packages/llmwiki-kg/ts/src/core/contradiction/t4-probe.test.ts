@@ -11,7 +11,7 @@
  * on a second pass; the English choice question over the three labels with the source-language
  * instruction and a claim+citedSpan state; malformed or missing answers rejecting without a
  * finding; an always-MEDIUM finding at confidence 1.0 with a stable id that moves with the page
- * line; the prose `refuted` A1 verdict (200, 7 keys, no log event, wiki rows byte-identical); the
+ * line; the prose `refuted` A1 verdict (200, 8 keys, no log event, wiki rows byte-identical); the
  * 422 refusals leaving row and log unchanged; the KG invariants (zero-side 409, one-side still
  * retiring and logging); and the reader's 22-key prose row with `prose` LAST beside the 21-key KG
  * row. No vendor is called: every judgement runs on `ScriptedJevClient`.
@@ -341,9 +341,11 @@ it("S3/S6 A1: prose refuted flips status/resolved_at, no event, no edge retired,
       "resolvedAt",
       "message",
       "refutedRelationshipIds",
+      "refutedSourceDocumentIds",
     ]);
     expect(response.body.status).toBe("refuted");
     expect(response.body.refutedRelationshipIds).toEqual([]);
+    expect(response.body.refutedSourceDocumentIds).toEqual([finding.documentId]);
     const row = JSON.parse(await storedRowJson(fixture, finding.id)) as Record<string, unknown>;
     expect(row["status"]).toBe("refuted");
     expect(row["resolved_at"]).not.toBeNull();

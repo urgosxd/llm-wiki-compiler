@@ -75,8 +75,11 @@ const RESOLVE_CONTRADICTION_DESCRIPTION =
   " an affected side is refused (not_an_affected_relationship), and a finding whose affected rows" +
   " name no relationship side is refused (no_refutable_claim). An edge already retired is left" +
   " alone while the finding and the resolution are still recorded, and an open HIGH contradiction" +
-  " block is NOT closed by a refutation. The answer carries the finding's status and" +
-  " refutedRelationshipIds." +
+  " block is NOT closed by a refutation. The answer carries the finding's status," +
+  " refutedRelationshipIds and, appended LAST, refutedSourceDocumentIds - the source documents" +
+  " that backed the refuted claims (the open attribution rows of the retired KG sides, sorted and" +
+  " deduplicated; prose.documentId when non-null), always present and empty when none or on a" +
+  " refusal." +
   " A finding that no row of the Stack carries is refused, and so is one a human already resolved" +
   " - the first verdict stands, because a recorded decision is not overwritten by a later call." +
   " No LLM call is made. " +

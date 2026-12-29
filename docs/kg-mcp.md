@@ -876,9 +876,10 @@ records `status: "refuted"` and `resolvedAt` on the finding row and STOPS there 
 `ResolutionRecorded` event to the graph event log and retires NO `EdgeRetired` edge, because a
 prose finding names no `ontology_relationships` row (`affectedRelationshipIds` is `[]`). `reason`
 and `actor` are still required non-blank in the request body for `refuted`, and the resolve answer
-keeps its seven keys unchanged; a prose finding's `refuted` verifies those two in the request only
-and does not persist them anywhere. `refutedBy` does not apply to prose: a non-empty one is refused
-`422 not_an_affected_relationship`, and the 409 `no_refutable_claim` does not apply to a prose
+keeps its eight keys unchanged; a prose finding's `refuted` answers `[prose.documentId]` in
+`refutedSourceDocumentIds` when non-null and `[]` otherwise, verifies `reason` and `actor` in the
+request only, and does not persist them anywhere. `refutedBy` does not apply to prose: a non-empty
+one is refused `422 not_an_affected_relationship`, and the 409 `no_refutable_claim` does not apply to a prose
 finding (its own branch answers `refuted` without requiring a relationship side).
 
 **The `auto_retired` sweep never retires a prose finding.** The sweep only considers a still-
@@ -1234,11 +1235,18 @@ can reconstruct. An id no row carries answers `finding_not_found`; both refusals
 `detail`. A recorded verdict answers `200` with the payload itself, exactly as the two transports
 serve it.
 
-**The answer shape is the same on both transports and grew one key.** `{ outcome, findingId,
-status, reason, resolvedAt, message, refutedRelationshipIds }` — today's six keys unchanged and
-`refutedRelationshipIds` appended LAST on every answer, carrying the stored finding's derived
-retired subset when a row exists and `[]` when no row carries the id. `status` carries the row's
-current status (`"refuted"` after the act) or `null`.
+**The answer shape is the same on both transports and grew one more key.** `{ outcome, findingId,
+status, reason, resolvedAt, message, refutedRelationshipIds, refutedSourceDocumentIds }` — the seven
+existing keys keep their names and order and `refutedSourceDocumentIds` is appended LAST on every
+answer. `refutedRelationshipIds` carries the stored finding's derived retired subset when a row
+exists and `[]` when no row carries the id. `refutedSourceDocumentIds` names the source documents
+that backed the refuted claims on a recorded verdict: for a KG finding the deduplicated,
+code-unit-sorted `document_id` set of the OPEN `relationship_source_documents` rows of the finding's
+own `refutedRelationshipIds`, scoped to the Stack by both `support.stack_id` and
+`document.stack_id`; for a prose finding `[prose.documentId]` when non-null and `[]` otherwise. The
+refusal builders carry `[]` — a call that recorded nothing named no source document — and `[]`
+means "none", never "not measured". `status` carries the row's current status (`"refuted"` after
+the act) or `null`.
 
 **No `resolved_by`, and the absence is a decision.** Nothing on either transport authenticates an
 ACTOR: the HTTP surface checks a shared API key (`packages/llmwiki-kg/ts/src/auth.ts`), which names

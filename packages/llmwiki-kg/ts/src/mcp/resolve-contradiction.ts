@@ -52,7 +52,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { resolveStackAuthority } from "../core/stack-authority.js";
-import { refuteContradictionFinding } from "../core/lint/contradiction-refutation.js";
+import { isProseFinding, refuteContradictionFinding } from "../core/lint/contradiction-refutation.js";
 import {
   resolutionStatusOf,
   resolveContradictionFinding,
@@ -62,6 +62,7 @@ import type {
   ContradictionResolutionStatus,
   StoredContradictionFinding,
 } from "../core/lint/contradiction-store.js";
+import { readRelationshipSourceDocumentIds } from "../core/lint/contradiction-verdict-store.js";
 import type { Database } from "../db.js";
 import type { BuiltRequest } from "./contradiction-block-shared.js";
 import { runResolutionTool } from "./contradiction-block-shared.js";
@@ -110,6 +111,14 @@ interface ResolutionPayload {
   readonly message: string;
   /** The finding's relationship sides currently retired, sorted; `[]` when there is no row. */
   readonly refutedRelationshipIds: readonly string[];
+  /**
+   * The source documents that backed the refuted claims, sorted and deduplicated; `[]` when none.
+   *
+   * KG findings answer the open attribution rows of the finding's own `refutedRelationshipIds`
+   * (`[]` when there are none); prose findings answer `[prose.documentId]` when non-null and `[]`
+   * otherwise. Every refusal builder carries `[]`. `[]` means none, never "not measured".
+   */
+  readonly refutedSourceDocumentIds: readonly string[];
 }
 
 /** What a well-formed call asks for: the values this surface reads, and nothing else. */
@@ -135,6 +144,7 @@ function stackAbsent(findingId: string, detail: string): ResolutionPayload {
     resolvedAt: null,
     message: detail,
     refutedRelationshipIds: [],
+    refutedSourceDocumentIds: [],
   };
 }
 
@@ -148,6 +158,7 @@ function findingAbsent(findingId: string): ResolutionPayload {
     resolvedAt: null,
     message: `Finding '${findingId}' not found`,
     refutedRelationshipIds: [],
+    refutedSourceDocumentIds: [],
   };
 }
 
@@ -161,11 +172,15 @@ function alreadyResolved(finding: StoredContradictionFinding): ResolutionPayload
     resolvedAt: finding.resolvedAt,
     message: `Finding '${finding.findingId}' is already resolved as ${finding.status}`,
     refutedRelationshipIds: finding.refutedRelationshipIds ?? [],
+    refutedSourceDocumentIds: [],
   };
 }
 
-/** The payload for a verdict this call recorded. */
-function recorded(finding: StoredContradictionFinding): ResolutionPayload {
+/** The payload for a verdict this call recorded, with the refuted claims' source documents. */
+function recorded(
+  finding: StoredContradictionFinding,
+  refutedSourceDocumentIds: readonly string[],
+): ResolutionPayload {
   return {
     outcome: "resolved",
     findingId: finding.findingId,
@@ -174,6 +189,7 @@ function recorded(finding: StoredContradictionFinding): ResolutionPayload {
     resolvedAt: finding.resolvedAt,
     message: `Finding '${finding.findingId}' recorded as ${finding.status}`,
     refutedRelationshipIds: finding.refutedRelationshipIds ?? [],
+    refutedSourceDocumentIds,
   };
 }
 
@@ -191,7 +207,47 @@ function refusedRefutation(
     resolvedAt: finding.resolvedAt,
     message,
     refutedRelationshipIds: finding.refutedRelationshipIds ?? [],
+    refutedSourceDocumentIds: [],
   };
+}
+
+/**
+ * The source document ids a prose finding names: `[prose.documentId]` when non-null, else `[]`.
+ *
+ * The row's own `documentId` column is deliberately NOT read: `prose.documentId` is the cited source
+ * the prose claim was judged against, which is the fact this answer carries.
+ *
+ * @param finding - The prose finding row the verdict recorded.
+ * @returns The cited source document id when resolved, else `[]`.
+ */
+function proseSourceDocumentIds(finding: StoredContradictionFinding): readonly string[] {
+  const documentId = finding.prose?.documentId;
+  return typeof documentId === "string" ? [documentId] : [];
+}
+
+/**
+ * The source documents a recorded verdict names.
+ *
+ * A prose finding uses `prose.documentId`; a KG finding uses the open attribution rows of its own
+ * `refutedRelationshipIds`, never `affectedRelationshipIds`, so an unretired side contributes
+ * nothing. A finding that refuted no side answers `[]` and issues no statement.
+ *
+ * @param tx - The caller's transaction, tenant already bound.
+ * @param stackId - The Stack the answer belongs to.
+ * @param finding - The finding row the verdict recorded.
+ * @returns The source document ids, sorted in code units; `[]` when none.
+ */
+async function sourceDocumentIdsOf(
+  tx: Database,
+  stackId: string,
+  finding: StoredContradictionFinding,
+): Promise<readonly string[]> {
+  if (isProseFinding(finding)) return proseSourceDocumentIds(finding);
+  return await readRelationshipSourceDocumentIds(
+    tx,
+    stackId,
+    finding.refutedRelationshipIds ?? [],
+  );
 }
 
 /**
@@ -217,7 +273,10 @@ async function resolveInTransaction(
   );
   switch (outcome.kind) {
     case "resolved":
-      return recorded(outcome.finding);
+      return recorded(
+        outcome.finding,
+        await sourceDocumentIdsOf(tx, request.stackId, outcome.finding),
+      );
     case "already_resolved":
       return alreadyResolved(outcome.finding);
     case "absent":
@@ -244,7 +303,10 @@ async function refuteInTransaction(
   });
   switch (outcome.kind) {
     case "refuted":
-      return recorded(outcome.finding);
+      return recorded(
+        outcome.finding,
+        await sourceDocumentIdsOf(tx, request.stackId, outcome.finding),
+      );
     case "already_resolved":
       return alreadyResolved(outcome.finding);
     case "absent":
