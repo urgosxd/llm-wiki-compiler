@@ -32,6 +32,38 @@ Branch: `feat/compile-job` · Base: `main` @ `db2e29cadf42fac64cc504717918628d0b
 | [x] T6 | S4, S6, S7 | gentle-ai-worker | 0087941f4df3150eb9de1470e918915825dd0852 |
 | [x] T7 | S1-S8 | gentle-ai-worker | 87a2fcb12d7d473461f881057ffc4a08bd255072 |
 
+## Fix: deadlines configurables por env
+
+Branch: `fix/compile-job-deadlines` · Base: `main` @ `04d17a4d55b57dc5f370beb996022f1ae4d12276`.
+
+### Specs del fix
+
+**S9 Deadlines configurables por env (precedencia `deps.deadlinesMs` > env > default).** El runner resuelve un deadline por paso desde el mismo `env` que reciben los steps (`deps.env ?? buildIngestEnv(stackId)`). Parseo `readPositiveInt` con fallback (helper local en el módulo, sin importar `@repo/kg`): `trim`; ausente/vacío/espacios → default; entero positivo finito (`Number.isInteger(parsed) && parsed > 0`) → valor; cualquier otro (0, negativo, no numérico, no entero, no finito) → default. Nombres y defaults EXACTOS:
+- `LLMWIKI_COMPILE_JOB_WIKI_DEADLINE_MS` default **300000**
+- `LLMWIKI_COMPILE_JOB_KG_DEADLINE_MS` default **600000** (sube de 180s a 10 min)
+- `LLMWIKI_COMPILE_JOB_LINT_KG_DEADLINE_MS` default **60000**
+- `LLMWIKI_COMPILE_JOB_LINT_CORPUS_DEADLINE_MS` default **60000**
+- `LLMWIKI_COMPILE_JOB_PROSE_DEADLINE_MS` default **600000** (sube de 180s a 10 min)
+El override programático existente `CompileJobRunnerDeps.deadlinesMs` (`compile-job-runner.ts:71`) se conserva y gana sobre el env (sus valores se usan tal cual, sin re-parseo). La resolución vive en un módulo co-locado nuevo `packages/api/src/host/compile-jobs/compile-job-deadlines.ts` (constantes de nombres, record de defaults y `resolveCompileJobDeadlines(env, overrides?)`), se computa una vez al inicio de `runCompileJob` y se pasa a `runStep`; no se resuelve en `compileJobRunnerDepsFor`.
+
+**S10 Un solo deadline para `prose`.** Eliminar el deadline interno duplicado `PROSE_DEADLINE_MS = 180_000` de `compile-job-prose-step.ts:55,229-231` junto con su maquinaria (`EXPIRED`, `ProseStepDeps.timeoutMs`, `timeoutOutcome`, `withinDeadline`): el paso `prose` se rige por el deadline del runner, sin 180s escondido. No agregar `deadlineMs` a `CompileJobStepContext` (evita dos timers sobre el mismo deadline y dos shapes de outcome); el runner sigue siendo la única autoridad de timeout. Actualizar el header/JSDoc del archivo.
+
+**S11 Fail-fast y sin AbortSignal.** Mantener fail-fast (`compile-job-runner.ts:273-291`): un step `failed`/`busy` marca los pasos posteriores `skipped` con razón explícita y el job queda `failed`; no cambiar a partial ni tocar la semántica de S2/S7 ni los tests existentes salvo lo necesario por el default. Sin AbortSignal en este fix: el trabajo en vuelo puede seguir tras vencer el deadline (`Promise.race([work, expiry])`, `compile-job-runner.ts:141-167`); documentarlo como limitación y follow-up nombrado en `docs/ingest-api-contract.md` y en este documento.
+
+**S12 Tests RED→GREEN.** (i) con `LLMWIKI_COMPILE_JOB_KG_DEADLINE_MS=20` el step `kg` vence usando 20 ms y la razón observada es `deadline exceeded: step 'kg' did not finish within 20ms` (hoy ignora env → ROJO; usar fake timers o timeout corto para que el ROJO falle rápido sin colgarse); (ii) pinear defaults por paso: `kg` = 600000 y `prose` = 600000 (hoy 180000), `wiki` = 300000, `lintKg`/`lintCorpus` = 60000; (iii) env inválido/0/vacío/espacios → fallback al default, y `" 20 "` se trimea; (iv) el paso `prose` usa el deadline del runner y no un 180s interno: con fake timers y un port `prose` colgado, a los 180001 ms virtuales el step sigue `running` y vence recién en el deadline configurado (p.ej. env `LLMWIKI_COMPILE_JOB_PROSE_DEADLINE_MS=200000` → razón `within 200000ms`). Casos borde: número no positivo, no entero (`20.5` → fallback), y `deps.deadlinesMs` gana sobre el env. Tests nuevos en `packages/api/src/host/compile-jobs/compile-job-deadlines.test.ts` (puro, sin DB; `compile-job-runner.test.ts` está en el tope de 399 líneas); reemplazar/eliminar el caso de timeout interno de `compile-job-prose-step.test.ts:265-276`. Tests sin dependencia de reloj real: afirmar la razón grabada (`within 20ms`), no elapsed time.
+
+**S13 Docs.** `docs/configuration/environment-variables.mdx` (las 5 vars, defaults exactos y regla de fallback), `docs/guides/http-ingest-jobs.mdx` y `docs/ingest-api-contract.md`: tabla deadlines/defaults/env con precedencia, consecuencia fail-fast, costo del paso `prose` (scope `all`, hasta `min(200, pares)` llamadas JEV), limitación sin AbortSignal y follow-up nombrado (`compile-job-runner.ts:141-167`). En `docs/ingest-api-contract.md`, actualizar toda cita `path:line` de código que se mueva y re-verificarla contra el archivo final; las citas de prosa usan `path (sección)`, nunca `path:line`. Sin mencionar `odd/tasks/...` en `.mdx` publicados.
+
+Convención (gate 2026-12-29): SKILL.md obligatorios `/home/urgosxd/.pi/agent/skills/local-docs/SKILL.md` y `/home/urgosxd/.pi/agent/skills/engineering-architecture/SKILL.md`; opcional recomendado `/home/urgosxd/.config/opencode/skills/verification-planning/SKILL.md`.
+
+Risk: none — cambio pedido explícitamente por el Chief; los tests pinean defaults/fallback/precedencia; no se rompe contrato compartido fuera de compile-jobs.
+
+### Tasks del fix
+
+| T# | Spec | Route | Commit |
+| --- | --- | --- | --- |
+| [ ] T8 | S9-S13 | gentle-ai-worker | pending close-out |
+
 ## Log
 
 L1: Assignment (Manager) verbatim-summarized: "Implement feature compile-job (T1–T7) en llm-wiki-compiler, rama/worktree propio, sin push. Base: main @ db2e29cadf42fac64cc504717918628d0b0226d0. Reglas del repo: TDD RED→GREEN, archivos <400 lineas, funciones <40, TS sin any nuevo, vitest serial, sin tocar baselines salvo censo autorizado, sin addNode/addEdge/removeNode/removeEdge/updateEdge, graph_events append-only, sin CRUD directo ontology_*, no tocar test-wiki-agent/pairs/AgentDocumentor, sin DB de prod, sin llamadas de vendor (scripted/inyeccion en tests), nunca --no-verify/HUSKY=0. Verificar cada archivo:linea antes de tocar; si difiere, STOP y reportar. K = packages/llmwiki-kg/ts/src; el host es packages/api/src/host/api.ts (NO existe packages/llmwiki-kg/ts/src/host)." Contract S1–S8 approved by Chief (see Specs). Tasks T1–T7 (see Tasks). Gates: tsc --noEmit, typecheck:foundation, typecheck:kg, typecheck:tests, lint (exactamente 9 base, ninguna en tocados), FALLOW_BASE=db2e29ca corepack pnpm run fallow:ci (0 introduced), fallow:kg, build; FULL SUITE con paridad vs db2e29ca (base: Test Files 1485 passed | 4 skipped (1489); Tests 10761 passed | 5 skipped (10766); 0 failed). Verifier independiente (Risk item 3). Commits en slices (Conventional Commit), el ultimo cierra. Sin push. Reportar por hito (T1..T7) y al final: branch + HEAD, SHAs, diff --stat, contrato implementado (file:line), RED/GREEN, gates, full suite + paridad, FAILED/SKIPPED/UNPROVEN, Riesgo."
