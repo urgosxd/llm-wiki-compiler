@@ -21,13 +21,13 @@ This document holds 7 tasks (T1-T7).
 
 ## Tasks
 
-- [x] T1 — S1-S8 — gentle-ai-worker — Create feature contract document `odd/tasks/mcp-replace-document.md` (header, Specs, Tasks, Log) — Commit: 8993c923b0760d398d64aac6dd57caf8ef3414eb (initial) + amendment commit pending close-out
-- [ ] T2 — S1,S2,S9-S12 — gentle-ai-worker — Implement KG MCP tool `replace_document` reusing PUT replace core, with focused TDD tests — Commit: pending close-out
-- [ ] T3 — S3,S5,S9-S12 — gentle-ai-worker — Register tool in KG MCP surface (19→20, union 35→36), parity pins, flow-surface, docs and inventory tests — Commit: pending close-out
-- [ ] T4 — S4 — gentle-ai-worker — W1: reproduce with test and fix wiki.pages compile upsert source_identity guard — Commit: pending close-out
-- [ ] T5 — S5 — gentle-ai-worker — W3: fix obsolete prose/citations in flow-surface and docs — Commit: pending close-out
-- [ ] T6 — S1-S8 — gentle-ai-verify — Independent verification: gates, full-suite parity vs 245291ef, per-S# verdict — Commit: pending close-out
-- [ ] T7 — S1-S8 — gentle-ai-worker — Close-out document update (real SHAs, verdict, failed/skipped checks) — Commit: pending close-out
+- [x] T1 — S1-S12 — gentle-ai-worker — Create feature contract document `odd/tasks/mcp-replace-document.md` (header, Specs, Tasks, Log) — Commit: 8993c923b0760d398d64aac6dd57caf8ef3414eb (initial), e0d080a14b7283f42f20e748252ca2549aa5cc63 (amendment)
+- [x] T2 — S1,S2,S9-S12 (+ S3 code side) — gentle-ai-worker — Implement KG MCP tool `replace_document` reusing PUT replace core, with focused TDD tests — Commit: d51dd466936afa3640f0dffb9785e3ac74dcb4bb
+- [x] T3 — S3,S5,S9-S12 — gentle-ai-worker — Register tool in KG MCP surface (19→20, union 35→36), parity pins, flow-surface, docs and inventory tests — Commit: 3be8351bdcf214d5b53c53d0f4f34139c48457d7
+- [x] T4 — S4 — gentle-ai-worker — W1: reproduce with test and fix wiki.pages compile upsert source_identity guard — Commit: 67c1ee4acaff7b9df15ebd2be74ca4e3d91deac2
+- [x] T5 — S5 — gentle-ai-worker — W3: fix obsolete prose/citations in flow-surface and docs — Commit: 3be8351bdcf214d5b53c53d0f4f34139c48457d7
+- [ ] T6 — S1-S12 — gentle-ai-verify — Independent verification: gates, full-suite parity vs 245291ef, per-S# verdict — Commit: pending close-out
+- [ ] T7 — S1-S12 — gentle-ai-worker — Close-out document update (real SHAs, verdict, failed/skipped checks) — Commit: pending close-out
 
 ## Log
 
@@ -84,3 +84,26 @@ Contrato alineado: mismos args semanticos (`stackId`, `documentId`, `content`, `
 - No auto-compile; tool description tells callers to run compile_wiki (wiki MCP)/compile-kg afterward.
 - W2/W4 remain proposal-only (memo delivered; W4 proposal to Chief; W2 separate); no implementation without Manager OK.
 - W3 scope includes obsolete flow-surface counts/prose and stale docs/kg-mcp.md citations.
+
+### L4 — T2 closed: replace_document MCP tool + shared PUT core (code side)
+- Commit d51dd466936afa3640f0dffb9785e3ac74dcb4bb "feat(kg): add replace_document MCP tool over shared PUT core" (22 files).
+- Covered S#: S1, S2, S9, S10, S11, S12; S3 code-side only (registration/dispatch/flow-surface-out-of-flow/union inventory 36/docker script/parity+inventory tests). S3 docs prose went to T3.
+- Shared core: routes/documents/replace-core.ts (transport-neutral pipeline); HTTP replace.ts is a thin adapter; replace-write.ts exports REPLACE_ACT and accepts optional act defaulting to REPLACE_ACT (HTTP unchanged). PRESERVE test replace-core-put-parity.test.ts passes.
+- MCP tool: mcp/replace-document.ts + replace-document-tools.ts + dispatch; MCP_TOOLS 19→20, union 35→36; McpDependencies adds optional wikiSourceUpdate/wikiSourceProbe wired in packages/api/src/host/mcp-union.ts to updateSourceDocumentContent/hasLiveSourceDocument; KG boundary keeps no @repo/wiki import; no auto-compile; 25 MiB UTF-8 cap -> payload_too_large; response mirrors full DocumentReplaceResponse; refusals {outcome:"refused", documentId, reason, message, existingDocumentId?} and argument errorResult idiom.
+- RED observed: focused pre-implementation run exit=1, 30 failed tests (unknown tool + 19-vs-20 pins); PRESERVE passed.
+- GREEN observed: focused 11-file run exit=0, 11 files / 71 tests (after advisory refactor + S11 multibyte exact-boundary test); documents+parity regression 27 files / 176 tests; spawn suites 4 files / 16 tests. Independent verifier accepted T2.
+- Advisory fix before commit: acceptedReplacement split into writeOrRefuse + replacedResult (behavior identical, functions <=39 code lines); S11 exact-boundary multibyte test "é".repeat(CAP/2) added; scoped ESLint only the 4 pre-existing baseline max-lines-per-function errors (mcp-tools.test.ts:1, mcp-transport.test.ts:3), no new violations.
+
+### L5 — T4 closed: W1 compile wiki.pages source_identity guard (S4)
+- Commit 67c1ee4acaff7b9df15ebd2be74ca4e3d91deac2 "fix(wiki): guard compile page upsert against foreign source identity" (7 files, +475/-16).
+- Covered S#: S4. Convention: mandatory skill engineering-architecture; compiled pages write source_identity NULL (compile-owned), ingest rows own source_identity; a compiled page declaring frontmatter sources may only update a NULL row or a row owned by a declared source; in-place rewrites without sources keep previous path; foreign-owned slug preserved and compile write skipped before planning (source:foreign-owned, never naming the sensitive source identity), excluded from writtenPages/seedSlugs/source state.
+- Files: packages/wiki/src/dimensions/wiki/page-store.ts (declaredSources optional, conflictGuardSql SQL WHERE source_identity IS NULL OR source_identity = ANY(declared), writeStoredPageRow, getStoredPageSourceIdentity), page-write-sink.ts (declaredSourcesOf, createPageOwnershipGuard), page-source-seam.ts (PageSeams.pageOwnershipGuard), compiler/compile-write.ts (PageOwnershipGuard, planner skip), compiler/index.ts + compiler/seed-pages.ts (guard threaded), test/wiki-pages-compile-source-guard.test.ts (new, 9 cases).
+- RED observed: cycle 1 foreign compiled page overwrote src://alpha's row (1 failed | 5 passed); cycle 2 planner skip propagation missing (1 failed | 6 passed).
+- GREEN observed: 6-file T4 focused suite exit=0, 6 files / 38 tests (after 9th seed-guard forwarding probe added); test/compiler 30 files / 152 tests; neighbours 5 files / 25 tests; tsc --noEmit exit 0; typecheck:tests exactly the 2 base diagnostics; eslint touched files only the 4 frozen baseline findings in compiler/index.ts (no new violations). Independent verifier accepted T4.
+- Seed-guard forwarding probe: test/wiki-pages-compile-source-guard.test.ts 9th case stubs llm.callClaude (restored in finally), asserts generation.seedSlugs ["probe-allowed-seed"], then exact skip error message, blocked row unchanged, allowed row source_identity null.
+
+### L6 — T3 + T5 closed: docs/pins/prose slice (S3, S5, S9-S12 docs side)
+- Commit 3be8351bdcf214d5b53c53d0f4f34139c48457d7 "docs(kg): document replace_document and fix stale MCP prose" (16 files, +333/-160).
+- T3: documented replace_document in docs/kg-mcp.md (union 36 / KG 20, out-of-flow both transports, JSON args, filename default .md, optional reason/actor, no auto-compile + caller compile_wiki/compile-kg, full DocumentReplaceResponse incl wikiSourceUpdated/assessment?, 25 MiB UTF-8 cap payload_too_large, refusal payload vs errorResult, Class II wiki source ports via api host union, HTTP PUT unchanged), docs/mcp-payload-pins.md new exact payload/refusal pin section, docs/kg-mcp-stdio-entrypoint.md, docs/guides/mcp-agent-integration.mdx, README.md; docs/README.md inspected (no stale claim).
+- T5/W3: fixed flow-surface.ts "nine names"→twenty + NO_MCP_INGEST_GATE 20-tool truth (397 code lines, net-zero), flow-surface-out-of-flow.ts/routes/stacks.ts/routes/stacks-prose-audit.ts "exact-nineteen"→"exact-twenty", stale citations in docs/kg-mcp.md, comments/test prose 36 names, mcp-union.ts and mcp/union.ts stale comments, docker-images-check.sh comments + diagnostic strings 33/25→36. Legacy V6 docs pins updated in lockstep (36 tools/twenty), never relaxed. No doc-drift gate added (repo rule: documentation consult-only).
+- Validation: RED updated V6 pin failed 1 failed | 6 passed; GREEN 9-file pin/parity/docker/flow-surface suite exit 0, 9 files / 60 tests; follow-up 4 files / 33 tests; bash -n docker-images-check.sh exit 0; git diff --check exit 0. Independent verifier accepted T3+T5 (S3 met, S5 met).
