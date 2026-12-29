@@ -40,9 +40,10 @@ const PRE_GUIDANCE_OPEN_PROMPT =
   "predicate fits, propose your own wording instead of leaving the fact out.\n" +
   "A relation or attribute the text does not assert must NOT be emitted: do not connect an " +
   "entity to a type or property the text leaves unspecified. " +
-  'An explicitly stated denial is still a relation: emit it with polarity "negative". ' +
-  "When the text states no polarity or modality force, answer null for polarity and modality " +
-  "together instead of rounding to positive/asserted. " +
+  'An explicitly stated denial is still a relation: emit it with polarity "negative" and one ' +
+  "of the admitted modality values (asserted, possible, required or prohibited). " +
+  'A plain assertion without a hedge is polarity "positive" and modality "asserted". ' +
+  "Any admitted polarity and modality pair is accepted; never leave polarity or modality unstated. " +
   "Report entities that take part in no relation in the entities array.\n" +
   "Try to limit to the output 20 extracted triplets\n" +
   "-------\n" +
@@ -61,9 +62,10 @@ const PRE_GUIDANCE_OPEN_PROMPT_WITH_CATALOG =
   "predicate fits, propose your own wording instead of leaving the fact out.\n" +
   "A relation or attribute the text does not assert must NOT be emitted: do not connect an " +
   "entity to a type or property the text leaves unspecified. " +
-  'An explicitly stated denial is still a relation: emit it with polarity "negative". ' +
-  "When the text states no polarity or modality force, answer null for polarity and modality " +
-  "together instead of rounding to positive/asserted. " +
+  'An explicitly stated denial is still a relation: emit it with polarity "negative" and one ' +
+  "of the admitted modality values (asserted, possible, required or prohibited). " +
+  'A plain assertion without a hedge is polarity "positive" and modality "asserted". ' +
+  "Any admitted polarity and modality pair is accepted; never leave polarity or modality unstated. " +
   "Report entities that take part in no relation in the entities array.\n" +
   "Catalog (orientation only): entity types typing.Literal['ORGANIZATION', 'PERSON']; " +
   "relation types typing.Literal['WORKS_AT'].\n" +

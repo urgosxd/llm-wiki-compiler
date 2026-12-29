@@ -72,6 +72,10 @@ function pythonLiteral(values: readonly string[]): string {
  * Modelled as `KG_TOOL` with the narrowed fields widened, rather than as a fully
  * generic schema type, so the object literal below stays checked against the real
  * shape.
+ *
+ * The two relation force fields are `ForceField` — required, enumerated and
+ * non-nullable — in both the strict and the open schema; the open builder widens
+ * only the two `type` fields.
  */
 export type ToolSchema = Omit<typeof KG_TOOL, "parameters"> & {
   readonly parameters: Omit<(typeof KG_TOOL)["parameters"], "$defs"> & {
@@ -106,19 +110,26 @@ interface TypeField {
 }
 
 /**
- * One half of a relation's stated FORCE: a nullable, enumerated, described string.
+ * One half of a relation's stated FORCE: a required, enumerated, described string.
  *
- * The `null` member is load-bearing. A schema that admits only the admitted values
- * leaves a model no honest answer for a relation the text does not force, so it
- * rounds to `positive`/`asserted` and a property the text never mentioned is
- * asserted anyway. `null` is exactly what `claimForceOf` reads as "nothing stated"
- * (`core/claim-force.ts`), and the column it becomes persists NULL rather than an
- * invented affirmation.
+ * Both halves are REQUIRED and non-nullable. The schema previously admitted `null` for
+ * an unstated force, and a model that chose it was read downstream (`storedForceOf`) as a
+ * plain `positive`/`asserted` assertion: the silent default that let "no aplica a CU-08"
+ * become an affirmed edge. The honest answer for an explicitly stated denial is an
+ * explicit `negative` polarity, and for a plain assertion `positive`/`asserted`; any
+ * admitted polarity and modality pair is accepted because the parser validates each
+ * closed vocabulary and does not pair them.
+ *
+ * No coercion was added anywhere: `claimForceOf` (`core/claim-force.ts`) still reads a
+ * payload that states neither half as "no force stated", and half a pair or an unadmitted
+ * value still drops the triplet. Removing `null` from the schema and prompt removes the
+ * silent default, not LLM fallibility: the model may still mislabel a negation as
+ * positive (there is no lexical verifier).
  */
 interface ForceField {
-  readonly type: readonly ["string", "null"];
+  readonly type: "string";
   readonly description: string;
-  readonly enum: readonly (string | null)[];
+  readonly enum: readonly string[];
 }
 
 export function buildToolSchema(ontology?: Ontology): ToolSchema {
@@ -363,23 +374,28 @@ export const KG_TOOL = {
           // leaving it inside a name or a gerund where nothing can read it, and closed with an
           // `enum` so a strict provider cannot answer outside it. A non-strict provider can, which
           // is why the parser validates the value again rather than trusting the schema (S8).
+          //
+          // Both fields are required and non-nullable: the model must state the force explicitly,
+          // with `negative` for an explicit denial and `positive`/`asserted` for a plain
+          // assertion. Any admitted polarity and modality pair is accepted; the parser does not
+          // enforce a pairing. Removing `null` removes the silent default, not LLM fallibility.
           polarity: {
-            type: ["string", "null"],
-            enum: ["positive", "negative", null],
+            type: "string",
+            enum: ["positive", "negative"],
             description:
               "Whether the relation is affirmed (positive) or denied (negative) by this text. " +
-              "Use negative for 'does not require', 'must not use', 'is not part of'. " +
-              "Answer null for polarity AND modality together when the text states neither force, " +
-              "and never guess a force.",
+              "Use negative for an explicitly stated denial such as 'does not require', " +
+              "'must not use', 'is not part of'; use positive for a plain assertion. " +
+              "Any admitted polarity and modality pair is accepted.",
           },
           modality: {
-            type: ["string", "null"],
-            enum: ["asserted", "possible", "required", "prohibited", null],
+            type: "string",
+            enum: ["asserted", "possible", "required", "prohibited"],
             description:
               "How the text states the relation: asserted (it is so), possible (it may be so), " +
               "required (it must be so), prohibited (it must not be so). " +
-              "Answer null for polarity AND modality together when the text states neither force, " +
-              "and never guess a force.",
+              "A plain assertion without a hedge is asserted. " +
+              "Any admitted polarity and modality pair is accepted.",
           },
         },
         required: ["type", "polarity", "modality"],
@@ -425,24 +441,34 @@ export const KG_TOOL = {
  * Measured on c5: "The retention period for those timelines is not specified." The
  * model emitted `Written Timeline HAS Retention Period` — a PHANTOM claim the text
  * never asserted — because the schema demanded a polarity and a modality and the
- * only available shape read as an affirmation. Three sentences close that gap:
+ * only available shape read as an affirmation. Three rules close that gap without
+ * letting a silent default back in:
  *
  * - an unasserted relation or attribute is NOT knowledge, so silence is the answer;
- * - a stated denial is still a relation, so `negative` is not silence;
- * - when the text states no force, the honest answer is `null` for BOTH halves at
- *   once, because a half-stated force is refused by the parser and would cost the
- *   whole triplet.
+ * - an explicitly stated denial is still a relation: it is emitted with
+ *   `polarity: "negative"` and one of the admitted modalities (`asserted`,
+ *   `possible`, `required`, `prohibited`);
+ * - a plain assertion without a hedge is `polarity: "positive"` and
+ *   `modality: "asserted"`; any admitted pair is accepted, and polarity and modality
+ *   must never be left unstated. The old `null`/`null` answer path is gone from the
+ *   schema and the prompt.
+ *
+ * The parser still keeps its legacy tolerance (`claimForceOf` reads both-missing as no
+ * force stated), and still drops a half-stated or unadmitted force; no coercion was
+ * added. Removing the silent default does not remove LLM fallibility: the model may
+ * still mislabel a negation as positive (there is no lexical verifier).
  *
  * The departure this clause makes from the oracle's prompt is registered in
- * `packages/llmwiki-kg/odd/findings/aks-spec-conformance.md` §2d, and recorded in
- * `odd/tasks/divergence-and-absence.md` S7.
+ * `packages/llmwiki-kg/odd/findings/aks-spec-conformance.md` §2d, and the earlier
+ * absence-clause decision is recorded in `odd/tasks/divergence-and-absence.md` S7.
  */
 const ABSENCE_CLAUSE =
   "A relation or attribute the text does not assert must NOT be emitted: do not connect an " +
   "entity to a type or property the text leaves unspecified. " +
-  'An explicitly stated denial is still a relation: emit it with polarity "negative". ' +
-  "When the text states no polarity or modality force, answer null for polarity and modality " +
-  "together instead of rounding to positive/asserted. ";
+  'An explicitly stated denial is still a relation: emit it with polarity "negative" and one ' +
+  "of the admitted modality values (asserted, possible, required or prohibited). " +
+  'A plain assertion without a hedge is polarity "positive" and modality "asserted". ' +
+  "Any admitted polarity and modality pair is accepted; never leave polarity or modality unstated. ";
 
 const EXTRACTION_PROMPT_HEAD =
   "Given the following text, extract the knowledge graph according to the provided schema. " +

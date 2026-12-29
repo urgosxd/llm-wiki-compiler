@@ -243,7 +243,7 @@ Both byte-pins that observe the prompt were rewritten to the new text rather tha
 removed (`src/core/ontology-prompt.test.ts`, `src/core/extraction-graph.test.ts`),
 so the bytes stay pinned and any further edit shows up in the diff.
 
-## 2d. DIVERGENCE: the extraction prompts carry an absence clause and nullable force fields
+## 2d. DIVERGENCE: the extraction prompts carry an absence clause and explicit force fields
 
 **Severity:** none against the spec, which governs no prompt at all; a real break
 in oracle parity, made on purpose and recorded because `README.local.md:52-54`
@@ -253,36 +253,67 @@ What the model is sent, before and after, in **both** contracts
 (`EXTRACTION_PROMPT` and `OPEN_EXTRACTION_PROMPT`):
 
 ```
-# oracle, and this package before the change
+# oracle, and this package before the clause
 Given the following text, extract the knowledge graph according to the provided schema. Try to limit to the output 20 extracted triplets
 
-# this package after the change
-Given the following text, extract the knowledge graph according to the provided schema. A relation or attribute the text does not assert must NOT be emitted: do not connect an entity to a type or property the text leaves unspecified. An explicitly stated denial is still a relation: emit it with polarity "negative". When the text states no polarity or modality force, answer null for polarity and modality together instead of rounding to positive/asserted. Try to limit to the output 20 extracted triplets
+# this package after the negation guard
+Given the following text, extract the knowledge graph according to the provided schema. A relation or attribute the text does not assert must NOT be emitted: do not connect an entity to a type or property the text leaves unspecified. An explicitly stated denial is still a relation: emit it with polarity "negative" and one of the admitted modality values (asserted, possible, required or prohibited). A plain assertion without a hedge is polarity "positive" and modality "asserted". Any admitted polarity and modality pair is accepted; never leave polarity or modality unstated. Try to limit to the output 20 extracted triplets
 ```
 
 The clause is the constant `ABSENCE_CLAUSE`
-(`packages/llmwiki-kg/ts/src/core/graph-prompt.ts:439-444`), interpolated into
-`EXTRACTION_PROMPT` at `:448` and into `OPEN_EXTRACTION_PROMPT` at `:627`. The
-tool schema's two force fields become nullable in required — `polarity` at
-`:365-373`, `modality` at `:374-382`, `required` still
-`["type", "polarity", "modality"]` at `:384` — answered `null`/`null` together
-for an unstated force; columns persist NULL because `claimForceOf(null, null)`
-returns `undefined`.
+(`packages/llmwiki-kg/ts/src/core/graph-prompt.ts:465-470`), interpolated into
+`EXTRACTION_PROMPT` (`:472-474`) and into `OPEN_EXTRACTION_PROMPT` (`:745-750`).
+The tool schema's two force fields in `KG_TOOL.parameters.$defs.Relation` are
+required, non-nullable strings over their existing closed vocabularies —
+`polarity` at `:382-390`, `modality` at `:391-399`, `required` still
+`["type", "polarity", "modality"]` at `:401-402`, with `additionalProperties: false`
+and every property in `required` (OpenAI strict-mode invariants) preserved. Both
+strict (`buildToolSchema`) and open (`buildOpenToolSchema`) contracts carry the
+same relation shape and force fields.
 
-### Why
+### History: why the clause exists
 
 Measured on c5: "Every incident review requires a written timeline. The retention
 period for those timelines is not specified." The model emitted `Written Timeline
 HAS Retention Period`, a phantom claim the text never asserted: a schema that
 demanded a non-null polarity and modality left it no honest answer, so an
-unspecified property was rounded into an affirmation. Three sentences state the
-honest options — silence for an unasserted relation, `negative` for a stated
-denial, `null`/`null` together when no force is stated — and nullable force
-fields make that answer schema-legal. A `'not stated'` enum literal was rejected:
-the database CHECKs (`db/schema.sql:563,567`) and `POLARITIES`/`MODALITIES`
-(`src/core/claim-force.ts:39,42`) admit only the closed vocabularies, and the
-parser drops the whole triplet for an unadmitted force
-(`src/core/graph-parse.ts:210-217`).
+unspecified property was rounded into an affirmation. The first fix added the
+absence clause with **nullable** force fields (`null`/`null` together for an
+unstated force): columns persisted NULL because `claimForceOf(null, null)`
+returns `undefined`. A `'not stated'` enum literal was rejected: the database
+CHECKs (`db/schema.sql:563,567`) and `POLARITIES`/`MODALITIES`
+(`src/core/claim-force.ts`) admit only the closed vocabularies, and the parser
+drops the whole triplet for an unadmitted force (`src/core/graph-parse.ts`
+`readTriplet`).
+
+### The negation guard: force is now EXPLICIT
+
+That nullable schema left a silent default in place: `storedForceOf(null, null)`
+reads a stored NULL as `STATED_FORCE` (`positive`/`asserted`), so an edge the
+model emitted as `null`/`null` — for instance from "no aplica a CU-08" — was read
+downstream as an affirmed claim. The schema and prompt no longer offer it:
+
+- an explicitly stated denial is emitted as a relation with
+  `polarity: "negative"` and one of the admitted modality values (`asserted`,
+  `possible`, `required`, `prohibited`);
+- a plain assertion without a hedge is `polarity: "positive"` and
+  `modality: "asserted"`;
+- the `null` answer path is removed from both schema and prompt, and `null` is no
+  longer a member of either `type` or `enum`;
+- **any admitted polarity and modality pair is accepted**: the parser validates
+  the two closed vocabularies and does not enforce a pairing, and no pairing is
+  claimed anywhere;
+- **no coercion was added anywhere**: `claimForceOf(undefined, undefined)` and
+  `claimForceOf(null, null)` still return `undefined` and `readTriplet` still
+  keeps such a legacy payload with no force (columns persist NULL), while a
+  half-stated or unadmitted force still throws `UnadmittedForceError` and drops
+  the triplet;
+- `storedForceOf(null, null) = STATED_FORCE` and `core/claim-force.ts` are
+  untouched, no migration is needed, and served wire nullability (DTOs, payload
+  pins, `docs/mcp-payload-pins.md`) is unchanged.
+
+**Limitation:** the model may still mislabel a negation as positive (there is no
+lexical verifier); this removes the silent default, not LLM fallibility.
 
 ### Why this is not a spec violation
 
@@ -298,20 +329,24 @@ where the port follows the oracle by default.
 
 ### What this costs
 
-Every ingest uses these prompts, so the changed bytes and nullable force fields
+Every ingest uses these prompts, so the changed bytes and explicit force fields
 apply to every extraction in both contracts: the same text can yield different
-triplets and entities than the Python server would. There is a recall risk on
-stated denials — a model that over-reads `null`/`null` can drop a negative
-relation — mitigated only by the clause telling it a stated denial is still a
-relation. The behaviour on the phantom claim is not proven by any local test: the
-local suite pins the prompt bytes, the schema shape and the parse path; only the
-T4 vendor probe measures the model's behaviour.
+triplets and entities than the Python server would. The model may read an
+ambiguous sentence as an assertion or a denial differently than before, and the
+limitation above still holds — no local test proves the model's behaviour, only
+the T4 vendor probe measures it. There is also a recall risk on stated denials:
+a model that cannot express "no force" may drop such a relation or round it to
+`positive`/`asserted`; the clause names the explicit `negative` + admitted
+modality answer to avoid that.
 
 Both byte-pins that observe the strict prompt were rewritten to the new text
-rather than removed (`src/core/ontology-prompt.test.ts`,
-`src/core/open-extraction-contract.test.ts`), and
-`src/core/graph-prompt-absence.test.ts` pins the clause and the nullable force
-fields, so the bytes stay pinned and any further edit shows up in the diff.
+rather than removed (`src/core/extraction-prompt.fixture.ts`,
+`src/core/ontology-prompt.test.ts`, `src/core/open-extraction-contract.test.ts`,
+`src/core/prompt-guidance.test.ts`), the open prompt pins were rewritten in
+`src/core/open-prompt-guidance.test.ts`, and
+`src/core/graph-prompt-absence.test.ts` pins the clause, the non-nullable force
+fields in both schemas, the unchanged parse path and the legacy null tolerance,
+so the bytes stay pinned and any further edit shows up in the diff.
 
 ## 2e. DIVERGENCE: the open extraction prompt carries the same when-to-use guidance as the strict one
 

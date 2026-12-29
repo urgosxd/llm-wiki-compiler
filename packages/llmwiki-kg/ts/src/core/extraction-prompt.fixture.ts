@@ -19,7 +19,7 @@
  */
 export const DEFAULT_STRICT_EXTRACTION_PROMPT =
   [
-    "Given the following text, extract the knowledge graph according to the provided schema. A relation or attribute the text does not assert must NOT be emitted: do not connect an entity to a type or property the text leaves unspecified. An explicitly stated denial is still a relation: emit it with polarity \"negative\". When the text states no polarity or modality force, answer null for polarity and modality together instead of rounding to positive/asserted. Type guidance (when to use each declared type):",
+    "Given the following text, extract the knowledge graph according to the provided schema. A relation or attribute the text does not assert must NOT be emitted: do not connect an entity to a type or property the text leaves unspecified. An explicitly stated denial is still a relation: emit it with polarity \"negative\" and one of the admitted modality values (asserted, possible, required or prohibited). A plain assertion without a hedge is polarity \"positive\" and modality \"asserted\". Any admitted polarity and modality pair is accepted; never leave polarity or modality unstated. Type guidance (when to use each declared type):",
     "Entity types:",
     "- COMPANY: A named business or legal entity that enters contracts, employs people, or owns things.",
     "- PERSON: An individual human actor named in the document.",

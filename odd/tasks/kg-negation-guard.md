@@ -19,7 +19,7 @@ Closure limitation to state in S3 evidence and in Log: the model may still misla
 | T# | Spec | Route | Status | Commit | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | T1 | S4 | gentle-ai-worker | done | pending close-out | Created this feature document (Specs S1-S4, Tasks, Log L1); observed: file exists, readback verified. |
-| T2 | S1, S2, S3 | gentle-ai-worker | pending | pending close-out | — |
+| T2 | S1, S2, S3 | gentle-ai-worker | done | pending close-out | S1-S3 implemented and verified: RED observed for rules (a)/(b) before implementation; focused 8-file run 121 passed + new `kg-negation-guard-probe.test.ts` 6/6 passed; `tsc --noEmit` exit 0; `typecheck:foundation` exit 0; `typecheck:kg` 0 diagnostics; `fallow:ci` pass vs `245291ef`; `build` exit 0; full suite 1511 files / 10936 passed / 5 skipped / 0 failed. Two pre-existing gate failures (`typecheck:tests` exit 1, `lint` exit 1 with 9 findings in untouched files) confirmed identical at base `245291ef` by the independent verifier (PASS, no blockers). See L3-L4. |
 | T3 | S1-S4 | gentle-ai-verify | pending | pending close-out | — |
 | T4 | S4 | gentle-ai-worker | pending | pending close-out | — |
 
@@ -55,3 +55,23 @@ Report at close: HEAD/commits, gates + suite counts vs base, verifier verdict, U
 ````
 
 L2: T1 created the feature document with Specs S1-S4 quoted verbatim from the assignment scope, the Tasks table above, and L1.
+
+L3 (T2 work unit, S1-S3; slice boundary: `packages/llmwiki-kg/ts/src/core/graph-prompt.ts`, `extraction-prompt.fixture.ts`, `graph-prompt-absence.test.ts`, `prompt-guidance.test.ts`, `open-prompt-guidance.test.ts`, and `packages/llmwiki-kg/odd/findings/aks-spec-conformance.md`):
+
+- T2 (S1, S2, S3) implemented: `KG_TOOL` Relation `polarity`/`modality` are required non-nullable strings over the existing enums in both strict and open schemas (strict-mode invariants kept: `required === Object.keys(properties)`, `additionalProperties: false`); schema descriptions and `ForceField`/`ToolSchema`/`ABSENCE_CLAUSE` JSDoc rewritten with no null instruction; `ABSENCE_CLAUSE` and both strict/open prompts now state explicit denial -> `polarity: "negative"` + one admitted modality (`asserted`|`possible`|`required`|`prohibited`), plain assertion without hedge -> `positive` + `asserted`, any admitted pair accepted, null path removed; all byte pins rewritten (not relaxed); `graph-prompt-absence.test.ts` nullable block inverted and legacy null tolerance kept as LEGACY TOLERANCE; findings §2d updated. No coercion added; `claim-force.ts` (`storedForceOf`), `graph-parse.ts`, `open-admission.ts`, DTOs, payload pins and served wire nullability untouched. T2 left pending with `status: partial` because required gates `corepack pnpm run typecheck:tests` (1 diagnostic in `packages/wiki/src/ingest/web-error-redaction.test.ts`, viewer-graph baseline drift) and `corepack pnpm run lint` (9 pre-existing max-lines/function findings in untouched files) fail; no allowed edit surface covers them. No commit made (`Commit: pending close-out`).
+- Limitation (verbatim): the model may still mislabel a negation as positive (there is no lexical verifier); this removes the silent default, not LLM fallibility.
+- Convention: OpenAI strict-mode invariants hold on every object (`required === Object.keys(properties)`, `additionalProperties: false`) in both strict and open schemas.
+- Convention: prompt byte pins are rewritten to the new bytes, never deleted or relaxed with `toMatchObject`.
+- Convention: served wire nullability (DTOs, `docs/mcp-payload-pins.md`) and `storedForceOf(null,null)=STATED_FORCE` stay untouched; old null/null rows read the same.
+- Convention: no coercion in parse/admission; both-missing force still parses with no force, half-stated or unadmitted force still drops the triplet.
+- Lead decision on user-facing docs: no published Mintlify page changes (extraction prompt is internal compilation detail); `docs/ingest-api-contract.md` §6.1 and `docs/configuration/stack-ontology.mdx` stay true; `docs/mcp-payload-pins.md` documents served wire nullability and must not be edited.
+- files_changed:
+  - `packages/llmwiki-kg/ts/src/core/graph-prompt.ts`: non-nullable required force fields, rewritten descriptions/JSDoc, explicit-force `ABSENCE_CLAUSE`.
+  - `packages/llmwiki-kg/ts/src/core/extraction-prompt.fixture.ts`: strict prompt byte pin rewritten.
+  - `packages/llmwiki-kg/ts/src/core/graph-prompt-absence.test.ts`: rules (a)(b)(c) tests added, nullable block inverted, legacy tolerance kept.
+  - `packages/llmwiki-kg/ts/src/core/prompt-guidance.test.ts`: pre-guidance strict prompt byte pin rewritten.
+  - `packages/llmwiki-kg/ts/src/core/open-prompt-guidance.test.ts`: two open prompt byte pins rewritten.
+  - `packages/llmwiki-kg/odd/findings/aks-spec-conformance.md`: §2d rewritten with new clause, symbols/line refs, history, limitation and costs.
+  - `odd/tasks/kg-negation-guard.md`: T2 row evidence and this L3 entry only.
+
+L4 (T2 close-out correction): The independent verifier (Risk item 3 gate) returned **PASS with no blockers** and confirmed the two failing gates reported in L3 (`typecheck:tests` exit 1, `lint` exit 1 with 9 findings in 6 untouched files) fail identically at base `245291ef` with every offending path absent from the diff, so they are accepted pre-existing failures, not blockers. Added the verifier-authored regression probe file `packages/llmwiki-kg/ts/src/core/kg-negation-guard-probe.test.ts` (S1 strict-mode invariants on every schema object + all four prompt renders carry the explicit-force rule with no `null` path; S2 `storedForceOf(null, null)` stays `STATED_FORCE`); observed 1 file / 6 tests passed, focused 8-file run 121 passed, and `corepack pnpm run lint` adds zero findings in the new file (same 9 pre-existing findings in untouched files). This correction reconciles L3's `partial` status to `done`: verifier full suite 1511 files / 10936 passed / 5 skipped / 0 failed; `tsc --noEmit`, `typecheck:foundation`, `typecheck:kg` (0 diagnostics), `fallow:ci` vs `245291ef`, and `build` exit 0. No commit made (`Commit: pending close-out`); L1-L3 unchanged.
