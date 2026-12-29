@@ -29,12 +29,14 @@
  * `GET /stacks/:id/contradictions` serves them. This step records counts only; it does NOT
  * duplicate the prose findings DTO inside the compile job.
  *
- * ## Own deadline and explicit errors
+ * ## Timeout owned by the runner, explicit errors
  *
- * The step enforces its own injectable deadline (default 180 s, matching the orchestrator's prose
- * deadline) and answers `failed` with an explicit reason on expiry. A pass failure is no longer
- * swallowed here: it becomes `failed` with `counts.errors = 1` and the error reason, while the
- * compile-time `withProsePass` hook keeps its historical swallow for compile-kg.
+ * The prose step owns no deadline: the orchestrator resolves one per-step deadline
+ * (`compile-job-deadlines.ts`) and races this step against it, so a hung pass settles `failed`
+ * with the runner's `deadline exceeded: step 'prose' did not finish within <ms>ms` reason.
+ * A pass failure is no longer swallowed here: it becomes `failed` with `counts.errors = 1` and
+ * the error reason, while the compile-time `withProsePass` hook keeps its historical swallow for
+ * compile-kg.
  */
 import type { DatabaseHandle } from "@repo/foundation";
 import type { ProseCandidatesPort } from "@repo/foundation/prose-candidates-port";
@@ -51,9 +53,6 @@ import { proseCandidatesPortFor } from "../../../../wiki/src/dimensions/activati
 import { withTenant } from "../../../../wiki/src/dimensions/wiki/page-store.js";
 import type { CompileJobStep, CompileStepOutcome } from "./compile-job-seams.js";
 
-/** Default own deadline for the prose step in milliseconds. */
-const PROSE_DEADLINE_MS = 180_000;
-
 /** Counts reported when the engine is off and the step read nothing. */
 const ENGINE_OFF_COUNTS: Readonly<Record<string, number>> = {
   pagesEvaluated: 0,
@@ -64,10 +63,7 @@ const ENGINE_OFF_COUNTS: Readonly<Record<string, number>> = {
   errors: 0,
 };
 
-/** Unique sentinel returned when the step's deadline expires first. */
-const EXPIRED = Symbol("prose-step-deadline");
-
-/** What the prose step may inject (database, runtime, port and its own deadline). */
+/** What the prose step may inject (database, engine runtime and candidate port). */
 export interface ProseStepDeps {
   /** Database handle; defaults to the step context's handle. */
   readonly db?: DatabaseHandle;
@@ -75,8 +71,6 @@ export interface ProseStepDeps {
   readonly runtime?: ContradictionRuntime;
   /** Candidate port; defaults to the wiki-side reader over the handle. */
   readonly port?: ProseCandidatesPort;
-  /** Own deadline in milliseconds; defaults to 180_000. */
-  readonly timeoutMs?: number;
 }
 
 /** The reasons the engine runtime answered `undefined`, naming each open door. */
@@ -175,38 +169,10 @@ function unavailableOutcome(): CompileStepOutcome {
   };
 }
 
-/** The failure outcome for a step that outlived its own deadline. */
-function timeoutOutcome(deadlineMs: number): CompileStepOutcome {
-  const reason = `deadline exceeded: step 'prose' did not finish within ${deadlineMs}ms`;
-  return {
-    status: "failed",
-    summary: `prose step timed out after ${deadlineMs}ms`,
-    counts: { errors: 1 },
-    reasons: [reason],
-  };
-}
-
-/** Race one pass against its deadline, keeping late rejections from going unhandled. */
-async function withinDeadline<T>(
-  work: Promise<T>,
-  deadlineMs: number,
-): Promise<T | typeof EXPIRED> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expiry = new Promise<typeof EXPIRED>((resolve) => {
-    timer = setTimeout(() => resolve(EXPIRED), deadlineMs);
-  });
-  void work.catch(() => undefined);
-  try {
-    return await Promise.race([work, expiry]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 /**
- * Build the `prose` step: scope `"all"`, explicit engine-off skip, counted errors and own deadline.
+ * Build the `prose` step: scope `"all"`, explicit engine-off skip and counted errors.
  *
- * @param deps - Optional database handle, runtime, candidate port and deadline override.
+ * @param deps - Optional database handle, engine runtime and candidate port.
  * @returns The `prose` step seam for the compile-job orchestrator.
  */
 export function createProseStep(deps: ProseStepDeps = {}): CompileJobStep {
@@ -219,16 +185,13 @@ export function createProseStep(deps: ProseStepDeps = {}): CompileJobStep {
       const port = deps.port ?? proseCandidatesPortFor(db);
       const run: TransactionRunner = (fn) =>
         withTenant(db, context.stackId, (tx) => fn(tx as unknown as KgDatabase));
-      const work = runProseContradictionPassDetailed(
+      const settled = await runProseContradictionPassDetailed(
         run,
         context.stackId,
         port,
         PROSE_AUDIT_CHANGE_SET,
         { runtime },
       );
-      const timeoutMs = deps.timeoutMs ?? PROSE_DEADLINE_MS;
-      const settled = await withinDeadline(work, timeoutMs);
-      if (settled === EXPIRED) return timeoutOutcome(timeoutMs);
       return successOutcome(settled, runtime.config.maxPairs);
     } catch (error) {
       return failedOutcome(error);

@@ -235,7 +235,17 @@ curl -sS -X POST 'http://127.0.0.1:4173/api/compile/jobs?stackId=<id>'
 
 `CompileJobView` is `{ id, kind: "compile", stackId, source: "recompile", status, createdAt, updatedAt, steps, dimensions, lint, statusReason?, stalledSince? }`. `status` is one of `running`, `done`, `partial`, `failed`, `busy`: `running` while steps execute; `failed` when any step is `failed` or `busy`; `partial` when no step failed but one is `skipped` or `warning`; `done` otherwise. A failed or timed-out step marks the remaining steps `skipped` with reason `previous step '<name>' failed`.
 
-Each step is exactly `{ name, status, startedAt, endedAt, summary, counts, reasons }`, with `status` one of `ok`, `warning`, `skipped`, `failed`, `busy`, `running`, `queued`. Every step has its own deadline (`wiki` 300 s, `kg` 180 s, `lintKg` 60 s, `lintCorpus` 60 s, `prose` 180 s); a step that outlives it settles `failed` with `deadline exceeded: step '<name>' did not finish within <ms>ms`, and late work never moves it again.
+Each step is exactly `{ name, status, startedAt, endedAt, summary, counts, reasons }`, with `status` one of `ok`, `warning`, `skipped`, `failed`, `busy`, `running`, `queued`. Every step has its own deadline, resolved once per job from the environment with precedence programmatic override (`deps.deadlinesMs`) > env > built-in default: an absent, blank, zero, negative, fractional or non-numeric value falls back to the default.
+
+| Step | Environment variable | Default |
+| --- | --- | --- |
+| `wiki` | `LLMWIKI_COMPILE_JOB_WIKI_DEADLINE_MS` | `300000` ms (300 s) |
+| `kg` | `LLMWIKI_COMPILE_JOB_KG_DEADLINE_MS` | `600000` ms (10 min) |
+| `lintKg` | `LLMWIKI_COMPILE_JOB_LINT_KG_DEADLINE_MS` | `60000` ms (60 s) |
+| `lintCorpus` | `LLMWIKI_COMPILE_JOB_LINT_CORPUS_DEADLINE_MS` | `60000` ms (60 s) |
+| `prose` | `LLMWIKI_COMPILE_JOB_PROSE_DEADLINE_MS` | `600000` ms (10 min) |
+
+A step that outlives its deadline settles `failed` with `deadline exceeded: step '<name>' did not finish within <ms>ms`, and late work never moves it again. The job is fail-fast: the failed step marks every later step `skipped` and the job settles `failed`. There is no `AbortSignal` yet, so work in flight can keep running in the background after its step times out (named follow-up: thread an `AbortSignal` through the runner's step execution). The `prose` step carries no separate internal deadline — the runner's resolved deadline is its only timeout.
 
 `dimensions` is the same `DimensionOutcome[]` array `POST /api/compile` returns: one entry per known dimension (`wiki`, `kg`) saying whether it ran and succeeded, failed, or was skipped and why. `lint` carries `{ verdict, byDimension, findingsByDimension }`; each dimension's findings page is ordered and capped at 1000 with `truncated` and `omittedCount`, and `findings.length + omittedCount === findingCount` holds per dimension.
 

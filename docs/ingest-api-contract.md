@@ -1646,31 +1646,53 @@ unknown id because both queries bind `stack_id` inside `withTenant`.
 
 | Member | Shape |
 | --- | --- |
-| `status` | `running \| done \| failed \| busy \| partial`. `failed` when any step is `failed`/`busy`; `partial` when no step failed and one is `skipped`/`warning`; `done` otherwise (`compileJobStatusOf`, `compile-job-runner.ts:123`) |
+| `status` | `running \| done \| failed \| busy \| partial`. `failed` when any step is `failed`/`busy`; `partial` when no step failed and one is `skipped`/`warning`; `done` otherwise (`compileJobStatusOf`, `compile-job-runner.ts:119`) |
 | `steps[]` | Exactly `{name, status, startedAt, endedAt, summary, counts, reasons}` (`CompileStep`, `packages/wiki/src/services/compile-jobs/types.ts:46`), never extra keys. `name` ∈ `wiki, kg, lintKg, lintCorpus, prose` in that execution order; `status` ∈ `ok, warning, skipped, failed, busy, running, queued` |
 | `dimensions` | `readonly DimensionOutcome[]`, the same union `POST /api/compile` returns (§5.2, §9.3) |
 | `lint` | `{verdict, byDimension, findingsByDimension}`: `verdict` is `LintDecision` (`proceed \| review \| dismiss`); `byDimension[dim]` is `DimensionLintState` (`findingCount`, `findingsByThreat`, `untieredCount`, `blocked`); `findingsByDimension[dim]` is `DimensionFindingsPage` (`findings`, `truncated`, `omittedCount`), ordered and capped at `MAX_FINDINGS_PER_DIMENSION = 1000` (`lint-findings.ts:151`); the invariant `findings.length + omittedCount === findingCount` holds per dimension (`types.ts:1117-1119`) |
 | `statusReason` | `{reason, kind}` attached by the read through `withCompileJobStatus` (`status.ts:160`), never persisted. `kind: "observed"` for a failed step's reason (and for a stored `busy` status, though `409 busy` never creates a job); `kind: "derived"` for a stall or a reaped row (`describeCompileJobStatus`, `:122`) |
 | `stalledSince` | The last `updatedAt` when the job is non-terminal and silent past `LLMWIKI_INGEST_JOB_STUCK_AFTER_MS` (the shared bound `resolveIngestJobStuckAfterMs`); a reaped row's step carries `abandoned: no update since …; the process that owned it stopped` and `statusReason.kind: "derived"` |
 
-**Per-step deadlines and failure propagation.** Each step runs under its own deadline — `wiki`
-300 s, `kg` 180 s, `lintKg` 60 s, `lintCorpus` 60 s, `prose` 180 s (`STEP_DEADLINES_MS`,
-`compile-job-runner.ts:54`). Expiry settles the step `failed` with `deadline exceeded: step '<name>'
-did not finish within <ms>ms`, and late progress or settlement from the abandoned promise is
-ignored. A step that settles `failed` or `busy` marks every later step `skipped` with reason
-`previous step '<name>' failed` (`skippedSnapshot`, `:236`).
+**Per-step deadlines and failure propagation.** Each step runs under its own deadline, resolved
+once per accepted job from the same `env` the steps receive (`resolveCompileJobDeadlines`,
+`packages/api/src/host/compile-jobs/compile-job-deadlines.ts:78`, called from
+`compile-job-runner.ts:262`). Precedence is `deps.deadlinesMs` > env > built-in default: the
+programmatic `CompileJobRunnerDeps.deadlinesMs` override (`compile-job-runner.ts:67`) wins as-is
+(no re-parse), otherwise the step's variable is parsed as a trimmed positive integer, and an
+absent, blank, zero, negative, fractional or non-numeric value falls back to the default.
+
+| Step | Environment variable | Default |
+| --- | --- | --- |
+| `wiki` | `LLMWIKI_COMPILE_JOB_WIKI_DEADLINE_MS` | `300000` ms (300 s) |
+| `kg` | `LLMWIKI_COMPILE_JOB_KG_DEADLINE_MS` | `600000` ms (10 min) |
+| `lintKg` | `LLMWIKI_COMPILE_JOB_LINT_KG_DEADLINE_MS` | `60000` ms (60 s) |
+| `lintCorpus` | `LLMWIKI_COMPILE_JOB_LINT_CORPUS_DEADLINE_MS` | `60000` ms (60 s) |
+| `prose` | `LLMWIKI_COMPILE_JOB_PROSE_DEADLINE_MS` | `600000` ms (10 min) |
+
+The variable names live in `COMPILE_JOB_DEADLINE_ENV` (`compile-job-deadlines.ts:18`) and the
+defaults in `DEFAULT_COMPILE_JOB_DEADLINES_MS` (`:27`). Expiry settles the step `failed` with
+`deadline exceeded: step '<name>' did not finish within <ms>ms` (`timeoutOutcome`,
+`compile-job-runner.ts:108`), and late progress or settlement from the abandoned promise is
+ignored. The job is **fail-fast**: a step that settles `failed` or `busy` marks every later step
+`skipped` with reason `previous step '<name>' failed` (`skippedSnapshot`, `:232`), and the job
+settles `failed`, never `partial`. There is no `AbortSignal` in this fix, so abandoned in-flight
+work can keep running in the background after its step is marked failed: `runStep`
+(`compile-job-runner.ts:137-164`) races `Promise.race([work, expiry])` (`:150-163`) and abandons
+the step promise instead of cancelling it. **Named follow-up:** thread an `AbortSignal` through the
+step seam and cancel the abandoned work in `runStep` (`compile-job-runner.ts:150-163`).
 
 **The `prose` step.** Runs with scope `all` — the whole Stack (`PROSE_AUDIT_CHANGE_SET`) — the only
 compile path that does; synchronous `POST /api/compile`, `compile-kg` (§6.4) and per-document
-compile keep scope `changed`. Cost bound: at most `min(maxPairs, unique pending pairs after
-dedupe)` JEV calls, `maxPairs = 200` by default, lowered by `LLMWIKI_CONTRADICTION_MAX_PAIRS`;
-pairs whose derived finding id is already stored are skipped before billing. Engine off
-(`LLMWIKI_CONTRADICTION_ENGINE !== "1"` or empty `TYPESAFE_API_KEY`) settles the step `skipped`
-with explicit reasons naming the open door (`engineOffOutcome`, `compile-job-prose-step.ts:95`) and
-performs no candidate read and no JEV call. `createProseStep` (`:212`) records counts (pages/claims
-evaluated, findings created/updated, pairs judged/dropped by cap, errors, cost ceiling) and a
-summary; findings stay in the contradiction table served by `GET /stacks/:id/contradictions`, and
-the job never duplicates the prose findings DTO.
+compile keep scope `changed`. Cost bound: a recompile-all prose step makes at most
+`min(200, unique pending pairs after dedupe)` JEV calls (`maxPairs = 200` by default, lowered by
+`LLMWIKI_CONTRADICTION_MAX_PAIRS`); pairs whose derived finding id is already stored are skipped
+before billing. Engine off (`LLMWIKI_CONTRADICTION_ENGINE !== "1"` or empty `TYPESAFE_API_KEY`)
+settles the step `skipped` with explicit reasons naming the open door (`engineOffOutcome`,
+`compile-job-prose-step.ts:89`) and performs no candidate read and no JEV call. `createProseStep`
+(`:178`) records counts (pages/claims evaluated, findings created/updated, pairs judged/dropped by
+cap, errors, cost ceiling) and a summary; it owns no internal deadline, so its only timeout is the
+runner's `prose` deadline from the table above. Findings stay in the contradiction table served by
+`GET /stacks/:id/contradictions`, and the job never duplicates the prose findings DTO.
 
 **Retention.** No TTL, and no DELETE or retry route for compile jobs. The durable row is written on
 acceptance and mirrored on every transition; the boot reaper (`settleAbandonedJobs`,

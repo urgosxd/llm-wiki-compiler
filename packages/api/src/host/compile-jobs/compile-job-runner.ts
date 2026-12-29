@@ -10,8 +10,9 @@
  * overall status maps deterministically: any failed/busy step makes the job `failed`, any
  * skipped/warning step without a failure makes it `partial`, otherwise `done`.
  *
- * Deadlines are per step, injectable, and enforced by racing the step promise against its
- * timer: expiry marks the step `failed` with an explicit reason, ignores any late progress
+ * Deadlines are per step, resolved once per run from the run environment with programmatic
+ * overrides winning (`compile-job-deadlines.ts`), and enforced by racing the step promise against
+ * its timer: expiry marks the step `failed` with an explicit reason, ignores any late progress
  * or settlement from the abandoned promise, and lets the job finish deterministically.
  */
 import type { DatabaseHandle } from "@repo/foundation";
@@ -26,6 +27,10 @@ import type {
 } from "../../../../wiki/src/services/compile-jobs/types.js";
 import type { CompileLock } from "../../../../llmwiki-kg/ts/src/core/compile-lock.js";
 import type { CompileJobRunContext, CompileJobRunner } from "./api-compile-jobs.js";
+import {
+  resolveCompileJobDeadlines,
+  type CompileJobDeadlines,
+} from "./compile-job-deadlines.js";
 import { createKgStep, createLintKgStep } from "./compile-job-kg-steps.js";
 import { mergeCompileJobLint } from "./compile-job-kg-lint.js";
 import type {
@@ -50,15 +55,6 @@ export type {
 /** The ordered step names, in the order this orchestrator runs them (S2). */
 const STEP_NAMES: readonly CompileStepName[] = ["wiki", "kg", "lintKg", "lintCorpus", "prose"];
 
-/** Default per-step deadlines in milliseconds; every one is overridable. */
-const STEP_DEADLINES_MS: Readonly<Record<CompileStepName, number>> = {
-  wiki: 300_000,
-  kg: 180_000,
-  lintKg: 60_000,
-  lintCorpus: 60_000,
-  prose: 180_000,
-};
-
 /** What `createCompileJobRunner` may inject beyond the accepted run's context. */
 export interface CompileJobRunnerDeps {
   /** Database handle for the KG and lint steps; absent leaves those steps failing explicitly. */
@@ -67,7 +63,7 @@ export interface CompileJobRunnerDeps {
   readonly env?: NodeJS.ProcessEnv;
   /** Per-name step substitutes; omitted names keep the real default step. */
   readonly steps?: CompileJobStepOverrides;
-  /** Per-step deadline overrides in milliseconds; absent uses the built-in defaults. */
+  /** Per-step deadline overrides in milliseconds; wins over the env and the built-in defaults. */
   readonly deadlinesMs?: Partial<Record<CompileStepName, number>>;
   /** Clock used for transition timestamps; defaults to `() => new Date()`. */
   readonly now?: () => Date;
@@ -88,7 +84,7 @@ interface RunStepInput {
   readonly db?: DatabaseHandle;
   readonly env: NodeJS.ProcessEnv;
   readonly clock: () => Date;
-  readonly deadlinesMs?: Partial<Record<CompileStepName, number>>;
+  readonly deadlinesMs: CompileJobDeadlines;
   readonly publish: (progress: CompileStepProgress) => void;
 }
 
@@ -154,7 +150,7 @@ async function runStep(input: RunStepInput): Promise<CompileStepOutcome> {
   const work = Promise.resolve()
     .then(() => input.step(stepContext))
     .catch((error: unknown) => failureOutcome(input.name, error));
-  const deadlineMs = input.deadlinesMs?.[input.name] ?? STEP_DEADLINES_MS[input.name];
+  const deadlineMs = input.deadlinesMs[input.name];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry = new Promise<CompileStepOutcome>((resolve) => {
     timer = setTimeout(() => resolve(timeoutOutcome(input.name, deadlineMs)), deadlineMs);
@@ -263,6 +259,7 @@ async function runCompileJob(
 ): Promise<void> {
   const clock = deps.now ?? (() => new Date());
   const env = deps.env ?? buildIngestEnv(context.stackId);
+  const deadlinesMs = resolveCompileJobDeadlines(env, deps.deadlinesMs);
   const steps = { ...defaultSteps(deps), ...deps.steps };
   let job = context.job;
   let failed: CompileStepName | undefined;
@@ -284,7 +281,7 @@ async function runCompileJob(
       db: deps.db,
       env,
       clock,
-      deadlinesMs: deps.deadlinesMs,
+      deadlinesMs,
       publish: (progress) => commit(progressSnapshot(job, index, progress, clock().toISOString())),
     });
     if (outcome.status === "failed" || outcome.status === "busy") failed = name;

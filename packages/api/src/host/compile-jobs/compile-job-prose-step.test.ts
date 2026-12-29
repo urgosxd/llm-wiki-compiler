@@ -2,14 +2,14 @@
  * @file packages/api/src/host/compile-jobs/compile-job-prose-step.test.ts
  * @description T5/S3: the compile-job prose adapter — explicit `engineOff` skip with reason, scope
  * `"all"` for a recompile-all job, the new counters (pages/claims, created vs updated, cap drops,
- * errors), its own injectable deadline, and the unchanged contradiction table as the findings store.
+ * errors), and the unchanged contradiction table as the findings store. The step owns no deadline:
+ * the runner's resolved per-step deadline is the single timeout authority (S10).
  *
  * No vendor is called: every active runtime wraps a `ScriptedJevClient`, and every engine-off case
  * asserts the stubbed transport was never reached.
  */
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { DatabaseHandle } from "@repo/foundation";
 import type {
   ProseCandidate,
   ProseCandidatesPort,
@@ -113,22 +113,6 @@ function engineOffStep(seen: ProseCandidatesRequest[]) {
   vi.stubGlobal("fetch", fetchSpy);
   const step = createProseStep({ port: recordingPort([candidate("La regla.", "policy")], seen) });
   return { fetchSpy, step };
-}
-
-/** A context with a database handle that refuses to open a transaction. */
-function unopenedContext(env: NodeJS.ProcessEnv): CompileJobStepContext {
-  const db = {
-    transaction: () => Promise.reject(new Error("timeout case must not open a transaction")),
-  } as unknown as DatabaseHandle;
-  return {
-    root: ROOT,
-    stackId: "00000000-0000-4000-8000-000000000000",
-    jobId: "cmp_timeout_job",
-    env,
-    db,
-    now: () => new Date("2024-06-01T00:00:00.000Z"),
-    publish: () => undefined,
-  };
 }
 
 it("skips explicitly with a reason when LLMWIKI_CONTRADICTION_ENGINE is not 1", async () => {
@@ -260,19 +244,4 @@ it("reports a pass failure in reasons and counts instead of swallowing it", asyn
     expect(outcome.reasons?.[0]).toContain("provider refused");
     expect(await findingRuns(fixture)).toEqual([]);
   });
-});
-
-it("fails the step with an explicit reason when its own deadline expires", async () => {
-  const hanging: ProseCandidatesPort = { read: () => new Promise(() => undefined) };
-  const step = createProseStep({
-    runtime: runtimeFor(new ScriptedJevClient([])),
-    port: hanging,
-    timeoutMs: 10,
-  });
-
-  const expired = await step(unopenedContext({}));
-
-  expect(expired).toMatchObject({ status: "failed", counts: { errors: 1 } });
-  expect(expired.reasons?.[0]).toContain("deadline exceeded");
-  expect(expired.reasons?.[0]).toContain("10ms");
 });
