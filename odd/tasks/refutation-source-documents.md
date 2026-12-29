@@ -24,9 +24,9 @@ W4 option A (approved by Chief): additive `refutedSourceDocumentIds` on the `res
 
 | ID | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | Create this ODD contract document — done (readback verified) | gentle-ai-worker | pending close-out |
-| T2 | S1, S2, S3, S4, S5 — implement `refutedSourceDocumentIds` in `resolve_contradiction` MCP + HTTP payload (type, 5 builders, new KG read helper, prose path, tests, pins, docs) — done (focused tests green; independent verifier: Risk item 3, no blocker, S1–S5 PASS; `lint`/`typecheck:tests` pre-existing baseline drift proven identical at base 245291ef, see L3/L4) | gentle-ai-worker | pending close-out |
-| T3 | S1-S6 — independent verification (gates, full suite parity vs base, Risk item 3 verdict) | gentle-ai-verify | pending close-out |
+| T1 | Create this ODD contract document — done (readback verified) | gentle-ai-worker | 254d2aa98fc8fc416fd1dcae4f93ec4453e81fa9 |
+| T2 | S1, S2, S3, S4, S5 — implement `refutedSourceDocumentIds` in `resolve_contradiction` MCP + HTTP payload (type, 5 builders, new KG read helper, prose path, tests, pins, docs) — done (focused tests green; independent verifier: Risk item 3, no blocker, S1–S5 PASS; `lint`/`typecheck:tests` pre-existing baseline drift proven identical at base 245291ef, see L3/L4) | gentle-ai-worker | b82ef1692fa077a0d0f04dcf6a95f2dee2194da2 |
+| T3 | S1-S6 — independent verification (gates, full suite parity vs base, Risk item 3 verdict) — done (independent verifier, Risk item 3; verdict PASS, S1–S6 MET) | gentle-ai-verify | none — verification-only (verdict in L5) |
 
 ### T2 — task-level details
 
@@ -127,3 +127,15 @@ T2 work unit closed the verifier advisory: `isProseFinding` in `core/lint/contra
 Observed proof: RED before the predicate fix (1 failed | 17 passed in the new test file); GREEN after (18 passed in that file; T2 five-file focused run 5 files / 62 tests passed, DB-backed via testcontainers). Independent verifier verdict: NO BLOCKER, S1–S5 PASS, Risk item 3 verified. Documented pre-existing gate exception: `pnpm run lint` and `pnpm run typecheck:tests` fail identically at base `245291ef` on untouched files with byte-identical baselines, so they are an accepted pre-existing exception rather than a T2 defect. Gates observed this round: `pnpm exec tsc --noEmit`, `pnpm run typecheck:kg`, `pnpm exec eslint` on every touched code/test file, `FALLOW_BASE=245291ef6ae19938a0429a271e08581877a6458e pnpm run fallow:ci`, and `pnpm run fallow:kg` all pass (0 dead-code; the exported `isProseFinding` has its consumer). T2 set to done; commit remains `pending close-out` for the Lead's work-unit commit.
 
 Convention: prose detection uses the canonical `isProseFinding` predicate (exported from `core/lint/contradiction-refutation.ts`) for BOTH the prose refutation path selection and the `refutedSourceDocumentIds` document derivation, so the two cannot drift; do not duplicate its `class === "prose" || rule === "prose-contradiction"` logic.
+
+**L5 — T3 independent verification verdict (gentle-ai-verify, Risk item 3).**
+
+Verdict: VERIFIED / PASS. Per-S verification: S1–S6 all MET; no FAILED checks, no UNPROVEN checks.
+
+Gates observed exit 0: `tsc --noEmit`, `typecheck:foundation`, `typecheck:kg`, `fallow:ci`, `fallow:kg`, `build`. Two documented pre-existing exceptions, byte-identical to base `245291ef`: `typecheck:tests` exit 1 (`packages/wiki/src/ingest/web-error-redaction.test.ts`: 1 diagnostics exceeds baseline 0; `test/viewer-graph.test.ts`: diagnostics decreased from 11 to 0) and `lint` exit 1 (9 violations across 6 untouched files: `core/document-consolidation.ts`, `core/kg-events/flip-certificate.ts`, `core/kg-events/live-projection.test.ts`, `core/kg-events/verdict-writers.test.ts`, `core/source-forget.test.ts`, `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`). No touched file appears in either failure list.
+
+Full-suite parity vs base `245291ef` (gate-of-record `turbo run test --filter=//`, exit 0): 1512 files passed / 4 skipped (1516), 10949 tests passed / 5 skipped (10954), 0 failed; base was 1511 files / 4 skipped, 10930 tests / 5 skipped, 0 failed. Delta +1 file / +19 tests, fully accounted: new `mcp/resolve-contradiction-refuted-source-docs.test.ts` 18 tests + 1 added parity test in `routes/stacks-contradictions-resolve.test.ts`; skip counts unchanged.
+
+The verifier also ran 8 independent spec-derived probes in a scratch copy only (not committed), covering key order on both transports, forgotten-only attribution, HTTP 200 parity and refusal body, prose non-null/null, all refusal builders, byte-identical state after a refused refutation, the six-property inputSchema, and prose status-only (A1). Decision: the probe file is NOT committed — T2's committed tests already pin the rules; the probes stay verification evidence only.
+
+Integration note: `feat/mcp-replace-document` overlaps this branch only in `docs/kg-mcp.md` and `docs/mcp-payload-pins.md` (no code or test overlap), so integrating after it avoids doc/pin collisions. HEAD at verification: `b82ef1692fa077a0d0f04dcf6a95f2dee2194da2` on top of `254d2aa98fc8fc416fd1dcae4f93ec4453e81fa9`.
