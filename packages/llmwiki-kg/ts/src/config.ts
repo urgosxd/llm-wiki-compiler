@@ -6,6 +6,7 @@ import {
   WIKI_CHAT_MODEL_VARIABLE,
 } from "./wiki-credential-fallback.js";
 import { configuredDatabaseUrl, DEFAULT_DATABASE_URL, resolveDatabaseUrl } from "./database-url.js";
+import { EXTRACTION_MAX_TOKENS } from "./core/llm/constants.js";
 import { z } from "zod";
 
 /**
@@ -120,6 +121,55 @@ const CsvListFromEnv = z
   .optional()
   .transform((value) => csvListFromEnv(value));
 
+/** Reasoning-effort vocabulary accepted by `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT`. */
+export const EXTRACTION_REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] as const;
+export type ExtractionReasoningEffort = (typeof EXTRACTION_REASONING_EFFORTS)[number];
+
+/**
+ * Positive-integer env parser with a documented fallback.
+ *
+ * Unlike `IntegerFromEnv`, this knob is opt-in: blank or malformed values keep
+ * the extraction default instead of failing startup. Non-integers, zero,
+ * negative numbers and floats all resolve to the fallback.
+ */
+function positiveIntegerOrFallback(fallback: number) {
+  return z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim() ?? "";
+      if (!/^[+-]?\d+$/.test(trimmed)) return fallback;
+      const parsed = Number.parseInt(trimmed, 10);
+      return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+    });
+}
+
+/** Case-insensitive, trimmed reasoning-effort parser; blank means unset. */
+const ReasoningEffortFromEnv = z
+  .string()
+  .optional()
+  .transform((value, ctx) => {
+    const normalized = value?.trim().toLowerCase();
+    if (normalized === undefined || normalized === "") return undefined;
+    if ((EXTRACTION_REASONING_EFFORTS as readonly string[]).includes(normalized)) {
+      return normalized as ExtractionReasoningEffort;
+    }
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        "LLMWIKI_KG_EXTRACTION_REASONING_EFFORT must be one of " +
+        `${EXTRACTION_REASONING_EFFORTS.join(", ")}; received ${JSON.stringify(value)}`,
+    });
+    return z.NEVER;
+  });
+
 const EnvSchema = z.object({
   /**
    * The graph's connection string, resolved to its single precedence.
@@ -201,6 +251,16 @@ const EnvSchema = z.object({
     .enum(["auto", "true", "false", "TRUE", "FALSE", "AUTO"])
     .default("auto")
     .transform((value) => value.toLowerCase() as "auto" | "true" | "false"),
+
+  /**
+   * Opt-in extraction knobs, read under these exact literal names.
+   *
+   * `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` falls back to `EXTRACTION_MAX_TOKENS` for
+   * any invalid value; `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT` fails fast with a
+   * Zod issue naming the variable when it is outside the accepted vocabulary.
+   */
+  LLMWIKI_KG_EXTRACTION_MAX_TOKENS: positiveIntegerOrFallback(EXTRACTION_MAX_TOKENS),
+  LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: ReasoningEffortFromEnv,
 
   /**
    * OpenRouter provider routing block, read under these exact literal names.

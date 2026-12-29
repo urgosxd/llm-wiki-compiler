@@ -8,6 +8,7 @@
  * nothing else needs.
  */
 
+import { config } from "../../config.js";
 import {
   ANTHROPIC_VERSION,
   DEFAULT_MAX_TOKENS,
@@ -70,6 +71,7 @@ export async function complete(
     return anthropicText(body, endpoint).trim();
   }
 
+  const reasoningEffort = config.LLMWIKI_KG_EXTRACTION_REASONING_EFFORT;
   const { body } = await postJson(
     endpoint,
     { authorization: `Bearer ${apiKey}` },
@@ -77,6 +79,7 @@ export async function complete(
       model: extractionModel(),
       max_tokens: maxTokens,
       messages: [{ role: "user", content: prompt }],
+      ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
     },
   );
   return chatMessageContent(body, endpoint, maxTokens).trim();

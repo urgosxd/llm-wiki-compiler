@@ -8,7 +8,8 @@
  * changing any of them changes what the model returns.
  */
 
-import { ANTHROPIC_VERSION, EXTRACTION_MAX_TOKENS, EXTRACTION_TEMPERATURE } from "./constants.js";
+import { config } from "../../config.js";
+import { ANTHROPIC_VERSION, EXTRACTION_TEMPERATURE } from "./constants.js";
 import { extractionEndpoint, extractionModel, extractionUsesAnthropicScheme } from "./endpoints.js";
 import { LlmError } from "./errors.js";
 import { asArray, asRecord, asString, postJson } from "./json.js";
@@ -61,6 +62,7 @@ function openAiToolPayload(
 ): unknown {
   const strictSchema = strictSchemaEnabled();
   const provider = openRouterProviderBlock(endpoint);
+  const reasoningEffort = config.LLMWIKI_KG_EXTRACTION_REASONING_EFFORT;
   return {
     messages: [{ role: "user", content: prompt }],
     stream: false,
@@ -80,6 +82,7 @@ function openAiToolPayload(
     tool_choice: "required",
     parallel_tool_calls: false,
     max_tokens: maxTokens,
+    ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
     ...(provider ? { provider } : {}),
   };
 }
@@ -118,7 +121,7 @@ function openAiToolArguments(body: unknown, endpoint: string): string {
  * This reproduces the exact request `SchemaLLMPathExtractor` makes through
  * LlamaIndex's `FunctionCallingProgram`: one user message, one tool,
  * `tool_choice: "required"`, `parallel_tool_calls: false`, `temperature: 0.1`,
- * `max_tokens: 4096`, `stream: false`.
+ * `max_tokens: 4096` (or the opt-in env value), `stream: false`.
  *
  * ## Why the arguments come back as a string
  *
@@ -136,15 +139,16 @@ function openAiToolArguments(body: unknown, endpoint: string): string {
 export async function callTool(
   prompt: string,
   tool: ToolDefinition,
-  maxTokens: number = EXTRACTION_MAX_TOKENS,
+  maxTokens?: number,
 ): Promise<string> {
   const { endpoint, apiKey } = extractionEndpoint();
+  const resolvedMaxTokens = maxTokens ?? config.LLMWIKI_KG_EXTRACTION_MAX_TOKENS;
 
   if (extractionUsesAnthropicScheme()) {
     const { body } = await postJson(
       endpoint,
       { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
-      anthropicToolPayload(prompt, tool, maxTokens),
+      anthropicToolPayload(prompt, tool, resolvedMaxTokens),
     );
     return anthropicToolArguments(body, endpoint);
   }
@@ -152,7 +156,7 @@ export async function callTool(
   const { body } = await postJson(
     endpoint,
     { authorization: `Bearer ${apiKey}` },
-    openAiToolPayload(prompt, tool, maxTokens, endpoint),
+    openAiToolPayload(prompt, tool, resolvedMaxTokens, endpoint),
   );
   return openAiToolArguments(body, endpoint);
 }
