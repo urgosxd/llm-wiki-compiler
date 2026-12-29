@@ -12,6 +12,7 @@ import { config } from "../../config.js";
 import {
   ANTHROPIC_VERSION,
   DEFAULT_MAX_TOKENS,
+  TRUNCATION_FINISH_REASON,
 } from "./constants.js";
 import {
   extractionEndpoint,
@@ -20,14 +21,6 @@ import {
 } from "./endpoints.js";
 import { LlmBudgetExhaustedError, LlmError } from "./errors.js";
 import { asArray, asRecord, asString, postJson } from "./json.js";
-
-/**
- * `finish_reason` a provider sets when `max_tokens` ran out mid-answer.
- *
- * The same reason a model that never reached its answer reports, which is why the
- * budget and not the length is what a 200 with no `content` is blamed on.
- */
-const TRUNCATION_FINISH_REASON = "length";
 
 // ---------------------------------------------------------------------------
 // Plain text completion

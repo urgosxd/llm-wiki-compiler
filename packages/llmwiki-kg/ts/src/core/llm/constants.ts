@@ -20,6 +20,14 @@ export const DEFAULT_MAX_TOKENS = 1024;
 export const EXTRACTION_MAX_TOKENS = 4096;
 
 /**
+ * `finish_reason` a provider sets when `max_tokens` ran out mid-answer.
+ *
+ * Shared by `complete.ts` (empty completion) and `tool-call.ts` (no tool call
+ * written before the budget ran out) so the literal is never duplicated.
+ */
+export const TRUNCATION_FINISH_REASON = "length";
+
+/**
  * Sampling temperature LlamaIndex applies when the caller does not set one.
  *
  * Part of the request, therefore part of the contract: raising it makes the

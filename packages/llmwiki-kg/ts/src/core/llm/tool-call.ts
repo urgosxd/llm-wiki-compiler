@@ -9,9 +9,13 @@
  */
 
 import { config } from "../../config.js";
-import { ANTHROPIC_VERSION, EXTRACTION_TEMPERATURE } from "./constants.js";
+import {
+  ANTHROPIC_VERSION,
+  EXTRACTION_TEMPERATURE,
+  TRUNCATION_FINISH_REASON,
+} from "./constants.js";
 import { extractionEndpoint, extractionModel, extractionUsesAnthropicScheme } from "./endpoints.js";
-import { LlmError } from "./errors.js";
+import { LlmBudgetExhaustedError, LlmError } from "./errors.js";
 import { asArray, asRecord, asString, postJson } from "./json.js";
 import { openRouterProviderBlock } from "./openrouter-provider.js";
 import { strictSchemaEnabled } from "./strict-policy.js";
@@ -99,19 +103,67 @@ function anthropicToolArguments(body: unknown, endpoint: string): string {
   throw new LlmError(`${endpoint} response has no tool_use block`, endpoint);
 }
 
-/** Reads `choices[0].message.tool_calls[0].function.arguments`. */
-function openAiToolArguments(body: unknown, endpoint: string): string {
-  const choices = asArray(asRecord(body)?.["choices"]);
-  const message = asRecord(asRecord(choices?.[0])?.["message"]);
+/** Longest `message.content` excerpt quoted in a no-tool-call error. */
+const CONTENT_EXCERPT_LIMIT = 200;
+
+/** Trimmed non-empty string, or `undefined` when absent, blank or not a string. */
+function nonEmptyTrimmed(value: unknown): string | undefined {
+  const text = asString(value)?.trim();
+  return text === undefined || text === "" ? undefined : text;
+}
+
+/** Single-line, bounded excerpt of a string `message.content`. */
+function contentExcerpt(value: unknown): string | undefined {
+  const content = asString(value);
+  if (content === undefined) return undefined;
+  const singleLine = content.trim().replace(/\s+/g, " ");
+  return singleLine === "" ? undefined : singleLine.slice(0, CONTENT_EXCERPT_LIMIT);
+}
+
+/**
+ * The no-tool-call message: base text plus structured suffixes in fixed order
+ * (`finish_reason`, `provider`, `content`), each only when that datum exists.
+ * Never the whole body, usage, headers or request payload.
+ */
+function noToolCallMessage(
+  record: Record<string, unknown> | undefined,
+  choice: Record<string, unknown> | undefined,
+  message: Record<string, unknown> | undefined,
+  endpoint: string,
+): string {
+  const suffixes: string[] = [];
+  const finishReason = nonEmptyTrimmed(choice?.["finish_reason"]);
+  if (finishReason !== undefined) suffixes.push(`finish_reason=${finishReason}`);
+  const provider = nonEmptyTrimmed(record?.["provider"]);
+  if (provider !== undefined) suffixes.push(`provider=${provider}`);
+  const excerpt = contentExcerpt(message?.["content"]);
+  if (excerpt !== undefined) suffixes.push(`content=${excerpt}`);
+  const base = `${endpoint} response contains no tool call`;
+  return suffixes.length === 0 ? base : `${base}; ${suffixes.join("; ")}`;
+}
+
+/**
+ * Reads `choices[0].message.tool_calls[0].function.arguments`.
+ *
+ * Absent arguments with `finish_reason: "length"` mean the budget ran out
+ * before the call was written, so it raises {@link LlmBudgetExhaustedError}
+ * (not retried), mirroring `complete.ts`. A present tool call always wins.
+ */
+function openAiToolArguments(body: unknown, endpoint: string, maxTokens?: number): string {
+  const record = asRecord(body);
+  const choice = asRecord(asArray(record?.["choices"])?.[0]);
+  const message = asRecord(choice?.["message"]);
   const toolCalls = asArray(message?.["tool_calls"]);
   const firstCall = asRecord(toolCalls?.[0]);
   const args = asString(asRecord(firstCall?.["function"])?.["arguments"]);
-  if (args === undefined) {
-    // `error_on_no_tool_call=True` in Python. The extractor treats this as an
-    // empty extraction for the chunk rather than failing the document.
-    throw new LlmError(`${endpoint} response contains no tool call`, endpoint);
+  if (args !== undefined) return args;
+  // `error_on_no_tool_call=True` in Python. The extractor treats this as an
+  // empty extraction for the chunk rather than failing the document; a
+  // `length` finish is a budget defect instead, so it is not retried.
+  if (asString(choice?.["finish_reason"]) === TRUNCATION_FINISH_REASON) {
+    throw new LlmBudgetExhaustedError(endpoint, maxTokens);
   }
-  return args;
+  throw new LlmError(noToolCallMessage(record, choice, message, endpoint), endpoint);
 }
 
 /**
@@ -158,5 +210,5 @@ export async function callTool(
     { authorization: `Bearer ${apiKey}` },
     openAiToolPayload(prompt, tool, resolvedMaxTokens, endpoint),
   );
-  return openAiToolArguments(body, endpoint);
+  return openAiToolArguments(body, endpoint, resolvedMaxTokens);
 }
