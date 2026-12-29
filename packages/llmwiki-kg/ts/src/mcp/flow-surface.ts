@@ -228,7 +228,7 @@ const MEDIUM_IS_MCP_ONLY =
  * Why the graph dimension serves no MCP tool for ingest or compile.
  *
  * The reason is WHERE the decision lives, not the absence of one. `MCP_TOOLS`
- * (packages/llmwiki-kg/ts/src/mcp/tools.ts) carries nine names and none of them ingests, because an
+ * (packages/llmwiki-kg/ts/src/mcp/tools.ts) carries twenty names and none ingests a source or compiles, because an
  * MCP client drives the flow through the wiki's `ingest_source`, which writes through the configured
  * dimensions (packages/api/src/host/server.ts composes that port). The graph's own ingest and
  * compile routes (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the
@@ -241,20 +241,20 @@ const MEDIUM_IS_MCP_ONLY =
  * declared here so it is not mistaken for a missing tool.
  */
 const NO_MCP_INGEST_GATE =
-  "The graph dimension registers no MCP ingest tool: every name in MCP_TOOLS" +
-  " (packages/llmwiki-kg/ts/src/mcp/tools.ts) is a query, inspection, lint, reader, resolver or" +
-  " maintenance tool (query_stack, traverse_stack, get_entities, list_stacks, lint_kg," +
-  " accept_finding, list_findings, graph_health, kg_maintenance, list_link_candidates," +
-  " list_contradictions and resolve_contradiction), and ingest" +
-  " arrives over MCP through the wiki's ingest_source, which writes through the configured" +
-  " dimensions port (packages/api/src/host/server.ts). The graph's ingest and compile routes" +
-  " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the indexer's own phases," +
-  " and the compile route's verdict gate" +
-  " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) reads the Stack's lint verdict over" +
-  " the graph the compile just produced, inside the same transaction as that write, and refuses a" +
-  " review verdict by throwing out of it, so the write is rolled back and nothing is written while" +
-  " the extraction has already been paid for. That gate has no MCP twin because an MCP client" +
-  " ingests through the dimensions port instead of those routes.";
+  "The graph dimension registers no MCP ingest or compile tool: every name in MCP_TOOLS" +
+  " (packages/llmwiki-kg/ts/src/mcp/tools.ts) works on the graph API or stored rows: query_stack, traverse_stack," +
+  " get_entities, list_stacks, lint_kg, accept_finding, list_findings, graph_health, kg_maintenance, list_link_candidates," +
+  " list_contradictions, list_contradiction_verdicts, resolve_contradiction, list_contradiction_blocks," +
+  " resolve_contradiction_block, contradiction_veracity, retire_relationship, supersede_relationship," +
+  " supersede_document and replace_document; none ingests a source or compiles a Stack. A replacement re-extracts and reconciles" +
+  " its own document through the PUT's core, but page and graph compile stay on the routes below. Ingest arrives over MCP" +
+  " through the wiki's ingest_source, which writes through the configured dimensions port" +
+  " (packages/api/src/host/server.ts). The graph's ingest and compile routes" +
+  " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the indexer's own phases, and the" +
+  " compile route's verdict gate (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) reads the Stack's" +
+  " lint verdict over the graph the compile just produced, inside the same transaction as that write, and refuses" +
+  " a review verdict by throwing out of it so the write is rolled back and nothing is written while the extraction" +
+  " was already paid for. That gate has no MCP twin because an MCP client ingests through the dimensions port instead of those routes.";
 
 /**
  * Why the graph dimension has no resolution store to list, justify or reject against.

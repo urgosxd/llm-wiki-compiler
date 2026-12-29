@@ -252,8 +252,8 @@ it("V6 — nineteen kinds, twenty tools, one writer row and the docs pins agree"
   expect(pins).toContain('{ outcome: "refused", documentId, reason, message }');
   const guide = docText("kg-mcp.md");
   expect(guide).toContain("#### `supersede_document`");
-  expect(guide).toContain("35 tools");
-  expect(guide).toContain("nineteen");
+  expect(guide).toContain("36 tools");
+  expect(guide).toContain("twenty");
 });
 
 it("V6 — neither new production file holds a forbidden mutation shape", () => {

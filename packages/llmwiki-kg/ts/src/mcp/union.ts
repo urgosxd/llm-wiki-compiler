@@ -48,7 +48,7 @@ import { MCP_TOOLS } from "./tools.js";
  * The registry name this package does NOT bring to a shared surface.
  *
  * A decision, not an omission: see this file's header. It is also the reason a union
- * surface advertises 17 names instead of 18 — one `list_stacks`, answered by the wiki.
+ * surface gains 19 graph names instead of 20 — one `list_stacks`, answered by the wiki.
  */
 export const UNION_YIELDS_TO_WIKI = "list_stacks";
 

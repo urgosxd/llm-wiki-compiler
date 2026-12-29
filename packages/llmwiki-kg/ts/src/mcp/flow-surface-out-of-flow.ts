@@ -213,7 +213,7 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       "The explicit whole-Stack prose backfill audit" +
       " (packages/llmwiki-kg/ts/src/routes/stacks-prose-audit.ts): runs the prose pass over every" +
       " wiki page claim of one Stack against its cited source spans, an explicit audit rather than a" +
-      " step of the ingest-to-findings flow, and it has no MCP twin — the exact-nineteen tool" +
+      " step of the ingest-to-findings flow, and it has no MCP twin — the exact-twenty tool" +
       " registry stays untouched.",
   },
   {

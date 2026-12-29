@@ -714,7 +714,7 @@ export function createStacksRouter(
   router.get("/:stackId/contradictions", deps.wrap(listStackContradictions));
   router.post("/:stackId/contradictions/:findingId/resolve", deps.wrap(resolveStackContradiction));
   // The explicit whole-Stack prose backfill audit: the prose pass imported and its own summary
-  // served, with no MCP twin (the exact-nineteen tool registry stays untouched). Registered WITHOUT
+  // served, with no MCP twin (the exact-twenty tool registry stays untouched). Registered WITHOUT
   // `deps.wrap`: the billed pass must run with no transaction open, so it uses the bounded runner.
   router.post("/:stackId/contradictions/prose-audit", createProseAuditHandler({ run: deps.run, port: proseCandidates }));
   // The EVALUATIONS those findings were concluded from: one row per candidate the engine was billed

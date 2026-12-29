@@ -117,10 +117,10 @@ export interface UnionServerOptions extends ServerOptions {
   /**
    * Whether the graph tools are part of the inventory. Absent means YES, the union.
    *
-   * `false` is how `host --no-graph` says "this deployment has no graph surface": the five graph
-   * tools are then NOT registered, so they cannot be advertised, and no caller can reach a tool
-   * whose only route this process does not mount. The default is the union, so a caller that says
-   * nothing keeps the 19-name surface this feature exists to serve.
+   * `false` is how `host --no-graph` says "this deployment has no graph surface": the graph
+   * tools are then NOT registered, so no graph-only name can be advertised (the wiki still answers
+   * `list_stacks`), and no caller can reach a tool whose only route this process does not mount.
+   * The default is the union, so a caller that says nothing keeps the 36-name surface.
    */
   readonly includeGraph?: boolean;
 }

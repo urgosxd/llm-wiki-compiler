@@ -25,8 +25,8 @@
 #     is mandatory rather than defaulted;
 #   * root image, `serve` mode — one MCP SESSION over ONE stdin (`initialize`, its
 #     `initialized` notification, then `tools/list`) reaches a live server that names
-#     itself `llmwiki`, advertises exactly the 30 union tool names (the wiki's 16 plus the
-#     fifteen the graph contributes, with `list_stacks` counted once because it exists in
+#     itself `llmwiki`, advertises exactly the 36 union tool names (the wiki's 17 plus the
+#     twenty the graph contributes, with `list_stacks` counted once because it exists in
 #     both surfaces) and exits 0 when stdin closes. That last assertion is the requirement
 #     feature exists for, turned into a gate on the BUILT image rather than on `src`;
 #   * KG reference recipe — its own `/health` answers 200 with the oracle's body.
@@ -227,7 +227,7 @@ assert_http() {
   fi
 }
 
-# Assert the union `tools/list` reply carries EXACTLY the 33 recorded names, in both
+# Assert the union `tools/list` reply carries EXACTLY the 36 recorded names, in both
 # directions: nothing recorded may be absent, and nothing served may be unrecorded.
 #
 # The second direction is the whole point. A loop that only walks the list proves the
@@ -276,13 +276,13 @@ assert_union_tools_list() {
   missing="$(LC_ALL=C comm -23 "$expected" "$served" | tr '\n' ' ')"
   unexpected="$(LC_ALL=C comm -13 "$expected" "$served" | tr '\n' ' ')"
   if [ -n "$missing" ]; then
-    fail "root serve mode: tools/list advertises all 33 union tool names" \
+    fail "root serve mode: tools/list advertises all 36 union tool names" \
       "one tool per name, for all of: ${UNION_TOOL_NAMES[*]}" \
       "recorded but served nowhere: ${missing}"
   fi
   if [ -n "$unexpected" ]; then
     fail "root serve mode: tools/list advertises nothing the record omits" \
-      'exactly the 33 recorded names, no others' \
+      'exactly the 36 recorded names, no others' \
       "served but unrecorded: ${unexpected}"
   fi
   count="$(grep -o '"name":"list_stacks"' "$tools_dump" | wc -l | tr -d ' ')" || count=0
@@ -290,7 +290,7 @@ assert_union_tools_list() {
     fail "root serve mode: list_stacks is advertised exactly once" \
       '1 occurrence of "name":"list_stacks"' "${count} occurrences"
   fi
-  note "  tools/list: exactly the 33 recorded union names served, list_stacks exactly once"
+  note "  tools/list: exactly the 36 recorded union names served, list_stacks exactly once"
 }
 
 check_root_host_mode() {
@@ -392,4 +392,4 @@ check_root_host_mode
 check_root_serve_mode
 check_kg_image
 print_summary
-note "OK: the published image builds, runs, and advertises exactly the 25 recorded union tools; the KG reference recipe still builds and boots."
+note "OK: the published image builds, runs, and advertises exactly the 36 recorded union tools; the KG reference recipe still builds and boots."

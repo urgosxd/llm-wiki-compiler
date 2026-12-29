@@ -2,7 +2,7 @@
  * @file packages/llmwiki-kg/ts/src/routes/stacks-prose-audit.ts
  * @description The explicit whole-Stack prose backfill audit: `POST
  * /stacks/:stackId/contradictions/prose-audit`. The handler imports the prose pass and serves its
- * own answer — nothing here composes a payload, and there is no MCP twin (the exact-nineteen tool
+ * own answer — nothing here composes a payload, and there is no MCP twin (the exact-twenty tool
  * registry is untouched; the flow-surface register declares the route out of flow).
  *
  * ## Why this is an explicit audit and not a second trigger

@@ -590,6 +590,89 @@ A refusal payload is `{ outcome: "refused", documentId, reason, message }` — a
 a forgotten row (`forgotten_at is not null`) and a `documentId` that is not a uuid, which is
 answered before any query so raw SQL never leaks as an internal error.
 
+## The `replace_document` payload and refusal contract
+
+`replace_document` is the MCP twin of `PUT /stacks/:stackId/documents/:documentId` and calls the
+SAME shared core (`routes/documents/replace-core.ts`), so its accepted body and its refusal
+vocabulary are the PUT's own rather than a second contract. Two things are MCP-only and therefore
+pinned here: the JSON argument translation (including the 25 MiB content cap) and the refusal
+envelope shape.
+
+**The accepted body is the complete `DocumentReplaceResponse` in its declared key order:**
+
+```text
+{ documentId, sourceHash, chunks, retiredEdges, wikiSourceUpdated, wikiSource, assessment? }
+```
+
+Do not add `filename`, `storagePath`, `reason` or `actor` to it, and do not reorder its keys:
+`documentId` is the SAME id the caller named (a replacement never mints a second document),
+`sourceHash` is the SHA-256 of the stored bytes, `chunks` is the chunk count the body reports,
+and `retiredEdges` is the relationships this act retired in the reconciliation's order (`[]` on
+most answers). `wikiSource` is the tri-state `updated | not_linked | unchanged`, and
+`wikiSourceUpdated` stays beside it as a boolean that is ALWAYS `wikiSource === "updated"` — an
+earlier contract named it, and it is not redundant for a client that already branches on it.
+`unchanged` is the same-hash no-op alone: it runs no provider, retires nothing and reports the
+current stored chunk count.
+
+**`assessment` is OPTIONAL and LAST.** It is present only when the Class II post-commit step
+measured something, and its own optional fields keep the absence-means-unknown rule: `status` is
+`succeeded` or `failed`, `findingsCreated` is absent when no engine ran (never `0` for a
+measurement nobody took), and `error` appears only on the `failed` arm. The same-hash no-op — which
+runs neither the assessment nor the classification — and a deployment that configured neither
+runtime omit the member entirely, keeping the body byte-identical to the one earlier clients were
+built against. Do not make it required, and do not default `findingsCreated` to zero.
+
+**The refusal payload is a domain answer, not an `isError` argument error:**
+
+```text
+{ outcome: "refused", documentId, reason, message }        (isError unset)
+```
+
+plus `existingDocumentId` on `hash_conflict` ALONE. `reason` is the PUT's machine token — one of
+`stack_not_found`, `document_not_found`, `already_superseded`, `extension_mismatch`,
+`hash_conflict`, `source_not_updatable`, `invalid_file`, `payload_too_large` or
+`provider_unavailable` — and `message` is the PUT's own `detail` sentence for that refusal. Do not
+rename `message` to `detail`, do not add `existingDocumentId` to any other refusal, and do not
+collapse the argument errors into this shape: a missing, non-string or blank argument is an
+`isError: true` result naming the field (`Error: '<field>' must be provided.` / `must be a
+string.` / `must not be blank.`). A non-UUID `documentId` answers `document_not_found` before any
+query, as `supersede_document` does. An empty `content` string is a valid argument shape whose
+refusal is the shared core's `invalid_file` (`Uploaded file is empty`).
+
+**`payload_too_large` is measured over UTF-8 bytes against 25 MiB.** The UI's BFF refuses
+uploads above 25 MiB with `payload_too_large`; the MCP tool has no BFF, so it enforces the same cap
+itself on the UTF-8 bytes of `content` (`MCP_REPLACE_MAX_BYTES = 25 * 1024 * 1024` in
+`packages/llmwiki-kg/ts/src/mcp/replace-document.ts`) and answers `payload_too_large` with the PUT
+detail `File exceeds 26214400 byte limit` before any query. Exactly 25 MiB of ASCII and exactly
+25 MiB of multibyte UTF-8 both pass the cap and reach the core, because the bound is on bytes and
+not on JavaScript string length. The engine's own upload bound for the HTTP route stays 50 MiB;
+the MCP cap is additive and the HTTP PUT contract is unchanged.
+
+**`filename` is extension classification only; `reason` and `actor` default to the route's act.**
+Omitting `filename` means the `.md` extension (normalised like HTTP, so `.MD` and `.markdown` count
+as `.md`); a supplied name is classified the same way and never rewrites the stored filename or
+`storage_path`. When `reason` / `actor` are omitted, the reconciliation events record
+`source_replaced` / `documents-api`; when supplied, they record the caller's values verbatim, with
+`actor` PROVIDED, NOT VERIFIED.
+
+**The tool does NOT auto-compile.** It performs the replacement, re-chunk, re-extract, graph
+reconciliation and live wiki corpus update and stops: no page compile and no graph compile runs.
+Like the UI, the caller runs `compile_wiki` (wiki MCP) or the compile-kg route afterwards when the
+compiled view should follow. No response key reports a compile, and the tool description says so.
+
+**Every exact pin on the shape carries the real values, and none was relaxed.**
+`packages/llmwiki-kg/ts/src/mcp/replace-document.test.ts` pins the exact key order and the whole
+accepted body, the same-hash no-op body (`wikiSource: "unchanged"`), and the default and
+overridden `reason`/`actor` retirement events; `packages/llmwiki-kg/ts/src/mcp/replace-document-class2.test.ts`
+pins the Class II body, the exact refusal payloads and the rollback;
+`packages/llmwiki-kg/ts/src/mcp/replace-document-refusals.test.ts` pins every argument error, every
+domain refusal payload with its stored world unchanged, and the 25 MiB boundary;
+`packages/llmwiki-kg/ts/src/routes/documents/replace-core-put-parity.test.ts` pins that the HTTP
+PUT body and key order are unchanged; and `packages/api/src/host/mcp-replace-document.test.ts` pins
+the one-image union wiring that updates `wiki.source_documents` and answers `updated` with no
+auto-compile. The assertions are `toEqual` on the whole payload — no `toMatchObject`,
+`objectContaining` or `expect.any()` on these shapes.
+
 ## A refuted finding names its retired edges, and a refusal never closes a block
 
 `list_contradictions` and its HTTP twin `GET /stacks/:stackId/contradictions` serve the finding DTO

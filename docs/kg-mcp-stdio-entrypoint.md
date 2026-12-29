@@ -1,7 +1,7 @@
 # `serve` and the graph tools: the argument this page used to make, and what is true now
 
 Maintainer reference. This page is repo-facing (plain `.md`, not on the Mintlify site) and
-used to argue that the KG's five MCP tools had no `serve`-style stdio entrypoint and did not
+used to argue that the graph's MCP tools had no `serve`-style stdio entrypoint and did not
 need one. **That argument is obsolete.** The one published image's `serve` mode — the
 container's DEFAULT mode — serves those tools from a loopback listener it binds itself.
 
@@ -11,41 +11,43 @@ are labelled as measurements.
 ## The current shape, in one paragraph
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
-`docker/entry.sh:104`) starts the **union** server: the wiki's 16 tools plus
-`query_stack`, `traverse_stack`, `get_entities`, `lint_kg` and `accept_finding`, with
-`list_stacks` advertised once
-(`packages/api/src/host/mcp-union.ts:93`). Four of the graph tools are HTTP clients of a
-graph API rather than database clients
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`); the last two, `lint_kg` and
-`accept_finding`, read stored rows through the package's own handle instead
-(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:196-197`), so the listener below is bound for the
-four and those two would answer without it. Because those four need a server to talk to, the
-same process binds the smallest listener that can answer them: `startGraphListener`
-(`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on `127.0.0.1`
-with an OS-assigned port (`:229`, `:247`) and dispatches **only** `/aks/v1`
-(`packages/api/src/host/mcp-union.ts:184`, predicate at `:192-196`). The bound address is
+`docker/entry.sh:104`) starts the **union** server: the wiki's 17 tools plus the graph's
+twenty, with `list_stacks` advertised once — **36 names** in all
+(`packages/api/src/host/mcp-union.ts:137`, `createUnionMcpServer`). Four of the graph tools
+are HTTP clients of a graph API rather than database clients
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:365-369`): `query_stack`, `traverse_stack`,
+`get_entities`, and the graph's own `list_stacks`, which the union yields to the wiki
+implementation. The other sixteen work on the Stack's stored rows through the package's own
+handle instead — the readers, resolvers, override acts and `replace_document` among them — so
+the listener below is bound for the four and the stored-row tools answer without it. Because
+those four need a server to talk to, the same process binds the smallest listener that can
+answer them: `startGraphListener`
+(`packages/api/src/host/mcp-union.ts:369-393`) mounts `createApp()` alone on `127.0.0.1`
+with an OS-assigned port (`:378`, `:396`) and dispatches **only** `/aks/v1`
+(`packages/api/src/host/mcp-union.ts:333`, predicate at `:341-344`). The bound address is
 announced on **stderr** as `[kg] serving the graph tools from http://127.0.0.1:<port>`
-(`packages/api/src/main.ts:423`), and the listener is closed when the session ends
-(`packages/api/src/host/mcp-union.ts:128-148`), so `serve` still exits 0 when its client
+(`packages/api/src/main.ts:432`), and the listener is closed when the session ends
+(`packages/api/src/host/mcp-union.ts:288-290`), so `serve` still exits 0 when its client
 closes stdin.
 
 ## Why the handlers are the reason, not the transport
 
 Four of the handlers reach data over HTTP, not through a database client.
-`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169` declares their entire dependency
+`packages/llmwiki-kg/ts/src/mcp/handlers.ts:365-369` declares their entire dependency
 surface — `baseUrl`, `apiKey`, `fetchImpl` — with no pool and no database handle. Defaults
 are in `packages/llmwiki-kg/ts/src/mcp/config.ts:10-14`: `AKS_BASE_URL` is a loopback HTTP
 base URL on port 8000, `AKS_API_KEY` an empty, trimmed string.
 
 Each of those four makes exactly one HTTP request: `list_stacks` a `GET ${deps.baseUrl}/stacks`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:369`), `query_stack` a
-`POST ${deps.baseUrl}/aks/v1/context`, and likewise `traverse_stack` and `get_entities`
-(`:279`, `:324`). No SQL statement and no database module call appears in any of the four.
-`lint_kg` is the exception and the reason this section is about four handlers and not five:
-it imports the package's pool and the lint's aggregate entry point directly
-(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:86`, `:91`) and runs every statement the lint issues
-itself, which is why it needs neither `AKS_BASE_URL` nor the listener that is bound for the
-other four.
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:685`), `query_stack` a
+`POST ${deps.baseUrl}/aks/v1/context` (`:548`), and likewise `traverse_stack` (`:620`) and
+`get_entities` (`:652`). No SQL statement and no database module call appears in any of the four.
+`lint_kg` is not one of these four: it imports the package's pool and the lint's aggregate entry
+point directly (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:98`, `:104`) and runs every statement
+the lint issues itself, which is why it needs neither `AKS_BASE_URL` nor the listener that is
+bound for the other four. The other fifteen stored-row tools beside it work the same way — through
+the package's own handle (`db.ts`) or their own module — so the listener exists for the four HTTP
+clients alone.
 
 That fact used to be the argument *against* a stdio entrypoint: a launcher for a client
 needs a server to talk to, and the client would have to find one. It is now the argument
@@ -55,8 +57,8 @@ so the address is a port this process just bound, not a deployment invariant.
 Two properties make that safe rather than clever:
 
 - **An operator's `AKS_BASE_URL` still wins, and nothing is bound.**
-  `configuredKgBaseUrl` (`packages/api/src/host/mcp-union.ts:156`) is the single reader of
-  that rule and `selfServedKgBaseUrl` (`:175-183`) refuses to answer when it is set.
+  `configuredKgBaseUrl` (`packages/api/src/host/mcp-union.ts:305`) is the single reader of
+  that rule and `selfServedKgBaseUrl` (`:324-330`) refuses to answer when it is set.
 - **The listener serves the tool surface only.** The graph app's write routes
   (`/documents`, `/ingest`, `/synthesize`, `POST /stacks`) are not published on a port
   `serve` opened on its own initiative; `/aks/v1` is the only prefix that is dispatched.
@@ -77,7 +79,8 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — six tools where the image already answers 21 — so it stays where it is.
+surface — the graph registry's twenty tools where the image already answers 36 — so it stays
+where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
 page said the compiled graph server "already ships in the image" and cited
@@ -156,8 +159,8 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Options considered and rejected, kept because the reasoning still holds
 
 **A — wire a subcommand to the existing `runStdio()`.** Rejected: it would ship a narrower
-stdio surface (five tools) beside the one `serve` already provides (21), and imply a service
-dependency had been removed when it had only been relocated.
+stdio surface (the graph registry's twenty tools) beside the one `serve` already provides (36), and
+imply a service dependency had been removed when it had only been relocated.
 
 **B — an in-process fetch adapter**, so stdio dispatches into the app without a socket.
 Not needed: `serve` binds a loopback socket for exactly that purpose, and the socket is the
@@ -170,7 +173,7 @@ would rewrite shared handler code the reference composition's `/mcp` mount depen
 
 No: there is no network surface for the guard to protect. The distinction that matters and is
 easy to confuse: the `apiKey` in `McpDependencies`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`) is an **outbound** credential the
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:365-369`) is an **outbound** credential the
 handlers send to the REST API as an `X-API-Key` header
 (`packages/llmwiki-kg/ts/src/mcp/config.ts:23-24`), while the **inbound** guard on the
 streamable-HTTP `/mcp` is the graph's `X-API-Key` policy, enforced before any body is parsed
