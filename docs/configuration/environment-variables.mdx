@@ -368,6 +368,52 @@ A detect-only run reports the same numbers without sending anything, including w
 they fit the cap: `kg:dry-run(4 chunks, 0 entities, would send 4 chat requests, 1 embedding
 request, within the 1000 request cap)`.
 
+### Extraction request budget and reasoning
+
+The `kg` dimension's extraction tool call sends `max_tokens` per chunk. Two opt-in
+variables tune that call without changing any default: with neither set,
+extraction requests `4096` tokens and sends no `reasoning_effort`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` | `4096` | `max_tokens` for the `kg` extraction tool call. A positive whole number; unset, blank, or any invalid value (non-numeric, zero, negative, fractional, out of safe-integer range) falls back to `4096`. Precedence is an explicit `maxTokens` argument to `callTool` > this variable > `4096`. Applies on both extraction schemes (OpenAI-compatible and Anthropic). `complete()` keeps its own limit (`1024`) and does not read this variable |
+| `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT` | *(unset)* | Sets a top-level `reasoning_effort` field to `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` (trimmed, case-insensitive). Unset or blank means unset and emits no key. Sent only when set, on both OpenAI-scheme `kg` paths: the extraction tool call and `complete()`. Never sent on Anthropic. Any other non-enum value is a configuration error naming the variable and stopping the run before any request |
+
+Both OpenAI-scheme response readers separate an output-budget failure from an
+unknown provider failure. A response with `finish_reason: "length"` and no tool
+call (or no content on the completion path) raises the budget-exhausted error
+instead of being retried. A no-tool-call response without that finish reason stays
+a transient failure retried up to three times, and its error message keeps the
+base text while appending `finish_reason`, `provider`, and a single-line excerpt of
+`message.content` (up to 200 characters) when each is present.
+
+<Warning>
+  A top-level `reasoning_effort` is not accepted by every OpenRouter model or
+  upstream provider: some reject the request and others ignore the field. llmwiki
+  sends only the top-level field and never a nested `reasoning` object. If a model
+  rejects it, leave `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT` unset and adjust
+  `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` instead. This variable is separate from
+  `LLMWIKI_OPENAI_REASONING_EFFORT`, which configures the wiki dimension's own
+  OpenAI-compatible client.
+</Warning>
+
+When extraction still fails on the output budget, raise
+`LLMWIKI_KG_EXTRACTION_MAX_TOKENS` and, if the model accepts it, set
+`LLMWIKI_KG_EXTRACTION_REASONING_EFFORT`:
+
+```bash
+LLMWIKI_KG_EXTRACTION_MAX_TOKENS=8192
+LLMWIKI_KG_EXTRACTION_REASONING_EFFORT=low
+```
+
+Deploy a build that includes the current code - rebuild the container image or
+compiled `dist` - and recompile the wiki to verify the change. Routing constraints
+for OpenRouter live in [OpenRouter provider routing](#openrouter-provider-routing):
+set `LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS=true`,
+`LLMWIKI_OPENROUTER_ALLOW_FALLBACKS=false`, and one of `LLMWIKI_OPENROUTER_ONLY`
+or `LLMWIKI_OPENROUTER_PROVIDER_ORDER` so extraction stays on providers that
+support `tool_choice: "required"`.
+
 ### KG classification (JEV)
 
 Classification is optional. These variables configure the System One classifier
@@ -701,6 +747,48 @@ Malformed JSON, non-object values, and overrides of `model`, `messages`, `tools`
 and reasoning settings for those limits. Required tool selection remains in
 place because extraction depends on structured arguments, not optional prose.
 
+### OpenRouter provider routing
+
+OpenRouter routes a request across upstream providers unless you constrain it, and
+some of those providers ignore `tool_choice: "required"` and answer HTTP 200 with
+no tool call. The `kg` dimension's extraction tool call accepts an optional
+`provider` request body block for that reason. It is sent **only** when the
+resolved extraction endpoint's hostname is exactly `openrouter.ai` on the
+OpenAI-compatible path - never for Anthropic, never for another OpenAI-compatible
+host, and never for an unparseable URL. When none of these variables is set, or
+the host is not OpenRouter, the request body is byte-identical to a deployment
+that never sets them: there are no routing defaults.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLMWIKI_OPENROUTER_ONLY` | *(unset)* | Comma-separated provider list sent as `provider.only`. Entries are trimmed, blank entries are dropped, and duplicates collapse to one entry. Unset, empty, or comma-only means unset. Mutually exclusive with `LLMWIKI_OPENROUTER_PROVIDER_ORDER`: setting both fails configuration before any request with an error naming both variables |
+| `LLMWIKI_OPENROUTER_PROVIDER_ORDER` | *(unset)* | Comma-separated provider preference list sent as `provider.order`, parsed the same way as `LLMWIKI_OPENROUTER_ONLY`. Mutually exclusive with it |
+| `LLMWIKI_OPENROUTER_ALLOW_FALLBACKS` | *(unset)* | Boolean sent as `provider.allow_fallbacks`. Accepts `1`, `true`, `yes`, `on` for true and `0`, `false`, `no`, `off` for false, trimmed and case-insensitive. Unset or blank is omitted; an explicit `false` is sent. Any other value is a configuration error naming the variable |
+| `LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS` | *(unset)* | Boolean sent as `provider.require_parameters`, parsed the same way as `LLMWIKI_OPENROUTER_ALLOW_FALLBACKS`. Set it to true so OpenRouter skips providers that do not support every parameter in the request, including `tool_choice: "required"` |
+
+The `provider` object carries only the keys you configured. Configuration is
+parsed at startup: an invalid boolean or both `LLMWIKI_OPENROUTER_ONLY` and
+`LLMWIKI_OPENROUTER_PROVIDER_ORDER` fail before any request is sent.
+
+Set the routing that keeps extraction on providers supporting required tool calls:
+
+```bash
+LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS=true
+LLMWIKI_OPENROUTER_ALLOW_FALLBACKS=false
+LLMWIKI_OPENROUTER_ONLY=deepinfra,cohere
+```
+
+Never set `LLMWIKI_OPENROUTER_ONLY` and `LLMWIKI_OPENROUTER_PROVIDER_ORDER`
+together; choose one constraint, such as
+`LLMWIKI_OPENROUTER_PROVIDER_ORDER=deepinfra,cohere`.
+
+After changing these variables, deploy a build that includes the current code -
+rebuild the container image or compiled `dist` - and recompile the wiki so the `kg`
+step runs again. The routing block applies to extraction requests only; it does
+not change embeddings or other chat calls. The `kg` extraction output budget and
+reasoning settings are in
+[Extraction request budget and reasoning](#extraction-request-budget-and-reasoning).
+
 ## Output
 
 | Variable | Default | Description |
@@ -754,6 +842,15 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 # Optional: grant trust-gated profile writes for this shell
 # LLMWIKI_TRUSTED_WRITE=autosci
+
+# Optional: keep kg extraction on OpenRouter providers that support tool_choice: "required"
+# LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS=true
+# LLMWIKI_OPENROUTER_ALLOW_FALLBACKS=false
+# LLMWIKI_OPENROUTER_ONLY=deepinfra,cohere
+
+# Optional: tune the kg extraction output budget or reasoning effort
+# LLMWIKI_KG_EXTRACTION_MAX_TOKENS=8192
+# LLMWIKI_KG_EXTRACTION_REASONING_EFFORT=low
 ```
 
 <Note>

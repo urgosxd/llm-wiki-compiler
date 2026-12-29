@@ -25,11 +25,31 @@ Three changes, each with its own reason:
    survives the next model. A model that does not reason simply leaves it unused,
    which costs nothing, while a missing one costs the whole call.
 2. **An exhausted budget is a distinguishable failure.** `chatMessageContent`
-   raises `LlmBudgetExhaustedError` with an explicit `502` when the body carries
+   (`packages/llmwiki-kg/ts/src/core/llm/complete.ts:95`) raises
+   `LlmBudgetExhaustedError` with an explicit `502` when the body carries
    `finish_reason: "length"` and no `content`. A `content: null` WITHOUT that
    finish reason stays a plain, status-less `LlmError`: unknown is still unknown,
    and that difference is the signal a caller has to tell "budget too small" from
-   "provider down".
+   "provider down". The tool-call reader follows the same rule:
+   `openAiToolArguments` (`packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:152`)
+   raises the same error when `finish_reason === "length"` and no tool call
+   arrived, so that failure is not retried; a no-tool-call response without that
+   finish reason stays transient (three attempts) and its message keeps the base
+   text while appending `finish_reason`, `provider`, and a single-line, 200-char
+   excerpt of `message.content` when each exists (`noToolCallMessage`,
+   `packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:128`) - never the whole body.
+   Two opt-in variables tune the same path without changing defaults:
+   `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` (explicit `maxTokens` argument > env >
+   `4096`, applied on both extraction schemes; `callTool` at
+   `packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:191`) and
+   `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT` (top-level `reasoning_effort` only
+   when set, on both OpenAI-scheme paths, never Anthropic; some OpenRouter models
+   do not accept it). OpenRouter's `provider` routing block
+   (`packages/llmwiki-kg/ts/src/core/llm/openrouter-provider.ts:97`) is emitted
+   only for the exact `openrouter.ai` host and leaves the payload byte-identical
+   when unset. The settings and the production owner steps are documented in
+   `docs/configuration/environment-variables.mdx` (Gateway-specific request
+   fields; Extraction request budget and reasoning).
 3. **Two sites, and why both.** The status is fixed at the source (the error
    class above). `handleError` in `packages/llmwiki-kg/ts/src/server.ts` had to
    change as well, because it rendered every `status >= 500` as a bare
