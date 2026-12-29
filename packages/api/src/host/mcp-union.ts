@@ -91,8 +91,10 @@ import { requireDimensionsPort } from "@repo/foundation";
 import { createApp } from "@repo/kg/server";
 import { closeDatabase } from "@repo/kg/db";
 import { registerKgToolsOn } from "@repo/kg/mcp";
+import type { McpDependencies } from "@repo/kg/mcp";
 import { createWikiMcpServer, type ServerOptions } from "@repo/wiki/mcp";
 import { INGEST_DIMENSIONS } from "@repo/wiki/ingest-service";
+import { hasLiveSourceDocument, updateSourceDocumentContent } from "@repo/wiki/dimensions-source-document-content";
 import { listenOn } from "@repo/wiki/http-listen";
 import { writeJsonError } from "@repo/wiki/viewer-respond";
 
@@ -136,8 +138,16 @@ export function createUnionMcpServer(options: UnionServerOptions): McpServer {
   const server = createWikiMcpServer(options);
   if (options.includeGraph === false) return server;
   // The graph registration is LAST and additive: it cannot remove, rename or shadow a wiki
-  // tool, and the one name both dimensions declare is excluded at the source.
-  registerKgToolsOn(server, options.kgBaseUrl === undefined ? {} : { baseUrl: options.kgBaseUrl });
+  // tool, and the one name both dimensions declare is excluded at the source. The wiki-corpus
+  // ports are composed HERE because this package is the sanctioned joiner: the KG tool declares
+  // them structurally and never imports the wiki, while the one image must update
+  // `wiki.source_documents` on a Class II replacement exactly as its HTTP PUT does.
+  const kgDependencies: McpDependencies = {
+    ...(options.kgBaseUrl === undefined ? {} : { baseUrl: options.kgBaseUrl }),
+    wikiSourceUpdate: updateSourceDocumentContent,
+    wikiSourceProbe: hasLiveSourceDocument,
+  };
+  registerKgToolsOn(server, kgDependencies);
   return server;
 }
 

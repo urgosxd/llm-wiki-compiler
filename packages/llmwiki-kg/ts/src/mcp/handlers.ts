@@ -12,6 +12,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { StackAuthorityRequest } from "../core/stack-authority.js";
 import type { Database, TransactionRunner } from "../db.js";
 import type { ClassificationRuntime } from "../routes/ingest/classify-stage.js";
+import type { WikiSourceProbe, WikiSourceUpdate } from "../routes/documents/replace-wiki-source.js";
 import { stackIdProblem } from "../stack-id.js";
 import { AKS_API_KEY, AKS_BASE_URL, authHeaders } from "./config.js";
 import {
@@ -337,6 +338,13 @@ export interface McpDependencies {
    * own `deps.run` / `deps.decisions` default.
    */
   readonly maintenance?: KgMaintenanceDependencies;
+  /**
+   * The wiki-corpus bridge ports the replacement tool uses, structurally typed so this package
+   * never imports the wiki: absent keeps the KG-only defaults (`not_linked` for Class I,
+   * `source_not_updatable` for Class II), and the API host injects the real updater and probe.
+   */
+  readonly wikiSourceUpdate?: WikiSourceUpdate;
+  readonly wikiSourceProbe?: WikiSourceProbe;
 }
 
 /**

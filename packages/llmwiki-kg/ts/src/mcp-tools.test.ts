@@ -190,11 +190,12 @@ describe("listTools", () => {
       "retire_relationship",
       "supersede_relationship",
       "supersede_document",
+      "replace_document",
     ]);
   });
 
-  it("advertises nineteen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair, the derived veracity view and the three override acts", () => {
-    // Guards the exact staleness documented in the module header: four of the nineteen
+  it("advertises twenty tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair, the derived veracity view, the three override acts and replace_document", () => {
+    // Guards the exact staleness documented in the module header: four of the twenty
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
     // `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
@@ -208,15 +209,42 @@ describe("listTools", () => {
     // population of its own. `retire_relationship` and `supersede_relationship` come last
     // because both are overrides of an extraction rather than flow steps: the retirement
     // and, beside it, the supersession that marks a claim replaced; `supersede_document` follows
-    // as the same act one grain up. Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(19);
+    // as the same act one grain up. `replace_document` follows as the MCP face of the existing
+    // source-replacement PUT, through the same shared core. Do not align these by editing the code.
+    expect(MCP_TOOLS).toHaveLength(20);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(19);
+    expect(listTools()).toHaveLength(20);
+  });
+
+  it("declares replace_document's argument schema and no-auto-compile description", () => {
+    const tool = MCP_TOOLS.find((candidate) => candidate.name === "replace_document");
+    expect(tool).toBeDefined();
+    const properties = (tool?.inputSchema.properties ?? {}) as Record<string, PropertySchema>;
+    expect(Object.keys(properties)).toEqual([
+      "stackId",
+      "documentId",
+      "content",
+      "filename",
+      "reason",
+      "actor",
+    ]);
+    expect(tool?.inputSchema.required).toEqual(["stackId", "documentId", "content"]);
+    expect(properties["content"]?.type).toBe("string");
+    expect(properties["filename"]?.type).toBe("string");
+    expect(properties["filename"]?.description ?? "").toContain(".md");
+    expect(properties["reason"]?.description ?? "").toContain("source_replaced");
+    expect(properties["actor"]?.description ?? "").toContain("documents-api");
+    const description = tool?.description ?? "";
+    expect(description).toContain("PUT /stacks/:stackId/documents/:documentId");
+    expect(description).toContain("compile_wiki");
+    expect(description).toContain("compile-kg");
+    expect(description).toContain("does not compile");
+    expect(description).toContain("25 MiB");
   });
 
   it("requires stackId on all three graph tools", () => {

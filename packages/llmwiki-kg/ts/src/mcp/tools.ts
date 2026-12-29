@@ -11,6 +11,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CONTRADICTION_TOOLS } from "./contradiction-tools.js";
 import { CONTRADICTION_VERACITY_TOOLS } from "./contradiction-veracity.js";
 import { OVERRIDE_TOOLS } from "./override-tools.js";
+import { REPLACE_DOCUMENT_TOOLS } from "./replace-document-tools.js";
 import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
 
 // ============================================================
@@ -577,4 +578,7 @@ export const MCP_TOOLS: readonly Tool[] = [
   // relationship by appending an `EdgeRetired` event, declared in its own slice
   // (`./override-tools.ts`) and spliced here in registration order.
   ...OVERRIDE_TOOLS,
+  // The MCP face of the existing document-replacement PUT, sharing its transport-neutral core
+  // (`routes/documents/replace-core.ts`), declared in its own slice (`./replace-document-tools.ts`).
+  ...REPLACE_DOCUMENT_TOOLS,
 ];

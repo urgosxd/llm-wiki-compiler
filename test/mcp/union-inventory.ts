@@ -16,8 +16,8 @@
 
 /**
  * The union the one image must advertise, sorted: the 17 wiki tools this server registers plus the
- * nineteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 35 names and not 36. The three KG
+ * twenty KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 36 names and not 37. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
  * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
  * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
@@ -78,6 +78,10 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "query_stack",
   "query_wiki",
   "read_page",
+  // The MCP face of the existing document-replacement PUT, through the same shared core
+  // (`mcp/replace-document.ts`): re-chunks, re-extracts and reconciles in place under the same
+  // documentId, with the same wiki-corpus bridge and the same refusal tokens.
+  "replace_document",
   // The WRITE half of the contradiction surface: `list_contradictions` reads the stored rows and
   // this records a human's verdict about one of them (`mcp/resolve-contradiction.ts`), on both
   // transports. It applies nothing to the graph.

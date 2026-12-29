@@ -135,6 +135,15 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
       " retiring them with the act's reason and actor while a subject another document still attributes" +
       " keeps living on that attribution.",
   },
+  {
+    tool: "replace_document",
+    reason:
+      "Replaces a document's bytes in place under the same documentId through the PUT's own shared" +
+      " core (packages/llmwiki-kg/ts/src/routes/documents/replace-core.ts): re-chunks, re-extracts and" +
+      " reconciles the graph subjects the source no longer states — the MCP twin of" +
+      " PUT /stacks/:stackId/documents/:documentId, a correction of an ingested source rather than a" +
+      " step of the ingest-to-findings flow, and never a delete.",
+  },
 ];
 
 /**

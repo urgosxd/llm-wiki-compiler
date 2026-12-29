@@ -57,9 +57,10 @@ import type { WikiSourceOutcome, WikiSourceUpdate } from "./replace-wiki-source.
  * The act every retirement of a replacement states, verbatim in the log.
  *
  * The reason is the stable token a reader filters on; the actor is the surface itself, because the
- * KG API carries one Stack API key and no per-user identity to name instead.
+ * KG API carries one Stack API key and no per-user identity to name instead. A caller that supplies
+ * its own `reason`/`actor` (the MCP tool) overrides it per call; the HTTP route keeps these values.
  */
-const REPLACE_ACT: ReconciliationAct = {
+export const REPLACE_ACT: ReconciliationAct = {
   reason: "source_replaced",
   actor: "documents-api",
 };
@@ -78,6 +79,8 @@ export interface ReplacementWrite {
   readonly content: string;
   /** The wiki-corpus collaborator the router resolved for this deployment. */
   readonly wikiSourceUpdate: WikiSourceUpdate;
+  /** The act the reconciliation records; absent keeps {@link REPLACE_ACT}. */
+  readonly act?: ReconciliationAct;
 }
 
 /** What the write answered: the stored chunk count, the retired relationships and the corpus link. */
@@ -203,7 +206,7 @@ export async function writeReplacement(
     target.stackId,
     target.documentId,
     declaration.supported,
-    REPLACE_ACT,
+    write.act ?? REPLACE_ACT,
   );
   await updateDocumentContent(tx, write);
   const wikiUpdated = await write.wikiSourceUpdate(

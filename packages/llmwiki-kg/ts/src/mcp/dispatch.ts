@@ -20,6 +20,7 @@ import { lintKg } from "./lint-kg.js";
 import { listLinkCandidates } from "./link-candidates.js";
 import { listFindings } from "./list-findings.js";
 import { retireRelationshipTool } from "./retire-relationship.js";
+import { replaceDocumentTool } from "./replace-document.js";
 import { supersedeDocumentTool } from "./supersede-document.js";
 import { supersedeRelationshipTool } from "./supersede-relationship.js";
 import { MCP_TOOLS } from "./tools.js";
@@ -93,6 +94,9 @@ export async function callTool(
       // The route's own detect function, read through the caller's handle for the same reason
       // `lint_kg` is — it answers from stored rows rather than from a request. Nothing is written.
       return listLinkCandidates(args, dependencies);
+    case "replace_document":
+      // The PUT's own shared replacement core, through the caller's handle and wiki-corpus ports.
+      return replaceDocumentTool(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

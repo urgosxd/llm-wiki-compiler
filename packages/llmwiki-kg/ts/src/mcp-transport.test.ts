@@ -59,7 +59,7 @@ const GRAPH_TOOLS = [
 const MISSING_STACK_TEXT = "Error: 'stackId' must be provided.";
 
 describe("MCP handshake over the in-memory transport", () => {
-  it("answers tools/list with the nineteen tools", async () => {
+  it("answers tools/list with the twenty tools", async () => {
     const harness = await connect({ status: 200, body: ORACLE_STACKS_BODY });
     try {
       const response = await harness.client.listTools();
@@ -83,6 +83,7 @@ describe("MCP handshake over the in-memory transport", () => {
         "retire_relationship",
         "supersede_relationship",
         "supersede_document",
+        "replace_document",
       ]);
     } finally {
       await harness.close();
