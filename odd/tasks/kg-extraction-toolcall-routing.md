@@ -24,7 +24,7 @@ Bug: HTTP 200 with empty `tool_calls` on OpenRouter because providers that do no
 
 | T# | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| [ ] T1 | S1, S5 | gentle-ai-worker | pending close-out |
+| [x] T1 | S1, S5 | gentle-ai-worker | pending close-out |
 | [ ] T2 | S2, S5 | gentle-ai-worker | pending close-out |
 | [ ] T3 | S3, S4, S5 | gentle-ai-worker | pending close-out |
 | [ ] T4 | S6 | gentle-ai-worker | pending close-out |
@@ -65,3 +65,34 @@ Implement FIX kg-extraction-toolcall-routing en `llm-wiki-compiler`. Base: **`ma
 - Verifier independiente si toca payload compartido (`Risk: item 3`). Commits en slices (Conventional Commit), close-out doc. Sin push. El consumidor no cambia.
 Reporte: branch + HEAD, SHAs, `diff --stat`, contrato implementado (file:line), RED/GREEN, gates, full suite + paridad, FAILED/SKIPPED/UNPROVEN, Riesgo.
 ````
+
+### L2 — T1 (S1, S5): OpenRouter provider block env + payload
+
+- **Cubierto:** T1, S1 (bloque `provider` OpenRouter por env) y S5 (tests RED→GREEN de parseo/payload). S2-S4/S6/S7 quedan para T2-T5.
+- **Decisiones implementadas:**
+  - Parseo en `EnvSchema` de `K/config.ts` con los 4 literales exactos `LLMWIKI_OPENROUTER_ONLY`, `LLMWIKI_OPENROUTER_PROVIDER_ORDER`, `LLMWIKI_OPENROUTER_ALLOW_FALLBACKS`, `LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS`; `config` singleton los lee vía `bridgeEnvWithWikiCredentials(process.env)` (spread preserva las claves). Verificado que ningún otro schema de env del repo los rechaza (solo `packages/llmwiki-kg/ts/src/config.ts` usa Zod sobre env; `packages/wiki/src/project/config.ts` valida JSON de proyecto; `load-environment.ts` solo carga dotenv).
+  - CSV (ONLY/PROVIDER_ORDER): split `,`, trim, drop vacíos, dedupe preservando primera ocurrencia; vacío/ausente -> `undefined`.
+  - Booleanos (ALLOW_FALLBACKS/REQUIRE_PARAMETERS): case-insensitive; truthy `1/true/yes/on` -> `true`; falsy `0/false/no/off` -> `false`; vacío/ausente -> `undefined`; inválido -> issue Zod nombrando la variable. `false` explícito se emite como `allow_fallbacks: false`.
+  - Conflicto ONLY+ORDER: `.superRefine()` a nivel objeto sobre `EnvSchema`, path `LLMWIKI_OPENROUTER_PROVIDER_ORDER`, mensaje nombra ambas variables; `parseConfig` lanza `ZodError` (fail-fast antes de cualquier request, no solo en `validateConfig`).
+  - Detección OpenRouter: `isOpenRouterEndpoint` = `new URL(endpoint).hostname === "openrouter.ai"` exacto, try/catch -> `false`, nunca lanza. Builder puro sin defaults que emite solo claves seteadas (orden estable `order`, `only`, `allow_fallbacks`, `require_parameters`) y devuelve `undefined` si no hay ninguna; wrapper `openRouterProviderBlock(endpoint)` lee `config` al estilo `strict-policy.ts`.
+  - `openAiToolPayload` recibe el endpoint ya resuelto por `callTool` y aplica `...(provider ? { provider } : {})`; Anthropic intacto; sin env o host no-OR el payload es byte-idéntico (test diferencial).
+- **Offsets:** anclas base coincidieron exactamente (`config.ts` EnvSchema :74, ConfigValidationError :319, parseConfig :330; `tool-call.ts` anthropicToolPayload :28, openAiToolPayload :50, openAiToolArguments :87, callTool :123). Post-edición: `config.ts` EnvSchema :123, `.superRefine` :218, ConfigValidationError :395, parseConfig :406; `tool-call.ts` openAiToolPayload :56, openAiToolArguments :100, callTool :136; `openrouter-provider.ts` isOpenRouterEndpoint :54, buildOpenRouterProviderBlock :72, openRouterProviderBlock :97.
+- **RED observado:** `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/llm packages/llmwiki-kg/ts/src/config.test.ts --maxWorkers=1` -> exit 1; `Test Files 3 failed | 6 passed (9)`, `Tests 8 failed | 95 passed (103)`: fallos en `config.test.ts` (CSV/booleanos/conflicto only+order), `openrouter-payload.test.ts` (provider ausente en OR, order, false explícito, 2 errores de config que no lanzaban ZodError) y `openrouter-provider.test.ts` (módulo inexistente).
+- **GREEN observado:** mismo comando -> exit 0; `Test Files 9 passed (9)`, `Tests 109 passed (109)` (incluye `openrouter-payload.test.ts` 9 tests, `openrouter-provider.test.ts` 6 tests, `config.test.ts` 44 tests).
+- **Typecheck:** `corepack pnpm exec tsc --noEmit` -> exit 0. `corepack pnpm run typecheck:kg` -> primer intento exit 1 por `exactOptionalPropertyTypes` en `OpenRouterProviderSettings` (dos TS2379: wrapper y test); corregido agregando `| undefined` a las propiedades opcionales; re-run exit 0 (`923 files checked; 0 diagnostics baselined ... no regression`).
+- **Archivos:** `packages/llmwiki-kg/ts/src/config.ts`, `packages/llmwiki-kg/ts/src/config.test.ts`, `packages/llmwiki-kg/ts/src/core/llm/tool-call.ts`, `packages/llmwiki-kg/ts/src/core/llm/openrouter-provider.ts`, `packages/llmwiki-kg/ts/src/core/llm/openrouter-provider.test.ts`, `packages/llmwiki-kg/ts/src/core/llm/openrouter-payload.test.ts`.
+- **Próximo paso:** T2 (S2, S5): knobs `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` y `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT` en `tool-call.ts`/`complete.ts` con precedencia arg > env > 4096.
+
+### L3 — T1 (S1, S5): fix round por BLOCKER de lint del verifier independiente
+
+- **Blocker recibido:** `result:t1-independent-verify#7` devolvió BLOCKER por 2 violaciones nuevas de `max-lines-per-function` (máx 39 líneas efectivas, `describe` cuenta) en `packages/llmwiki-kg/ts/src/core/llm/openrouter-payload.test.ts`: describe en :102-219 = 104 líneas efectivas y describe en :221-265 = 40 líneas efectivas. S7 exige paridad de lint con base (sin violaciones nuevas).
+- **Fix aplicado (solo tests; sin cambios de producción):**
+  - `openrouter-payload.test.ts` reestructurado en 4 `describe` chicos y helpers `callAndCapture`/`rejection`; se conservaron los 9 tests y todas sus aserciones (payload en OR, orden de claves, false explícito, byte-identidad sin env/no-OR, ausencia en gateway no-OR/OpenAI/Anthropic, ZodError only+order y bool inválido con 0 requests). Líneas efectivas del archivo: 201.
+  - Nuevo `packages/llmwiki-kg/ts/src/core/llm/openrouter-provider-edges.test.ts` (159 líneas efectivas) con los probes durables del verifier: CSV vacío/espacios/comma-only tratado como unset sin falso conflicto only+order; booleanos con trim case-insensitive e inválidos rechazados nombrando la variable; only+order fail-fast en path Anthropic antes de cualquier request (0 fetch); provider solo en backend inyectado `openrouter.ai` y ausente en inyectado no-OR; provider omitido en URL lookalike e inparseable con env set.
+- **Evidencia GREEN/lint/typecheck (post-fix):**
+  - `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/llm packages/llmwiki-kg/ts/src/config.test.ts --maxWorkers=1` -> exit 0; `Test Files 10 passed (10)`, `Tests 114 passed (114)` (incluye `openrouter-provider-edges.test.ts` 5 tests).
+  - `corepack pnpm run lint` -> exit 1; imprime exactamente las 9 violaciones base en 6 archivos y 8 entradas file/rule (`document-consolidation.ts` max-lines-per-function x2, `flip-certificate.ts` max-lines + max-lines-per-function, `live-projection.test.ts`, `verdict-writers.test.ts`, `source-forget.test.ts` max-lines + max-lines-per-function, `page-removal-retires-graph.test.ts`), ninguna en archivos tocados; las 2 violaciones previas de `openrouter-payload.test.ts` ya no aparecen y no hay violaciones nuevas vs base.
+  - `corepack pnpm run typecheck:kg` -> exit 0; `924 files checked; 0 diagnostics baselined across 0 entries ... no regression`.
+  - `corepack pnpm exec tsc --noEmit` -> exit 0 (nota: root tsconfig no incluye `packages/llmwiki-kg/ts`; el check real del paquete es `typecheck:kg`).
+- **Archivos tocados en esta ronda:** `openrouter-payload.test.ts`, `openrouter-provider-edges.test.ts`, `odd/tasks/kg-extraction-toolcall-routing.md`. Sin cambios en código de producción. T1 permanece `[x]`; commit sigue `pending close-out`.
+- **Próximo paso:** T2 (S2, S5).

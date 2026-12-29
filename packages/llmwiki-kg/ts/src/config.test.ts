@@ -485,3 +485,36 @@ describe("the gateway embeddings split resolves each half on its own", () => {
     expect(resolution.apiKeySource).toBe("GATEWAY_API_KEY");
   });
 });
+
+describe("OpenRouter provider routing envs (S1)", () => {
+  const KEYS = ["LLMWIKI_OPENROUTER_ONLY", "LLMWIKI_OPENROUTER_PROVIDER_ORDER",
+    "LLMWIKI_OPENROUTER_ALLOW_FALLBACKS", "LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS"] as const;
+  it("parses CSV lists (trim, drop-empty, dedupe) and leaves absent/empty undefined", () => {
+    for (const key of KEYS) {
+      expect(parseConfig({})[key]).toBeUndefined();
+      expect(parseConfig({ [key]: "  " })[key]).toBeUndefined();
+    }
+    const only = " deepinfra , cohere , deepinfra, ,";
+    expect(parseConfig({ LLMWIKI_OPENROUTER_ONLY: only }).LLMWIKI_OPENROUTER_ONLY).toEqual(["deepinfra", "cohere"]);
+    const order = " cohere , deepinfra , cohere ";
+    expect(parseConfig({ LLMWIKI_OPENROUTER_PROVIDER_ORDER: order }).LLMWIKI_OPENROUTER_PROVIDER_ORDER).toEqual(["cohere", "deepinfra"]);
+  });
+  it("parses booleans case-insensitively and fails fast naming an invalid variable", () => {
+    const cases = [["1", true], ["TRUE", true], ["yes", true], ["On", true],
+      ["0", false], ["False", false], ["no", false], ["OFF", false]] as const;
+    for (const [raw, expected] of cases) {
+      for (const key of KEYS.slice(2)) expect(parseConfig({ [key]: raw })[key]).toBe(expected);
+    }
+    for (const key of KEYS.slice(2)) {
+      expectParseIssueFor({ [key]: "maybe" }, key);
+      expect(parseError({ [key]: "maybe" }).issues[0]?.message).toContain(key);
+    }
+  });
+  it("rejects only+order together with a ZodError naming both variables", () => {
+    const env = { LLMWIKI_OPENROUTER_ONLY: "deepinfra", LLMWIKI_OPENROUTER_PROVIDER_ORDER: "cohere" };
+    expectParseIssueFor(env, "LLMWIKI_OPENROUTER_PROVIDER_ORDER");
+    const message = parseError(env).issues.map((issue) => issue.message).join(" ");
+    expect(message).toContain("LLMWIKI_OPENROUTER_ONLY");
+    expect(message).toContain("LLMWIKI_OPENROUTER_PROVIDER_ORDER");
+  });
+});

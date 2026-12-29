@@ -71,6 +71,55 @@ const IntegerFromEnv = z
     return Number.parseInt(value.trim(), 10);
   });
 
+/**
+ * CSV list semantics for the OpenRouter routing variables: split on commas,
+ * trim each entry, drop empty entries, and dedupe preserving first occurrence.
+ * An absent or empty list is not a setting.
+ */
+function csvListFromEnv(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  const entries = value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  const unique = [...new Set(entries)];
+  return unique.length > 0 ? unique : undefined;
+}
+
+/** Accepted truthy spellings for boolean env switches, case-insensitive. */
+const TRUTHY_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
+/** Accepted falsy spellings for boolean env switches, case-insensitive. */
+const FALSY_ENV_VALUES = new Set(["0", "false", "no", "off"]);
+
+/**
+ * Case-insensitive boolean env parser. Absent or empty is unset; any spelling
+ * outside the two vocabularies fails fast with an issue naming the variable.
+ */
+function booleanFromEnv(name: string) {
+  return z
+    .string()
+    .optional()
+    .transform((value, ctx) => {
+      const normalized = value?.trim().toLowerCase();
+      if (normalized === undefined || normalized === "") return undefined;
+      if (TRUTHY_ENV_VALUES.has(normalized)) return true;
+      if (FALSY_ENV_VALUES.has(normalized)) return false;
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          `${name} must be one of 1, true, yes, on, 0, false, no, off; ` +
+          `received ${JSON.stringify(value)}`,
+      });
+      return z.NEVER;
+    });
+}
+
+/** Comma-separated list env parser; empty or absent yields `undefined`. */
+const CsvListFromEnv = z
+  .string()
+  .optional()
+  .transform((value) => csvListFromEnv(value));
+
 const EnvSchema = z.object({
   /**
    * The graph's connection string, resolved to its single precedence.
@@ -152,6 +201,33 @@ const EnvSchema = z.object({
     .enum(["auto", "true", "false", "TRUE", "FALSE", "AUTO"])
     .default("auto")
     .transform((value) => value.toLowerCase() as "auto" | "true" | "false"),
+
+  /**
+   * OpenRouter provider routing block, read under these exact literal names.
+   *
+   * `only` and `order` are mutually exclusive; the object-level refinement below
+   * refuses both together at `parseConfig` time, before any request is sent.
+   * Blank means unset so no routing default is ever invented.
+   */
+  LLMWIKI_OPENROUTER_ONLY: CsvListFromEnv,
+  LLMWIKI_OPENROUTER_PROVIDER_ORDER: CsvListFromEnv,
+  LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: booleanFromEnv("LLMWIKI_OPENROUTER_ALLOW_FALLBACKS"),
+  LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: booleanFromEnv(
+    "LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS",
+  ),
+}).superRefine((cfg, ctx) => {
+  if (
+    cfg.LLMWIKI_OPENROUTER_ONLY !== undefined &&
+    cfg.LLMWIKI_OPENROUTER_PROVIDER_ORDER !== undefined
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["LLMWIKI_OPENROUTER_PROVIDER_ORDER"],
+      message:
+        "LLMWIKI_OPENROUTER_ONLY and LLMWIKI_OPENROUTER_PROVIDER_ORDER cannot both be set; " +
+        "choose one routing constraint",
+    });
+  }
 });
 
 /** Parsed env, plus the derived `auth_enabled` property from config.py. */

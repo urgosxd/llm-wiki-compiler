@@ -12,6 +12,7 @@ import { ANTHROPIC_VERSION, EXTRACTION_MAX_TOKENS, EXTRACTION_TEMPERATURE } from
 import { extractionEndpoint, extractionModel, extractionUsesAnthropicScheme } from "./endpoints.js";
 import { LlmError } from "./errors.js";
 import { asArray, asRecord, asString, postJson } from "./json.js";
+import { openRouterProviderBlock } from "./openrouter-provider.js";
 import { strictSchemaEnabled } from "./strict-policy.js";
 
 /** A tool the model is required to call. */
@@ -47,8 +48,19 @@ function anthropicToolPayload(prompt: string, tool: ToolDefinition, maxTokens: n
  * in `strict-policy.ts`, and `EXTRACTION_STRICT_SCHEMA` lets the operator declare
  * that their gateway does support it.
  */
-function openAiToolPayload(prompt: string, tool: ToolDefinition, maxTokens: number): unknown {
+/**
+ * `endpoint` is the already-resolved URL from {@link callTool}: the provider
+ * block is added only when that host is OpenRouter and routing is configured,
+ * so every other backend gets the exact same bytes as before.
+ */
+function openAiToolPayload(
+  prompt: string,
+  tool: ToolDefinition,
+  maxTokens: number,
+  endpoint: string,
+): unknown {
   const strictSchema = strictSchemaEnabled();
+  const provider = openRouterProviderBlock(endpoint);
   return {
     messages: [{ role: "user", content: prompt }],
     stream: false,
@@ -68,6 +80,7 @@ function openAiToolPayload(prompt: string, tool: ToolDefinition, maxTokens: numb
     tool_choice: "required",
     parallel_tool_calls: false,
     max_tokens: maxTokens,
+    ...(provider ? { provider } : {}),
   };
 }
 
@@ -139,7 +152,7 @@ export async function callTool(
   const { body } = await postJson(
     endpoint,
     { authorization: `Bearer ${apiKey}` },
-    openAiToolPayload(prompt, tool, maxTokens),
+    openAiToolPayload(prompt, tool, maxTokens, endpoint),
   );
   return openAiToolArguments(body, endpoint);
 }
