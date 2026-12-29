@@ -10,103 +10,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { parseConfig } from "../../config.js";
-import type { ToolDefinition } from "./tool-call.js";
-
-const TOOL: ToolDefinition = {
-  name: "KGSchema",
-  description: "Knowledge Graph Schema.",
-  parameters: { type: "object", properties: {}, required: [] },
-};
-
-const BASELINE: NodeJS.ProcessEnv = {
-  EXTRACTION_PROVIDER: "gateway",
-  EXTRACTION_MODEL: "test-model",
-  EXTRACTION_STRICT_SCHEMA: "auto",
-  EMBEDDING_PROVIDER: "gateway",
-  GATEWAY_URL: "https://chat.invalid/api/v1",
-  GATEWAY_API_KEY: "test-key",
-  OPENAI_API_KEY: "",
-  ANTHROPIC_API_KEY: "",
-  GATEWAY_EMBEDDINGS_BASE_URL: "",
-  GATEWAY_EMBEDDINGS_API_KEY: "",
-  OPENAI_BASE_URL: "",
-  OPENAI_EMBEDDINGS_BASE_URL: "",
-  OPENAI_EMBEDDINGS_API_KEY: "",
-  LLMWIKI_PROVIDER: "",
-  LLMWIKI_EMBEDDING_PROVIDER: "",
-  LLMWIKI_MODEL: "",
-  LLMWIKI_EMBEDDING_MODEL: "",
-  LLMWIKI_OPENROUTER_ONLY: "",
-  LLMWIKI_OPENROUTER_PROVIDER_ORDER: "",
-  LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "",
-  LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "",
-  LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "",
-  LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "",
-};
+import {
+  callAndCapture,
+  captureRequest,
+  configZodError,
+  expectNoReasoningEffort,
+  expectNoReasoningFields,
+  expectZodIssueNames,
+} from "./llm-test-fixtures.js";
 
 const ANTHROPIC_ENV: NodeJS.ProcessEnv = {
   EXTRACTION_PROVIDER: "anthropic",
   ANTHROPIC_API_KEY: "test-key",
 };
-
-/** A fetch stub that records every request body and succeeds with both shapes. */
-function captureRequest(): {
-  body: () => Record<string, unknown> | undefined;
-  raw: () => string | undefined;
-  calls: () => number;
-} {
-  let raw: string | undefined;
-  let calls = 0;
-  vi.stubGlobal("fetch", async (_input: unknown, init?: RequestInit) => {
-    calls += 1;
-    raw = typeof init?.body === "string" ? init.body : "{}";
-    const payload = {
-      content: [
-        { type: "tool_use", input: { triplets: [] } },
-        { type: "text", text: "ok" },
-      ],
-      choices: [
-        { message: { content: "ok", tool_calls: [{ function: { arguments: '{"triplets":[]}' } }] } },
-      ],
-    };
-    return {
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify(payload),
-      json: async () => payload,
-    } as unknown as Response;
-  });
-  return {
-    body: () => (raw === undefined ? undefined : (JSON.parse(raw) as Record<string, unknown>)),
-    raw: () => raw,
-    calls: () => calls,
-  };
-}
-
-/** Imports a fresh `callTool` bound to the stubbed environment. */
-async function importCallTool(
-  env: NodeJS.ProcessEnv,
-): Promise<typeof import("./tool-call.js").callTool> {
-  vi.resetModules();
-  for (const [name, value] of Object.entries({ ...BASELINE, ...env })) {
-    vi.stubEnv(name, value);
-  }
-  const module = await import("./tool-call.js");
-  return module.callTool;
-}
-
-/** One completed call: parsed body, raw JSON and fetch call count. */
-async function callAndCapture(
-  env: NodeJS.ProcessEnv,
-  explicitMaxTokens?: number,
-): Promise<{ body: Record<string, unknown>; raw: string | undefined; calls: number }> {
-  const capture = captureRequest();
-  const callTool = await importCallTool(env);
-  await callTool("prompt", TOOL, explicitMaxTokens);
-  const body = capture.body();
-  if (body === undefined) throw new Error("expected one captured request body");
-  return { body, raw: capture.raw(), calls: capture.calls() };
-}
 
 /** Runs `parseConfig` and returns the ZodError it throws. */
 function parseError(env: NodeJS.ProcessEnv): z.ZodError {
@@ -117,13 +33,6 @@ function parseError(env: NodeJS.ProcessEnv): z.ZodError {
     throw error;
   }
   throw new Error("expected a ZodError");
-}
-
-/** Awaits a rejected call and narrows the rejection to a ZodError. */
-async function rejection(promise: Promise<unknown>): Promise<z.ZodError> {
-  const error = await promise.then(() => undefined, (reason: unknown) => reason);
-  if (!(error instanceof z.ZodError)) throw new Error("expected a ZodError");
-  return error;
 }
 
 afterEach(() => {
@@ -167,8 +76,7 @@ describe("KG extraction tool-call payload (S2)", () => {
   it("pins max_tokens=4096 and omits reasoning_effort when both knobs are unset", async () => {
     const { body, raw, calls } = await callAndCapture({});
     expect(body["max_tokens"]).toBe(4096);
-    expect(Object.prototype.hasOwnProperty.call(body, "reasoning_effort")).toBe(false);
-    expect(raw).not.toContain("reasoning_effort");
+    expectNoReasoningEffort(body, raw);
     expect(calls).toBe(1);
   });
 
@@ -201,14 +109,8 @@ describe("KG extraction tool-call payload (S2)", () => {
 describe("KG extraction knob fail-fast before any request (S2)", () => {
   it("rejects an invalid reasoning effort before sending and never calls fetch", async () => {
     const capture = captureRequest();
-    const callTool = await importCallTool({ LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "turbo" });
-    const error = await rejection(callTool("prompt", TOOL));
-    expect(error.issues.map((issue) => issue.path.join("."))).toContain(
-      "LLMWIKI_KG_EXTRACTION_REASONING_EFFORT",
-    );
-    expect(error.issues.map((issue) => issue.message).join(" ")).toContain(
-      "LLMWIKI_KG_EXTRACTION_REASONING_EFFORT",
-    );
+    const error = await configZodError({ LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "turbo" });
+    expectZodIssueNames(error, "LLMWIKI_KG_EXTRACTION_REASONING_EFFORT");
     expect(capture.calls()).toBe(0);
   });
 });
@@ -221,9 +123,7 @@ describe("Anthropic tool-call takes the KG max_tokens env but never reasoning_ef
       LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "high",
     });
     expect(body["max_tokens"]).toBe(8192);
-    expect(body).not.toHaveProperty("reasoning_effort");
-    expect(body).not.toHaveProperty("reasoning");
-    expect(raw).not.toContain("reasoning_effort");
+    expectNoReasoningFields(body, raw);
   });
 
   it("lets an explicit maxTokens argument override the KG env on Anthropic", async () => {

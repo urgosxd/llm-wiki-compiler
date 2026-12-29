@@ -142,6 +142,31 @@ function noToolCallMessage(
   return suffixes.length === 0 ? base : `${base}; ${suffixes.join("; ")}`;
 }
 
+/** First entry of `choices`, as a record, when present. */
+function firstChoice(
+  record: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  return asRecord(asArray(record?.["choices"])?.[0]);
+}
+
+/** First tool-call record of `message`, when present. */
+function firstToolCall(
+  message: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const toolCalls = asArray(message?.["tool_calls"]);
+  return asRecord(toolCalls?.[0]);
+}
+
+/** Raw `function.arguments` string of a tool call, when present. */
+function toolArguments(call: Record<string, unknown> | undefined): string | undefined {
+  return asString(asRecord(call?.["function"])?.["arguments"]);
+}
+
+/** True when the choice ended because the output budget ran out. */
+function endedByLength(choice: Record<string, unknown> | undefined): boolean {
+  return asString(choice?.["finish_reason"]) === TRUNCATION_FINISH_REASON;
+}
+
 /**
  * Reads `choices[0].message.tool_calls[0].function.arguments`.
  *
@@ -151,16 +176,14 @@ function noToolCallMessage(
  */
 function openAiToolArguments(body: unknown, endpoint: string, maxTokens?: number): string {
   const record = asRecord(body);
-  const choice = asRecord(asArray(record?.["choices"])?.[0]);
+  const choice = firstChoice(record);
   const message = asRecord(choice?.["message"]);
-  const toolCalls = asArray(message?.["tool_calls"]);
-  const firstCall = asRecord(toolCalls?.[0]);
-  const args = asString(asRecord(firstCall?.["function"])?.["arguments"]);
+  const args = toolArguments(firstToolCall(message));
   if (args !== undefined) return args;
   // `error_on_no_tool_call=True` in Python. The extractor treats this as an
   // empty extraction for the chunk rather than failing the document; a
   // `length` finish is a budget defect instead, so it is not retried.
-  if (asString(choice?.["finish_reason"]) === TRUNCATION_FINISH_REASON) {
+  if (endedByLength(choice)) {
     throw new LlmBudgetExhaustedError(endpoint, maxTokens);
   }
   throw new LlmError(noToolCallMessage(record, choice, message, endpoint), endpoint);

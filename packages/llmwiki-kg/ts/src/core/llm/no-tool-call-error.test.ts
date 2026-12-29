@@ -7,60 +7,16 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ToolDefinition } from "./tool-call.js";
+import {
+  TOOL,
+  expectPlainLlmError,
+  freshLlmModules,
+  stubJsonFetch,
+} from "./llm-test-fixtures.js";
 
 const ENDPOINT = "https://chat.invalid/api/v1/chat/completions";
 const ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages";
 const BASE_MESSAGE = `${ENDPOINT} response contains no tool call`;
-
-const BASE: NodeJS.ProcessEnv = {
-  EXTRACTION_PROVIDER: "gateway",
-  EXTRACTION_MODEL: "test-model",
-  EXTRACTION_STRICT_SCHEMA: "auto",
-  EMBEDDING_PROVIDER: "gateway",
-  GATEWAY_URL: "https://chat.invalid/api/v1",
-  GATEWAY_API_KEY: "k",
-  OPENAI_API_KEY: "",
-  ANTHROPIC_API_KEY: "",
-  GATEWAY_EMBEDDINGS_BASE_URL: "",
-  GATEWAY_EMBEDDINGS_API_KEY: "",
-  OPENAI_BASE_URL: "",
-  OPENAI_EMBEDDINGS_BASE_URL: "",
-  OPENAI_EMBEDDINGS_API_KEY: "",
-  LLMWIKI_PROVIDER: "",
-  LLMWIKI_EMBEDDING_PROVIDER: "",
-  LLMWIKI_MODEL: "",
-  LLMWIKI_EMBEDDING_MODEL: "",
-  LLMWIKI_OPENROUTER_ONLY: "",
-  LLMWIKI_OPENROUTER_PROVIDER_ORDER: "",
-  LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "",
-  LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "",
-  LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "",
-  LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "",
-};
-
-const TOOL: ToolDefinition = {
-  name: "KGSchema",
-  description: "Knowledge Graph Schema.",
-  parameters: { type: "object", properties: {}, required: [] },
-};
-
-/** A 200 JSON answer, shaped like what `postJson` reads. */
-function okResponse(body: unknown): Response {
-  return {
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify(body),
-    json: async () => body,
-  } as unknown as Response;
-}
-
-/** Stubs every baseline key plus `env`; blank stands for unset in the parsers. */
-function setEnv(env: NodeJS.ProcessEnv): void {
-  for (const [key, value] of Object.entries({ ...BASE, ...env })) {
-    vi.stubEnv(key, value ?? "");
-  }
-}
 
 /** Stubs one response body and imports a fresh module graph for `env`. */
 async function callWithBody(
@@ -72,22 +28,13 @@ async function callWithBody(
   calls: number;
   errors: typeof import("./errors.js");
 }> {
-  let calls = 0;
-  vi.stubGlobal("fetch", async () => {
-    calls += 1;
-    return okResponse(body);
-  });
-  vi.resetModules();
-  setEnv(env);
-  const [{ callTool }, errors] = await Promise.all([
-    import("./tool-call.js"),
-    import("./errors.js"),
-  ]);
-  const outcome = await callTool("prompt", TOOL, maxTokens).then(
+  const capture = stubJsonFetch(body);
+  const { toolCall, errors } = await freshLlmModules(env);
+  const outcome = await toolCall.callTool("prompt", TOOL, maxTokens).then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  return { outcome, calls, errors };
+  return { outcome, calls: capture.calls(), errors };
 }
 
 /** Runs one stubbed `callTool` and returns the error it threw. */
@@ -252,9 +199,6 @@ describe("Anthropic no-tool-call path stays unchanged (S3, S5)", () => {
       { EXTRACTION_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k" },
       body,
     );
-    expect(error).toBeInstanceOf(errors.LlmError);
-    expect(error).not.toBeInstanceOf(errors.LlmBudgetExhaustedError);
-    expect((error as Error & { status?: number }).status).toBeUndefined();
-    expect((error as Error).message).toBe(`${ANTHROPIC_ENDPOINT} response has no tool_use block`);
+    expectPlainLlmError(error, errors, `${ANTHROPIC_ENDPOINT} response has no tool_use block`);
   });
 });

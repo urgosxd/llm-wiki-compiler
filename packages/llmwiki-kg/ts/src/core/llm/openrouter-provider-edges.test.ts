@@ -3,49 +3,25 @@
  * @description OpenRouter routing boundaries: blank CSV, booleans, injected backend, bad hosts.
  *
  * Promoted from the independent verifier's probes. Every request uses a stubbed
- * `fetch`, so no socket is opened; all routing env vars are pinned in `BASE`.
+ * `fetch`, so no socket is opened; the shared env baseline pins every variable.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseConfig } from "../../config.js";
 import type { ChatBackendDescriptor } from "../../chat-backend.js";
-import type { ToolDefinition } from "./tool-call.js";
+import {
+  TOOL,
+  captureRequest,
+  configZodError,
+  freshLlmModules,
+} from "./llm-test-fixtures.js";
 
-const TOOL: ToolDefinition = {
-  name: "KGSchema",
-  description: "KG Schema.",
-  parameters: { type: "object", properties: {}, required: [] },
-};
-
-const BASE: NodeJS.ProcessEnv = {
-  EXTRACTION_PROVIDER: "gateway",
-  EXTRACTION_MODEL: "test-model",
-  EXTRACTION_STRICT_SCHEMA: "auto",
-  EMBEDDING_PROVIDER: "gateway",
-  GATEWAY_URL: "https://chat.invalid/api/v1",
-  GATEWAY_API_KEY: "test-key",
+/** Extra baseline keys these edges pin beyond the shared env baseline. */
+const EDGE_ENV: NodeJS.ProcessEnv = {
   OPENAI_API_KEY: "o-key",
   ANTHROPIC_API_KEY: "a-key",
-  GATEWAY_EMBEDDINGS_BASE_URL: "",
-  GATEWAY_EMBEDDINGS_API_KEY: "",
-  OPENAI_BASE_URL: "",
-  OPENAI_EMBEDDINGS_BASE_URL: "",
-  OPENAI_EMBEDDINGS_API_KEY: "",
-  LLMWIKI_PROVIDER: "",
-  LLMWIKI_EMBEDDING_PROVIDER: "",
-  LLMWIKI_MODEL: "",
-  LLMWIKI_EMBEDDING_MODEL: "",
-  LLMWIKI_OPENROUTER_ONLY: "",
-  LLMWIKI_OPENROUTER_PROVIDER_ORDER: "",
-  LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "",
-  LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "",
 };
-
-/** Stubs every baseline variable plus `env`, so no ambient value leaks in. */
-function stubEnvironment(env: NodeJS.ProcessEnv): void {
-  for (const [key, value] of Object.entries({ ...BASE, ...env })) vi.stubEnv(key, value ?? "");
-}
 
 /** Runs `parse` and returns the ZodError it throws. */
 function errorFrom(parse: () => void): z.ZodError {
@@ -63,28 +39,11 @@ async function capture(
   env: NodeJS.ProcessEnv,
   injected?: ChatBackendDescriptor,
 ): Promise<{ raw: string; calls: number }> {
-  vi.resetModules();
-  let raw = "";
-  let calls = 0;
-  vi.stubGlobal("fetch", async (_input: unknown, init?: RequestInit) => {
-    calls += 1;
-    raw = typeof init?.body === "string" ? init.body : "{}";
-    const payload = {
-      content: [{ type: "tool_use", input: { triplets: [] } }],
-      choices: [{ message: { tool_calls: [{ function: { arguments: '{"triplets":[]}' } }] } }],
-    };
-    return {
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify(payload),
-      json: async () => payload,
-    } as unknown as Response;
-  });
-  stubEnvironment(env);
-  const { callTool } = await import("./tool-call.js");
+  const request = captureRequest();
+  const { toolCall } = await freshLlmModules({ ...EDGE_ENV, ...env });
   const { withChatBackend } = await import("../../chat-backend.js");
-  await withChatBackend(injected, () => callTool("prompt", TOOL));
-  return { raw, calls };
+  await withChatBackend(injected, () => toolCall.callTool("prompt", TOOL));
+  return { raw: request.raw() ?? "", calls: request.calls() };
 }
 
 afterEach(() => {
@@ -130,22 +89,17 @@ describe("OpenRouter CSV/boolean boundaries (S1)", () => {
 
 describe("OpenRouter fail-fast on the anthropic path (S1)", () => {
   it("rejects only+order on the anthropic path before any request", async () => {
-    vi.resetModules();
     let calls = 0;
     vi.stubGlobal("fetch", async () => {
       calls += 1;
       throw new Error("fetch must not run");
     });
-    stubEnvironment({
+    const error = await configZodError({
+      ...EDGE_ENV,
       EXTRACTION_PROVIDER: "anthropic",
       LLMWIKI_OPENROUTER_ONLY: "a",
       LLMWIKI_OPENROUTER_PROVIDER_ORDER: "b",
     });
-    const { callTool } = await import("./tool-call.js");
-    const error = await callTool("prompt", TOOL).then(
-      () => undefined,
-      (reason: unknown) => reason,
-    );
     expect(error).toBeInstanceOf(z.ZodError);
     expect(calls).toBe(0);
   });

@@ -5,72 +5,26 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ToolDefinition } from "./tool-call.js";
+import {
+  TOOL,
+  expectPlainLlmError,
+  freshLlmModules,
+  retriedCall,
+  stubJsonFetch,
+} from "./llm-test-fixtures.js";
 
 const ENDPOINT = "https://chat.invalid/api/v1/chat/completions";
 const BASE_MESSAGE = `${ENDPOINT} response contains no tool call`;
 
-const BASE: NodeJS.ProcessEnv = {
-  EXTRACTION_PROVIDER: "gateway",
-  EXTRACTION_MODEL: "test-model",
-  EXTRACTION_STRICT_SCHEMA: "auto",
-  EMBEDDING_PROVIDER: "gateway",
-  GATEWAY_URL: "https://chat.invalid/api/v1",
-  GATEWAY_API_KEY: "k",
-  OPENAI_API_KEY: "",
-  ANTHROPIC_API_KEY: "",
-  GATEWAY_EMBEDDINGS_BASE_URL: "",
-  GATEWAY_EMBEDDINGS_API_KEY: "",
-  OPENAI_BASE_URL: "",
-  OPENAI_EMBEDDINGS_BASE_URL: "",
-  OPENAI_EMBEDDINGS_API_KEY: "",
-  LLMWIKI_PROVIDER: "",
-  LLMWIKI_EMBEDDING_PROVIDER: "",
-  LLMWIKI_MODEL: "",
-  LLMWIKI_EMBEDDING_MODEL: "",
-  LLMWIKI_OPENROUTER_ONLY: "",
-  LLMWIKI_OPENROUTER_PROVIDER_ORDER: "",
-  LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "",
-  LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "",
-  LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "",
-  LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "",
-};
-
-const TOOL: ToolDefinition = {
-  name: "KGSchema",
-  description: "Knowledge Graph Schema.",
-  parameters: { type: "object", properties: {}, required: [] },
-};
-
-function okResponse(body: unknown): Response {
-  return {
-    ok: true,
-    status: 200,
-    text: async () => JSON.stringify(body),
-    json: async () => body,
-  } as unknown as Response;
-}
-
 /** Fresh modules for `env`, one stubbed fetch answering `body`. */
-async function fresh(env: NodeJS.ProcessEnv, body: unknown, maxTokens?: number) {
-  const bodies: string[] = [];
-  vi.stubGlobal("fetch", async (_input: unknown, init?: RequestInit) => {
-    bodies.push(String(init?.body ?? ""));
-    return okResponse(body);
-  });
-  vi.resetModules();
-  for (const [k, v] of Object.entries({ ...BASE, ...env })) vi.stubEnv(k, v ?? "");
-  const [toolCall, retry, errors, complete] = await Promise.all([
-    import("./tool-call.js"),
-    import("./retry.js"),
-    import("./errors.js"),
-    import("./complete.js"),
-  ]);
-  return { toolCall, retry, errors, complete, bodies, maxTokens };
+async function fresh(env: NodeJS.ProcessEnv, body: unknown) {
+  const capture = stubJsonFetch(body);
+  const modules = await freshLlmModules(env);
+  return { ...modules, bodies: capture.bodies };
 }
 
 async function rejected(env: NodeJS.ProcessEnv, body: unknown, maxTokens?: number) {
-  const mods = await fresh(env, body, maxTokens);
+  const mods = await fresh(env, body);
   const error = await mods.toolCall.callTool("prompt", TOOL, maxTokens).then(
     () => undefined,
     (e: unknown) => e,
@@ -89,10 +43,7 @@ describe("no-tool-call message shape (S3)", () => {
   it("keeps the exact base message for a minimal body", async () => {
     for (const body of [{}, { choices: [] }, { choices: [{ message: {} }] }]) {
       const { error, errors } = await rejected({}, body);
-      expect(error).toBeInstanceOf(errors.LlmError);
-      expect(error).not.toBeInstanceOf(errors.LlmBudgetExhaustedError);
-      expect((error as Error & { status?: number }).status).toBeUndefined();
-      expect((error as Error).message).toBe(BASE_MESSAGE);
+      expectPlainLlmError(error, errors, BASE_MESSAGE);
     }
   });
 
@@ -173,17 +124,10 @@ describe("finish_reason length maps to budget exhaustion (S3)", () => {
 describe("retry counts for length vs non-length (S4)", () => {
   it("length makes one fetch and zero sleeps", async () => {
     const body = { provider: "Acme", choices: [{ finish_reason: "length", message: { content: null } }] };
-    const mods = await fresh({}, body);
-    const sleeps: number[] = [];
-    const error = await mods.retry
-      .withProviderRetry(() => mods.toolCall.callTool("prompt", TOOL), {
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      })
-      .then(() => undefined, (e: unknown) => e);
-    expect(error).toBeInstanceOf(mods.errors.LlmBudgetExhaustedError);
-    expect(mods.bodies).toHaveLength(1);
+    const { outcome, bodies, sleeps, errors } = await retriedCall({}, body);
+    if (outcome.ok) throw new Error("expected the retried call to fail");
+    expect(outcome.error).toBeInstanceOf(errors.LlmBudgetExhaustedError);
+    expect(bodies).toHaveLength(1);
     expect(sleeps).toHaveLength(0);
   });
 
@@ -192,22 +136,15 @@ describe("retry counts for length vs non-length (S4)", () => {
       provider: "Acme",
       choices: [{ finish_reason: "stop", message: { content: "no tool" } }],
     };
-    const mods = await fresh({}, body);
-    const sleeps: number[] = [];
-    const error = await mods.retry
-      .withProviderRetry(() => mods.toolCall.callTool("prompt", TOOL), {
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      })
-      .then(() => undefined, (e: unknown) => e);
+    const { outcome, bodies, sleeps, retry } = await retriedCall({}, body);
+    if (outcome.ok) throw new Error("expected the retried call to fail");
     const enriched = `${BASE_MESSAGE}; finish_reason=stop; provider=Acme; content=no tool`;
-    expect(error).toBeInstanceOf(mods.retry.ProviderUnavailableError);
-    expect(mods.bodies).toHaveLength(3);
-    expect(new Set(mods.bodies).size).toBe(1);
+    expect(outcome.error).toBeInstanceOf(retry.ProviderUnavailableError);
+    expect(bodies).toHaveLength(3);
+    expect(new Set(bodies).size).toBe(1);
     expect(sleeps).toHaveLength(2);
-    expect((error as Error).message).toContain(enriched);
-    expect((error as Error).message.startsWith("provider unavailable after 3 attempts: ")).toBe(true);
+    expect((outcome.error as Error).message).toContain(enriched);
+    expect((outcome.error as Error).message.startsWith("provider unavailable after 3 attempts: ")).toBe(true);
   });
 });
 
