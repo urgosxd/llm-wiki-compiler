@@ -17,37 +17,28 @@ import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { sql } from "drizzle-orm";
-import type { Express } from "express";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
-import {
-  embeddingCalls,
-  recorded,
-  setToolResponse,
-  toolCalls,
-} from "../core/extraction-harness.js";
+import { embeddingCalls, recorded, setToolResponse, toolCalls } from "../core/extraction-harness.js";
 import { computeSha256 } from "../core/files.js";
 import type { Database } from "../db.js";
-import { connectMcpClient, textOf } from "../mcp-harness.js";
 import { withFixtureTenant } from "../routes/fixture-tenant.js";
-import {
-  database,
-  insertStack,
-  skipReason,
-  uniqueDomain,
-  useDomainPrefix,
-} from "../routes/documents-harness.js";
+import { database, insertStack, skipReason, uniqueDomain, useDomainPrefix } from "../routes/documents-harness.js";
 import {
   chunkRows,
-  cleanReplaceSuite,
   documentRow,
-  freshReplaceApp,
   insertSourceDocument,
-  uploadVia,
   wikiRows,
   type WikiCorpusRow,
 } from "../routes/documents/replace-harness.js";
 import type { WikiSourceUpdate } from "../routes/documents/replace-wiki-source.js";
+import {
+  expectReplacedBody,
+  replaceOnce,
+  uploadDocument,
+  useReplaceApp,
+  type ReplaceAnswer,
+} from "./replace-document-harness.js";
 
 useDomainPrefix("mcp-replace-class2");
 
@@ -66,6 +57,9 @@ const CLASS2_EXTENSION_DETAIL =
   "A source document holds no upload path: only a .md or .markdown replacement can be applied";
 /** One entity the extraction answers for the new bytes. */
 const ANSWER = { triplets: [], entities: [{ type: "role", name: "replacement" }] };
+
+/** The fixture app's getter, bound to the app lifecycle hooks. */
+const app = useReplaceApp();
 
 /** One Class II document seeded directly, as a text ingest leaves it. */
 interface SourceDoc {
@@ -132,6 +126,18 @@ async function seedWikiRow(stackId: string, sourceIdentity: string, content: str
   );
 }
 
+/** One Class II document with the live wiki row a replacement must persist into. */
+async function liveDocument(): Promise<SourceDoc> {
+  const doc = await seedDocument();
+  await seedWikiRow(doc.stackId, doc.storagePath, OLD_WIKI_DOC);
+  return doc;
+}
+
+/** The deps that reach the stand-in probe and updater. */
+function liveDeps(calls: UpdateCall[] = []): Parameters<typeof replaceOnce>[0] {
+  return { database: database(), wikiSourceUpdate: wikiStub(calls), wikiSourceProbe: liveProbe };
+}
+
 /** Whether the path resolved from the process cwd exists, so a stray Class II write is visible. */
 async function pathExists(storagePath: string): Promise<boolean> {
   try {
@@ -151,64 +157,41 @@ async function stateOf(doc: SourceDoc): Promise<Record<string, unknown>> {
   };
 }
 
-/** The complete DocumentReplaceResponse key order S10 fixes. */
-const REPLACE_KEYS = [
-  "documentId",
-  "sourceHash",
-  "chunks",
-  "retiredEdges",
-  "wikiSourceUpdated",
-  "wikiSource",
-] as const;
-
-/** Call `replace_document` through a connected client and decode its text block. */
-async function replaceVia(
-  stackId: string,
-  deps: Parameters<typeof connectMcpClient>[0],
-  args: Record<string, unknown>,
-): Promise<{ readonly isError: boolean; readonly payload: Record<string, unknown> }> {
-  const mcp = await connectMcpClient(deps, "mcp-replace-class2");
-  try {
-    const result = await mcp.client.callTool({
-      name: "replace_document",
-      arguments: { stackId, ...args },
-    });
-    const text = textOf(result);
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      payload = { raw: text };
-    }
-    return { isError: result.isError === true, payload };
-  } finally {
-    await mcp.close();
-  }
+/** The exact `source_not_updatable` sentence for one document id. */
+function sourceNotUpdatableDetail(documentId: string): string {
+  return `Source document ${documentId} has no live wiki corpus row: the replacement bytes have nowhere to be persisted`;
 }
 
-let app: Express;
+/** One refused answer payload in the MCP mutation-tool shape. */
+function refusalOf(documentId: string, reason: string, message: string): Record<string, unknown> {
+  return { outcome: "refused", documentId, reason, message };
+}
 
-beforeEach(async () => {
-  app = await freshReplaceApp();
-});
+/** Assert a refused Class II call reached neither provider and changed no stored row. */
+async function expectNoProviderOrWrites(doc: SourceDoc, before: Record<string, unknown>): Promise<void> {
+  expect(embeddingCalls()).toBe(0);
+  expect(toolCalls()).toBe(0);
+  expect(await stateOf(doc)).toEqual(before);
+}
 
-afterEach(async () => {
-  await cleanReplaceSuite();
-});
+/** Call `replace_document` through a fresh client bound to `deps`, closing both ends. */
+async function replaceStack(
+  stackId: string,
+  deps: Parameters<typeof replaceOnce>[0],
+  args: Record<string, unknown>,
+): Promise<ReplaceAnswer> {
+  return await replaceOnce(deps, { stackId, ...args }, "mcp-replace-class2");
+}
 
 it.skipIf(skipReason !== false)("S2/S9: updates the live wiki source with the full text and writes no file or compile", async () => {
-  const doc = await seedDocument();
-  await seedWikiRow(doc.stackId, doc.storagePath, OLD_WIKI_DOC);
+  const doc = await liveDocument();
   const calls: UpdateCall[] = [];
   setToolResponse([ANSWER]);
-  const answer = await replaceVia(
-    doc.stackId,
-    { database: database(), wikiSourceUpdate: wikiStub(calls), wikiSourceProbe: liveProbe },
-    { documentId: doc.id, content: NEW_DOC },
-  );
-  expect(answer.isError).toBe(false);
-  expect(Object.keys(answer.payload)).toEqual([...REPLACE_KEYS]);
-  expect(answer.payload).toEqual({
+  const answer = await replaceStack(doc.stackId, liveDeps(calls), {
+    documentId: doc.id,
+    content: NEW_DOC,
+  });
+  expectReplacedBody(answer, {
     documentId: doc.id,
     sourceHash: computeSha256(Buffer.from(NEW_DOC)),
     chunks: 1,
@@ -235,72 +218,52 @@ it.skipIf(skipReason !== false)("S2/S9: updates the live wiki source with the fu
 });
 
 it.skipIf(skipReason !== false)("S2: refuses a non-markdown Class II filename and changes nothing", async () => {
-  const doc = await seedDocument();
-  await seedWikiRow(doc.stackId, doc.storagePath, OLD_WIKI_DOC);
+  const doc = await liveDocument();
   const before = await stateOf(doc);
-  const answer = await replaceVia(
-    doc.stackId,
-    { database: database(), wikiSourceUpdate: wikiStub(), wikiSourceProbe: liveProbe },
-    { documentId: doc.id, content: NEW_DOC, filename: "guide.txt" },
-  );
-  expect(answer.isError).toBe(false);
-  expect(answer.payload).toEqual({
-    outcome: "refused",
+  const answer = await replaceStack(doc.stackId, liveDeps(), {
     documentId: doc.id,
-    reason: "extension_mismatch",
-    message: CLASS2_EXTENSION_DETAIL,
+    content: NEW_DOC,
+    filename: "guide.txt",
   });
-  expect(embeddingCalls()).toBe(0);
-  expect(toolCalls()).toBe(0);
-  expect(await stateOf(doc)).toEqual(before);
+  expect(answer.isError).toBe(false);
+  expect(answer.payload).toEqual(
+    refusalOf(doc.id, "extension_mismatch", CLASS2_EXTENSION_DETAIL),
+  );
+  await expectNoProviderOrWrites(doc, before);
 });
 
 it.skipIf(skipReason !== false)("S2: refuses source_not_updatable before the provider when no live row matches", async () => {
   const doc = await seedDocument();
   const calls: UpdateCall[] = [];
   const before = await stateOf(doc);
-  const answer = await replaceVia(
-    doc.stackId,
-    { database: database(), wikiSourceUpdate: wikiStub(calls), wikiSourceProbe: liveProbe },
-    { documentId: doc.id, content: NEW_DOC },
-  );
-  const detail = `Source document ${doc.id} has no live wiki corpus row: the replacement bytes have nowhere to be persisted`;
-  expect(answer.payload).toEqual({
-    outcome: "refused",
-    documentId: doc.id,
-    reason: "source_not_updatable",
-    message: detail,
-  });
-  expect(calls).toEqual([]);
-  expect(embeddingCalls()).toBe(0);
-  expect(toolCalls()).toBe(0);
-  expect(await stateOf(doc)).toEqual(before);
-});
-
-it.skipIf(skipReason !== false)("S2: keeps core defaults without ports and refuses a Class II replacement", async () => {
-  const doc = await seedDocument();
-  await seedWikiRow(doc.stackId, doc.storagePath, OLD_WIKI_DOC);
-  const before = await stateOf(doc);
-  const answer = await replaceVia(doc.stackId, { database: database() }, {
+  const answer = await replaceStack(doc.stackId, liveDeps(calls), {
     documentId: doc.id,
     content: NEW_DOC,
   });
-  expect(answer.payload).toEqual({
-    outcome: "refused",
+  expect(answer.payload).toEqual(
+    refusalOf(doc.id, "source_not_updatable", sourceNotUpdatableDetail(doc.id)),
+  );
+  expect(calls).toEqual([]);
+  await expectNoProviderOrWrites(doc, before);
+});
+
+it.skipIf(skipReason !== false)("S2: keeps core defaults without ports and refuses a Class II replacement", async () => {
+  const doc = await liveDocument();
+  const before = await stateOf(doc);
+  const answer = await replaceStack(doc.stackId, { database: database() }, {
     documentId: doc.id,
-    reason: "source_not_updatable",
-    message: `Source document ${doc.id} has no live wiki corpus row: the replacement bytes have nowhere to be persisted`,
+    content: NEW_DOC,
   });
-  expect(embeddingCalls()).toBe(0);
-  expect(toolCalls()).toBe(0);
-  expect(await stateOf(doc)).toEqual(before);
+  expect(answer.payload).toEqual(
+    refusalOf(doc.id, "source_not_updatable", sourceNotUpdatableDetail(doc.id)),
+  );
+  await expectNoProviderOrWrites(doc, before);
 });
 
 it.skipIf(skipReason !== false)("S2: rolls back when the updater reports false after a live probe", async () => {
-  const doc = await seedDocument();
-  await seedWikiRow(doc.stackId, doc.storagePath, OLD_WIKI_DOC);
+  const doc = await liveDocument();
   const before = await stateOf(doc);
-  const answer = await replaceVia(
+  const answer = await replaceStack(
     doc.stackId,
     {
       database: database(),
@@ -309,34 +272,30 @@ it.skipIf(skipReason !== false)("S2: rolls back when the updater reports false a
     },
     { documentId: doc.id, content: NEW_DOC },
   );
-  expect(answer.payload).toEqual({
-    outcome: "refused",
-    documentId: doc.id,
-    reason: "source_not_updatable",
-    message: `Source document ${doc.id} has no live wiki corpus row: the replacement bytes have nowhere to be persisted`,
-  });
+  expect(answer.payload).toEqual(
+    refusalOf(doc.id, "source_not_updatable", sourceNotUpdatableDetail(doc.id)),
+  );
   expect(await stateOf(doc)).toEqual(before);
 });
 
 it.skipIf(skipReason !== false)("S2: a Class I replacement calls the updater with the stored path and reports updated", async () => {
-  const stackId = await insertStack(uniqueDomain("mcp-replace-class1-port"));
-  const uploaded = await uploadVia(app, stackId, ORIGINAL_DOC, "notes.md");
+  const upload = await uploadDocument(app(), "mcp-replace-class1-port", "notes.md", ORIGINAL_DOC);
   const calls: UpdateCall[] = [];
   setToolResponse([ANSWER]);
-  const answer = await replaceVia(
-    stackId,
+  const answer = await replaceStack(
+    upload.stackId,
     {
       database: database(),
-      wikiSourceUpdate: async (_tx, calledStackId, identity, content) => {
-        calls.push({ stackId: calledStackId, identity, content });
+      wikiSourceUpdate: async (_tx, stackId, identity, content) => {
+        calls.push({ stackId, identity, content });
         return true;
       },
     },
-    { documentId: uploaded.id, content: NEW_DOC },
+    { documentId: upload.id, content: NEW_DOC },
   );
   expect(answer.isError).toBe(false);
   expect(answer.payload["wikiSource"]).toBe("updated");
   expect(answer.payload["wikiSourceUpdated"]).toBe(true);
-  expect(calls[0]?.identity).toBe(uploaded.storagePath);
+  expect(calls[0]?.identity).toBe(upload.storagePath);
   expect(calls[0]?.content).toBe(NEW_DOC);
 });

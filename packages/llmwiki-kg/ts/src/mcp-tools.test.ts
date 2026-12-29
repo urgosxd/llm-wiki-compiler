@@ -41,6 +41,25 @@ function schemaNamed(name: string): {
   };
 }
 
+/** One advertised property of a tool, refusing a field the schema does not declare. */
+function propertyNamed(toolName: string, field: string): PropertySchema {
+  const property = schemaNamed(toolName).properties[field];
+  if (property === undefined) {
+    throw new Error(`the ${toolName} schema advertises no ${field}`);
+  }
+  return property;
+}
+
+/** The advertised description of a property, or empty text when it carries none. */
+function propertyDescription(toolName: string, field: string): string {
+  return propertyNamed(toolName, field).description ?? "";
+}
+
+/** The advertised description of a tool, or empty text when the registry carries none. */
+function descriptionNamed(toolName: string): string {
+  return MCP_TOOLS.find((candidate) => candidate.name === toolName)?.description ?? "";
+}
+
 /** The `get_entities` inputSchema, the operation both transports expose. */
 function getEntitiesSchema(): {
   properties: Record<string, PropertySchema>;
@@ -222,10 +241,8 @@ describe("listTools", () => {
   });
 
   it("declares replace_document's argument schema and no-auto-compile description", () => {
-    const tool = MCP_TOOLS.find((candidate) => candidate.name === "replace_document");
-    expect(tool).toBeDefined();
-    const properties = (tool?.inputSchema.properties ?? {}) as Record<string, PropertySchema>;
-    expect(Object.keys(properties)).toEqual([
+    const schema = schemaNamed("replace_document");
+    expect(Object.keys(schema.properties)).toEqual([
       "stackId",
       "documentId",
       "content",
@@ -233,18 +250,22 @@ describe("listTools", () => {
       "reason",
       "actor",
     ]);
-    expect(tool?.inputSchema.required).toEqual(["stackId", "documentId", "content"]);
-    expect(properties["content"]?.type).toBe("string");
-    expect(properties["filename"]?.type).toBe("string");
-    expect(properties["filename"]?.description ?? "").toContain(".md");
-    expect(properties["reason"]?.description ?? "").toContain("source_replaced");
-    expect(properties["actor"]?.description ?? "").toContain("documents-api");
-    const description = tool?.description ?? "";
-    expect(description).toContain("PUT /stacks/:stackId/documents/:documentId");
-    expect(description).toContain("compile_wiki");
-    expect(description).toContain("compile-kg");
-    expect(description).toContain("does not compile");
-    expect(description).toContain("25 MiB");
+    expect(schema.required).toEqual(["stackId", "documentId", "content"]);
+    expect(propertyNamed("replace_document", "content").type).toBe("string");
+    expect(propertyNamed("replace_document", "filename").type).toBe("string");
+    expect(propertyDescription("replace_document", "filename")).toContain(".md");
+    expect(propertyDescription("replace_document", "reason")).toContain("source_replaced");
+    expect(propertyDescription("replace_document", "actor")).toContain("documents-api");
+    const description = descriptionNamed("replace_document");
+    for (const phrase of [
+      "PUT /stacks/:stackId/documents/:documentId",
+      "compile_wiki",
+      "compile-kg",
+      "does not compile",
+      "25 MiB",
+    ]) {
+      expect(description, phrase).toContain(phrase);
+    }
   });
 
   it("requires stackId on all three graph tools", () => {

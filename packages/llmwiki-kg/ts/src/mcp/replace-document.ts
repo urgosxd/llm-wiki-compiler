@@ -43,7 +43,7 @@ import type { McpDependencies } from "./handlers.js";
 import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
 /** The BFF's upload cap (`document-routes.ts:66`), enforced here because MCP has no BFF (S11). */
-export const MCP_REPLACE_MAX_BYTES = 25 * 1024 * 1024;
+const MCP_REPLACE_MAX_BYTES = 25 * 1024 * 1024;
 
 /** The filename used when the caller omits `filename`: its extension classifies as `.md`. */
 const DEFAULT_FILENAME = "doc.md";
