@@ -31,7 +31,7 @@ Three changes, each with its own reason:
    finish reason stays a plain, status-less `LlmError`: unknown is still unknown,
    and that difference is the signal a caller has to tell "budget too small" from
    "provider down". The tool-call reader follows the same rule:
-   `openAiToolArguments` (`packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:152`)
+   `openAiToolArguments` (`packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:177`)
    raises the same error when `finish_reason === "length"` and no tool call
    arrived, so that failure is not retried; a no-tool-call response without that
    finish reason stays transient (three attempts) and its message keeps the base
@@ -41,7 +41,7 @@ Three changes, each with its own reason:
    Two opt-in variables tune the same path without changing defaults:
    `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` (explicit `maxTokens` argument > env >
    `4096`, applied on both extraction schemes; `callTool` at
-   `packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:191`) and
+   `packages/llmwiki-kg/ts/src/core/llm/tool-call.ts:214`) and
    `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT` (top-level `reasoning_effort` only
    when set, on both OpenAI-scheme paths, never Anthropic; some OpenRouter models
    do not accept it). OpenRouter's `provider` routing block

@@ -24,12 +24,12 @@ Bug: HTTP 200 with empty `tool_calls` on OpenRouter because providers that do no
 
 | T# | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| [x] T1 | S1, S5 | gentle-ai-worker | pending close-out |
-| [x] T2 | S2, S5 | gentle-ai-worker | pending close-out |
-| [x] T3 | S3, S4, S5 | gentle-ai-worker | pending close-out |
-| [x] T4 | S6 | gentle-ai-worker | pending close-out |
-| [ ] T5 | S7 | gentle-ai-worker | pending close-out |
-| [x] T6 | S7 | gentle-ai-worker | pending close-out |
+| [x] T1 | S1, S5 | gentle-ai-worker | 379e3f19b366b6437b3cc299e8e1de5dc8a654b5 |
+| [x] T2 | S2, S5 | gentle-ai-worker | a91ea9323ee4ea104c3e0396a9e9c21d192b8db9 |
+| [x] T3 | S3, S4, S5 | gentle-ai-worker | b88e3c45f4f9a81da12abe69e24cf9475da74110 |
+| [x] T4 | S6 | gentle-ai-worker | 66974c5717f7cbcd08d42f796d598d1630a061f9 |
+| [x] T5 | S7 | gentle-ai-worker | verified head f747bd752e87152e123116b98d3fbbac2ab5b968; close-out: this commit |
+| [x] T6 | S7 | gentle-ai-worker | 4a298eea9c12b8b844f787a5896681516a2ad147 |
 
 ## Log
 
@@ -160,3 +160,15 @@ Reporte: branch + HEAD, SHAs, `diff --stat`, contrato implementado (file:line), 
   - `corepack pnpm exec tsc --noEmit` -> exit 0.
 - **Archivos:** `packages/llmwiki-kg/ts/src/core/llm/llm-test-fixtures.ts` (nuevo), `openrouter-payload.test.ts`, `openrouter-provider-edges.test.ts`, `extraction-knobs.test.ts`, `extraction-knobs-complete.test.ts`, `extraction-knobs-probes.test.ts`, `no-tool-call-error.test.ts`, `no-tool-call-retry.test.ts`, `no-tool-call-probes.test.ts`, `tool-call.ts`, `odd/tasks/kg-extraction-toolcall-routing.md`. T6 queda `[x]`; commit sigue `pending close-out`.
 - **Próximo paso:** re-verificación T5 (S7): gates completos, full suite y cierre. T5 permanece `[ ]`.
+
+### L8 — T5 (S7): close-out doc
+
+- **Cubierto:** T5, S7 (cierre). S1-S6 cerrados en T1-T4/T6; S7 evidenciado en T5 y remediado en T6.
+- **HEAD final verificado:** `f747bd752e87152e123116b98d3fbbac2ab5b968` (`test(kg): add OpenRouter routing and retry end-to-end probe`), branch `feat/kg-extraction-toolcall-routing-impl2`, base `939fc73d`, worktree limpio, sin push.
+- **Gates en el HEAD final:** `tsc --noEmit` exit 0; `typecheck:foundation` exit 0; `typecheck:kg` exit 0 (`932 files checked`, 0 diagnostics baselined, no regression); `typecheck:tests` exit 1 = solo los 2 errores pre-existentes de base (`packages/wiki/src/ingest/web-error-redaction.test.ts`: 1 diagnostics exceeds baseline 0; `test/viewer-graph.test.ts`: diagnostics decreased from 11 to 0; update the baseline), ninguno en archivos tocados; `lint` exit 1 = exactamente las 9 violaciones pre-existentes de base en 6 archivos ajenos (`document-consolidation.ts` x2, `flip-certificate.ts` max-lines+fn, `live-projection.test.ts`, `verdict-writers.test.ts`, `source-forget.test.ts` max-lines+fn, `page-removal-retires-graph.test.ts`), ninguna en archivos tocados; `FALLOW_BASE=27781a94 fallow:ci` exit 0 (0/0/0 introduced); `FALLOW_BASE=27781a94 fallow:kg` exit 0 (0/0/0 introduced); `build` exit 0.
+- **Full suite (gate de registro):** `turbo run test --filter=//` exit 0; `Test Files 1511 passed | 4 skipped (1515)`; `Tests 10930 passed | 5 skipped (10935)`; 0 failed; turbo 1 successful. Paridad exacta vs base `27781a94` (`1501 passed | 4 skipped (1505)`; `10853 passed | 5 skipped (10858)`; 0 failed): +10 test files y +77 tests (71 en los 9 archivos nuevos + 3 en `config.test.ts` + 3 en `openrouter-retry-e2e.test.ts`), skipped sin cambios. Artefactos retenidos: `/tmp/odd-fullsuite-kg-extraction-toolcall-routing-impl2/turbo-test-closeout.log` y `gates-closeout/`.
+- **Verifier independiente whole-feature:** veredicto PASS, S1-S7 cumplidos (evidencia por S# en `result:feature-close-verify#12`); su probe e2e compuesto quedó commiteado como `f747bd752e87152e123116b98d3fbbac2ab5b968` (`test(kg): add OpenRouter routing and retry end-to-end probe`).
+- **FAILED/SKIPPED/UNPROVEN:** 0 tests fallidos; 4 archivos/5 tests skipped son baseline pre-existente; `typecheck:tests` y `lint` con exit 1 son ratchets pre-existentes de base sin cambio por esta feature (sin diagnósticos/violaciones nuevas en archivos tocados); ejecuciones RED históricas no se re-corrieron (registradas en L2/L4/L5); identidad del commit de close-out: this commit (docs-only).
+- **Drift citations corregidas (sección 3):** en `docs/kg-extraction-budget-findings.md`, `openAiToolArguments` `tool-call.ts:152` -> `:177` y `callTool` `tool-call.ts:191` -> `:214`; números confirmados por `grep -n` al momento de escribir (`177:function openAiToolArguments(...)`, `214:export async function callTool(...)`), coincidentes con el verifier; prosa sin cambios.
+- **Archivos de este close-out:** `odd/tasks/kg-extraction-toolcall-routing.md`, `docs/kg-extraction-budget-findings.md` (docs-only; sin código, tests ni configs; Specs intactos).
+- **Próximo paso:** cierre del feature por el lead (commit de close-out docs-only); sin push.
