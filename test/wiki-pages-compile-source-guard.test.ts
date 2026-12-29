@@ -34,17 +34,22 @@ import * as llm from "../packages/wiki/src/utils/llm.js";
 import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 import type { DimensionInput } from "../packages/wiki/src/dimensions/types.js";
 import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
-import { wikiTablesPresent } from "./fixtures/rls-probe.js";
 import { emptyGeneration } from "./fixtures/seed-pages-harness.js";
 
 const harness = await createKgPostgresHarness(`wiki-source-guard-${randomUUID().slice(0, 8)}`);
 const root = await mkdtemp(path.join(tmpdir(), "wiki-source-guard-"));
-const provisioned = await (harness.reachable && (await wikiTablesPresent(harness.db, ["pages"])));
 
 afterAll(async () => {
   await harness.cleanup();
   await rm(root, { recursive: true, force: true });
 });
+
+/** Refuse to continue without a database: an unreachable harness proves nothing. */
+function requireDatabase(): void {
+  expect(harness.reachable, "no database reached this worker: the source guard proof is void").toBe(
+    true,
+  );
+}
 
 /** One `wiki.pages` row as this suite reads it back. */
 type StoredFields = {
@@ -88,7 +93,8 @@ function sink() {
   return createPageWriteSink(harness.db, harness.stackId);
 }
 
-it.skipIf(!provisioned)("keeps a source-owned page when a foreign source's compiled page collides on slug", async () => {
+it("keeps a source-owned page when a foreign source's compiled page collides on slug", async () => {
+  requireDatabase();
   await ingest("Shared Topic", "src://alpha", "alpha body");
   await sink()({
     directory: "concepts",
@@ -108,7 +114,8 @@ it.skipIf(!provisioned)("keeps a source-owned page when a foreign source's compi
   expect(page?.title).toBe("Shared Topic");
 }, 30_000);
 
-it.skipIf(!provisioned)("updates a source-owned page when the compiled page declares that source", async () => {
+it("updates a source-owned page when the compiled page declares that source", async () => {
+  requireDatabase();
   await ingest("Owned Topic", "src://same", "source body");
   await sink()({
     directory: "concepts",
@@ -127,7 +134,8 @@ it.skipIf(!provisioned)("updates a source-owned page when the compiled page decl
   expect(row?.body).toContain("compiled prose");
 }, 30_000);
 
-it.skipIf(!provisioned)("creates and updates a compiled page that owns its own slug", async () => {
+it("creates and updates a compiled page that owns its own slug", async () => {
+  requireDatabase();
   await sink()({
     directory: "concepts",
     slug: "fresh-concept",
@@ -152,7 +160,8 @@ it.skipIf(!provisioned)("creates and updates a compiled page that owns its own s
   expect(listed.filter((page) => page.slug === "fresh-concept")).toHaveLength(1);
 }, 30_000);
 
-it.skipIf(!provisioned)("keeps the existing update path when the page declares no sources", async () => {
+it("keeps the existing update path when the page declares no sources", async () => {
+  requireDatabase();
   await ingest("Legacy Topic", "src://legacy", "legacy body");
   await sink()({
     directory: "concepts",
@@ -164,7 +173,8 @@ it.skipIf(!provisioned)("keeps the existing update path when the page declares n
   expect(row?.body).toContain("rewritten body");
 }, 30_000);
 
-it.skipIf(!provisioned)("leaves orphan marking and deletion unaffected", async () => {
+it("leaves orphan marking and deletion unaffected", async () => {
+  requireDatabase();
   await sink()({
     directory: "concepts",
     slug: "orphan-target",
@@ -185,7 +195,8 @@ it.skipIf(!provisioned)("leaves orphan marking and deletion unaffected", async (
   expect(await getStoredPage(harness.db, harness.stackId, "concepts", "orphan-target")).toBeUndefined();
 }, 30_000);
 
-it.skipIf(!provisioned)("still lets an in-place rewrite mark a source-owned page orphaned", async () => {
+it("still lets an in-place rewrite mark a source-owned page orphaned", async () => {
+  requireDatabase();
   await ingest("Orphan Owned", "src://orphan-owner", "owner body");
   await sink()({
     directory: "concepts",
@@ -197,7 +208,8 @@ it.skipIf(!provisioned)("still lets an in-place rewrite mark a source-owned page
   expect(row?.source_identity).toBe("src://orphan-owner");
 }, 30_000);
 
-it.skipIf(!provisioned)("skips a foreign-owned slug through the compile ownership guard", async () => {
+it("skips a foreign-owned slug through the compile ownership guard", async () => {
+  requireDatabase();
   await ingest("Guarded Topic", "src://owner", "owner body");
   const guard = async (request: { directory: string; slug: string; body: string }) =>
     request.slug === "guarded-topic" ? "source:foreign-owned" : undefined;
@@ -225,7 +237,8 @@ it.skipIf(!provisioned)("skips a foreign-owned slug through the compile ownershi
   expect((await rowOf("allowed-topic"))?.title).toBe("Allowed");
 }, 30_000);
 
-it.skipIf(!provisioned)("guards only a slug owned by a source the page does not declare", async () => {
+it("guards only a slug owned by a source the page does not declare", async () => {
+  requireDatabase();
   await ingest("Guard Criterion", "src://guard-owner", "owner body");
   const guard = createPageOwnershipGuard(harness.db, harness.stackId);
   const bodyOf = (sources?: readonly string[]) =>
@@ -237,7 +250,8 @@ it.skipIf(!provisioned)("guards only a slug owned by a source the page does not 
   expect(await guard(request("no-such-slug", bodyOf(["src://other"])))).toBeUndefined();
 }, 30_000);
 
-it.skipIf(!provisioned)("forwards the real ownership guard through seed-page generation", async () => {
+it("forwards the real ownership guard through seed-page generation", async () => {
+  requireDatabase();
   await ingest("Probe Blocked Seed", "src://seed-owner", "owner body");
   const before = await rowOf("probe-blocked-seed");
   const schema: SchemaConfig = {
