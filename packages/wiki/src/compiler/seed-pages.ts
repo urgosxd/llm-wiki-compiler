@@ -31,6 +31,7 @@ import { addModelProvenanceMeta } from "./provenance.js";
 import {
   applyCompilePageWritesLocked,
   type CompilePageWrite,
+  type PageOwnershipGuard,
   type SkippedWrite,
 } from "./compile-write.js";
 import { overlayCuratedPageWrites } from "./curated-links-apply.js";
@@ -68,6 +69,7 @@ export async function generateSeedPages(
   remover?: PageRemover,
   transaction?: PageBatchTransaction,
   curatedStore?: CuratedLinkStorePort,
+  pageOwnershipGuard?: PageOwnershipGuard,
 ): Promise<void> {
   if (schema.seedPages.length === 0) return;
   // Dedup seeds by slug FIRST-SEEN-WINS before rendering, mirroring
@@ -97,8 +99,10 @@ export async function generateSeedPages(
   const overlaid = await overlayCuratedPageWrites(root, writes, curatedStore);
   generation.curatedLinks = generation.curatedLinks ?? emptyCuratedLinkCounts();
   addCuratedLinkCounts(generation.curatedLinks, overlaid.counts);
-  const { skipped } = await applyCompilePageWritesLocked(
-    root, overlaid.writes, pageStoreOptions(sink, remover, transaction));
+  const { skipped } = await applyCompilePageWritesLocked(root, overlaid.writes, {
+    ...pageStoreOptions(sink, remover, transaction),
+    ...(pageOwnershipGuard === undefined ? {} : { pageOwnershipGuard }),
+  });
   reportSeedOutcome(generation, overlaid.writes, skipped);
 }
 

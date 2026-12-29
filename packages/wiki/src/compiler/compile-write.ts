@@ -68,8 +68,32 @@ export interface CompilePageWrite {
 export interface SkippedWrite {
   /** The compile write that was skipped. */
   item: CompilePageWrite;
-  /** Why it was skipped — `floor:<decision>` (e.g. `floor:deny`). */
+  /** Why it was skipped — `floor:<decision>` or a source-ownership reason. */
   reason: string;
+}
+
+/** One page write offered to an ownership guard before planning. */
+export interface OwnershipGuardRequest {
+  /** Bare wiki namespace (`concepts`). */
+  readonly directory: string;
+  /** Bare slug stem. */
+  readonly slug: string;
+  /** Full markdown body, frontmatter included. */
+  readonly body: string;
+}
+
+/**
+ * Answer a skip reason when the target slug belongs to a source the page does not
+ * declare, or `undefined` when the write may proceed.
+ */
+export type PageOwnershipGuard = (
+  request: OwnershipGuardRequest,
+) => Promise<string | undefined>;
+
+/** Options for a compile page-write batch, plus the source-ownership guard. */
+export interface CompileWriteOptions extends ApplyOptions {
+  /** Guards against overwriting a page owned by another source. */
+  readonly pageOwnershipGuard?: PageOwnershipGuard;
 }
 
 /**
@@ -88,10 +112,18 @@ export interface SkippedWrite {
 async function planCompilePageWrites(
   root: string,
   items: CompilePageWrite[],
+  guard?: PageOwnershipGuard,
 ): Promise<{ planned: PlannedMutation[]; skipped: SkippedWrite[] }> {
   const planned: PlannedMutation[] = [];
   const skipped: SkippedWrite[] = [];
   for (const it of items) {
+    const blocked = guard === undefined
+      ? undefined
+      : await guard({ directory: it.namespace, slug: it.slug, body: it.body });
+    if (blocked !== undefined) {
+      skipped.push({ item: it, reason: blocked });
+      continue;
+    }
     const r = await planPageMutation({
       root,
       target: { kind: "raw", directory: it.namespace, slug: it.slug },
@@ -133,9 +165,9 @@ async function planCompilePageWrites(
 export async function applyCompilePageWritesLocked(
   root: string,
   items: CompilePageWrite[],
-  opts: ApplyOptions = {},
+  opts: CompileWriteOptions = {},
 ): Promise<{ skipped: SkippedWrite[] }> {
-  const { planned, skipped } = await planCompilePageWrites(root, items);
+  const { planned, skipped } = await planCompilePageWrites(root, items, opts.pageOwnershipGuard);
   if (planned.length > 0) {
     await applyApprovedMutationsLocked(root, planned, opts);
   }

@@ -27,7 +27,13 @@ import {
   type PageListingSource,
 } from "../../pages/list.js";
 import { parseFrontmatter } from "../../utils/markdown.js";
-import { deleteStoredPage, getStoredPage, listStoredPages, upsertStoredPage } from "./page-store.js";
+import {
+  deleteStoredPage,
+  getStoredPage,
+  getStoredPageSourceIdentity,
+  listStoredPages,
+  upsertStoredPage,
+} from "./page-store.js";
 import { recordRemovedPage, type RemovedPageRecord } from "./removed-pages-store.js";
 import { stringList } from "./page-string-list.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
@@ -90,10 +96,48 @@ export class PageCategoryRefusedError extends Error {
 export function createPageWriteSink(db: DatabaseHandle, stackId: string): PageWriteSink {
   return async (request) => {
     if (!isWikiPageDirectory(request.directory)) throw new PageCategoryRefusedError(request.directory);
+    const { meta, body } = parseFrontmatter(request.body);
     // Join the ambient batch transaction when one is open, so a page batch commits
     // as ONE unit. `undefined` means "no batch": open your own, which keeps every
     // single-page and coordinator-owned caller behaving exactly as before.
-    await upsertStoredPage(db, stackId, toPage(request), activePageBatchTransaction());
+    await upsertStoredPage(
+      db,
+      stackId,
+      pageFromParsed(request, meta, body),
+      activePageBatchTransaction(),
+      declaredSourcesOf(meta),
+    );
+  };
+}
+
+/**
+ * Build the compile source-ownership guard for one Stack.
+ *
+ * A rendered page that declares its contributing `sources` may not replace a row
+ * owned by a different source. Pages with no `sources` field (in-place rewrites)
+ * are not guarded, matching the sink's own update path.
+ *
+ * @param db - The database handle.
+ * @param stackId - Stack whose pages the guard checks.
+ * @returns A guard returning a skip reason when the slug is foreign-owned.
+ */
+export function createPageOwnershipGuard(
+  db: DatabaseHandle,
+  stackId: string,
+): (request: { directory: string; slug: string; body: string }) => Promise<string | undefined> {
+  return async (request) => {
+    if (!isWikiPageDirectory(request.directory)) return undefined;
+    const { meta } = parseFrontmatter(request.body);
+    const declared = declaredSourcesOf(meta);
+    if (declared === undefined) return undefined;
+    const owner = await getStoredPageSourceIdentity(
+      db,
+      stackId,
+      request.directory as PageDirectory,
+      request.slug,
+    );
+    if (owner === undefined || owner === null) return undefined;
+    return declared.includes(owner) ? undefined : "source:foreign-owned";
   };
 }
 
@@ -164,11 +208,20 @@ export function createRemovedPageSink(db: DatabaseHandle, stackId: string): Page
  */
 export function toPage(request: PageWriteRequest): Page {
   const { meta, body } = parseFrontmatter(request.body);
+  return pageFromParsed(request, meta, body);
+}
+
+/** Build a `Page` from already-parsed frontmatter and body. */
+function pageFromParsed(
+  request: PageWriteRequest,
+  meta: Record<string, unknown>,
+  body: string,
+): Page {
   const page = buildPage(
     // The directory is a wiki namespace, which is exactly what `PageDirectory` names.
     request.directory as PageDirectory,
     request.slug,
-    meta as Record<string, unknown>,
+    meta,
     body,
     true,
   );
@@ -177,6 +230,17 @@ export function toPage(request: PageWriteRequest): Page {
     aliases: stringList(meta.aliases),
     attributionGaps: stringList(meta.attributionGaps),
   };
+}
+
+/**
+ * The contributing sources a rendered page declares, or `undefined` when its
+ * frontmatter names no `sources` field (an in-place rewrite, not a compiled page).
+ *
+ * @param meta - Parsed frontmatter of the page write.
+ * @returns Declared source identities, possibly empty, or `undefined` when absent.
+ */
+function declaredSourcesOf(meta: Record<string, unknown>): readonly string[] | undefined {
+  return "sources" in meta ? stringList(meta.sources) : undefined;
 }
 
 /**

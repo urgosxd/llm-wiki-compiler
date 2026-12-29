@@ -39,7 +39,12 @@ import {
 } from "../stack-authority.js";
 import { generateIndex } from "../../compiler/indexgen.js";
 import { generateMOC } from "../../compiler/obsidian.js";
-import { createPageRemoveSink, createPageWriteSink, createRemovedPageSink } from "./page-write-sink.js";
+import {
+  createPageOwnershipGuard,
+  createPageRemoveSink,
+  createPageWriteSink,
+  createRemovedPageSink,
+} from "./page-write-sink.js";
 import { activePageBatchTransaction, withPageBatchTransaction } from "./page-batch-transaction.js";
 import { retireSourceGraphRows } from "../kg/index.js";
 import { retractSourceBlocks } from "../../utils/fenced-blocks-store.js";
@@ -48,6 +53,7 @@ import type { PageBatchTransaction, SourceRetractionCleanup } from "../../trust/
 import { createResolverPageSource } from "./page-scan-source.js";
 import type { ResolverPageSource } from "../../compiler/resolver.js";
 import type { PageRemovalLedger, PageRemover, PageSink } from "../../trust/page-apply.js";
+import type { PageOwnershipGuard } from "../../compiler/compile-write.js";
 import type { PageTopologyEmitter } from "../../trust/page-apply.js";
 import { createPageTopologyEmitter } from "./topology-emission.js";
 import { readStateClassified, writeState, type StateStatus } from "../../utils/state.js";
@@ -388,6 +394,14 @@ export interface PageSeams {
   scan?: PageScanSource;
   /** Store a compiled page as a row instead of writing a file. */
   sink?: PageSink;
+  /**
+   * Skip a rendered page whose slug is owned by a source it does not declare.
+   *
+   * Resolved beside the sink because it reads the same row store; compile's page
+   * batch consults it before planning so a skipped page is never reported written
+   * or recorded in source state.
+   */
+  pageOwnershipGuard?: PageOwnershipGuard;
   /** Remove a page from the row store instead of unlinking a file. */
   remover?: PageRemover;
   /**
@@ -525,6 +539,7 @@ export function resolvePageSeams(
     content: createPageContentSource(db, resolved.stackId),
     scan: createPageScanSource(db, resolved.stackId),
     sink: createPageWriteSink(db as never, resolved.stackId),
+    pageOwnershipGuard: createPageOwnershipGuard(db as never, resolved.stackId),
     remover: createPageRemoveSink(db as never, resolved.stackId),
     removalLedger: createRemovedPageSink(db as never, resolved.stackId),
     retractedSources: createRetractedSourceReader(db as never, resolved.stackId),

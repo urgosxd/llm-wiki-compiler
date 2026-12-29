@@ -305,6 +305,32 @@ export interface StoredPageKey {
 }
 
 /**
+ * The `source_identity` that owns one page row, or `null`/`undefined`.
+ *
+ * @param db - The database handle.
+ * @param stackId - The tenant that owns the page.
+ * @param pageDirectory - `concepts` or `queries`.
+ * @param slug - The page's slug.
+ * @returns `undefined` when no row exists, `null` for a compile-owned row, else the owner.
+ */
+export async function getStoredPageSourceIdentity(
+  db: DatabaseHandle,
+  stackId: string,
+  pageDirectory: PageDirectory,
+  slug: string,
+): Promise<string | null | undefined> {
+  return withTenant(db, stackId, async (tx) => {
+    const rows = await tx.execute<{ source_identity: string | null }>(sql`
+      select source_identity from wiki.pages
+      where stack_id = ${stackId}
+        and page_directory = ${pageDirectory} and slug = ${slug}
+    `);
+    const row = rows[0];
+    return row === undefined ? undefined : row.source_identity;
+  });
+}
+
+/**
  * Many pages of one tenant in ONE round trip, body included.
  *
  * ## Why this is not `getStoredPage` in a loop
@@ -418,19 +444,59 @@ async function advanceStackEpoch(tx: DatabaseHandle, stackId: string): Promise<v
  * `activePageBatchTransaction()` supplying the handle
  * (`src/dimensions/wiki/page-write-sink.ts:60-66`).
  *
+ * ## The source guard
+ *
+ * A row whose `source_identity` is set is owned by that source; a NULL row is
+ * compile's own. When the write declares its contributing sources (the rendered
+ * page's `sources` frontmatter), the conflict update may only touch a NULL row or
+ * a row owned by one of those sources. A foreign source's row is left intact
+ * instead of being overwritten on a slug collision. Writes that declare no
+ * sources (in-place rewrites such as orphan marking) keep the unguarded update.
+ *
  * @param db - The database handle.
  * @param stackId - The tenant that owns the page.
  * @param page - The page to store; its `pageDirectory` and `slug` are its identity.
  * @param callerTx - Batch transaction to join, when the caller owns one.
+ * @param declaredSources - Contributing sources the page declares; absent when it declares none.
  */
 export async function upsertStoredPage(
   db: DatabaseHandle,
   stackId: string,
   page: Page,
   callerTx?: DatabaseHandle,
+  declaredSources?: readonly string[],
 ): Promise<void> {
   await withTenant(db, stackId, async (tx) => {
-    await tx.execute(sql`
+    if (await writeStoredPageRow(tx, stackId, page, declaredSources)) {
+      await advanceStackEpoch(tx as unknown as DatabaseHandle, stackId);
+    }
+  }, callerTx);
+}
+
+/** The conflict-update guard limiting writes to compile-owned or same-source rows. */
+function conflictGuardSql(declaredSources: readonly string[] | undefined) {
+  if (declaredSources === undefined) return sql``;
+  return sql`where wiki.pages.source_identity is null
+              or wiki.pages.source_identity = any(${toArrayLiteral(declaredSources)}::text[])`;
+}
+
+/**
+ * Run the guarded page upsert, reporting whether a row was inserted or updated.
+ *
+ * @param tx - Tenant-bound transaction.
+ * @param stackId - The tenant that owns the page.
+ * @param page - The page to store.
+ * @param declaredSources - Contributing sources the page declares, when any.
+ * @returns True when the row was written, false when the source guard skipped it.
+ */
+async function writeStoredPageRow(
+  tx: DatabaseHandle,
+  stackId: string,
+  page: Page,
+  declaredSources: readonly string[] | undefined,
+): Promise<boolean> {
+  const sourceGuard = conflictGuardSql(declaredSources);
+  const written = await tx.execute<{ slug: string }>(sql`
       insert into wiki.pages
         (stack_id, page_directory, slug, title, summary, tags, links, body, orphaned, archived,
          aliases, attribution_gaps)
@@ -455,9 +521,10 @@ export async function upsertStoredPage(
         aliases = excluded.aliases,
         attribution_gaps = excluded.attribution_gaps,
         updated_at = now()
+      ${sourceGuard}
+      returning slug
     `);
-    await advanceStackEpoch(tx as unknown as DatabaseHandle, stackId);
-  }, callerTx);
+  return written.length > 0;
 }
 
 /**

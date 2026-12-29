@@ -93,6 +93,7 @@ import { refreshEmbeddingsDrainingPending } from "../utils/embeddings-refresh.js
 import { listCandidates } from "./candidates.js";
 import {
   applyCompilePageWritesLocked,
+  type PageOwnershipGuard,
 } from "./compile-write.js";
 import * as output from "../utils/output.js";
 import { verbose } from "../utils/output.js";
@@ -495,6 +496,7 @@ async function generatePagesPhase(
   curatedStore: CuratedLinkStorePort | undefined,
   stackAuthority: StackAuthority,
   progressSink?: CompileProgressReporter,
+  pageOwnershipGuard?: PageOwnershipGuard,
 ): Promise<PageGenerationResult> {
   // Publish the denominator as soon as the stage owns it. Announcing the stage
   // clears progress to "unknown" first (reportCompileStage does that on purpose so
@@ -539,7 +541,7 @@ async function generatePagesPhase(
   // then derive writtenPages from what ACTUALLY committed (skipped pages folded
   // into errors), so finalizeWiki never resolves/embeds an uncommitted page.
   const { writtenPages, batchErrors, curated } = await commitLivePageWrites(
-    root, outcomes, pageSink, pageRemover, transaction, curatedStore);
+    root, outcomes, pageSink, pageRemover, transaction, curatedStore, pageOwnershipGuard);
   errors.push(...batchErrors);
   return {
     pages, writtenPages, errors, seedSlugs: [],
@@ -644,6 +646,7 @@ async function commitLivePageWrites(
   pageRemover: PageRemover | undefined,
   transaction: PageBatchTransaction | undefined,
   curatedStore: CuratedLinkStorePort | undefined,
+  pageOwnershipGuard?: PageOwnershipGuard,
 ): Promise<{
   writtenPages: MergedConcept[];
   batchErrors: string[];
@@ -656,7 +659,10 @@ async function commitLivePageWrites(
   const { skipped } = await applyCompilePageWritesLocked(
     root,
     overlaid.writes,
-    pageStoreOptions(pageSink, pageRemover, transaction),
+    {
+      ...pageStoreOptions(pageSink, pageRemover, transaction),
+      ...(pageOwnershipGuard === undefined ? {} : { pageOwnershipGuard }),
+    },
   );
   const skippedKeys = new Set(skipped.map((s) => `${s.item.namespace}/${s.item.slug}`));
   const writtenPages = live
@@ -849,7 +855,7 @@ async function maybeSeedPages(
   if (!options.skipSeedPages) {
     await generateSeedPages(
       root, schema, generation, seams.content, seams.sink, seams.remover,
-      seams.transaction, seams.curatedLinks);
+      seams.transaction, seams.curatedLinks, seams.pageOwnershipGuard);
   }
 }
 
@@ -1093,7 +1099,7 @@ async function runGenerationStage(
     input.seams.content,
     input.seams.curatedLinks,
     input.stackAuthority,
-    input.compileReporter,
+    input.compileReporter, input.seams.pageOwnershipGuard,
   ), () => reportCompileStage(input.compileReporter, "compile.page-generation"));
   reportCompileProgress(
     input.compileReporter,
