@@ -53,10 +53,8 @@ import type { ClassificationRuntime } from "./classify-stage.js";
 import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import type { TransactionRunner } from "./compile-chunks.js";
 import {
-  chunkCacheFor,
-  documentCompileKey,
   extractedChunksOf,
-  isDocumentUnchanged,
+  incrementalCompileState,
   persistedFindingCount,
   reusedChunksOf,
   runDocumentCompile,
@@ -334,20 +332,19 @@ async function compileOneDocument(
     if (read.kind !== "ready") {
       return { entry: skippedEntryFor(doc, read, elapsed(started)), tally: NO_TALLY };
     }
-    const ledger = context.mode === "changed" ? documentCompileKey(read, params) : undefined;
-    const unchanged = ledger !== undefined &&
-      await context.run((tx) => isDocumentUnchanged(tx, params, ledger));
-    const chunkCache = ledger === undefined ? undefined : chunkCacheFor(context.run, ledger);
+    const incremental = await incrementalCompileState(read, params, context.run, context.mode);
     const compiled = await runDocumentCompile({
       read,
       params,
       run: context.run,
       readFindings: context.readFindings,
       ...(context.classification === undefined ? {} : { classification: context.classification }),
-      ...(chunkCache === undefined ? {} : { chunkCache }),
-      ...(ledger === undefined || unchanged ? {} : { ledger }),
+      ...(incremental.chunkCache === undefined ? {} : { chunkCache: incremental.chunkCache }),
+      ...(incremental.ledger === undefined || incremental.unchanged
+        ? {}
+        : { ledger: incremental.ledger }),
     });
-    return compiledOutcome(stackId, doc, compiled, started, unchanged);
+    return compiledOutcome(stackId, doc, compiled, started, incremental.unchanged);
   } catch (error) {
     return { entry: failedEntry(doc, started, errorMessage(error)), tally: NO_TALLY };
   }

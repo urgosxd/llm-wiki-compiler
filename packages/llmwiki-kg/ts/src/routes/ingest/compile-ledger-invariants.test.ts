@@ -16,7 +16,6 @@ import { createHash } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 import type { Express } from "express";
-import request from "supertest";
 import { expect, it } from "vitest";
 
 import { setToolResponse, toolCalls } from "../../core/extraction-harness.js";
@@ -29,14 +28,22 @@ import {
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   chunkRowsOf,
-  compileKgUrl,
+  compileKgOk,
   declareStackOntology,
+  documentLedgerRows,
   ingestStored,
   resetStub,
+  rewriteChunkAt,
   setIngestedAt,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
 import type { CompileKgBody } from "./compile-kg-fixtures.js";
+import {
+  COMPILED_ENTRY_KEYS,
+  SKIPPED_ENTRY_KEYS,
+  expectTotals,
+  withoutDuration,
+} from "./compile-test-helpers.js";
 
 useDomainPrefix("compile-ledger-invariants");
 
@@ -59,33 +66,6 @@ const ANSWER = {
   entities: [{ type: "role", name: "coordinador" }],
 };
 
-/** The declared key order of a skipped entry. */
-const SKIPPED_KEYS = ["documentId", "filename", "status", "durationMs", "reason"];
-
-/** The declared key order of a compiled entry. */
-const COMPILED_KEYS = [
-  "documentId",
-  "filename",
-  "status",
-  "findingsCreated",
-  "edgesRetired",
-  "concepts",
-  "durationMs",
-];
-
-/** The declared key order of the run totals. */
-const TOTALS_KEYS = [
-  "documents",
-  "compiled",
-  "skipped",
-  "failed",
-  "findingsCreated",
-  "durationMs",
-  "reusedChunks",
-  "extractedChunks",
-  "skippedDocuments",
-];
-
 /** The fixture app, adopted from the shared compile-kg lifecycle. */
 let app: Express;
 useCompileKgSuite((next) => {
@@ -101,15 +81,6 @@ interface MixedWorld {
   readonly chunksB: number;
 }
 
-/** One ledger row, with every column the comparison pins. */
-type LedgerRow = {
-  readonly chunks_hash: string;
-  readonly model_version: string;
-  readonly prompt_version: string;
-  readonly ontology_version: string;
-  readonly compiled_at: string;
-};
-
 /** Creates a declared Stack holding doc A and doc B, ingested_at pinned in that order. */
 async function mixedWorld(): Promise<MixedWorld> {
   const stackId = await createStack();
@@ -123,56 +94,11 @@ async function mixedWorld(): Promise<MixedWorld> {
   return { stackId, docA, docB, chunksA, chunksB };
 }
 
-/** Runs the first changed-mode whole-stack compile over both documents. */
-async function firstChangedCompile(world: MixedWorld): Promise<CompileKgBody> {
+/** Runs one changed-mode whole-stack compile with `answers` queued fixture answers. */
+async function changedCompile(world: MixedWorld, answers: number): Promise<CompileKgBody> {
   resetStub();
-  setToolResponse(Array.from({ length: world.chunksA + world.chunksB }, () => ANSWER));
-  const response = await request(app)
-    .post(`${compileKgUrl(world.stackId)}?mode=changed`)
-    .expect(200);
-  return response.body as CompileKgBody;
-}
-
-/** Rewrites doc B's chunk 0 in place, content hash included. */
-async function rewriteDocB(world: MixedWorld, content: string): Promise<void> {
-  const hash = createHash("sha256").update(content, "utf8").digest("hex");
-  await withFixtureTenant(database(), { stackId: world.stackId }, (tx) =>
-    tx.execute(sql`
-      update document_chunks set content = ${content}, content_hash = ${hash}
-      where stack_id = ${world.stackId} and document_id = ${world.docB} and chunk_index = 0
-    `),
-  );
-}
-
-/** Runs the second changed-mode compile, queuing one answer per doc B chunk. */
-async function secondChangedCompile(world: MixedWorld): Promise<CompileKgBody> {
-  resetStub();
-  setToolResponse(Array.from({ length: world.chunksB }, () => ANSWER));
-  const response = await request(app)
-    .post(`${compileKgUrl(world.stackId)}?mode=changed`)
-    .expect(200);
-  return response.body as CompileKgBody;
-}
-
-/** One document's ledger rows, ordered by compiled_at then id. */
-async function ledgerRows(stackId: string, documentId: string): Promise<readonly LedgerRow[]> {
-  return await withFixtureTenant(database(), { stackId }, (tx) =>
-    tx.execute<LedgerRow>(sql`
-      select chunks_hash, model_version, prompt_version, ontology_version,
-             compiled_at::text as compiled_at
-      from kg_document_compiles
-      where stack_id = ${stackId} and document_id = ${documentId}
-      order by compiled_at, id
-    `),
-  );
-}
-
-/** Drops the one nondeterministic field after asserting it is a real non-negative duration. */
-function withoutDuration(record: Record<string, unknown>): Record<string, unknown> {
-  const { durationMs, ...rest } = record;
-  expect(Number.isInteger(durationMs)).toBe(true);
-  expect(Number(durationMs)).toBeGreaterThanOrEqual(0);
-  return rest;
+  setToolResponse(Array.from({ length: answers }, () => ANSWER));
+  return await compileKgOk(app, world.stackId, "?mode=changed");
 }
 
 /** Counts `kg_document_compiles` rows visible to `llmwiki_app` under one bound tenant. */
@@ -187,17 +113,17 @@ async function visibleLedgerCount(stackId: string): Promise<readonly { readonly 
 
 test("mixed stack skips only the unchanged document with exact entries, totals and call count", async () => {
   const world = await mixedWorld();
-  await firstChangedCompile(world);
+  await changedCompile(world, world.chunksA + world.chunksB);
   expect(toolCalls()).toBe(world.chunksA + world.chunksB);
-  await rewriteDocB(world, `${BODY_B} Cambio real del informe.`);
+  await rewriteChunkAt(world.stackId, world.docB, 0, `${BODY_B} Cambio real del informe.`);
 
-  const second = await secondChangedCompile(world);
+  const second = await changedCompile(world, world.chunksB);
 
   expect(toolCalls()).toBe(world.chunksB);
   expect(second.stackId).toBe(world.stackId);
   expect(second.documents.map((entry) => Object.keys(entry))).toEqual([
-    SKIPPED_KEYS,
-    COMPILED_KEYS,
+    SKIPPED_ENTRY_KEYS,
+    COMPILED_ENTRY_KEYS,
   ]);
   expect(second.documents.map((entry) => withoutDuration(entry))).toEqual([
     { documentId: world.docA, filename: "a.txt", status: "skipped", reason: "unchanged" },
@@ -210,8 +136,7 @@ test("mixed stack skips only the unchanged document with exact entries, totals a
       concepts: 3,
     },
   ]);
-  expect(Object.keys(second.totals)).toEqual(TOTALS_KEYS);
-  expect(withoutDuration(second.totals)).toEqual({
+  expectTotals(second.totals, {
     documents: 2,
     compiled: 1,
     skipped: 1,
@@ -225,17 +150,17 @@ test("mixed stack skips only the unchanged document with exact entries, totals a
 
 test("keeps doc A's ledger row byte-identical and stores doc B's literal chunks hash", async () => {
   const world = await mixedWorld();
-  await firstChangedCompile(world);
-  const ledgerA = await ledgerRows(world.stackId, world.docA);
-  const ledgerBOld = await ledgerRows(world.stackId, world.docB);
-  await rewriteDocB(world, `${BODY_B} Cambio real del informe.`);
+  await changedCompile(world, world.chunksA + world.chunksB);
+  const ledgerA = await documentLedgerRows(world.stackId, world.docA);
+  const ledgerBOld = await documentLedgerRows(world.stackId, world.docB);
+  await rewriteChunkAt(world.stackId, world.docB, 0, `${BODY_B} Cambio real del informe.`);
   const newChunksB = await chunkRowsOf(world.stackId, world.docB);
 
-  const second = await secondChangedCompile(world);
+  const second = await changedCompile(world, world.chunksB);
 
   expect(second.documents[1]?.status).toBe("compiled");
-  expect(await ledgerRows(world.stackId, world.docA)).toEqual(ledgerA);
-  const ledgerB = await ledgerRows(world.stackId, world.docB);
+  expect(await documentLedgerRows(world.stackId, world.docA)).toEqual(ledgerA);
+  const ledgerB = await documentLedgerRows(world.stackId, world.docB);
   const expected = createHash("sha256")
     .update(JSON.stringify(newChunksB.map((chunk) => chunk.contentHash)))
     .digest("hex");
@@ -247,7 +172,7 @@ test("keeps doc A's ledger row byte-identical and stores doc B's literal chunks 
 
 test("tenant-isolates the ledger: foreign Stack sees 0 rows and own Stack sees 2", async () => {
   const world = await mixedWorld();
-  await firstChangedCompile(world);
+  await changedCompile(world, world.chunksA + world.chunksB);
   const foreign = await createStack();
 
   expect(await visibleLedgerCount(foreign)).toEqual([{ n: 0 }]);
@@ -256,18 +181,17 @@ test("tenant-isolates the ledger: foreign Stack sees 0 rows and own Stack sees 2
 
 test("mode all re-extracts every document and leaves every ledger row untouched", async () => {
   const world = await mixedWorld();
-  await firstChangedCompile(world);
-  const ledgerA = await ledgerRows(world.stackId, world.docA);
-  const ledgerB = await ledgerRows(world.stackId, world.docB);
+  await changedCompile(world, world.chunksA + world.chunksB);
+  const ledgerA = await documentLedgerRows(world.stackId, world.docA);
+  const ledgerB = await documentLedgerRows(world.stackId, world.docB);
   resetStub();
   setToolResponse(Array.from({ length: world.chunksA + world.chunksB }, () => ANSWER));
 
-  const response = await request(app).post(compileKgUrl(world.stackId)).expect(200);
+  const body = await compileKgOk(app, world.stackId);
 
-  const body = response.body as CompileKgBody;
   expect(toolCalls()).toBe(world.chunksA + world.chunksB);
   expect(body.documents.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);
-  expect(withoutDuration(body.totals)).toEqual({
+  expectTotals(body.totals, {
     documents: 2,
     compiled: 2,
     skipped: 0,
@@ -277,6 +201,6 @@ test("mode all re-extracts every document and leaves every ledger row untouched"
     extractedChunks: world.chunksA + world.chunksB,
     skippedDocuments: 0,
   });
-  expect(await ledgerRows(world.stackId, world.docA)).toEqual(ledgerA);
-  expect(await ledgerRows(world.stackId, world.docB)).toEqual(ledgerB);
+  expect(await documentLedgerRows(world.stackId, world.docA)).toEqual(ledgerA);
+  expect(await documentLedgerRows(world.stackId, world.docB)).toEqual(ledgerB);
 });

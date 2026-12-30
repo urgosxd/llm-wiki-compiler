@@ -19,7 +19,6 @@ import {
 } from "@repo/foundation/extraction-request-cap";
 
 import { createCompileLock, documentCompileLockKey } from "../../core/compile-lock.js";
-import type { CompileLock } from "../../core/compile-lock.js";
 import {
   citaPairNoNodeCandidates,
   FIXTURE_BODY,
@@ -27,14 +26,14 @@ import {
 import { enableEngineTransport } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import { setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import {
+  callCompileKg as compileKg,
   compileAnswer,
   compileBody,
   compileLongBody,
   expectStackKgParity,
-  mcpCompileDeps,
   severeSystemOne,
 } from "../../mcp/compile-kg-test-helpers.js";
-import { connectMcpClient, textOf } from "../../mcp-harness.js";
+import type { ToolAnswer } from "../../mcp/compile-kg-test-helpers.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   COMPILE_RESPONSE_KEYS,
@@ -52,8 +51,10 @@ import {
   declareStackOntology,
   ingestStored,
   resetStub,
+  seededCompileDocument,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
+import { PLAN_KEYS } from "./compile-test-helpers.js";
 import { noStoredChunksDetail } from "./compile.js";
 
 useDomainPrefix("compile-kg-mcp-document-parity");
@@ -74,41 +75,11 @@ const BODY = compileBody("runbook", "política anterior", "coordinador");
 /** A body long enough that the host chunker yields more than one row. */
 const LONG_BODY = compileLongBody();
 
-/** The `CompilePlan` keys, in the order `CompilePlan` declares them. */
-const PLAN_KEYS = [
-  "dry_run",
-  "planned_chunks",
-  "planned_chat_requests",
-  "cap",
-  "would_refuse",
-  "reused_chunks",
-];
-
 /** One block row, as the table holds it. */
 type BlockRow = {
   readonly block_id: string;
   readonly finding_id: string;
 };
-
-/** One compile answer as the tool returned it. */
-interface ToolAnswer {
-  readonly isError: boolean;
-  readonly text: string;
-}
-
-/** Call `compile_kg` over the real in-memory transport and return its single text block. */
-async function compileKg(
-  args: Record<string, unknown>,
-  lock?: CompileLock,
-): Promise<ToolAnswer> {
-  const mcp = await connectMcpClient(mcpCompileDeps(lock), "compile-kg-document-parity");
-  try {
-    const result = await mcp.client.callTool({ name: "compile_kg", arguments: args });
-    return { isError: result.isError === true, text: textOf(result) };
-  } finally {
-    await mcp.close();
-  }
-}
 
 /** One Stack's open contradiction blocks, in `block_id` order. */
 async function storedBlocks(stackId: string): Promise<readonly BlockRow[]> {
@@ -118,17 +89,6 @@ async function storedBlocks(stackId: string): Promise<readonly BlockRow[]> {
       where stack_id = ${stackId} order by block_id
     `),
   );
-}
-
-/** Creates a declared Stack and ingests one fixture document through the HTTP route. */
-async function seededDocument(
-  body = BODY,
-  filename = "doc.txt",
-): Promise<{ readonly stackId: string; readonly documentId: string }> {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, body, filename);
-  return { stackId, documentId };
 }
 
 /** Compiles one seeded document over HTTP then over MCP, arming the same answer for each. */
@@ -223,13 +183,13 @@ function expectedWithheld(
 }
 
 test("S3: compile_kg with documentId equals the HTTP per-document compile 200 body", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const { http, answer } = await httpThenMcp(stackId, documentId, { documentId });
   expectCompileResult(answer, http);
 });
 
 test("S3: dryRun true with documentId equals the HTTP dry_run plan and writes nothing", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const before = await stackFingerprint(stackId);
   const { http, answer } = await httpThenMcp(
     stackId,
@@ -251,7 +211,7 @@ test("S3: dryRun true with documentId equals the HTTP dry_run plan and writes no
 });
 
 test("S7: a withheld contradiction answers a refused payload keeping pending whole", async () => {
-  const { stackId, documentId } = await seededDocument(FIXTURE_BODY, "contradiction.txt");
+  const { stackId, documentId } = await seededCompileDocument(app, FIXTURE_BODY, "contradiction.txt");
   enableEngineTransport(severeSystemOne);
   setToolResponse([citaPairNoNodeCandidates()]);
   const answer = await compileKg({ stackId, documentId });
@@ -265,7 +225,7 @@ test("S7: a withheld contradiction answers a refused payload keeping pending who
 });
 
 test("S7: a held document lock answers busy refused payload carrying documentId", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const lock = createCompileLock(TEST_DATABASE_URL);
   const held = await lock.tryAcquire([documentCompileLockKey(documentId)]);
   if (held === undefined) throw new Error("could not hold the fixture compile lock");
@@ -302,7 +262,7 @@ test("S7: a document with no stored chunks answers an error result carrying the 
 });
 
 test("S7: an over-cap document answers an error result carrying the route's 413 sentence", async () => {
-  const { stackId, documentId } = await seededDocument(LONG_BODY, "long.txt");
+  const { stackId, documentId } = await seededCompileDocument(app, LONG_BODY, "long.txt");
   const before = await stackFingerprint(stackId);
   expect(before.chunks).toBeGreaterThan(1);
   process.env[KG_EXTRACTION_REQUEST_CAP_ENV_VAR] = String(before.chunks - 1);
@@ -337,13 +297,13 @@ test("S7: dryRun false without documentId behaves as the stack-level compile", a
 });
 
 test("S7: dryRun false with documentId equals the HTTP per-document real compile body", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const { http, answer } = await httpThenMcp(stackId, documentId, { documentId, dryRun: false });
   expectCompileResult(answer, http);
 });
 
 test("S7: an uppercase canonical documentId plans the same CompilePlan as HTTP", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const upper = documentId.toUpperCase();
   expect(upper).not.toBe(documentId);
   const { http, answer } = await httpThenMcp(

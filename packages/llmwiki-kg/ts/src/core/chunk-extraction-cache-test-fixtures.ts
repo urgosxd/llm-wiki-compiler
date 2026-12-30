@@ -16,7 +16,7 @@ import type { Database } from "../db.js";
 import { chatResponses, toolCallResponse } from "./extraction-harness.js";
 
 /** The declared ontology every cache fixture Stack carries. */
-export const CACHE_DECLARED_ONTOLOGY = {
+const CACHE_DECLARED_ONTOLOGY = {
   entityTypes: ["DOCUMENTO", "POLITICA", "ROL", "INFORME"],
   relationshipTypes: ["CITA", "DEJA_SIN_EFECTO"],
 };
@@ -31,7 +31,7 @@ export const CACHE_BODY =
  * - chunk 1: `informe` again (spanning two chunks) with predicate, force and another object;
  * - chunk 2: an undeclared relation (`resume`), which the enforced contract rejects.
  */
-export const CACHE_ANSWERS: readonly unknown[] = [
+const CACHE_ANSWERS: readonly unknown[] = [
   {
     triplets: [
       {
@@ -133,15 +133,39 @@ export type LedgerRowOn = {
   readonly compiled_at: string;
 };
 
-/** Every ledger row of one Stack, ordered deterministically. */
-export async function ledgerRowsOn(tx: Database, stackId: string): Promise<LedgerRowOn[]> {
+/** Every ledger row of one Stack (optionally one document), ordered deterministically. */
+export async function ledgerRowsOn(
+  tx: Database,
+  stackId: string,
+  documentId?: string,
+): Promise<LedgerRowOn[]> {
+  const documentFilter = documentId === undefined ? sql`` : sql`and document_id = ${documentId}`;
   const rows = await tx.execute<LedgerRowOn>(sql`
     select chunks_hash, model_version, prompt_version, ontology_version,
            compiled_at::text as compiled_at
-    from kg_document_compiles where stack_id = ${stackId}
+    from kg_document_compiles where stack_id = ${stackId} ${documentFilter}
     order by compiled_at, id
   `);
   return [...rows];
+}
+
+/** UUID-shaped strings, replaced so two Stacks' rows compare semantically. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Normalizes ids and timestamps in a row list and sorts it, so two Stacks' rows compare semantically.
+ *
+ * @param rows - The rows to normalize.
+ * @returns The normalized rows in a deterministic order.
+ */
+export function normalizeRows(rows: readonly Record<string, unknown>[]): unknown[] {
+  const text = JSON.stringify(rows);
+  const parsed: unknown = JSON.parse(
+    text
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<uuid>")
+      .replace(/"[0-9]{4}-[0-9]{2}-[0-9]{2}T[^"]*"/g, '"<ts>"'),
+  );
+  return (parsed as unknown[]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
 }
 
 /** Rewrites one stored chunk's content and content hash in place. */
@@ -239,9 +263,6 @@ export async function normalizedGraphOn(
     sourceDocuments: counts[0]?.source_documents ?? 0,
   };
 }
-
-/** UUID-shaped strings, replaced so two Stacks' events compare semantically. */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Normalizes one event payload by dropping row/document ids and masking remaining UUIDs. */
 function normalizePayload(value: unknown): unknown {

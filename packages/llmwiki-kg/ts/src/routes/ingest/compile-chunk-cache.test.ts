@@ -21,13 +21,10 @@ import {
 import {
   CACHE_BODY,
   cacheAnswerFor,
-  cacheRowsOn,
   declareCacheOntologyOn,
-  ledgerRowsOn,
   normalizedEventsOn,
   normalizedGraphOn,
   queueCacheChunkResponders,
-  rewriteChunkOn,
 } from "../../core/chunk-extraction-cache-test-fixtures.js";
 import {
   compileUrl,
@@ -40,12 +37,14 @@ import {
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   chunkRowsOf,
-  compileKgUrl,
+  compileKgOk,
   ingestStored,
   resetStub,
+  rewriteChunkAt,
+  seededCacheWorld,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
-import type { CompileKgBody } from "./compile-kg-fixtures.js";
+import { incrementalRowCounts } from "./compile-test-helpers.js";
 
 useDomainPrefix("compile-chunk-cache");
 
@@ -79,22 +78,6 @@ useCompileKgSuite((next) => {
   app = next;
 });
 
-/** One Stack holding the representative multi-chunk body. */
-interface CacheWorld {
-  readonly stackId: string;
-  readonly documentId: string;
-  readonly chunks: number;
-}
-
-/** Creates a declared Stack and ingests the representative fixture body. */
-async function cacheWorld(): Promise<CacheWorld> {
-  const stackId = await createStack();
-  await withFixtureTenant(database(), { stackId }, (tx) => declareCacheOntologyOn(tx, stackId));
-  const documentId = await ingestStored(app, stackId, CACHE_BODY, "cache.txt");
-  const chunks = (await chunkRowsOf(stackId, documentId)).length;
-  return { stackId, documentId, chunks };
-}
-
 /** Reads the normalized graph projection of one Stack under its tenant binding. */
 async function graphOf(stackId: string) {
   return await withFixtureTenant(database(), { stackId }, (tx) => normalizedGraphOn(tx, stackId));
@@ -105,34 +88,19 @@ async function eventsOf(stackId: string) {
   return await withFixtureTenant(database(), { stackId }, (tx) => normalizedEventsOn(tx, stackId));
 }
 
-/** Rewrites one chunk of a cache world under its tenant binding. */
-async function rewriteChunk(world: CacheWorld, index: number, content: string): Promise<void> {
-  await withFixtureTenant(database(), { stackId: world.stackId }, (tx) =>
-    rewriteChunkOn(tx, world.stackId, world.documentId, index, content),
-  );
-}
-
-/** Runs one whole-stack compile and returns its parsed body. */
-async function compileStack(stackId: string, query: string): Promise<CompileKgBody> {
-  const response = await request(app).post(`${compileKgUrl(stackId)}${query}`).expect(200);
-  return response.body as CompileKgBody;
-}
-
 /** One document's ledger row count under its Scope. */
 async function ledgerCount(stackId: string): Promise<number> {
-  return await withFixtureTenant(database(), { stackId }, (tx) => ledgerRowsOn(tx, stackId))
-    .then((rows) => rows.length);
+  return (await incrementalRowCounts(stackId)).ledger;
 }
 
 /** One document's cache row count under its Scope. */
 async function cacheCount(stackId: string): Promise<number> {
-  return await withFixtureTenant(database(), { stackId }, (tx) => cacheRowsOn(tx, stackId))
-    .then((rows) => rows.length);
+  return (await incrementalRowCounts(stackId)).cache;
 }
 
 test("changed-mode cold compile matches mode all on the representative fixture", async () => {
-  const allWorld = await cacheWorld();
-  const changedWorld = await cacheWorld();
+  const allWorld = await seededCacheWorld(app, "cache.txt");
+  const changedWorld = await seededCacheWorld(app, "cache.txt");
   resetStub();
   queueCacheChunkResponders(allWorld.chunks);
   await request(app)
@@ -155,14 +123,14 @@ test("changed-mode cold compile matches mode all on the representative fixture",
 });
 
 test("a warm changed-mode rerun makes zero LLM calls and leaves the snapshot untouched", async () => {
-  const world = await cacheWorld();
+  const world = await seededCacheWorld(app, "cache.txt");
   resetStub();
   queueCacheChunkResponders(world.chunks);
-  await compileStack(world.stackId, "?mode=changed");
+  await compileKgOk(app, world.stackId, "?mode=changed");
   const before = await stackFingerprint(world.stackId);
   resetStub();
 
-  const body = await compileStack(world.stackId, "?mode=changed");
+  const body = await compileKgOk(app, world.stackId, "?mode=changed");
 
   const entry = body.documents[0] ?? {};
   expect(entry.status).toBe("skipped");
@@ -172,28 +140,26 @@ test("a warm changed-mode rerun makes zero LLM calls and leaves the snapshot unt
 });
 
 test("one changed chunk extracts only that chunk and matches a fresh mode-all compile", async () => {
-  const changedWorld = await cacheWorld();
+  const changedWorld = await seededCacheWorld(app, "cache.txt");
   resetStub();
   queueCacheChunkResponders(changedWorld.chunks);
-  await compileStack(changedWorld.stackId, "?mode=changed");
-  await rewriteChunk(changedWorld, 1, EDITED_CHUNK);
+  await compileKgOk(app, changedWorld.stackId, "?mode=changed");
+  await rewriteChunkAt(changedWorld.stackId, changedWorld.documentId, 1, EDITED_CHUNK);
   resetStub();
   queueCacheChunkResponders(1, () => CHANGED_ANSWER);
 
-  const response = await request(app)
-    .post(`${compileKgUrl(changedWorld.stackId)}?mode=changed`)
-    .expect(200);
+  const body = await compileKgOk(app, changedWorld.stackId, "?mode=changed");
 
-  expect((response.body as CompileKgBody).documents[0]?.status).toBe("compiled");
+  expect(body.documents[0]?.status).toBe("compiled");
   expect(toolCalls()).toBe(1);
   expect(lastToolPrompt()).toContain("El auditor firma el acta final.");
-  const freshWorld = await cacheWorld();
-  await rewriteChunk(freshWorld, 1, EDITED_CHUNK);
+  const freshWorld = await seededCacheWorld(app, "cache.txt");
+  await rewriteChunkAt(freshWorld.stackId, freshWorld.documentId, 1, EDITED_CHUNK);
   resetStub();
   queueCacheChunkResponders(freshWorld.chunks, (index) =>
     index === 1 ? CHANGED_ANSWER : cacheAnswerFor(index),
   );
-  await compileStack(freshWorld.stackId, "?mode=all");
+  await compileKgOk(app, freshWorld.stackId, "?mode=all");
   const changedGraph = await graphOf(changedWorld.stackId);
   const freshGraph = await graphOf(freshWorld.stackId);
   expect(changedGraph.entities).toEqual(freshGraph.entities);
@@ -237,7 +203,7 @@ test("an L1 miss with every chunk warm in L2 makes no LLM calls and records the 
   resetStub();
   queueCacheChunkResponders(chunks);
 
-  const body = await compileStack(stackId, "?mode=changed");
+  const body = await compileKgOk(app, stackId, "?mode=changed");
 
   expect(body.documents.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);
   expect(toolCalls()).toBe(chunks);
@@ -248,12 +214,13 @@ test("an L1 miss with every chunk warm in L2 makes no LLM calls and records the 
 });
 
 test("provider answers used by the cold compile are cached per chunk", async () => {
-  const world = await cacheWorld();
+  const world = await seededCacheWorld(app, "cache.txt");
   resetStub();
   setToolResponse(Array.from({ length: world.chunks }, (_, index) => cacheAnswerFor(index)));
 
-  await compileStack(world.stackId, "?mode=changed");
+  await compileKgOk(app, world.stackId, "?mode=changed");
 
   expect(await cacheCount(world.stackId)).toBe(world.chunks);
   expect(await ledgerCount(world.stackId)).toBe(1);
 });
+

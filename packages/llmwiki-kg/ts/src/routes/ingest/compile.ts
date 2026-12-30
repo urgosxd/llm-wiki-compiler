@@ -189,16 +189,18 @@ import { classificationRuntime } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 import type { CompiledChunks, TransactionRunner } from "./compile-chunks.js";
 import {
-  chunkCacheFor,
   compileResponse,
-  documentCompileKey,
   extractedChunksOf,
-  isDocumentUnchanged,
+  incrementalCompileState,
   readDocumentForCompile,
   runDocumentCompile,
   unchangedCompileResponse,
 } from "./compile-document-core.js";
-import type { CompileRead, DocumentCompileRead, DocumentCompileKey } from "./compile-document-core.js";
+import type {
+  CompileRead,
+  DocumentCompileRead,
+  IncrementalCompileState,
+} from "./compile-document-core.js";
 import { sendCompileBusy } from "./compile-error-envelope.js";
 import { planChunkHeal, writeChunkHeal } from "./heal-chunks.js";
 import { COMPILE_MODES, CompilePlan, CompileQuery } from "./models.js";
@@ -572,10 +574,8 @@ interface CompileStages {
   readonly readFindings: FindingReader;
   /** The decision runtime, or `undefined` when classification is unconfigured. */
   readonly classification: ClassificationRuntime | undefined;
-  /** The ledger key to record in the commit tx, present only in `mode:"changed"`. */
-  readonly ledger?: DocumentCompileKey;
-  /** The opt-in L2 cache settings, present only in `mode:"changed"`. */
-  readonly chunkCache?: ChunkExtractionCacheSettings;
+  /** The changed-mode ledger key, unchanged verdict and opt-in L2 cache settings. */
+  readonly incremental: IncrementalCompileState;
   /** The response, written only when the verdict refuses the run. */
   readonly res: Response;
 }
@@ -597,7 +597,7 @@ interface CompileStages {
 async function compiledOrRefused(
   stages: CompileStages,
 ): Promise<CompiledChunks<CompileCoreDto> | undefined> {
-  const { chunks, input, params, run, readFindings, classification, ledger, chunkCache, res } = stages;
+  const { chunks, input, params, run, readFindings, classification, incremental, res } = stages;
   try {
     return await runDocumentCompile({
       read: { input, chunks },
@@ -605,8 +605,10 @@ async function compiledOrRefused(
       run,
       readFindings,
       ...(classification === undefined ? {} : { classification }),
-      ...(chunkCache === undefined ? {} : { chunkCache }),
-      ...(ledger === undefined ? {} : { ledger }),
+      ...(incremental.chunkCache === undefined ? {} : { chunkCache: incremental.chunkCache }),
+      ...(incremental.ledger === undefined || incremental.unchanged
+        ? {}
+        : { ledger: incremental.ledger }),
     });
   } catch (error) {
     // A block is a question for a human, never a fault: it answers the router's own `detail`
@@ -656,32 +658,14 @@ async function planExtraction(
   return { plannedChunks: plan.extractedChunks, reusedChunks: plan.reusedChunks };
 }
 
-/** Runs the read, budget and compile stages of one validated request and writes its response. */
-async function runCompileStages(attempt: CompileAttempt): Promise<void> {
+/** Answers a committed compile: withheld refusal, unchanged skip, or the compiled payload. */
+async function answerCompiled(
+  attempt: CompileAttempt,
+  read: CompileRead,
+  compiled: CompiledChunks<CompileCoreDto>,
+  unchanged: boolean,
+): Promise<void> {
   const { request, res, run } = attempt;
-  const read = await run((tx) => loadCompileRead(tx, request.params, res, request.dryRun === true));
-  if (read === undefined) return;
-  const ledger = request.mode === "changed" ? documentCompileKey(read, request.params) : undefined;
-  const unchanged = ledger !== undefined &&
-    await run((tx) => isDocumentUnchanged(tx, request.params, ledger));
-  const chunkCache = ledger === undefined ? undefined : chunkCacheFor(run, ledger);
-  const plan = await planExtraction(read, request.params, run, chunkCache);
-  if (sendPlanOrRefusal(res, plan, request.dryRun, resolveExtractionRequestCap())) {
-    return;
-  }
-  const compiled = await compiledOrRefused({
-    chunks: read.chunks,
-    input: read.input,
-    params: request.params,
-    run,
-    readFindings: attempt.readFindings,
-    classification: attempt.classification,
-    ...(chunkCache === undefined ? {} : { chunkCache }),
-    ...(ledger === undefined || unchanged ? {} : { ledger }),
-    res,
-  });
-  // A refusal already answered for itself and wrote nothing.
-  if (compiled === undefined) return;
   // The COMMIT above has landed, so no client can see pre-commit state after it. A grave judgement
   // is answered HERE and not inside the seam, because the seam's transaction has already committed:
   // this refusal withholds the run and leaves every row of it stored, which its body says out loud.
@@ -696,6 +680,31 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
     return;
   }
   res.status(200).json(compileResponse(compiled));
+}
+
+/** Runs the read, budget and compile stages of one validated request and writes its response. */
+async function runCompileStages(attempt: CompileAttempt): Promise<void> {
+  const { request, res, run } = attempt;
+  const read = await run((tx) => loadCompileRead(tx, request.params, res, request.dryRun === true));
+  if (read === undefined) return;
+  const incremental = await incrementalCompileState(read, request.params, run, request.mode);
+  const plan = await planExtraction(read, request.params, run, incremental.chunkCache);
+  if (sendPlanOrRefusal(res, plan, request.dryRun, resolveExtractionRequestCap())) {
+    return;
+  }
+  const compiled = await compiledOrRefused({
+    chunks: read.chunks,
+    input: read.input,
+    params: request.params,
+    run,
+    readFindings: attempt.readFindings,
+    classification: attempt.classification,
+    incremental,
+    res,
+  });
+  // A refusal already answered for itself and wrote nothing.
+  if (compiled === undefined) return;
+  await answerCompiled(attempt, read, compiled, incremental.unchanged);
 }
 
 /**

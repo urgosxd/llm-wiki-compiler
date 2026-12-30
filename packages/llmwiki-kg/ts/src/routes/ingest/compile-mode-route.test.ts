@@ -15,35 +15,23 @@ import { setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import {
   COMPILE_RESPONSE_KEYS,
   compileUrl,
-  createStack,
   skipReason,
   stackSnapshot,
   useDomainPrefix,
 } from "../ingest-harness.js";
 import {
+  COMPILE_FIXTURE_ANSWER as ANSWER,
+  COMPILE_FIXTURE_BODY as BODY,
   compileKgUrl,
-  declareStackOntology,
-  ingestStored,
+  seededCompileDocument,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
+import { errorDetailEntries, expectLiteralError } from "./compile-test-helpers.js";
 
 useDomainPrefix("compile-mode");
 
 /** The `it` every case here uses, skipped only when this process has no database. */
 const test = it.skipIf(skipReason !== false);
-
-/** One fixture document's prose and the answer the extraction stub returns for it. */
-const BODY = "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
-const ANSWER = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "deja sin efecto" },
-      object: { type: "policy", name: "política anterior" },
-    },
-  ],
-  entities: [{ type: "role", name: "coordinador" }],
-};
 
 /** The whole-stack 200 body's declared keys. */
 const STACK_KEYS = ["stackId", "documents", "totals"];
@@ -58,19 +46,9 @@ useCompileKgSuite((next) => {
   app = next;
 });
 
-/** Creates a declared Stack holding one ingested document. */
-async function seededDocument(): Promise<{ stackId: string; documentId: string }> {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
-  return { stackId, documentId };
-}
-
 test("accepts absent, all and changed modes on the whole-stack route with no mode in the body", async () => {
   for (const query of ["", "?mode=all", "?mode=changed"]) {
-    const stackId = await createStack();
-    await declareStackOntology(stackId);
-    await ingestStored(app, stackId, BODY, "doc.txt");
+    const { stackId } = await seededCompileDocument(app);
     setToolResponse([ANSWER]);
     const response = await request(app)
       .post(`${compileKgUrl(stackId)}${query}`)
@@ -84,7 +62,7 @@ test("accepts absent, all and changed modes on the whole-stack route with no mod
 });
 
 test("answers 400 invalid_request for an unknown mode on the whole-stack route and writes nothing", async () => {
-  const { stackId } = await seededDocument();
+  const { stackId } = await seededCompileDocument(app);
   const before = await stackSnapshot(stackId);
 
   const response = await request(app).post(`${compileKgUrl(stackId)}?mode=bogus`).expect(400);
@@ -100,7 +78,7 @@ test("answers 400 invalid_request for an unknown mode on the whole-stack route a
 
 test("accepts absent, all and changed modes on the document route with no mode in the body", async () => {
   for (const query of ["", "?mode=all", "?mode=changed"]) {
-    const { stackId, documentId } = await seededDocument();
+    const { stackId, documentId } = await seededCompileDocument(app, BODY);
     setToolResponse([ANSWER]);
     const response = await request(app).post(compileUrl(stackId, documentId, query)).expect(200);
     expect(Object.keys(response.body), query).toEqual([...COMPILE_RESPONSE_KEYS]);
@@ -110,37 +88,31 @@ test("accepts absent, all and changed modes on the document route with no mode i
 });
 
 test("answers 422 literal_error at query mode for an unknown mode on the document route", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const before = await stackSnapshot(stackId);
 
   const response = await request(app)
     .post(compileUrl(stackId, documentId, "?mode=bogus"))
     .expect(422);
 
-  const detail = response.body.detail as Array<{
-    type: string;
-    loc: string[];
-    input: unknown;
-    ctx: { expected: string };
-  }>;
-  expect(detail).toHaveLength(1);
-  expect(detail[0]?.type).toBe("literal_error");
-  expect(detail[0]?.loc).toEqual(["query", "mode"]);
-  expect(detail[0]?.input).toBe("bogus");
-  expect(detail[0]?.ctx.expected).toBe("'all' or 'changed'");
+  expectLiteralError(response, {
+    loc: ["query", "mode"],
+    input: "bogus",
+    expected: "'all' or 'changed'",
+  });
   expect(await stackSnapshot(stackId)).toEqual(before);
   expect(toolCalls()).toBe(0);
 });
 
 test("reports an invalid mode after dry_run in the same 422 detail array", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const before = await stackSnapshot(stackId);
 
   const response = await request(app)
     .post(compileUrl(stackId, documentId, "?dry_run=maybe&mode=bogus"))
     .expect(422);
 
-  const detail = response.body.detail as Array<{ type: string; loc: string[] }>;
+  const detail = errorDetailEntries<{ type: string; loc: string[] }>(response);
   expect(detail.map((entry) => entry.loc)).toEqual([
     ["query", "dry_run"],
     ["query", "mode"],
@@ -151,14 +123,15 @@ test("reports an invalid mode after dry_run in the same 422 detail array", async
 });
 
 test("refuses empty, uppercase, whitespace and trailing invalid repeated mode with exact envelopes", async () => {
-  const { stackId, documentId } = await seededDocument();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   for (const q of ["?mode=", "?mode=ALL", "?mode=%20all", "?mode=all&mode=bogus"]) {
     const r = await request(app).post(`${compileKgUrl(stackId)}${q}`).expect(400);
     expect(r.body, q).toEqual({ error: { code: "invalid_request", message: MODE_REFUSAL } });
   }
   for (const q of ["?mode=", "?mode=ALL", "?mode=%20all"]) {
     const r = await request(app).post(compileUrl(stackId, documentId, q)).expect(422);
-    expect((r.body.detail as Array<{ loc: string[] }>).map((d) => d.loc), q).toEqual([["query", "mode"]]);
+    const detail = errorDetailEntries<{ loc: string[] }>(r);
+    expect(detail.map((d) => d.loc), q).toEqual([["query", "mode"]]);
   }
   expect(toolCalls()).toBe(0);
 });

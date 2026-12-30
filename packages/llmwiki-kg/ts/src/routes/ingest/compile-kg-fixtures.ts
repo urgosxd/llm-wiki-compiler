@@ -17,6 +17,14 @@ import { sql } from "drizzle-orm";
 import request from "supertest";
 import { afterEach, beforeEach } from "vitest";
 
+import {
+  CACHE_BODY,
+  cacheRowsOn,
+  declareCacheOntologyOn,
+  ledgerRowsOn,
+  rewriteChunkOn,
+} from "../../core/chunk-extraction-cache-test-fixtures.js";
+import type { CacheRow, LedgerRowOn } from "../../core/chunk-extraction-cache-test-fixtures.js";
 import { splitText } from "../../core/chunking.js";
 import { countTokens } from "../../core/tokenizer.js";
 
@@ -48,6 +56,22 @@ function fixtureLock(): ReturnType<typeof createCompileLock> {
 export function compileKgUrl(stackId: string): string {
   return `/stacks/${stackId}/compile-kg`;
 }
+
+/** One fixture document's prose: effect statement first, reviewer sentence second. */
+export const COMPILE_FIXTURE_BODY =
+  "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
+
+/** The extraction answer the stub returns for {@link COMPILE_FIXTURE_BODY}. */
+export const COMPILE_FIXTURE_ANSWER = {
+  triplets: [
+    {
+      subject: { type: "document", name: "runbook" },
+      relation: { type: "deja sin efecto" },
+      object: { type: "policy", name: "política anterior" },
+    },
+  ],
+  entities: [{ type: "role", name: "coordinador" }],
+};
 
 /** Builds the KG app over the fixture pool, with the lock bound to the same database. */
 export function buildCompileKgApp(overrides: Partial<IngestRouterDependencies> = {}): Express {
@@ -97,9 +121,81 @@ export interface CompileKgBody {
 }
 
 /** Runs the whole-stack compile and returns its 200 body, requiring exactly that status. */
-export async function compileKgOk(app: Express, stackId: string): Promise<CompileKgBody> {
-  const response = await request(app).post(compileKgUrl(stackId)).expect(200);
+export async function compileKgOk(
+  app: Express,
+  stackId: string,
+  query = "",
+): Promise<CompileKgBody> {
+  const response = await request(app).post(`${compileKgUrl(stackId)}${query}`).expect(200);
   return response.body as CompileKgBody;
+}
+
+/** Creates a declared Stack holding one ingested fixture document. */
+export async function seededCompileDocument(
+  app: Express,
+  body: string = COMPILE_FIXTURE_BODY,
+  filename = "doc.txt",
+): Promise<{ readonly stackId: string; readonly documentId: string }> {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const documentId = await ingestStored(app, stackId, body, filename);
+  return { stackId, documentId };
+}
+
+/** One Stack holding the representative multi-chunk cache fixture body. */
+export interface CacheWorld {
+  readonly stackId: string;
+  readonly documentId: string;
+  readonly chunks: number;
+}
+
+/** Creates a Stack with the cache fixture ontology and ingests the multi-chunk body. */
+export async function seededCacheWorld(app: Express, name: string): Promise<CacheWorld> {
+  const stackId = await createStack();
+  await withFixtureTenant(database(), { stackId }, (tx) => declareCacheOntologyOn(tx, stackId));
+  const documentId = await ingestStored(app, stackId, CACHE_BODY, name);
+  const chunks = (await chunkRowsOf(stackId, documentId)).length;
+  return { stackId, documentId, chunks };
+}
+
+/** Rewrites one chunk of a document in place, content hash included, under its Stack's tenant. */
+export async function rewriteChunkAt(
+  stackId: string,
+  documentId: string,
+  chunkIndex: number,
+  content: string,
+): Promise<void> {
+  await withFixtureTenant(database(), { stackId }, (tx) =>
+    rewriteChunkOn(tx, stackId, documentId, chunkIndex, content),
+  );
+}
+
+/** Every ledger row of one Stack, read under its tenant binding. */
+export async function stackLedgerRows(stackId: string): Promise<LedgerRowOn[]> {
+  return await withFixtureTenant(database(), { stackId }, (tx) => ledgerRowsOn(tx, stackId));
+}
+
+/** Every ledger row of one document, read under its Stack's tenant binding. */
+export async function documentLedgerRows(
+  stackId: string,
+  documentId: string,
+): Promise<LedgerRowOn[]> {
+  return await withFixtureTenant(database(), { stackId }, (tx) =>
+    ledgerRowsOn(tx, stackId, documentId),
+  );
+}
+
+/** Every cache row of one Stack, read under its tenant binding. */
+export async function stackCacheRows(stackId: string): Promise<CacheRow[]> {
+  return await withFixtureTenant(database(), { stackId }, (tx) => cacheRowsOn(tx, stackId));
+}
+
+/** Forgets both incremental caches of one Stack, so two parity requests start from one state. */
+export async function clearIncrementalState(stackId: string): Promise<void> {
+  await withFixtureTenant(database(), { stackId }, async (tx) => {
+    await tx.execute(sql`delete from kg_document_compiles where stack_id = ${stackId}`);
+    await tx.execute(sql`delete from chunk_extractions where stack_id = ${stackId}`);
+  });
 }
 
 /**

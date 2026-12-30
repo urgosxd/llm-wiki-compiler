@@ -31,10 +31,9 @@
 
 import "../../core/extraction-provider-env.js";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 
 import {
@@ -44,47 +43,25 @@ import {
   resolveExtractionRequestCap,
 } from "@repo/foundation/extraction-request-cap";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import {
-  embeddingCalls,
-  installFetchStub,
-  setToolResponse,
-  toolCalls,
-  uninstallFetchStub,
-} from "../../core/extraction-harness.js";
+import { embeddingCalls, setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import {
   compileUrl,
-  createDocument,
-  createStack,
-  database,
-  deleteFixtureRows,
-  ingestUrl,
   skipReason,
   stackFingerprint,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  COMPILE_LONG_BODY as LONG_BODY,
+  ingestCompileDocument as ingested,
+  setExtractionRequestCap as setCap,
+  useCompilePlanSuite,
+} from "./compile-test-helpers.js";
 
 useDomainPrefix("spend-brake");
 
 /** A document that chunks into exactly one piece, so the chunk count is the cap. */
 const BODY =
   "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
-
-/**
- * A document long enough to chunk into SEVERAL pieces.
- *
- * The exact count is read from storage rather than assumed: the cap is then set one
- * below it, which is what makes the case an over-cap case whatever the chunker does.
- * Measured at three chunks with the 1024-token/200-overlap defaults.
- */
-const LONG_BODY = Array.from(
-  { length: 120 },
-  (_, index) => `Section ${String(index + 1)}. The coordinator reviews the runbook.`,
-).join(" ");
 
 /** What the extraction model answers for {@link BODY}. */
 const ANSWER = {
@@ -97,33 +74,6 @@ const ANSWER = {
   ],
   entities: [{ type: "role", name: "coordinador" }],
 };
-
-/** Builds an app with the production transaction shape and no classifier. */
-function buildApp(): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
-    decisions: () => undefined,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  return app;
-}
-
-/** Sets (or clears) the cap variable for the next request. */
-function setCap(value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env[KG_EXTRACTION_REQUEST_CAP_ENV_VAR];
-  } else {
-    process.env[KG_EXTRACTION_REQUEST_CAP_ENV_VAR] = value;
-  }
-}
 
 /**
  * The cap module's own refusal text for this chunk count and cap.
@@ -148,34 +98,9 @@ function invalidCapProblem(raw: string): string {
   return resolved.problem;
 }
 
-/**
- * Ingests one document, then empties the recording double.
- *
- * The ingest phase embeds every chunk — real spend, but phase one's. Clearing here is
- * what lets the compile's counters be read as absolutes.
- */
-async function ingested(app: Express, text: string): Promise<{ stackId: string; documentId: string }> {
-  const stackId = await createStack();
-  const documentId = await createDocument(stackId, text);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  uninstallFetchStub();
-  installFetchStub();
-  return { stackId, documentId };
-}
-
 let app: Express;
-
-beforeEach(async () => {
-  await deleteFixtureRows();
-  app = buildApp();
-  installFetchStub();
-  setCap(undefined);
-});
-
-afterEach(async () => {
-  setCap(undefined);
-  uninstallFetchStub();
-  await deleteFixtureRows();
+useCompilePlanSuite((next) => {
+  app = next;
 });
 
 describe.skipIf(skipReason !== false)("compile refuses a run that exceeds the cap (S1, S2, S9)", () => {

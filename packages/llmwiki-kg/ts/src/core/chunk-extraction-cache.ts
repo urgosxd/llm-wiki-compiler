@@ -111,7 +111,7 @@ export function isUsableChunkExtractionRaw(value: unknown): value is Record<stri
  * @param key - The chunk cache key.
  * @returns The usable raw payload, or `undefined` for a miss.
  */
-export async function readChunkExtractionRow(
+async function readChunkExtractionRow(
   tx: Database,
   key: ChunkExtractionCacheKey,
 ): Promise<unknown> {
@@ -136,7 +136,7 @@ export async function readChunkExtractionRow(
  * @param key - The chunk cache key.
  * @param raw - The raw payload to store.
  */
-export async function writeChunkExtractionRow(
+async function writeChunkExtractionRow(
   tx: Database,
   key: ChunkExtractionCacheKey,
   raw: unknown,

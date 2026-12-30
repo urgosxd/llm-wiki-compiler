@@ -7,18 +7,15 @@
  */
 import "../../core/extraction-provider-env.js";
 
-import { createHash } from "node:crypto";
-
 import { sql } from "drizzle-orm";
 import type { Express } from "express";
-import request from "supertest";
 import { expect, it } from "vitest";
 
+import type { LedgerRowOn } from "../../core/chunk-extraction-cache-test-fixtures.js";
 import { documentChunksHash } from "../../core/extraction-versions.js";
 import { setToolFailure, setToolResponse, toolCalls } from "../../core/extraction-harness.js";
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
 import {
-  createStack,
   database,
   skipReason,
   stackFingerprint,
@@ -26,36 +23,24 @@ import {
 } from "../ingest-harness.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
+  COMPILE_FIXTURE_ANSWER as ANSWER,
+  COMPILE_FIXTURE_BODY as BODY,
   buildCompileKgApp,
   chunkRowsOf,
-  compileKgUrl,
-  declareStackOntology,
-  ingestStored,
+  compileKgOk,
+  documentLedgerRows,
   resetStub,
+  rewriteChunkAt,
+  seededCompileDocument,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
 import type { CompileKgBody } from "./compile-kg-fixtures.js";
+import { SKIPPED_ENTRY_KEYS } from "./compile-test-helpers.js";
 
 useDomainPrefix("compile-ledger-route");
 
 /** The `it` every case here uses, skipped only when this process has no database. */
 const test = it.skipIf(skipReason !== false);
-
-/** One document's prose and the answer the extraction stub returns for it. */
-const BODY = "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
-const ANSWER = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "deja sin efecto" },
-      object: { type: "policy", name: "política anterior" },
-    },
-  ],
-  entities: [{ type: "role", name: "coordinador" }],
-};
-
-/** The declared key order of a skipped document entry. */
-const SKIPPED_KEYS = ["documentId", "filename", "status", "durationMs", "reason"];
 
 /** A finding at the blocking tier, injected so the verdict gate refuses the compile. */
 const BLOCKING_FINDING: KgIdentifiedFinding = {
@@ -77,47 +62,6 @@ useCompileKgSuite((next) => {
   app = next;
 });
 
-/** One ledger row, as the table holds it. */
-type LedgerRow = {
-  readonly chunks_hash: string;
-  readonly model_version: string;
-  readonly prompt_version: string;
-  readonly ontology_version: string;
-  readonly compiled_at: string;
-};
-
-/** One document's ledger rows, read under its Stack's tenant. */
-async function ledgerRows(stackId: string, documentId: string): Promise<readonly LedgerRow[]> {
-  return await withFixtureTenant(database(), { stackId }, (tx) =>
-    tx.execute<LedgerRow>(sql`
-      select chunks_hash, model_version, prompt_version, ontology_version,
-             compiled_at::text as compiled_at
-      from kg_document_compiles
-      where stack_id = ${stackId} and document_id = ${documentId}
-      order by compiled_at, id
-    `),
-  );
-}
-
-/** Creates a declared Stack holding one ingested document. */
-async function seeded(): Promise<{ stackId: string; documentId: string }> {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
-  return { stackId, documentId };
-}
-
-/** Rewrites the document's chunk 0 in place, hash included, so the chunks_hash moves. */
-async function rewriteChunk(stackId: string, documentId: string, content: string): Promise<void> {
-  const hash = createHash("sha256").update(content, "utf8").digest("hex");
-  await withFixtureTenant(database(), { stackId }, (tx) =>
-    tx.execute(sql`
-      update document_chunks set content = ${content}, content_hash = ${hash}
-      where stack_id = ${stackId} and document_id = ${documentId} and chunk_index = 0
-    `),
-  );
-}
-
 /** Stores a different ontology declaration on the Stack. */
 async function declareOtherOntology(stackId: string): Promise<void> {
   const ontology = { entityTypes: ["DOCUMENTO", "INFORME"], relationshipTypes: ["CITA"] };
@@ -126,15 +70,36 @@ async function declareOtherOntology(stackId: string): Promise<void> {
   );
 }
 
-test("records a ledger row when changed mode compiles a fresh document", async () => {
-  const { stackId, documentId } = await seeded();
+/** Runs one changed-mode compile over a Stack after arming the fixture answer. */
+async function compileWithAnswer(stackId: string, query: string): Promise<CompileKgBody> {
   setToolResponse([ANSWER]);
+  return await compileKgOk(app, stackId, query);
+}
 
-  const response = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
+/** Empties the recording double, arms the answer again and compiles. */
+async function recompileWithAnswer(stackId: string, query: string): Promise<CompileKgBody> {
+  resetStub();
+  return await compileWithAnswer(stackId, query);
+}
 
-  expect((response.body as CompileKgBody).documents[0]?.status).toBe("compiled");
+/** Recompiles changed mode, asserting the document compiled with spend, and returns its rows. */
+async function recompileChangedCompiled(
+  stackId: string,
+  documentId: string,
+): Promise<readonly LedgerRowOn[]> {
+  const body = await recompileWithAnswer(stackId, "?mode=changed");
+  expect(body.documents[0]?.status).toBe("compiled");
+  expect(toolCalls()).toBeGreaterThan(0);
+  return await documentLedgerRows(stackId, documentId);
+}
+
+test("records a ledger row when changed mode compiles a fresh document", async () => {
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
+  const body = await compileWithAnswer(stackId, "?mode=changed");
+
+  expect(body.documents[0]?.status).toBe("compiled");
   expect(toolCalls()).toBe(1);
-  const rows = await ledgerRows(stackId, documentId);
+  const rows = await documentLedgerRows(stackId, documentId);
   expect(rows).toHaveLength(1);
   const chunks = await chunkRowsOf(stackId, documentId);
   expect(rows[0]?.chunks_hash).toBe(documentChunksHash(chunks.map((chunk) => chunk.contentHash)));
@@ -144,19 +109,17 @@ test("records a ledger row when changed mode compiles a fresh document", async (
 });
 
 test("skips an unchanged document in changed mode with zero LLM calls and leaves it untouched", async () => {
-  const { stackId, documentId } = await seeded();
-  setToolResponse([ANSWER]);
-  await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
-  const ledgerBefore = await ledgerRows(stackId, documentId);
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
+  await compileWithAnswer(stackId, "?mode=changed");
+  const ledgerBefore = await documentLedgerRows(stackId, documentId);
   const stackBefore = await stackFingerprint(stackId);
   const chunks = await chunkRowsOf(stackId, documentId);
   resetStub();
 
-  const response = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
+  const body = await compileKgOk(app, stackId, "?mode=changed");
 
-  const body = response.body as CompileKgBody;
   const entry = body.documents[0] ?? {};
-  expect(Object.keys(entry)).toEqual(SKIPPED_KEYS);
+  expect(Object.keys(entry)).toEqual(SKIPPED_ENTRY_KEYS);
   expect(entry.status).toBe("skipped");
   expect(entry.reason).toBe("unchanged");
   expect(body.totals).toEqual({
@@ -172,24 +135,17 @@ test("skips an unchanged document in changed mode with zero LLM calls and leaves
   });
   expect(toolCalls()).toBe(0);
   expect(await stackFingerprint(stackId)).toEqual(stackBefore);
-  expect(await ledgerRows(stackId, documentId)).toEqual(ledgerBefore);
+  expect(await documentLedgerRows(stackId, documentId)).toEqual(ledgerBefore);
 });
 
 test("re-extracts a changed document in changed mode and updates its ledger row", async () => {
-  const { stackId, documentId } = await seeded();
-  setToolResponse([ANSWER]);
-  await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
-  const before = await ledgerRows(stackId, documentId);
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
+  await compileWithAnswer(stackId, "?mode=changed");
+  const before = await documentLedgerRows(stackId, documentId);
   const stackBefore = await stackFingerprint(stackId);
-  await rewriteChunk(stackId, documentId, `${BODY} El auditor revisa el runbook.`);
-  resetStub();
-  setToolResponse([ANSWER]);
+  await rewriteChunkAt(stackId, documentId, 0, `${BODY} El auditor revisa el runbook.`);
 
-  const response = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
-
-  expect((response.body as CompileKgBody).documents[0]?.status).toBe("compiled");
-  expect(toolCalls()).toBeGreaterThan(0);
-  const after = await ledgerRows(stackId, documentId);
+  const after = await recompileChangedCompiled(stackId, documentId);
   expect(after).toHaveLength(1);
   const chunks = await chunkRowsOf(stackId, documentId);
   expect(after[0]?.chunks_hash).toBe(documentChunksHash(chunks.map((chunk) => chunk.contentHash)));
@@ -198,19 +154,12 @@ test("re-extracts a changed document in changed mode and updates its ledger row"
 });
 
 test("re-extracts when the Stack's ontology declaration changes between changed runs", async () => {
-  const { stackId, documentId } = await seeded();
-  setToolResponse([ANSWER]);
-  await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
-  const before = await ledgerRows(stackId, documentId);
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
+  await compileWithAnswer(stackId, "?mode=changed");
+  const before = await documentLedgerRows(stackId, documentId);
   await declareOtherOntology(stackId);
-  resetStub();
-  setToolResponse([ANSWER]);
 
-  const response = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
-
-  expect((response.body as CompileKgBody).documents[0]?.status).toBe("compiled");
-  expect(toolCalls()).toBeGreaterThan(0);
-  const after = await ledgerRows(stackId, documentId);
+  const after = await recompileChangedCompiled(stackId, documentId);
   const versions = after.map((row) => row.ontology_version);
   expect(after).toHaveLength(2);
   expect(new Set(versions).size).toBe(2);
@@ -218,56 +167,50 @@ test("re-extracts when the Stack's ontology declaration changes between changed 
 });
 
 test("mode all writes no ledger row and still extracts on every run", async () => {
-  const { stackId, documentId } = await seeded();
-  setToolResponse([ANSWER]);
-  const first = await request(app).post(compileKgUrl(stackId)).expect(200);
-  expect((first.body as CompileKgBody).documents[0]?.status).toBe("compiled");
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
+  const first = await compileWithAnswer(stackId, "");
+  expect(first.documents[0]?.status).toBe("compiled");
   expect(toolCalls()).toBe(1);
-  expect(await ledgerRows(stackId, documentId)).toEqual([]);
-  resetStub();
-  setToolResponse([ANSWER]);
+  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
 
-  const second = await request(app).post(`${compileKgUrl(stackId)}?mode=all`).expect(200);
+  const second = await recompileWithAnswer(stackId, "?mode=all");
 
-  expect((second.body as CompileKgBody).documents[0]?.status).toBe("compiled");
+  expect(second.documents[0]?.status).toBe("compiled");
   expect(toolCalls()).toBe(1);
-  expect(await ledgerRows(stackId, documentId)).toEqual([]);
+  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
 });
 
 test("mode all leaves a ledger row from an earlier changed compile untouched", async () => {
-  const { stackId, documentId } = await seeded();
-  setToolResponse([ANSWER]);
-  await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
-  const before = await ledgerRows(stackId, documentId);
-  resetStub();
-  setToolResponse([ANSWER]);
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
+  await compileWithAnswer(stackId, "?mode=changed");
+  const before = await documentLedgerRows(stackId, documentId);
 
-  const response = await request(app).post(`${compileKgUrl(stackId)}?mode=all`).expect(200);
+  const body = await recompileWithAnswer(stackId, "?mode=all");
 
-  expect((response.body as CompileKgBody).documents[0]?.status).toBe("compiled");
+  expect(body.documents[0]?.status).toBe("compiled");
   expect(toolCalls()).toBe(1);
-  expect(await ledgerRows(stackId, documentId)).toEqual(before);
+  expect(await documentLedgerRows(stackId, documentId)).toEqual(before);
 });
 
 test("records no ledger row when the compile fails in changed mode", async () => {
-  const { stackId, documentId } = await seeded();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   setToolFailure();
 
-  const response = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
+  const body = await compileKgOk(app, stackId, "?mode=changed");
 
-  expect((response.body as CompileKgBody).documents[0]?.status).toBe("failed");
-  expect(await ledgerRows(stackId, documentId)).toEqual([]);
+  expect(body.documents[0]?.status).toBe("failed");
+  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
 });
 
 test("records no ledger row when the verdict refuses the compile in changed mode", async () => {
-  const { stackId, documentId } = await seeded();
+  const { stackId, documentId } = await seededCompileDocument(app, BODY);
   const refusing = buildCompileKgApp({ findings: () => Promise.resolve([BLOCKING_FINDING]) });
   setToolResponse([ANSWER]);
 
-  const response = await request(refusing).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
+  const body = await compileKgOk(refusing, stackId, "?mode=changed");
 
-  const entry = (response.body as CompileKgBody).documents[0];
+  const entry = body.documents[0];
   expect(entry?.status).toBe("failed");
   expect(String(entry?.error)).toContain("Refused to compile document");
-  expect(await ledgerRows(stackId, documentId)).toEqual([]);
+  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
 });

@@ -23,37 +23,31 @@
 
 import "../../core/extraction-provider-env.js";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
 import type { Express } from "express";
 
 import { KG_EXTRACTION_REQUEST_CAP_ENV_VAR } from "@repo/foundation/extraction-request-cap";
 
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
-import {
-  embeddingCalls,
-  installFetchStub,
-  toolCalls,
-  uninstallFetchStub,
-} from "../../core/extraction-harness.js";
+import { embeddingCalls, toolCalls } from "../../core/extraction-harness.js";
 import {
   RESPONSE_KEYS,
   compileUrl,
   createDocument,
   createStack,
-  database,
-  deleteFixtureRows,
   ingestUrl,
   skipReason,
   stackFingerprint,
   useDomainPrefix,
 } from "../ingest-harness.js";
+import {
+  COMPILE_LONG_BODY as LONG_BODY,
+  PLAN_KEYS,
+  ingestCompileDocument as ingested,
+  setExtractionRequestCap as setCap,
+  useCompilePlanSuite,
+} from "./compile-test-helpers.js";
 
 useDomainPrefix("dry-run");
 
@@ -61,75 +55,9 @@ useDomainPrefix("dry-run");
 const BODY =
   "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
 
-/** A document long enough to chunk into several pieces, measured at three. */
-const LONG_BODY = Array.from(
-  { length: 120 },
-  (_, index) => `Section ${String(index + 1)}. The coordinator reviews the runbook.`,
-).join(" ");
-
-/** The plan's keys, in the order `CompilePlan` declares them. */
-const PLAN_KEYS = [
-  "dry_run",
-  "planned_chunks",
-  "planned_chat_requests",
-  "cap",
-  "would_refuse",
-  "reused_chunks",
-];
-
-/** Builds an app with the production transaction shape and no classifier. */
-function buildApp(): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
-    decisions: () => undefined,
-  };
-
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  return app;
-}
-
-/** Sets (or clears) the cap variable for the next request. */
-function setCap(value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env[KG_EXTRACTION_REQUEST_CAP_ENV_VAR];
-  } else {
-    process.env[KG_EXTRACTION_REQUEST_CAP_ENV_VAR] = value;
-  }
-}
-
-/** Ingests one document, then empties the recording double. */
-async function ingested(
-  app: Express,
-  text: string,
-): Promise<{ stackId: string; documentId: string }> {
-  const stackId = await createStack();
-  const documentId = await createDocument(stackId, text);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  uninstallFetchStub();
-  installFetchStub();
-  return { stackId, documentId };
-}
-
 let app: Express;
-
-beforeEach(async () => {
-  await deleteFixtureRows();
-  app = buildApp();
-  installFetchStub();
-  setCap(undefined);
-});
-
-afterEach(async () => {
-  setCap(undefined);
-  uninstallFetchStub();
-  await deleteFixtureRows();
+useCompilePlanSuite((next) => {
+  app = next;
 });
 
 describe.skipIf(skipReason !== false)("compile dry run reports the plan (S3)", () => {

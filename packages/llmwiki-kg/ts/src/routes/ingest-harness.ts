@@ -41,7 +41,6 @@ import { noDatabase } from "../testing/no-database.js";
 import { installFetchStub, setToolResponse, uninstallFetchStub } from "../core/extraction-harness.js";
 import { perRunDatabase } from "../testing/per-run-database.js";
 import { createIngestRouter } from "./ingest.js";
-import type { IngestRouterDependencies } from "./ingest.js";
 import type { CompileChunk } from "./ingest/compile-chunks.js";
 import { withFixtureTenant } from "./fixture-tenant.js";
 
@@ -125,15 +124,17 @@ export const COMPILE_RESPONSE_KEYS = [
 ] as const;
 
 vi.hoisted(() => {
-  if (process.env["AKS_TEST_GATEWAY"] !== "1") {
-    process.env["EXTRACTION_PROVIDER"] ??= "gateway";
-    process.env["EMBEDDING_PROVIDER"] ??= "gateway";
-    process.env["GATEWAY_URL"] ??= "https://gateway.invalid/v1";
-    process.env["GATEWAY_API_KEY"] ??= "test-key-not-a-credential";
-    process.env["EMBEDDING_MODEL"] ??= "hf:nomic-ai/nomic-embed-text-v1.5";
-    process.env["EMBEDDING_DIM"] ??= "768";
-    process.env["EXTRACTION_MODEL"] ??= "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-  }
+  if (process.env["AKS_TEST_GATEWAY"] === "1") return;
+  const defaults = [
+    ["EXTRACTION_PROVIDER", "gateway"],
+    ["EMBEDDING_PROVIDER", "gateway"],
+    ["GATEWAY_URL", "https://gateway.invalid/v1"],
+    ["GATEWAY_API_KEY", "test-key-not-a-credential"],
+    ["EMBEDDING_MODEL", "hf:nomic-ai/nomic-embed-text-v1.5"],
+    ["EMBEDDING_DIM", "768"],
+    ["EXTRACTION_MODEL", "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"],
+  ] as const;
+  for (const [key, value] of defaults) process.env[key] ??= value;
 });
 
 export const state: {
@@ -408,26 +409,34 @@ export async function stackSnapshot(stackId: string): Promise<StackSnapshot> {
   return { chunks, entities, relationships, evidence, log, documents };
 }
 
-export function createTestApp(): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    // Open mode: auth is a separate, already-verified surface.
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    // The compile route always calls a provider, so it refuses a deployment with no
-    // bounded runner rather than holding the request transaction across the call.
-    run: createTransactionRunner(database()),
-  };
+/** The JSON 404 an unknown path answers in the ingest test apps. */
+function notFoundHandler(_req: express.Request, res: express.Response): void {
+  res.status(404).json({ detail: "Not Found" });
+}
 
+/** The text/plain 500 an unexpected handler throw answers in the ingest test apps. */
+function internalErrorHandler(
+  err: unknown,
+  _req: express.Request,
+  res: express.Response,
+  _next: express.NextFunction,
+): void {
+  const message = err instanceof Error && err.message !== "" ? err.message : "Internal Server Error";
+  res.status(500).type("text/plain").send(message);
+}
+
+export function createTestApp(): Express {
   const app = express();
+  // Open mode: auth is a separate, already-verified surface.
+  const apiKey = createRequireApiKey(parseConfig({ AKS_API_KEY: "" }));
+  const wrap = createRequestTransactionWrapper(database());
+  // The compile route always calls a provider, so it refuses a deployment with no
+  // bounded runner rather than holding the request transaction across the call.
+  const run = createTransactionRunner(database());
   app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const message = err instanceof Error && err.message !== "" ? err.message : "Internal Server Error";
-    res.status(500).type("text/plain").send(message);
-  });
+  app.use(createIngestRouter({ wrap, apiKey, run }));
+  app.use(notFoundHandler);
+  app.use(internalErrorHandler);
   return app;
 }
 

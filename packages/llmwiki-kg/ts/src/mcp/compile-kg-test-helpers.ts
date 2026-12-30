@@ -11,6 +11,7 @@ import { createCompileLock } from "../core/compile-lock.js";
 import type { CompileLock } from "../core/compile-lock.js";
 import { classified } from "../core/contradiction/contradiction-test-fixtures.js";
 import { createTransactionRunner } from "../db.js";
+import { connectMcpClient, textOf } from "../mcp-harness.js";
 import { database, TEST_DATABASE_URL } from "../routes/ingest-harness.js";
 import type { McpDependencies } from "./handlers.js";
 
@@ -52,6 +53,26 @@ export function compileLongBody(): string {
     sections.push(`Section ${String(index)}. The coordinator reviews the runbook.`);
   }
   return sections.join(" ");
+}
+
+/** One `compile_kg` answer decoded from its single text block. */
+export interface ToolAnswer {
+  readonly isError: boolean;
+  readonly text: string;
+}
+
+/** Calls `compile_kg` through the real in-memory MCP transport. */
+export async function callCompileKg(
+  args: Record<string, unknown>,
+  lock?: CompileLock,
+): Promise<ToolAnswer> {
+  const mcp = await connectMcpClient(mcpCompileDeps(lock), "compile-kg-test");
+  try {
+    const result = await mcp.client.callTool({ name: "compile_kg", arguments: args });
+    return { isError: result.isError === true, text: textOf(result) };
+  } finally {
+    await mcp.close();
+  }
 }
 
 /** The grave band, so the engine withholds the compile after its rows land. */

@@ -36,7 +36,7 @@ import type {
   TransactionRunner,
 } from "./compile-chunks.js";
 import { CompileCore, CompileResult } from "./models.js";
-import type { CompileCoreDto, CompileResultDto } from "./models.js";
+import type { CompileCoreDto, CompileMode, CompileResultDto } from "./models.js";
 import { resolveOntologyContract, resolveStackOntology } from "./ontology-contract.js";
 import { findDocument } from "./request.js";
 import type { IngestParams } from "./request.js";
@@ -98,7 +98,7 @@ async function readStoredChunks(
  * @param key - The document compile key carrying the three version identities.
  * @returns The cache settings the compile seam consumes.
  */
-export function chunkCacheFor(
+function chunkCacheFor(
   run: TransactionRunner,
   key: DocumentCompileKey,
 ): ChunkExtractionCacheSettings {
@@ -153,7 +153,7 @@ export interface DocumentCompileKey {
  * @param params - The validated request, which carries the Stack, the document and the contract.
  * @returns The key the ledger is matched and written on.
  */
-export function documentCompileKey(read: CompileRead, params: IngestParams): DocumentCompileKey {
+function documentCompileKey(read: CompileRead, params: IngestParams): DocumentCompileKey {
   const resolved = resolveStackOntology(read.input.document.stack_ontology);
   const versions = documentCompileVersions({
     model: extractionModelIdentity(),
@@ -177,7 +177,7 @@ export function documentCompileKey(read: CompileRead, params: IngestParams): Doc
  * @param key - The version identity and chunks hash of this run.
  * @returns True when the document is unchanged and its LLM extraction may be skipped.
  */
-export async function isDocumentUnchanged(
+async function isDocumentUnchanged(
   tx: Database,
   params: IngestParams,
   key: DocumentCompileKey,
@@ -204,7 +204,7 @@ export async function isDocumentUnchanged(
  * @param documentId - The compiled document.
  * @param key - The version identity and chunks hash of this run.
  */
-export async function recordDocumentCompile(
+async function recordDocumentCompile(
   tx: Database,
   stackId: string,
   documentId: string,
@@ -219,6 +219,37 @@ export async function recordDocumentCompile(
     on conflict (stack_id, document_id, model_version, prompt_version, ontology_version)
     do update set chunks_hash = excluded.chunks_hash, compiled_at = now()
   `);
+}
+
+/** The changed-mode incremental state one compile read resolves before the seam runs. */
+export interface IncrementalCompileState {
+  readonly ledger?: DocumentCompileKey;
+  readonly unchanged: boolean;
+  readonly chunkCache?: ChunkExtractionCacheSettings;
+}
+
+/**
+ * Resolves the `mode:"changed"` ledger key, unchanged verdict and L2 cache settings for one read.
+ *
+ * `mode:"all"` answers `{ unchanged: false }` with no ledger key and no cache, so neither level is
+ * read or written on today's path.
+ *
+ * @param read - What the read stage resolved.
+ * @param params - The validated request naming the Stack, document and contract.
+ * @param run - How this deployment opens the short ledger read transaction.
+ * @param mode - The request's compile mode.
+ * @returns The ledger key, unchanged flag and optional cache settings.
+ */
+export async function incrementalCompileState(
+  read: CompileRead,
+  params: IngestParams,
+  run: TransactionRunner,
+  mode: CompileMode,
+): Promise<IncrementalCompileState> {
+  if (mode !== "changed") return { unchanged: false };
+  const ledger = documentCompileKey(read, params);
+  const unchanged = await run((tx) => isDocumentUnchanged(tx, params, ledger));
+  return { ledger, unchanged, chunkCache: chunkCacheFor(run, ledger) };
 }
 
 /**
