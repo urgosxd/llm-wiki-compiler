@@ -6,8 +6,10 @@
  * Every rule is observed through the pure public helpers: a version string is stable across calls
  * over the same ingredients, and changing ANY ingredient the extraction depends on changes the
  * derived version — the prompt templates, the admission contract, the per-chunk budget, the strict
- * schema flag, the Stack name, the model identity, or the resolved ontology projection. The chunk
- * hash is a full SHA-256 hex of the ordered content hashes, so order and content both matter.
+ * schema flag, the Stack name, the resolved generation ingredient (max tokens, temperature,
+ * reasoning effort, OpenRouter provider block), the model identity, or the resolved ontology
+ * projection. The chunk hash is a full SHA-256 hex of the ordered content hashes, so order and
+ * content both matter.
  */
 import { describe, expect, it } from "vitest";
 
@@ -34,6 +36,14 @@ const MODEL: ExtractionModelIdentity = {
   anthropicScheme: false,
 };
 
+/** The resolved generation ingredient every prompt case starts from. */
+const GENERATION = {
+  maxTokens: 4096,
+  temperature: 0.1,
+  reasoningEffort: null,
+  openRouterProvider: null,
+};
+
 /** The prompt identity every case starts from, built from the module templates. */
 const PROMPT = {
   strictTemplate: EXTRACTION_PROMPT,
@@ -42,6 +52,7 @@ const PROMPT = {
   strictSchema: false,
   maxTripletsPerChunk: DEFAULT_MAX_TRIPLETS_PER_CHUNK,
   stackName: "demo",
+  generation: GENERATION,
 };
 
 /** One resolved ontology, used as the base projection every ontology case mutates. */
@@ -72,6 +83,16 @@ describe("the extraction prompt version", () => {
       { ...PROMPT, maxTripletsPerChunk: PROMPT.maxTripletsPerChunk + 1 },
       { ...PROMPT, strictSchema: true },
       { ...PROMPT, stackName: "other-stack" },
+      { ...PROMPT, generation: { ...GENERATION, maxTokens: GENERATION.maxTokens * 2 } },
+      { ...PROMPT, generation: { ...GENERATION, temperature: GENERATION.temperature + 0.2 } },
+      { ...PROMPT, generation: { ...GENERATION, reasoningEffort: "high" } },
+      {
+        ...PROMPT,
+        generation: {
+          ...GENERATION,
+          openRouterProvider: { only: ["deepinfra"], allow_fallbacks: false },
+        },
+      },
     ];
     expect(version).toBe(extractionPromptVersion({ ...PROMPT }));
     for (const variant of variants) {
@@ -138,6 +159,7 @@ describe("the document compile versions bundle", () => {
       strictSchema: PROMPT.strictSchema,
       maxTripletsPerChunk: PROMPT.maxTripletsPerChunk,
       stackName: PROMPT.stackName,
+      generation: GENERATION,
       ontology,
     });
     expect(versions).toEqual({

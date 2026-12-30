@@ -2499,10 +2499,17 @@ written):
   (rows upsert; the observable snapshot stays unchanged), and semantic assessment is skipped
   with existing findings persisting. A missing or malformed cache row falls back to extraction and
   synthesis and the entry reports `compiled`. The version identity hashes the extraction model
-  identity (model id and provider scheme), the extraction prompt/schema ingredients (both prompt
-  templates, the admission contract, the per-chunk triplet budget, the strict-schema flag and the
-  Stack name) and the resolved ontology projection; changing any of them, or any chunk's content
-  hash, is a cache miss that re-extracts. The skipped document keeps the graph rows its previous
+  identity (model id and provider scheme), the extraction prompt/schema/generation ingredients
+  (both prompt templates, the admission contract, the per-chunk triplet budget, the strict-schema
+  flag, the Stack name, the effective `LLMWIKI_KG_EXTRACTION_MAX_TOKENS`, the sampling
+  temperature, the effective `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT`, and the resolved OpenRouter
+  provider block — `null` off an `openrouter.ai` endpoint, so raw `LLMWIKI_OPENROUTER_*` values on
+  another host are inert) and the resolved ontology projection; changing any of them, or any
+  chunk's content hash, is a cache miss that re-extracts. Deliberately excluded because none alters
+  a produced extraction: `TRANSIENT_ATTEMPTS` (retries resend byte-identical payloads),
+  `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS` (a pre-request refusal brake), the endpoint URL and
+  credentials, hard-coded request literals, and `response_format` (absent from the request). The
+  skipped document keeps the graph rows its previous
   compile wrote; explicit `mode=all` neither reads nor writes the ledger or the chunk extraction cache.
 - `totals` keeps exactly `documents`, `compiled`, `skipped`, `failed`, `findingsCreated`,
   `durationMs`, `reusedChunks`, `extractedChunks` and `skippedDocuments`, all present in every

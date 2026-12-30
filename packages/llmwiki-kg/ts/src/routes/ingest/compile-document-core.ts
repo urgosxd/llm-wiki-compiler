@@ -20,6 +20,7 @@ import {
 } from "../../core/extraction-versions.js";
 import { DEFAULT_MAX_TRIPLETS_PER_CHUNK } from "../../core/graph-prompt.js";
 import { extractionModelIdentity } from "../../core/llm/endpoints.js";
+import { extractionGenerationIdentity } from "../../core/llm/extraction-generation.js";
 import { strictSchemaEnabled } from "../../core/llm/strict-policy.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
@@ -161,6 +162,7 @@ function documentCompileKey(read: CompileRead, params: IngestParams): DocumentCo
     strictSchema: strictSchemaEnabled(),
     maxTripletsPerChunk: DEFAULT_MAX_TRIPLETS_PER_CHUNK,
     stackName: read.input.document.stack_name,
+    generation: extractionGenerationIdentity(),
     ontology: resolved.ontology,
   });
   const chunksHash = documentChunksHash(

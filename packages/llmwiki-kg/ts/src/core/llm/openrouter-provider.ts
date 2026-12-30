@@ -88,6 +88,26 @@ export function buildOpenRouterProviderBlock(
 }
 
 /**
+ * The provider block for `endpoint` built from explicit routing settings, or `undefined` when the
+ * host is not OpenRouter or no routing setting is configured.
+ *
+ * Pure counterpart to {@link openRouterProviderBlock}: takes the routing choices as an argument so
+ * the extraction version identity can derive the exact block a request would carry without reading
+ * the process-wide configuration.
+ *
+ * @param endpoint - The resolved request URL passed to the payload builder.
+ * @param settings - The routing choices from configuration.
+ * @returns The provider block, or `undefined` when none applies.
+ */
+export function resolveOpenRouterProviderBlock(
+  endpoint: string,
+  settings: OpenRouterProviderSettings,
+): OpenRouterProviderBlock | undefined {
+  if (!isOpenRouterEndpoint(endpoint)) return undefined;
+  return buildOpenRouterProviderBlock(settings);
+}
+
+/**
  * The configured provider block for `endpoint`, or `undefined` when the host is
  * not OpenRouter or no routing variable is set.
  *
@@ -97,8 +117,7 @@ export function buildOpenRouterProviderBlock(
 export function openRouterProviderBlock(
   endpoint: string,
 ): OpenRouterProviderBlock | undefined {
-  if (!isOpenRouterEndpoint(endpoint)) return undefined;
-  return buildOpenRouterProviderBlock({
+  return resolveOpenRouterProviderBlock(endpoint, {
     order: config.LLMWIKI_OPENROUTER_PROVIDER_ORDER,
     only: config.LLMWIKI_OPENROUTER_ONLY,
     allowFallbacks: config.LLMWIKI_OPENROUTER_ALLOW_FALLBACKS,

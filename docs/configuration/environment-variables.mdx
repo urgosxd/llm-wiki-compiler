@@ -376,6 +376,13 @@ The `kg` dimension's extraction tool call sends `max_tokens` per chunk. Two opt-
 variables tune that call without changing any default: with neither set,
 extraction requests `4096` tokens and sends no `reasoning_effort`.
 
+Both resolve into the `kg` extraction version identity (`prompt_version`): changing
+`LLMWIKI_KG_EXTRACTION_MAX_TOKENS`, `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT`, or any
+`LLMWIKI_OPENROUTER_*` routing variable that changes the resolved provider block
+invalidates the `kg_document_compiles` ledger and the `chunk_extractions` cache, so the
+next `mode:"changed"` compile re-extracts. An unset value and an explicit value that
+resolve to the same request (such as unset and `4096` max tokens) keep the same version.
+
 | Variable | Default | Description |
 |---|---|---|
 | `LLMWIKI_KG_EXTRACTION_MAX_TOKENS` | `4096` | `max_tokens` for the `kg` extraction tool call. A positive whole number; unset, blank, or any invalid value (non-numeric, zero, negative, fractional, out of safe-integer range) falls back to `4096`. Precedence is an explicit `maxTokens` argument to `callTool` > this variable > `4096`. Applies on both extraction schemes (OpenAI-compatible and Anthropic). `complete()` keeps its own limit (`1024`) and does not read this variable |
@@ -786,7 +793,14 @@ together; choose one constraint, such as
 
 After changing these variables, deploy a build that includes the current code -
 rebuild the container image or compiled `dist` - and recompile the wiki so the `kg`
-step runs again. The routing block applies to extraction requests only; it does
+step runs again. The resolved provider block is hashed into the `kg` extraction version
+identity (`prompt_version`), so changing the resolved block on an `openrouter.ai`
+endpoint — any routing variable change that moves it — invalidates the
+`kg_document_compiles` ledger and the `chunk_extractions` cache; equivalent spellings
+that resolve to the same block (for example `off` vs `false` for
+`LLMWIKI_OPENROUTER_ALLOW_FALLBACKS`, or duplicated and space-padded entries in
+`LLMWIKI_OPENROUTER_ONLY`) keep the same version, and on any other endpoint the block
+is absent so these variables leave the version unchanged. The routing block applies to extraction requests only; it does
 not change embeddings or other chat calls. The `kg` extraction output budget and
 reasoning settings are in
 [Extraction request budget and reasoning](#extraction-request-budget-and-reasoning).

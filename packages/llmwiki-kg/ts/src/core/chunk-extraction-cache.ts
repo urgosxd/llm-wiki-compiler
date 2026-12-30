@@ -22,9 +22,11 @@
  *
  * ## Residual sensitivity
  *
- * The key covers the effective content hash and the three version identities; the prompt's
- * `chunk_index` metadata line and provider generation knobs are deliberately not in the key, as
- * recorded by `core/extraction-versions.ts` (`stack_name` is covered through `prompt_version`).
+ * The key covers the effective content hash and the three version identities. The extraction
+ * generation knobs (max tokens, temperature, reasoning effort and the resolved OpenRouter provider
+ * block) are covered through `prompt_version`, which hashes their resolved values. The prompt's
+ * `chunk_index` metadata line is not in the key, as recorded by `core/extraction-versions.ts`
+ * (`stack_name` is covered through `prompt_version`).
  */
 import { sql } from "drizzle-orm";
 
