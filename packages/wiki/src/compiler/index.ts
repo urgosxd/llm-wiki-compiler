@@ -33,6 +33,7 @@ import {
   promptModifiersDigest,
   withRunSystemPolicy,
 } from "./prompt-modifiers.js";
+import { promoteUnchangedForMode, resolveCompileMode } from "./compile-mode.js";
 import {
   findAffectedSources,
   findReconciliationSlugs,
@@ -126,6 +127,7 @@ import type {
   RunReportTotals,
 } from "./types.js";
 import type {
+  CompileMode,
   CompileOptions,
   CompileResult,
   SourceChange,
@@ -213,8 +215,8 @@ function recompileRequest(): readonly string[] | undefined {
 }
 
 /** The result of a refused regeneration: every refusal named, and nothing written. */
-function recompileRefused(plan: RecompilePlan): CompileResult {
-  return { ...emptyCompileResult(), errors: plan.refused.map(describeRecompileRefusal) };
+function recompileRefused(plan: RecompilePlan, mode: CompileMode): CompileResult {
+  return { ...emptyCompileResult(mode), errors: plan.refused.map(describeRecompileRefusal) };
 }
 
 /** What a run acts on: the changes to process, plus the scoped plan when there is one. */
@@ -252,13 +254,15 @@ async function resolveRunScope(
 ): Promise<RunScope | CompileResult> {
   const requested = recompileRequest();
   if (requested === undefined) {
+    const filtered = applyChangeFilter(detected, options.changeFilter);
+    const promoted = promoteForPromptModifiers(filtered, state);
     return {
-      changes: promoteForPromptModifiers(applyChangeFilter(detected, options.changeFilter), state),
+      changes: promoteUnchangedForMode(promoted, resolveCompileMode(options.mode)),
       recompilePlan: null,
     };
   }
   const plan = await planRecompile(root, state, requested, seams.content);
-  if (plan.refused.length > 0) return recompileRefused(plan);
+  if (plan.refused.length > 0) return recompileRefused(plan, resolveCompileMode(options.mode));
   return { changes: scopeChangesToRecompile(detected, plan), recompilePlan: plan };
 }
 
@@ -276,8 +280,8 @@ function retainedForScope(
 }
 
 /** Empty CompileResult used when no pipeline work runs (e.g. lock contention). */
-function emptyCompileResult(): CompileResult {
-  return { compiled: 0, skipped: 0, deleted: 0, concepts: [], pages: [], errors: [] };
+function emptyCompileResult(mode: CompileMode): CompileResult {
+  return { compiled: 0, skipped: 0, deleted: 0, concepts: [], pages: [], errors: [], mode };
 }
 
 /**
@@ -408,7 +412,7 @@ export async function compileAndReport(
     if (!locked) {
       output.status("!", output.error("Could not acquire lock. Try again later."));
       return {
-        ...emptyCompileResult(),
+        ...emptyCompileResult(resolveCompileMode(options.mode)),
         errors: ["Could not acquire .llmwiki/lock — another compile is in progress."],
         // Machine-readable counterpart to the message above, so transports can
         // answer 409 without pattern-matching prose.
@@ -1191,7 +1195,7 @@ async function finalizeNothingToCompile(
   // indistinguishable from a broken one).
   reportVersionSplit(await readVersionSplit(root, seams.content));
   return {
-    ...emptyCompileResult(),
+    ...emptyCompileResult(resolveCompileMode(options.mode)),
     skipped: input.unchangedCount,
     // Surface seed-page slugs alongside any errors so downstream consumers (MCP,
     // embeddings, programmatic callers) can see what landed even on the
@@ -1249,9 +1253,13 @@ async function runCompilePipeline(
   // one is a refusal that wrote nothing rather than a run that silently did nothing.
   const scope = await resolveRunScope(root, state, detected, options, seams);
   if (!isRunScope(scope)) return scope;
+  const mode = resolveCompileMode(options.mode);
   const changes = scope.changes;
-  await markUnchangedPendingSources(root, changes, stackEnv, sourceContentReading(db, stackAuthority));
-  const reusableSources = reusableSourceFiles(state, changes, detected);
+  // Forced-full runs must not re-skip a promoted source through a pending-candidate match.
+  if (mode !== "all") {
+    await markUnchangedPendingSources(root, changes, stackEnv, sourceContentReading(db, stackAuthority));
+  }
+  const reusableSources = reusableSourceFiles(state, changes, detected, mode);
   augmentWithAffectedSources(changes, findAffectedSources(state, changes, detected));
   const reconciliationSlugs = findReconciliationSlugs(state, changes);
 

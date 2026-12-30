@@ -182,6 +182,28 @@ export interface WikiFrontmatter extends ProvenanceMetadata {
   kind?: PageKind;
 }
 
+/**
+ * The two compile modes shared by the wiki compile pipeline.
+ *
+ * `changed` is the default (see {@link DEFAULT_COMPILE_MODE}): source-level
+ * incremental compilation that extracts only new or changed sources and skips
+ * unchanged ones. `all` requests a forced full compile that re-extracts and
+ * re-renders every source. The order matches the contract spelling
+ * (`changed`, `all`) so surfaces can reuse it for validation messages.
+ */
+export const COMPILE_MODES = ["changed", "all"] as const;
+
+/** One wiki compile mode. */
+export type CompileMode = (typeof COMPILE_MODES)[number];
+
+/**
+ * The compile mode an absent `mode` resolves to on every wiki compile surface.
+ *
+ * Deliberately `changed`: it preserves the established incremental behaviour,
+ * where an up-to-date corpus performs no extraction and exits early.
+ */
+export const DEFAULT_COMPILE_MODE: CompileMode = "changed";
+
 /** Summary entry used in index.md generation. */
 export interface PageSummary {
   title: string;
@@ -197,6 +219,14 @@ export interface CompileResult {
   concepts: string[];
   pages: string[];
   errors: string[];
+  /**
+   * The compile mode this run RESOLVED to: `options.mode ?? "changed"`.
+   *
+   * Optional so existing literal consumers of `CompileResult` remain valid,
+   * but the compiler fills it on every result, including early exits and
+   * lock-busy refusals, so callers can read the mode the run actually used.
+   */
+  mode?: CompileMode;
   /**
    * Set when the run never started because another mutation held the lock.
    *
@@ -235,6 +265,20 @@ export interface CompileResult {
 
 /** Optional behaviour controls for the compile pipeline. */
 export interface CompileOptions {
+  /**
+   * How much extraction work the run performs.
+   *
+   * - `changed` (default): source-level incremental compilation — only new,
+   *   changed and deleted sources are processed; unchanged sources are skipped
+   *   and the run exits early when nothing changed.
+   * - `all`: forced full — every source is treated as changed/new and is
+   *   re-extracted and its pages re-rendered, bypassing the extraction
+   *   snapshot cache. `changeFilter` still applies first and scopes the run.
+   *
+   * A scoped regeneration (`compileRecompiling`) wins over this option: the
+   * recompile scope resolves without forced-full promotion.
+   */
+  mode?: CompileMode;
   /**
    * Narrows a compile run to a subset of detected source changes. Applied to the
    * FULL change set from `detectChanges` (new | changed | deleted) immediately

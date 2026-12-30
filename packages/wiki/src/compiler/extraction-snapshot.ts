@@ -12,7 +12,7 @@ import { z } from "zod";
 import { slugify } from "../utils/markdown.js";
 import { stableContent } from "../utils/source-writer.js";
 import { getActiveProviderName, resolveActiveModelId } from "../utils/provider.js";
-import type { ExtractedConcept, SourceState, SourceChange, WikiState } from "../utils/types.js";
+import type { CompileMode, ExtractedConcept, SourceState, SourceChange, WikiState } from "../utils/types.js";
 import type { ExtractionResult } from "./deps.js";
 import { buildExtractionPrompt, CONCEPT_EXTRACTION_TOOL, PROMPT_VERSION } from "./prompts.js";
 
@@ -75,10 +75,16 @@ export function withExtractionSnapshot(entry: SourceState, result: ExtractionRes
   return { ...entry, extraction: snapshotExtraction(result.sourceContent, result.concepts) };
 }
 
-/** Leave reconciliation and explicit requests on the original fresh path. */
+/**
+ * Leave forced-full runs, reconciliation and explicit requests on the original
+ * fresh path. `all` never reuses extraction metadata, even for unchanged
+ * co-contributors pulled in by affected expansion, so the cache bypass does not
+ * depend on the shape of the change set.
+ */
 export function reusableSourceFiles(
-  state: WikiState, scoped: SourceChange[], detected: SourceChange[],
+  state: WikiState, scoped: SourceChange[], detected: SourceChange[], mode: CompileMode,
 ): Set<string> {
+  if (mode === "all") return new Set();
   if (state.frozenSlugs?.length || detected.some((change) => change.status === "deleted")) return new Set();
   const requested = new Set(scoped.filter((change) => change.status !== "unchanged").map((change) => change.file));
   return new Set(detected.filter((change) => change.status === "unchanged" && !requested.has(change.file)).map((change) => change.file));

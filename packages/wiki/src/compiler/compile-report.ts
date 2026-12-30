@@ -17,6 +17,7 @@ import { describeCuratedLinks } from "./curated-links.js";
 import { describeCategoryAssignment, hasCategoryAssignmentTruncation } from "../categories/assign.js";
 import { describeAttribution, describeAttributionSummary } from "./page-renderer.js";
 import { describeVersionSplit } from "./version-report.js";
+import { resolveCompileMode } from "./compile-mode.js";
 import type { VersionSplit } from "./version-report.js";
 import type { SchemaConfig } from "../schema/index.js";
 import type { ExtractionResult } from "./deps.js";
@@ -109,7 +110,7 @@ export function summarizeCompile(
     deleted: buckets.deleted.length,
     concepts: generation.pages.map((entry) => entry.concept.concept),
     pages: [...conceptSlugs, ...generation.seedSlugs],
-    errors,
+    errors, mode: resolveCompileMode(options.mode),
     // ABSENT, not empty, when nothing was marked: a consumer distinguishes "this run marked no
     // page" from "this run marked these pages" by key presence, and an empty array would erase
     // that distinction while looking identical in a log line. Only the deletion path can fill it.

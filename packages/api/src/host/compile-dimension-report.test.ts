@@ -44,6 +44,7 @@ const PINNED_KEYS = [
   "deleted",
   "dimensions",
   "errors",
+  "mode",
   "pages",
   "skipped",
 ];

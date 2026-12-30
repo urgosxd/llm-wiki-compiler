@@ -29,6 +29,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { getOutputLanguage } from "../utils/output-language.js";
 import { sourcesSectionEnabled } from "../utils/sources-section.js";
+import { promoteUnchangedSources } from "./compile-mode.js";
 import type { SourceChange, WikiState } from "../utils/types.js";
 
 /**
@@ -176,7 +177,5 @@ export function promptModifiersChanged(recorded: string | undefined): boolean {
  */
 export function promoteForPromptModifiers(changes: SourceChange[], state: WikiState): SourceChange[] {
   if (!promptModifiersChanged(state.promptModifiers)) return changes;
-  return changes.map((change) =>
-    change.status === "unchanged" ? { ...change, status: "changed" as const } : change,
-  );
+  return promoteUnchangedSources(changes);
 }
