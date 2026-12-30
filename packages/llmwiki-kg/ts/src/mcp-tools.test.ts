@@ -231,7 +231,8 @@ describe("listTools", () => {
     // and, beside it, the supersession that marks a claim replaced; `supersede_document` follows
     // as the same act one grain up. `replace_document` follows as the MCP face of the existing
     // source-replacement PUT, through the same shared core. `compile_kg` follows as the MCP face of
-    // the whole-stack compile route, through that route's own exported handler. Do not align these
+    // the KG compile routes (the whole Stack, or one document with `documentId`), through their
+    // own exported handlers. Do not align these
     // by editing the code.
     expect(MCP_TOOLS).toHaveLength(21);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);

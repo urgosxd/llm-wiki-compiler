@@ -135,6 +135,40 @@ test("maps the route's invalid_request envelope to a refused payload", async () 
   });
 });
 
+test("answers an isError result for a bad documentId or dryRun and writes nothing", async () => {
+  const stackId = await createStack();
+  const documentId = randomUUID();
+  const before = await stackSnapshot(stackId);
+  const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+    [{ stackId, documentId: 42 }, "Error: 'documentId' must be a string."],
+    [{ stackId, documentId: "   " }, "Error: 'documentId' must not be blank."],
+    [{ stackId, documentId: "not-a-uuid" }, "Error: 'documentId' must be a UUID."],
+    [{ stackId, documentId, dryRun: "true" }, "Error: 'dryRun' must be a boolean."],
+  ];
+  for (const [args, expected] of cases) {
+    const answer = await callCompileKg(mcpDeps(), args);
+    expect(answer.isError, JSON.stringify(args)).toBe(true);
+    expect(answer.text, JSON.stringify(args)).toBe(expected);
+  }
+  expect(await stackSnapshot(stackId)).toEqual(before);
+  expect(toolCalls()).toBe(0);
+});
+
+test("refuses dryRun true without documentId as invalid_request and writes nothing", async () => {
+  const stackId = await createStack();
+  const before = await stackSnapshot(stackId);
+  const answer = await callCompileKg(mcpDeps(), { stackId, dryRun: true });
+  expectRefused(answer, {
+    outcome: "refused",
+    reason: "invalid_request",
+    message:
+      "`dryRun` requires `documentId`: the Stack-level compile-kg route has no dry run," +
+      " so only the per-document compile route can plan one.",
+  });
+  expect(await stackSnapshot(stackId)).toEqual(before);
+  expect(toolCalls()).toBe(0);
+});
+
 test("maps an unknown Stack to unknown_stack with the route's sentence", async () => {
   const stackId = randomUUID();
   const answer = await callCompileKg(mcpDeps(), { stackId });

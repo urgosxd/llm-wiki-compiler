@@ -394,8 +394,8 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " the write transaction" +
         " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) judges the graph the compile" +
         " produced and refuses a Stack whose lint verdict is review by rolling that write back; MCP" +
-        " serves compile_kg through the whole-stack route's own handler" +
-        " (packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts, mcp/compile-kg.ts).",
+        " serves compile_kg through both routes' own handlers: this per-document route with documentId" +
+        " and the whole-stack route (routes/ingest/compile-kg.ts) with stackId alone (mcp/compile-kg.ts).",
       http: {
         kind: "present",
         routes: [{ method: "POST", path: "/stacks/:stackId/documents/:doc_id/compile" }],

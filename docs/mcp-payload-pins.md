@@ -675,13 +675,35 @@ auto-compile. The assertions are `toEqual` on the whole payload — no `toMatchO
 
 ## The `compile_kg` payload and refusal contract
 
-`compile_kg` is the MCP face of `POST /stacks/:stackId/compile-kg` and drives that route's OWN
-exported handler (`createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts`),
-so its accepted body and refusal tokens are the route's own rather than a second contract. The
-stack-level slice takes ONE required argument, `stackId`, and nothing else; `documentId` and
-`dryRun` are not part of this tool yet.
+`compile_kg` is the MCP face of TWO existing routes and drives each route's OWN exported handler,
+so its accepted bodies and refusal tokens are the routes' own rather than a second contract:
 
-**The accepted body is the HTTP route's 200 `CompileKgResultDto` body UNMODIFIED.**
+- with only `stackId` it mirrors `POST /stacks/:stackId/compile-kg` (`createCompileKgHandler`,
+  `packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts`) and compiles every live document of
+  the Stack sequentially;
+- with `documentId` it mirrors `POST /stacks/:stackId/documents/:doc_id/compile`
+  (`createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:649`) and compiles
+  that one document.
+
+**Arguments are strict and optional only where the routes support them.** `stackId` is required;
+`documentId` and `dryRun` are optional. A present `documentId` must be a non-blank canonical UUID
+— a non-string, blank or non-UUID value is an `isError` argument error (`Error: 'documentId' must
+be a string.` / `Error: 'documentId' must not be blank.` / `Error: 'documentId' must be a UUID.`),
+never a route refusal token. A present `dryRun` must be a JSON boolean — `"false"` as text is an
+`isError` argument error (`Error: 'dryRun' must be a boolean.`), never coerced.
+
+**The `documentId` branch is NOT incremental.** It re-extracts every chunk of that document; it
+does not skip unchanged chunks. `skipUnchanged`, `changed` and `mode` are NOT supported: the
+incremental semantics does not exist yet and belongs to a separate feature.
+
+**`dryRun` applies ONLY with `documentId`.** The Stack-level route accepts no `dry_run`; only the
+per-document route parses it (`parseDryRun`), and `dry_run: true` is the spend brake that returns
+the plan and writes nothing. `dryRun: true` without `documentId` is therefore refused with the
+MCP-only guard below, reusing the routes' own `invalid_request` token (no new token is minted);
+`dryRun: false` without `documentId` is ignored and behaves exactly as absent (the Stack-level
+compile).
+
+**The accepted bodies are the answered route's 200 bodies UNMODIFIED, per branch.**
 
 ```text
 { stackId, documents, totals }
@@ -702,47 +724,102 @@ and `totals`:
 Do not wrap it in `outcome` or any discriminator, do not rename or reorder a key, and do not add
 counters: the MCP result is one text block over the body the route's own `CompileKgResult.parse`
 validated. `reason` appears only on a `skipped` entry (`no_chunks` or `no_document_row`), `error`
-only on a `failed` entry, and a withheld contradiction is NOT a refusal: it is a
+only on a `failed` entry, and a withheld contradiction on this branch is NOT a refusal: it is a
 `status: "failed"` entry carrying its `error` sentence inside this 200 body.
 
-**A route refusal is a domain answer, not an `isError` argument error:**
+With `documentId` and `dryRun` absent or `false` the body is `CompileResultDto`, thirteen keys in
+this declared order:
 
 ```text
-{ outcome: "refused", reason, message }        (isError unset)
+{ document_id, chunks_read, entities_extracted, entities_in_stack, relationships_extracted, relationships_written, relationships_in_stack, descriptions_synthesized, extraction_pending, contradiction_assessment, contradiction_findings, contradiction_reason, contradiction_detail }
 ```
 
-Keys in that exact order. `reason` is the route envelope's own `error.code` token — one of
-`invalid_request`, `unknown_stack`, `stack_inactive`, `stack_lookup_failed`, `busy`,
-`provider_unavailable` or `internal_error` — and `message` is that envelope's own `error.message`
-sentence verbatim. Do not add `documentId`, `stackId` or any other key to this payload, and do not
-rename `message` to `detail`.
+With `documentId` and `dryRun: true` the body is `CompilePlan`, five keys in this declared order
+and snake_case spelling:
 
-**Mixed refusal shapes, decided rather than accidental.** Three shapes coexist and none is
-collapsed into another:
+```text
+{ dry_run, planned_chunks, planned_chat_requests, cap, would_refuse }
+```
 
-- a tokenised `{error:{code,message}}` route envelope becomes
-  `{ outcome: "refused", reason, message }` with `isError` unset;
-- a tokenless `{detail}` or non-JSON body becomes `errorResult("Error: " + detail sentence)` —
-  `isError: true`, preserving the HTTP sentence verbatim and inventing no new token;
-- argument errors — a missing, non-string or blank `stackId` — are `errorResult` results with the
-  established sentences (`Error: 'stackId' must be provided.` / `must be a string.` / `must not be
-  blank.`). A non-blank string that is not a UUID is NOT an argument error: it is forwarded to the
-  route and answers the tokenised `invalid_request` refused payload above.
+`dry_run` is the literal `true` (never `false`), `cap` is the bound in force, and `would_refuse`
+is the spend brake's own answer, so a plan is never mistaken for a compile result (it carries no
+`chunks_read` and no counters). A dry run is never refused for cost: an over-cap plan answers 200
+with `would_refuse: true`. Nothing is written and no provider is called.
+
+**A route refusal is a domain answer, not an `isError` argument error.** Three shapes coexist and
+none is collapsed into another:
+
+- a tokenised `{error:{code,message}}` route envelope on the Stack-level branch becomes
+
+  ```text
+  { outcome: "refused", reason, message }        (isError unset)
+  ```
+
+  keys in that exact order. `reason` is the route envelope's own `error.code` token — one of
+  `invalid_request`, `unknown_stack`, `stack_inactive`, `stack_lookup_failed`, `busy`,
+  `provider_unavailable` or `internal_error` — and `message` is that envelope's own `error.message`
+  sentence verbatim. Do not add `documentId`, `stackId` or any other key to this Stack-level
+  payload, and do not rename `message` to `detail`;
+- a tokenised refusal on the `documentId` branch carries `documentId` after `outcome`:
+
+  ```text
+  { outcome: "refused", documentId, reason, message }        (isError unset)
+  ```
+
+  keys in that exact order. The route's `409 busy` envelope
+  (`{error:{code:"busy",message}}`) becomes this payload with `reason: "busy"` and the route's
+  own message sentence unchanged (`another compile is in progress`), and the `409` withheld refusal
+  (`{code:"compile_withheld_by_contradiction",message,pending}`) becomes
+
+  ```text
+  { outcome: "refused", documentId, reason: "compile_withheld_by_contradiction", message, pending }
+  ```
+
+  keys in that exact order, keeping the route's `pending` object WHOLE — `tokens`, `findingIds`
+  and `nextStep` travel unchanged and unreduced. Do not flatten `pending`, drop `findingIds`, or
+  move the token out of the payload: an open block is answered by its `res_` token;
+- a tokenless `{detail}` body (404 unknown document, 409 no stored chunks, 409 verdict, 413 over
+  cap, 500 cap defect) becomes `errorResult("Error: " + <detail sentence>)` — `isError: true`,
+  preserving the HTTP sentence verbatim and inventing no new token. A non-string `detail` (the 422
+  validation array) becomes `errorResult("Error: " + JSON.stringify(body))`, and a plain-text body
+  becomes `errorResult("Error: " + body)`. That serialization is the mapping's one decision for a
+  body with no sentence, pinned by `packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts`;
+- argument errors — a missing, non-string or blank `stackId`; a non-string, blank or non-UUID
+  `documentId`; a non-boolean `dryRun` — are `errorResult` results with the established sentences
+  (`Error: 'stackId' must be provided.` / `must be a string.` / `must not be blank.`;
+  `Error: 'documentId' must be a string.` / `must not be blank.` / `must be a UUID.`;
+  `Error: 'dryRun' must be a boolean.`). A non-blank `stackId` that is not a UUID is NOT an argument
+  error: it is forwarded to the route (Stack-level: tokenised `invalid_request` refused payload;
+  document branch: the route's 422 validation envelope mapped to an `errorResult`).
+
+**The MCP-only `dryRun`-without-`documentId` guard.** Because no Stack-level dry run exists, the
+combination is refused before any route call with the routes' own `invalid_request` token:
+
+```text
+{ outcome: "refused", reason: "invalid_request", message: "`dryRun` requires `documentId`: the Stack-level compile-kg route has no dry run, so only the per-document compile route can plan one." }        (isError unset)
+```
 
 **It is KG-only.** The tool compiles the Stack's knowledge graph and never compiles the wiki
-(that is `compile_wiki`); it calls the configured extraction provider for every live document it
-compiles, and a refused call writes nothing.
+(that is `compile_wiki`); it calls the configured extraction provider for every live document the
+whole-Stack branch compiles (or for the named document on the `documentId` branch), a `dryRun`
+plan calls none, and a refused call writes nothing.
 
 **Every exact pin on the shape carries the real values, and none was relaxed.**
-`packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-mcp-parity.test.ts` pins that the MCP tool's
-accepted body equals the HTTP route's 200 body with only `durationMs` normalized, and that a
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-mcp-parity.test.ts` pins that the Stack-level
+MCP accepted body equals the HTTP route's 200 body with only `durationMs` normalized, and that a
 withheld contradiction stays a successful body;
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-mcp-document-parity.test.ts` pins that
+`compile_kg({stackId, documentId})` equals the HTTP per-document 200 `CompileResultDto` body,
+`dryRun: true` equals the HTTP `?dry_run=true` `CompilePlan`, the withheld payload keeps `pending`
+whole, `busy` carries `documentId`, and the tokenless 404/409/413/422 bodies map to `errorResult`;
 `packages/llmwiki-kg/ts/src/mcp/compile-kg-refusals.test.ts` pins the argument errors, the refused
-payloads for `invalid_request`, `unknown_stack`, `stack_inactive`, `busy` and
-`provider_unavailable`, and that each refused call leaves the stored world unchanged;
-`packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts` pins the tokenless `{detail}` and
-non-JSON mapping. The assertions are `toEqual` on the whole payload — no `toMatchObject`,
-`objectContaining` or `expect.any()` on these shapes.
+payloads for `invalid_request`, `unknown_stack`, `stack_inactive`, `busy`,
+`provider_unavailable` and the `dryRun`-without-`documentId` guard, and that each refused call
+leaves the stored world unchanged;
+`packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts` pins the tokenless `{detail}`,
+non-string detail and non-JSON mapping; and `packages/llmwiki-kg/ts/src/mcp/compile-kg.test.ts`
+pins the schema and description. The assertions are `toEqual` on the whole payload — no
+`toMatchObject`, `objectContaining` or `expect.any()` on these shapes.
 
 ## A refuted finding names its retired edges, and a refusal never closes a block
 

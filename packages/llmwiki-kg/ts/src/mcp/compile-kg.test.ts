@@ -19,20 +19,22 @@ function compileKgEntry(): Tool {
 }
 
 describe("compile_kg registry entry", () => {
-  it("requires stackId and declares no documentId or dryRun in the stack-level slice", () => {
+  it("requires only stackId and declares optional documentId and dryRun", () => {
     const schema = compileKgEntry().inputSchema as {
-      properties?: Record<string, unknown>;
+      properties?: Record<string, { type?: string; description?: string }>;
       required?: readonly string[];
     };
-    expect(Object.keys(schema.properties ?? {})).toEqual(["stackId"]);
+    expect(Object.keys(schema.properties ?? {})).toEqual(["stackId", "documentId", "dryRun"]);
     expect(schema.required).toEqual(["stackId"]);
     expect(schema.properties?.["stackId"]).toEqual({
       type: "string",
       description: REQUIRED_STACK_DESCRIPTION,
     });
+    expect(schema.properties?.["documentId"]?.type).toBe("string");
+    expect(schema.properties?.["dryRun"]?.type).toBe("boolean");
   });
 
-  it("describes the KG-only compile, when to use it, and that it does not compile the wiki", () => {
+  it("describes the KG-only compile, both branches, the non-incremental rule and dryRun scope", () => {
     const description = compileKgEntry().description ?? "";
     for (const phrase of [
       "knowledge graph",
@@ -40,7 +42,16 @@ describe("compile_kg registry entry", () => {
       "compile_wiki",
       "replace_document",
       "CompileKgResultDto",
+      "CompileResultDto",
+      "CompilePlan",
       "POST /stacks/:stackId/compile-kg",
+      "POST /stacks/:stackId/documents/:doc_id/compile",
+      "NOT incremental",
+      "re-extracts every chunk",
+      "dryRun",
+      "documentId",
+      "invalid_request",
+      "skipUnchanged",
     ]) {
       expect(description, phrase).toContain(phrase);
     }

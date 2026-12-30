@@ -12,6 +12,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { StackAuthorityRequest } from "../core/stack-authority.js";
 import type { Database, TransactionRunner } from "../db.js";
 import type { ClassificationRuntime } from "../routes/ingest/classify-stage.js";
+import type { CompileRouterDependencies } from "../routes/ingest/compile.js";
 import type { CompileKgRouterDependencies } from "../routes/ingest/compile-kg.js";
 import type { WikiSourceProbe, WikiSourceUpdate } from "../routes/documents/replace-wiki-source.js";
 import { stackIdProblem } from "../stack-id.js";
@@ -340,14 +341,16 @@ export interface McpDependencies {
    */
   readonly maintenance?: KgMaintenanceDependencies;
   /**
-   * The collaborators `compile_kg` runs the whole-stack compile route's handler with.
+   * The collaborators `compile_kg` runs either compile route's exported handler with.
    *
-   * Mirrors that route's own `CompileKgRouterDependencies` rather than inventing a second shape:
-   * a caller and a test bind the same four things either way. Absent, each defaults the way the
-   * route defaults it, with the transaction runner bound to {@link database} (or this package's
-   * pool) so a caller that pointed the tools at its own database compiles there too.
+   * Mirrors both routes' own dependency shapes (`CompileKgRouterDependencies` for the whole-stack
+   * route and `CompileRouterDependencies` for the per-document route — the same four optional
+   * fields) rather than inventing a second shape: a caller and a test bind the same four things
+   * either way. Absent, each defaults the way the routes default it, with the transaction runner
+   * bound to {@link database} (or this package's pool) so a caller that pointed the tools at its
+   * own database compiles there too.
    */
-  readonly compile?: CompileKgRouterDependencies;
+  readonly compile?: CompileKgRouterDependencies & CompileRouterDependencies;
   /**
    * The wiki-corpus bridge ports the replacement tool uses, structurally typed so this package
    * never imports the wiki: absent keeps the KG-only defaults (`not_linked` for Class I,
