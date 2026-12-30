@@ -213,7 +213,7 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
       "The explicit whole-Stack prose backfill audit" +
       " (packages/llmwiki-kg/ts/src/routes/stacks-prose-audit.ts): runs the prose pass over every" +
       " wiki page claim of one Stack against its cited source spans, an explicit audit rather than a" +
-      " step of the ingest-to-findings flow, and it has no MCP twin — the exact-twenty tool" +
+      " step of the ingest-to-findings flow, and it has no MCP twin — the exact-twenty-one tool" +
       " registry stays untouched.",
   },
   {
@@ -221,7 +221,9 @@ export const KG_OUT_OF_FLOW_ROUTE_GROUPS = [
     reason:
       "The whole-stack KG compile" +
       " (packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts): runs the compile phase for" +
-      " every live document of one Stack in a single request, a batch convenience over the" +
-      " per-document compile route rather than a step of the ingest-to-findings flow.",
+      " every live document of one Stack in a single request. Its MCP twin compile_kg" +
+      " (packages/llmwiki-kg/ts/src/mcp/compile-kg.ts) mirrors this route through its own exported" +
+      " handler; the route stays a batch convenience over the per-document compile route rather" +
+      " than a step of the ingest-to-findings flow.",
   },
 ] as const;

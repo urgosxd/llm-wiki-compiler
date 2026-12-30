@@ -673,6 +673,77 @@ the one-image union wiring that updates `wiki.source_documents` and answers `upd
 auto-compile. The assertions are `toEqual` on the whole payload — no `toMatchObject`,
 `objectContaining` or `expect.any()` on these shapes.
 
+## The `compile_kg` payload and refusal contract
+
+`compile_kg` is the MCP face of `POST /stacks/:stackId/compile-kg` and drives that route's OWN
+exported handler (`createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts`),
+so its accepted body and refusal tokens are the route's own rather than a second contract. The
+stack-level slice takes ONE required argument, `stackId`, and nothing else; `documentId` and
+`dryRun` are not part of this tool yet.
+
+**The accepted body is the HTTP route's 200 `CompileKgResultDto` body UNMODIFIED.**
+
+```text
+{ stackId, documents, totals }
+```
+
+with each `documents` entry in its declared key order:
+
+```text
+{ documentId, filename, status, findingsCreated?, edgesRetired?, concepts?, durationMs?, error?, reason? }
+```
+
+and `totals`:
+
+```text
+{ documents, compiled, skipped, failed, findingsCreated, durationMs }
+```
+
+Do not wrap it in `outcome` or any discriminator, do not rename or reorder a key, and do not add
+counters: the MCP result is one text block over the body the route's own `CompileKgResult.parse`
+validated. `reason` appears only on a `skipped` entry (`no_chunks` or `no_document_row`), `error`
+only on a `failed` entry, and a withheld contradiction is NOT a refusal: it is a
+`status: "failed"` entry carrying its `error` sentence inside this 200 body.
+
+**A route refusal is a domain answer, not an `isError` argument error:**
+
+```text
+{ outcome: "refused", reason, message }        (isError unset)
+```
+
+Keys in that exact order. `reason` is the route envelope's own `error.code` token — one of
+`invalid_request`, `unknown_stack`, `stack_inactive`, `stack_lookup_failed`, `busy`,
+`provider_unavailable` or `internal_error` — and `message` is that envelope's own `error.message`
+sentence verbatim. Do not add `documentId`, `stackId` or any other key to this payload, and do not
+rename `message` to `detail`.
+
+**Mixed refusal shapes, decided rather than accidental.** Three shapes coexist and none is
+collapsed into another:
+
+- a tokenised `{error:{code,message}}` route envelope becomes
+  `{ outcome: "refused", reason, message }` with `isError` unset;
+- a tokenless `{detail}` or non-JSON body becomes `errorResult("Error: " + detail sentence)` —
+  `isError: true`, preserving the HTTP sentence verbatim and inventing no new token;
+- argument errors — a missing, non-string or blank `stackId` — are `errorResult` results with the
+  established sentences (`Error: 'stackId' must be provided.` / `must be a string.` / `must not be
+  blank.`). A non-blank string that is not a UUID is NOT an argument error: it is forwarded to the
+  route and answers the tokenised `invalid_request` refused payload above.
+
+**It is KG-only.** The tool compiles the Stack's knowledge graph and never compiles the wiki
+(that is `compile_wiki`); it calls the configured extraction provider for every live document it
+compiles, and a refused call writes nothing.
+
+**Every exact pin on the shape carries the real values, and none was relaxed.**
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-mcp-parity.test.ts` pins that the MCP tool's
+accepted body equals the HTTP route's 200 body with only `durationMs` normalized, and that a
+withheld contradiction stays a successful body;
+`packages/llmwiki-kg/ts/src/mcp/compile-kg-refusals.test.ts` pins the argument errors, the refused
+payloads for `invalid_request`, `unknown_stack`, `stack_inactive`, `busy` and
+`provider_unavailable`, and that each refused call leaves the stored world unchanged;
+`packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts` pins the tokenless `{detail}` and
+non-JSON mapping. The assertions are `toEqual` on the whole payload — no `toMatchObject`,
+`objectContaining` or `expect.any()` on these shapes.
+
 ## A refuted finding names its retired edges, and a refusal never closes a block
 
 `list_contradictions` and its HTTP twin `GET /stacks/:stackId/contradictions` serve the finding DTO

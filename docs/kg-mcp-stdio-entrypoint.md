@@ -12,13 +12,13 @@ are labelled as measurements.
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
 `docker/entry.sh:104`) starts the **union** server: the wiki's 17 tools plus the graph's
-twenty, with `list_stacks` advertised once — **36 names** in all
+twenty-one, with `list_stacks` advertised once — **37 names** in all
 (`packages/api/src/host/mcp-union.ts:137`, `createUnionMcpServer`). Four of the graph tools
 are HTTP clients of a graph API rather than database clients
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:365-369`): `query_stack`, `traverse_stack`,
 `get_entities`, and the graph's own `list_stacks`, which the union yields to the wiki
-implementation. The other sixteen work on the Stack's stored rows through the package's own
-handle instead — the readers, resolvers, override acts and `replace_document` among them — so
+implementation. The other seventeen work on the Stack's stored rows through the package's own
+handle instead — the readers, resolvers, override acts, `replace_document` and `compile_kg` among them — so
 the listener below is bound for the four and the stored-row tools answer without it. Because
 those four need a server to talk to, the same process binds the smallest listener that can
 answer them: `startGraphListener`
@@ -45,7 +45,7 @@ Each of those four makes exactly one HTTP request: `list_stacks` a `GET ${deps.b
 `lint_kg` is not one of these four: it imports the package's pool and the lint's aggregate entry
 point directly (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:98`, `:104`) and runs every statement
 the lint issues itself, which is why it needs neither `AKS_BASE_URL` nor the listener that is
-bound for the other four. The other fifteen stored-row tools beside it work the same way — through
+bound for the other four. The other sixteen stored-row tools beside it work the same way — through
 the package's own handle (`db.ts`) or their own module — so the listener exists for the four HTTP
 clients alone.
 
@@ -79,7 +79,7 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — the graph registry's twenty tools where the image already answers 36 — so it stays
+surface — the graph registry's twenty-one tools where the image already answers 37 — so it stays
 where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
@@ -159,7 +159,7 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Options considered and rejected, kept because the reasoning still holds
 
 **A — wire a subcommand to the existing `runStdio()`.** Rejected: it would ship a narrower
-stdio surface (the graph registry's twenty tools) beside the one `serve` already provides (36), and
+stdio surface (the graph registry's twenty-one tools) beside the one `serve` already provides (37), and
 imply a service dependency had been removed when it had only been relocated.
 
 **B — an in-process fetch adapter**, so stdio dispatches into the app without a socket.

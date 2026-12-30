@@ -16,8 +16,8 @@
 
 /**
  * The union the one image must advertise, sorted: the 17 wiki tools this server registers plus the
- * twenty KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 36 names and not 37. The three KG
+ * twenty-one KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 37 names and not 38. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
  * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
  * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
@@ -29,7 +29,8 @@
  * `supersede_relationship` is the supersession act beside it: it appends one `EdgeSuperseded` event
  * and lets the same single projector mark the row replaced, and `supersede_document` is the same
  * act one grain up: one `DocumentSuperseded` event and the `stack_documents` mark in the same
- * transaction.
+ * transaction. `compile_kg` is the MCP face of the whole-stack KG compile route: it compiles one
+ * Stack's knowledge graph through that route's exported handler and does not compile the wiki.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
  * first, then this package's registry order, which puts `lint_kg` before `accept_finding` and both
@@ -38,6 +39,9 @@
  */
 export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "accept_finding",
+  // The MCP face of `POST /stacks/:stackId/compile-kg`, through the route's exported handler:
+  // compiles one Stack's knowledge graph and does not compile the wiki (`mcp/compile-kg.ts`).
+  "compile_kg",
   "compile_wiki",
   // The DERIVED veracity view: one aggregate document over the verdict rows the verdict reader
   // serves, refused with a status when the Stack holds no verdict row at all

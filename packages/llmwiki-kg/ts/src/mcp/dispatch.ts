@@ -6,6 +6,7 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { acceptFinding } from "./accept-finding.js";
+import { compileKgTool } from "./compile-kg.js";
 import { listContradictions } from "./contradictions.js";
 import {
   listContradictionBlocks,
@@ -97,6 +98,8 @@ export async function callTool(
     case "replace_document":
       // The PUT's own shared replacement core, through the caller's handle and wiki-corpus ports.
       return replaceDocumentTool(args, dependencies);
+    // One line on purpose: this switch sits at the function-size ceiling (max-lines-per-function).
+    case "compile_kg": return compileKgTool(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

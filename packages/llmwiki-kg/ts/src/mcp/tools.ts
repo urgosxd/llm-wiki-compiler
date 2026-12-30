@@ -10,6 +10,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { CONTRADICTION_TOOLS } from "./contradiction-tools.js";
 import { CONTRADICTION_VERACITY_TOOLS } from "./contradiction-veracity.js";
+import { COMPILE_KG_TOOLS } from "./compile-kg-tools.js";
 import { OVERRIDE_TOOLS } from "./override-tools.js";
 import { REPLACE_DOCUMENT_TOOLS } from "./replace-document-tools.js";
 import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
@@ -581,4 +582,7 @@ export const MCP_TOOLS: readonly Tool[] = [
   // The MCP face of the existing document-replacement PUT, sharing its transport-neutral core
   // (`routes/documents/replace-core.ts`), declared in its own slice (`./replace-document-tools.ts`).
   ...REPLACE_DOCUMENT_TOOLS,
+  // The MCP face of the existing whole-stack KG compile route, through that route's exported
+  // handler (`routes/ingest/compile-kg.ts`), declared in its own slice (`./compile-kg-tools.ts`).
+  ...COMPILE_KG_TOOLS,
 ];

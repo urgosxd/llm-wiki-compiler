@@ -239,9 +239,9 @@ it("V5 — the served prose names the stated mark and claims nothing future", ()
   }
 });
 
-it("V6 — nineteen kinds, twenty tools, one writer row and the docs pins agree", () => {
+it("V6 — nineteen kinds, twenty-one tools, one writer row and the docs pins agree", () => {
   expect(Object.keys(KG_EVENT_SAMPLES)).toHaveLength(19);
-  expect(MCP_TOOLS).toHaveLength(20);
+  expect(MCP_TOOLS).toHaveLength(21);
   expect(MCP_TOOLS.filter((tool) => tool.name === TOOL)).toHaveLength(1);
   expect(WRITER_INVENTORY).toHaveLength(1);
   const entry = INVENTORIED_KINDS.find((kind) => kind.kind === "DocumentSuperseded");
@@ -252,7 +252,7 @@ it("V6 — nineteen kinds, twenty tools, one writer row and the docs pins agree"
   expect(pins).toContain('{ outcome: "refused", documentId, reason, message }');
   const guide = docText("kg-mcp.md");
   expect(guide).toContain("#### `supersede_document`");
-  expect(guide).toContain("36 tools");
+  expect(guide).toContain("37 tools");
   expect(guide).toContain("twenty");
 });
 

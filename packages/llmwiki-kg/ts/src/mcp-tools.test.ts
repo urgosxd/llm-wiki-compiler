@@ -210,11 +210,12 @@ describe("listTools", () => {
       "supersede_relationship",
       "supersede_document",
       "replace_document",
+      "compile_kg",
     ]);
   });
 
-  it("advertises twenty tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair, the derived veracity view, the three override acts and replace_document", () => {
-    // Guards the exact staleness documented in the module header: four of the twenty
+  it("advertises twenty-one tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver, the quarantine pair, the derived veracity view, the three override acts, replace_document and compile_kg", () => {
+    // Guards the exact staleness documented in the module header: four of the twenty-one
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
     // `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
@@ -229,15 +230,17 @@ describe("listTools", () => {
     // because both are overrides of an extraction rather than flow steps: the retirement
     // and, beside it, the supersession that marks a claim replaced; `supersede_document` follows
     // as the same act one grain up. `replace_document` follows as the MCP face of the existing
-    // source-replacement PUT, through the same shared core. Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(20);
+    // source-replacement PUT, through the same shared core. `compile_kg` follows as the MCP face of
+    // the whole-stack compile route, through that route's own exported handler. Do not align these
+    // by editing the code.
+    expect(MCP_TOOLS).toHaveLength(21);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(20);
+    expect(listTools()).toHaveLength(21);
   });
 
   it("declares replace_document's argument schema and no-auto-compile description", () => {
