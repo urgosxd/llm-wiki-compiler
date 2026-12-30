@@ -1904,6 +1904,19 @@ route's own `CompileModeQuery` against the shared `COMPILE_MODES` constant, NOT 
 `mode` selects the compile mode: `all` (the default) preserves the full extraction of every stored
 chunk; `changed` requests the incremental compile. The response body never echoes `mode`.
 
+In `changed` mode the route consults the document compile ledger (`public.kg_document_compiles`):
+a row keyed by `(stack_id, document_id, model_version, prompt_version, ontology_version)` whose
+`chunks_hash` equals the SHA-256 of the document's ordered `document_chunks.content_hash` values
+means the document is unchanged. The route then skips the LLM extraction (zero chat requests, no
+graph write — the rows the previous compile wrote remain) and answers `200` with a valid
+`CompileResult` carrying zero extraction counters: `chunks_read` is the stored chunk count,
+`entities_extracted`/`relationships_extracted`/`relationships_written` are `0`,
+`descriptions_synthesized` is `false`, `extraction_pending` is `false`, and the assessment fields
+read `not-assessed` / `0` / `null` / `null` because no assessment ran. A changed document compiles
+exactly as in `all` mode and its ledger row is written in the same commit transaction as the
+classification, so a refused, failed or withheld compile records no row. `mode=all` neither reads
+nor writes the ledger.
+
 **Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
 through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
 `compile.ts:614-636`) **before** its read stage, so a key already held answers `409`
@@ -2386,13 +2399,24 @@ written):
   `"no_document_row"` — and never `error`. `reason` is PRESENT ONLY on a skipped entry: a compiled or
   failed entry omits the key rather than sending it `null`. The key sits last in the declared order,
   after `error`, so every key that existed before keeps its place.
-- `reason` names the two ways the read stage cannot compile a document AFTER the legacy heal was
-  attempted. `"no_chunks"` is `readDocumentForCompile`'s `no-chunks` answer: the document has no
+- `reason` names the ways a document was skipped: the two read-stage answers below (after the
+  legacy heal was attempted), and `unchanged` for a `mode=changed` document the ledger marks
+  unchanged. `"no_chunks"` is `readDocumentForCompile`'s `no-chunks` answer: the document has no
   stored `document_chunks` rows (an un-ingested document, or one whose empty or whitespace-only body
   persisted no chunk), and the heal found no live corpus row or no chunk in it. `"no_document_row"`
   is its `document-missing` answer, MAPPED FROM `failed` TO `skipped` with this reason: a listed live
   document always has its `stack_documents` row, so the branch is unreachable over HTTP today and
   exists for a caller holding a stale id. A `document-missing` read never attempts a heal.
+  `"unchanged"` appears only in `mode=changed`: the document compile ledger
+  (`public.kg_document_compiles`) holds a row for the same `(stack_id, document_id, model_version,
+  prompt_version, ontology_version)` with the same `chunks_hash` (SHA-256 over the ordered
+  `document_chunks.content_hash` values), so the LLM extraction is skipped with zero chat requests
+  and no graph write. The version identity hashes the extraction model identity (model id and
+  provider scheme), the extraction prompt/schema ingredients (both prompt templates, the admission
+  contract, the per-chunk triplet budget, the strict-schema flag and the Stack name) and the
+  resolved ontology projection; changing any of them, or any chunk's content hash, is a cache miss
+  that re-extracts. In this slice the skipped document keeps the graph rows its previous compile
+  wrote; `mode=all` neither reads nor writes the ledger.
 - `totals` carries NO per-reason counters: it keeps exactly `documents`, `compiled`, `skipped`,
   `failed`, `findingsCreated` and `durationMs`, and `totals.skipped` already counts every skipped
   entry whatever its reason.

@@ -11,6 +11,14 @@
 import { sql } from "drizzle-orm";
 
 import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
+import {
+  documentChunksHash,
+  documentCompileVersions,
+  effectiveContentHash,
+} from "../../core/extraction-versions.js";
+import { DEFAULT_MAX_TRIPLETS_PER_CHUNK } from "../../core/graph-prompt.js";
+import { extractionModelIdentity } from "../../core/llm/endpoints.js";
+import { strictSchemaEnabled } from "../../core/llm/strict-policy.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
 import { writeIngestAudit } from "./audit.js";
@@ -27,6 +35,7 @@ import type {
 } from "./compile-chunks.js";
 import { CompileCore, CompileResult } from "./models.js";
 import type { CompileCoreDto, CompileResultDto } from "./models.js";
+import { resolveOntologyContract, resolveStackOntology } from "./ontology-contract.js";
 import { findDocument } from "./request.js";
 import type { IngestParams } from "./request.js";
 import { stackTotals } from "./stack-totals.js";
@@ -63,8 +72,9 @@ async function readStoredChunks(
     stack_id: string;
     chunk_index: number;
     content: string;
+    content_hash: string | null;
   }>(sql`
-    select document_id, stack_id, chunk_index, content
+    select document_id, stack_id, chunk_index, content, content_hash
     from document_chunks
     where document_id = ${params.docId} and stack_id = ${params.stackId}
     order by chunk_index
@@ -74,7 +84,125 @@ async function readStoredChunks(
     stackId: row.stack_id,
     chunkIndex: row.chunk_index,
     content: row.content,
+    contentHash: effectiveContentHash(row.content_hash, row.content),
   }));
+}
+
+/** The ledger identity of one document compile in `mode:"changed"`. */
+export interface DocumentCompileKey {
+  readonly chunksHash: string;
+  readonly modelVersion: string;
+  readonly promptVersion: string;
+  readonly ontologyVersion: string;
+}
+
+/**
+ * Computes the ledger key for one read document from the same ingredients the extraction uses:
+ * the model identity, the prompt identity, the resolved ontology and the ordered chunk hashes.
+ *
+ * @param read - What the read stage resolved: the document row and its stored chunks.
+ * @param params - The validated request, which carries the Stack, the document and the contract.
+ * @returns The key the ledger is matched and written on.
+ */
+export function documentCompileKey(read: CompileRead, params: IngestParams): DocumentCompileKey {
+  const resolved = resolveStackOntology(read.input.document.stack_ontology);
+  const versions = documentCompileVersions({
+    model: extractionModelIdentity(),
+    contract: resolveOntologyContract(params.ontologyContract, resolved.declared),
+    strictSchema: strictSchemaEnabled(),
+    maxTripletsPerChunk: DEFAULT_MAX_TRIPLETS_PER_CHUNK,
+    stackName: read.input.document.stack_name,
+    ontology: resolved.ontology,
+  });
+  const chunksHash = documentChunksHash(
+    read.chunks.map((chunk) => effectiveContentHash(chunk.contentHash, chunk.content)),
+  );
+  return { ...versions, chunksHash };
+}
+
+/**
+ * True when a ledger row exists for this exact key with the same chunks_hash.
+ *
+ * @param tx - The transaction carrying the read; the tenant is bound here.
+ * @param params - The validated request naming the Stack and the document.
+ * @param key - The version identity and chunks hash of this run.
+ * @returns True when the document is unchanged and its LLM extraction may be skipped.
+ */
+export async function isDocumentUnchanged(
+  tx: Database,
+  params: IngestParams,
+  key: DocumentCompileKey,
+): Promise<boolean> {
+  await bindCallerStack(tx, params.stackId, null);
+  const rows = await tx.execute<{ found: number }>(sql`
+    select 1 as found from kg_document_compiles
+    where stack_id = ${params.stackId}
+      and document_id = ${params.docId}
+      and chunks_hash = ${key.chunksHash}
+      and model_version = ${key.modelVersion}
+      and prompt_version = ${key.promptVersion}
+      and ontology_version = ${key.ontologyVersion}
+    limit 1
+  `);
+  return rows.length > 0;
+}
+
+/**
+ * Upserts the ledger row of one committed compile.
+ *
+ * @param tx - The commit transaction; the tenant is bound here.
+ * @param stackId - The Stack that owns the document.
+ * @param documentId - The compiled document.
+ * @param key - The version identity and chunks hash of this run.
+ */
+export async function recordDocumentCompile(
+  tx: Database,
+  stackId: string,
+  documentId: string,
+  key: DocumentCompileKey,
+): Promise<void> {
+  await bindCallerStack(tx, stackId, null);
+  await tx.execute(sql`
+    insert into kg_document_compiles
+      (stack_id, document_id, chunks_hash, model_version, prompt_version, ontology_version)
+    values (${stackId}, ${documentId}, ${key.chunksHash}, ${key.modelVersion},
+      ${key.promptVersion}, ${key.ontologyVersion})
+    on conflict (stack_id, document_id, model_version, prompt_version, ontology_version)
+    do update set chunks_hash = excluded.chunks_hash, compiled_at = now()
+  `);
+}
+
+/**
+ * The single-document 200 payload for an unchanged `mode:"changed"` compile: zero extraction
+ * counters, the stored chunk count, the Stack's unchanged totals, and no assessment — none ran.
+ *
+ * @param tx - The transaction carrying the read; the tenant is bound here.
+ * @param read - What the read stage resolved.
+ * @param params - The validated request.
+ * @returns The validated `CompileResult` payload.
+ */
+export async function unchangedCompileResponse(
+  tx: Database,
+  read: CompileRead,
+  params: IngestParams,
+): Promise<CompileResultDto> {
+  await bindCallerStack(tx, params.stackId, null);
+  const totals = await stackTotals(tx, params.stackId);
+  return CompileResult.parse({
+    document_id: params.docId,
+    chunks_read: read.chunks.length,
+    entities_extracted: 0,
+    entities_in_stack: totals.entities,
+    relationships_extracted: 0,
+    relationships_written: 0,
+    relationships_in_stack: totals.relationships,
+    descriptions_synthesized: false,
+    extraction_pending: false,
+    contradiction_assessment: "not-assessed",
+    contradiction_findings: 0,
+    contradiction_reason: null,
+    contradiction_detail: null,
+  });
 }
 
 /**
@@ -110,6 +238,8 @@ export interface DocumentCompileRequest {
   readonly run: TransactionRunner;
   readonly readFindings: FindingReader;
   readonly classification?: ClassificationRuntime;
+  /** Present only in `mode:"changed"`: the ledger key this compile records in its commit tx. */
+  readonly ledger?: DocumentCompileKey;
 }
 
 /**
@@ -123,7 +253,7 @@ export interface DocumentCompileRequest {
 export async function runDocumentCompile(
   request: DocumentCompileRequest,
 ): Promise<CompiledChunks<CompileCoreDto>> {
-  const { read, params, run, readFindings, classification } = request;
+  const { read, params, run, readFindings, classification, ledger } = request;
   return compileChunks({
     chunks: read.chunks,
     input: read.input,
@@ -131,6 +261,9 @@ export async function runDocumentCompile(
     run,
     readFindings,
     ...(classification === undefined ? {} : { classification }),
+    ...(ledger === undefined
+      ? {}
+      : { recordLedger: (tx: Database) => recordDocumentCompile(tx, params.stackId, params.docId, ledger) }),
     commitWith: (tx, prepared, report) => finishCompile(tx, prepared, report),
   });
 }

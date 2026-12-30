@@ -9,8 +9,8 @@ import { pydanticUuid } from "../../errors.js";
 /** The three outcomes one live document can have in a whole-stack compile. */
 const COMPILE_KG_STATUSES = ["compiled", "skipped", "failed"] as const;
 
-/** Why a whole-stack compile skipped one document: no stored chunks, or no document row found. */
-export const COMPILE_KG_SKIP_REASONS = ["no_chunks", "no_document_row"] as const;
+/** Why a skipped document: no stored chunks, no document row, or `changed` mode's `unchanged`. */
+export const COMPILE_KG_SKIP_REASONS = ["no_chunks", "no_document_row", "unchanged"] as const;
 
 /** One skip reason. */
 export type CompileKgSkipReason = (typeof COMPILE_KG_SKIP_REASONS)[number];

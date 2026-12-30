@@ -331,6 +331,15 @@ readonly SCHEMA_FILES=(
   # `test/dimensions/db-parity-migration.test.ts`; registered here because an operator file the
   # runner never applies is a deployment whose node projection does not exist at all.
   "packages/wiki/src/dimensions/wiki/migration_wiki_page_nodes.sql"
+  # The L1 document compile ledger: one row per `mode:"changed"` document compile, keyed by
+  # (stack_id, document_id, model_version, prompt_version, ontology_version). It references
+  # `public.stacks` and `public.stack_documents` (created by the KG schema, first above) and grants
+  # to `llmwiki_app` (created by the tenancy migration, earlier), so it needs both and depends on
+  # nothing else -- APPENDED at the end, never reordered, so a concurrent change to this list merges
+  # cleanly. Mirrored into `schema.sql` GROUP 21 for the fresh install and compared by
+  # `test/schema/kg-document-compiles-mirror.test.ts`; registered here because an operator file the
+  # runner never applies is a deployment whose incremental compile never skips anything.
+  "packages/llmwiki-kg/db/migration_kg_document_compiles.sql"
 )
 
 # Tenant-isolated relations a complete database must expose. Used by --check to
@@ -370,6 +379,11 @@ readonly REQUIRED_TENANT_TABLES=(
   # are one Stack's own candidate judgements, so a missing policy is a cross-tenant read of another
   # Stack's spend. Absent from this list, `--check` could never fail on it.
   "public.kg_contradiction_verdicts"
+  # The document compile ledger. Rows are one Stack's own compile keys and chunk hashes, so a
+  # missing policy is a cross-tenant read of another Stack's compile state -- and a cross-tenant
+  # REWRITE: a session that could write this table unbound could make another tenant's document
+  # look unchanged and skip its extraction. Absent from this list, `--check` could never fail on it.
+  "public.kg_document_compiles"
   "public.kg_evidence"
   "public.kg_finding_acceptances"
   "public.ontology_entities"

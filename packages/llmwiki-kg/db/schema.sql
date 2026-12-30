@@ -1651,3 +1651,56 @@ alter table relationship_source_documents
 -- `scripts/apply-schemas.sh` always applies first.
 alter table stack_documents
     add column if not exists forgotten_at timestamptz;
+
+-- ============================================================
+-- GROUP 21: The document compile ledger
+-- ============================================================
+-- MIRRORED FROM `migration_kg_document_compiles.sql`, in the same idempotent form and with the same
+-- effect. That file is the upgrade an existing database runs; this group is the container's init
+-- script, which is all a fresh volume gets. The column meanings and the key decisions are
+-- documented in full in the migration file:
+--
+--   the key is the version tuple
+--       `unique_document_compile_per_key` spans `(stack_id, document_id, model_version,
+--       prompt_version, ontology_version)`, so a recompile of a changed document updates the one
+--       row it already has and changing any version is a new key by construction.
+--
+--   `chunks_hash` is the ordered chunk state
+--       SHA-256 over the ordered `document_chunks.content_hash` values. A later `mode:"changed"`
+--       run skips the LLM extraction only when a row for the same key carries the same hash.
+--
+--   both foreign keys cascade
+--       the ledger is a compile cache, never an audit log: forgetting a document or deleting a
+--       Stack leaves no ledger row about rows that no longer exist.
+--
+-- APPENDED, never inserted: the served prose in `core/health/report.ts` and
+-- `core/health/staleness.ts` cites this file by ABSOLUTE line number (GROUP 17's header states
+-- this convention). An append cannot move a citation.
+create table if not exists public.kg_document_compiles (
+    id uuid primary key default gen_random_uuid(),
+    stack_id uuid not null references public.stacks(id) on delete cascade,
+    document_id uuid not null references public.stack_documents(id) on delete cascade,
+    chunks_hash text not null,
+    model_version text not null,
+    prompt_version text not null,
+    ontology_version text not null,
+    compiled_at timestamptz not null default now(),
+    constraint unique_document_compile_per_key
+        unique (stack_id, document_id, model_version, prompt_version, ontology_version)
+);
+
+alter table public.kg_document_compiles enable row level security;
+alter table public.kg_document_compiles force row level security;
+
+drop policy if exists tenant_isolation on public.kg_document_compiles;
+create policy tenant_isolation on public.kg_document_compiles
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'llmwiki_app') then
+        execute 'grant select, insert, update, delete on public.kg_document_compiles to llmwiki_app';
+    end if;
+end
+$$;

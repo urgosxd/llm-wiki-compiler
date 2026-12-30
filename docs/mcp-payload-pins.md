@@ -696,9 +696,12 @@ is an `isError` argument error (`Error: 'mode' must be a string.`), and any othe
 refused with the enum idiom (`Error: 'mode' must be one of all, changed.`).
 
 **`mode` is `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly as
-today: `all` re-extracts every chunk of every live document the branch compiles. `changed`
-requests the incremental compile, reusing cached chunk extractions and skipping unchanged
-documents. The mode is never echoed in a response body. Over HTTP the whole-stack route answers
+today: `all` re-extracts every chunk of every live document the branch compiles and neither reads
+nor writes the document compile ledger. `changed` requests the incremental compile: a document
+whose chunk state and version identity match its ledger row skips its LLM extraction (the
+whole-stack body reports it `skipped` with `reason: "unchanged"`; the `documentId` branch answers a
+zero-counter `CompileResultDto`), and a changed document compiles and records its ledger row in
+the compile's commit transaction. The mode is never echoed in a response body. Over HTTP the whole-stack route answers
 `400 invalid_request` in its `{error:{code,message}}` envelope for a value outside `all`/`changed`;
 the per-document route appends `?mode=` after `?dry_run=` and answers `422 literal_error` at
 `["query","mode"]` (`Input should be 'all' or 'changed'`). The MCP guard runs before either route
@@ -731,9 +734,14 @@ and `totals`:
 
 Do not wrap it in `outcome` or any discriminator, do not rename or reorder a key, and do not add
 counters: the MCP result is one text block over the body the route's own `CompileKgResult.parse`
-validated. `reason` appears only on a `skipped` entry (`no_chunks` or `no_document_row`), `error`
+validated. `reason` appears only on a `skipped` entry (`no_chunks`, `no_document_row` or `unchanged`), `error`
 only on a `failed` entry, and a withheld contradiction on this branch is NOT a refusal: it is a
-`status: "failed"` entry carrying its `error` sentence inside this 200 body.
+`status: "failed"` entry carrying its `error` sentence inside this 200 body. `unchanged` appears
+only on a `mode: "changed"` call: the document compile ledger matches the document's
+`chunks_hash` and version tuple, so its LLM extraction is skipped and `totals.skipped` counts it.
+On the `documentId` branch an unchanged `mode: "changed"` compile answers a `CompileResultDto`
+with zero extraction counters (`chunks_read` = stored chunk count, `extraction_pending: false`,
+`contradiction_assessment: "not-assessed"`, `contradiction_reason: null`).
 
 With `documentId` and `dryRun` absent or `false` the body is `CompileResultDto`, thirteen keys in
 this declared order:

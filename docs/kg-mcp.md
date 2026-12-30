@@ -1704,9 +1704,13 @@ other string answers `Error: 'mode' must be one of all, changed.` as an `isError
 either route is called.
 
 **`mode` selects `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly
-as today: `all` re-extracts every chunk of every live document the branch compiles. `changed`
-requests the incremental compile, reusing cached chunk extractions and skipping unchanged
-documents. The mode is a request selector only and is never echoed in a response body. Over HTTP,
+as today: `all` re-extracts every chunk of every live document the branch compiles and neither
+reads nor writes the document compile ledger. `changed` requests the incremental compile: a
+document whose stored chunk state and `(model_version, prompt_version, ontology_version)` tuple
+match its ledger row skips its LLM extraction — the Stack-level answer marks it `status:
+"skipped"` with `reason: "unchanged"` (counted in `totals.skipped`), and the `documentId` branch
+answers a `CompileResultDto` with zero extraction counters and `extraction_pending: false`. The
+mode is a request selector only and is never echoed in a response body. Over HTTP,
 the whole-stack route parses `?mode=` and answers `400 invalid_request` in its
 `{error:{code,message}}` envelope for a value outside `all`/`changed`; the per-document route
 appends `?mode=` after `?dry_run=` and answers `422 literal_error` at `["query","mode"]`. The

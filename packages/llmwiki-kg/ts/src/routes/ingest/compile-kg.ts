@@ -50,6 +50,8 @@ import type { ClassificationRuntime } from "./classify-stage.js";
 import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import type { TransactionRunner } from "./compile-chunks.js";
 import {
+  documentCompileKey,
+  isDocumentUnchanged,
   persistedFindingCount,
   runDocumentCompile,
 } from "./compile-document-core.js";
@@ -69,6 +71,7 @@ import type {
 } from "./compile-kg-models.js";
 import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
 import { COMPILE_MODES } from "./models.js";
+import type { CompileMode } from "./models.js";
 import { parseStackId, queryValue } from "./request.js";
 import type { IngestParams } from "./request.js";
 import { readStackFindings } from "./verdict-gate.js";
@@ -88,19 +91,20 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * True when the request names no `mode` or names one of {@link COMPILE_MODES}.
- *
- * A synthetic request built without `query` (the compile job's in-process call) names no mode and
- * therefore keeps the default; repeated parameters take the last value through {@link queryValue}.
+ * The request's compile mode, `undefined` when it named none and `null` when it named an invalid
+ * one. A synthetic request built without `query` (the compile job's in-process call) names no mode
+ * and therefore keeps the default; repeated parameters take the last value through
+ * {@link queryValue}.
  *
  * @param req - The request.
- * @returns True when the mode is absent or valid.
+ * @returns The mode, `undefined` for absent, or `null` for invalid.
  */
-function validCompileMode(req: Request): boolean {
+function compileModeOf(req: Request): CompileMode | undefined | null {
   const query = req.query as Record<string, unknown> | undefined;
-  if (query === undefined) return true;
+  if (query === undefined) return undefined;
   const mode = queryValue(req, "mode");
-  return mode === undefined || (COMPILE_MODES as readonly unknown[]).includes(mode);
+  if (mode === undefined) return undefined;
+  return (COMPILE_MODES as readonly unknown[]).includes(mode) ? (mode as CompileMode) : null;
 }
 
 /** A live document as the Stack lookup returned it. */
@@ -140,6 +144,7 @@ interface DocumentCompileContext {
   readonly run: TransactionRunner;
   readonly readFindings: FindingReader;
   readonly classification: ClassificationRuntime | undefined;
+  readonly mode: CompileMode;
 }
 
 /** Milliseconds since `started`. */
@@ -304,12 +309,17 @@ async function compileOneDocument(
   try {
     const read = await context.run((tx) => readForCompileWithHeal(tx, params));
     if (read.kind !== "ready") return skippedEntryFor(doc, read, elapsed(started));
+    const ledger = context.mode === "changed" ? documentCompileKey(read, params) : undefined;
+    if (ledger !== undefined && await context.run(async (tx) => isDocumentUnchanged(tx, params, ledger))) {
+      return skippedEntry(doc, "unchanged", elapsed(started));
+    }
     const compiled = await runDocumentCompile({
       read,
       params,
       run: context.run,
       readFindings: context.readFindings,
       ...(context.classification === undefined ? {} : { classification: context.classification }),
+      ...(ledger === undefined ? {} : { ledger }),
     });
     return compiledEntry(stackId, doc, compiled, started);
   } catch (error) {
@@ -401,7 +411,8 @@ async function compileStackKg(
     sendCompileError(res, 400, "invalid_request", STACK_ID_REFUSAL);
     return;
   }
-  if (!validCompileMode(req)) {
+  const mode = compileModeOf(req);
+  if (mode === null) {
     sendCompileError(res, 400, "invalid_request", COMPILE_MODE_REFUSAL);
     return;
   }
@@ -414,7 +425,7 @@ async function compileStackKg(
     return;
   }
   try {
-    await compileUnderLock(res, stackId, world.documents, context);
+    await compileUnderLock(res, stackId, world.documents, { ...context, mode: mode ?? "all" });
   } finally {
     await held.release();
   }
@@ -425,7 +436,7 @@ async function compileUnderLock(
   res: Response,
   stackId: string,
   documents: readonly LiveDocument[],
-  context: CompileKgContext,
+  context: DocumentCompileContext,
 ): Promise<void> {
   const missing = providerRefusal();
   if (missing !== undefined) {

@@ -82,6 +82,31 @@ export function extractionModel(): string {
 }
 
 /**
+ * The identity of the extraction model a run bills: the model id and the provider scheme.
+ *
+ * The scheme travels beside the id because the same model string reaches two different request
+ * shapes (the Anthropic messages body and the OpenAI-compatible chat body), so a version derived
+ * from the id alone would treat two different providers as one identity.
+ */
+export interface ExtractionModelIdentity {
+  readonly model: string;
+  readonly anthropicScheme: boolean;
+}
+
+/**
+ * Resolves the extraction model identity this deployment would bill.
+ *
+ * Reads the same helpers the extraction request itself reads ({@link extractionModel} and
+ * {@link extractionUsesAnthropicScheme}), so a version derived from it moves with whatever the
+ * request actually asks for -- the injected chat backend included.
+ *
+ * @returns The model id and whether the request uses the Anthropic scheme.
+ */
+export function extractionModelIdentity(): ExtractionModelIdentity {
+  return { model: extractionModel(), anthropicScheme: extractionUsesAnthropicScheme() };
+}
+
+/**
  * Whether the extraction request must use the Anthropic body and headers.
  *
  * A descriptor is an OpenAI-compatible backend by construction, so its presence

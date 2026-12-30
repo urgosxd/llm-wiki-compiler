@@ -185,14 +185,17 @@ import type { ClassificationRuntime } from "./classify-stage.js";
 import type { CompiledChunks, TransactionRunner } from "./compile-chunks.js";
 import {
   compileResponse,
+  documentCompileKey,
+  isDocumentUnchanged,
   readDocumentForCompile,
   runDocumentCompile,
+  unchangedCompileResponse,
 } from "./compile-document-core.js";
-import type { CompileRead, DocumentCompileRead } from "./compile-document-core.js";
+import type { CompileRead, DocumentCompileRead, DocumentCompileKey } from "./compile-document-core.js";
 import { sendCompileBusy } from "./compile-error-envelope.js";
 import { planChunkHeal, writeChunkHeal } from "./heal-chunks.js";
 import { COMPILE_MODES, CompilePlan, CompileQuery } from "./models.js";
-import type { CompileCoreDto } from "./models.js";
+import type { CompileCoreDto, CompileMode } from "./models.js";
 import {
   parseIngestRequest,
   queryValue,
@@ -368,6 +371,11 @@ type DryRunParse =
   | { readonly ok: true; readonly value: boolean | undefined }
   | { readonly ok: false; readonly detail: ValidationFailure["body"]["detail"] };
 
+/** The compile route's parsed `mode`, or the query entry refusing it. */
+type ModeParse =
+  | { readonly ok: true; readonly value: CompileMode }
+  | { readonly ok: false; readonly detail: ValidationFailure["body"]["detail"] };
+
 /**
  * Reads `?dry_run=` for THIS route only, after the shared validation has passed.
  *
@@ -397,19 +405,22 @@ function parseDryRun(req: Request): DryRunParse {
 }
 
 /**
- * The `422` detail an invalid `?mode=` earns, or `undefined` when it is absent or valid.
+ * Reads `?mode=` for this route: absent resolves to the default `all`.
  *
  * Parsed by this route's own schema against the shared {@link COMPILE_MODES} constant so the
  * error is the Pydantic `literal_error` at `["query","mode"]`, reported AFTER `dry_run`.
  *
  * @param req - The request.
- * @returns The query entry refusing the value, or `undefined` when it passes.
+ * @returns The mode, or the query entry refusing the value.
  */
-function modeValidationFailure(req: Request): ValidationFailure["body"]["detail"] | undefined {
+function parseMode(req: Request): ModeParse {
   const raw = { mode: queryValue(req, "mode") };
   const parsed = CompileModeQuery.safeParse(raw);
-  if (parsed.success) return undefined;
-  return toFastApiValidationError(parsed.error, "query", raw).body.detail;
+  if (parsed.success) return { ok: true, value: parsed.data.mode ?? "all" };
+  return {
+    ok: false,
+    detail: toFastApiValidationError(parsed.error, "query", raw).body.detail,
+  };
 }
 
 /**
@@ -445,6 +456,7 @@ function wouldRefuse(plannedChunks: number, cap: number): boolean {
 interface CompileRequest {
   readonly params: IngestParams;
   readonly dryRun: boolean | undefined;
+  readonly mode: CompileMode;
 }
 
 /**
@@ -461,12 +473,14 @@ interface CompileRequest {
 function readCompileRequest(req: Request, res: Response): CompileRequest | undefined {
   const params = parseIngestRequest(req);
   const dryRun = parseDryRun(req);
-  const mode = modeValidationFailure(req);
-  if (params.ok && dryRun.ok && mode === undefined) return { params, dryRun: dryRun.value };
+  const mode = parseMode(req);
+  if (params.ok && dryRun.ok && mode.ok) {
+    return { params, dryRun: dryRun.value, mode: mode.value };
+  }
   sendValidationFailure(res, [
     ...(params.ok ? [] : params.detail),
     ...(dryRun.ok ? [] : dryRun.detail),
-    ...(mode ?? []),
+    ...(mode.ok ? [] : mode.detail),
   ]);
   return undefined;
 }
@@ -537,6 +551,8 @@ interface CompileStages {
   readonly readFindings: FindingReader;
   /** The decision runtime, or `undefined` when classification is unconfigured. */
   readonly classification: ClassificationRuntime | undefined;
+  /** The ledger key to record in the commit tx, present only in `mode:"changed"`. */
+  readonly ledger?: DocumentCompileKey;
   /** The response, written only when the verdict refuses the run. */
   readonly res: Response;
 }
@@ -558,7 +574,7 @@ interface CompileStages {
 async function compiledOrRefused(
   stages: CompileStages,
 ): Promise<CompiledChunks<CompileCoreDto> | undefined> {
-  const { chunks, input, params, run, readFindings, classification, res } = stages;
+  const { chunks, input, params, run, readFindings, classification, ledger, res } = stages;
   try {
     return await runDocumentCompile({
       read: { input, chunks },
@@ -566,6 +582,7 @@ async function compiledOrRefused(
       run,
       readFindings,
       ...(classification === undefined ? {} : { classification }),
+      ...(ledger === undefined ? {} : { ledger }),
     });
   } catch (error) {
     // A block is a question for a human, never a fault: it answers the router's own `detail`
@@ -590,6 +607,19 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
   const { request, res, run } = attempt;
   const read = await run((tx) => loadCompileRead(tx, request.params, res, request.dryRun === true));
   if (read === undefined) return;
+  const ledger = request.mode === "changed" && request.dryRun !== true
+    ? documentCompileKey(read, request.params)
+    : undefined;
+  if (ledger !== undefined) {
+    const unchanged = await run(async (tx) => {
+      if (!(await isDocumentUnchanged(tx, request.params, ledger))) return undefined;
+      return await unchangedCompileResponse(tx, read, request.params);
+    });
+    if (unchanged !== undefined) {
+      res.status(200).json(unchanged);
+      return;
+    }
+  }
   // The brake (S1, S2): `read.chunks.length` IS the planned extraction request count,
   // because extraction sends one chat request per chunk and these chunks are already in
   // hand. Whatever the plan or the refusal decides, it decides it before a provider is
@@ -604,6 +634,7 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
     run,
     readFindings: attempt.readFindings,
     classification: attempt.classification,
+    ...(ledger === undefined ? {} : { ledger }),
     res,
   });
   // A refusal already answered for itself and wrote nothing.

@@ -142,6 +142,7 @@ import { CLASSIFIER_VERSION } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 import { classifyStage, commitStage } from "./compile-stages.js";
 import type { ClassificationStage, CommitOutcome } from "./compile-stages.js";
+import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import { refuseUnlessClear } from "./verdict-gate.js";
 import type { FindingReader, VerdictOutcome } from "./verdict-gate.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
@@ -236,6 +237,8 @@ export interface CompileChunk {
   readonly stackId: string;
   readonly chunkIndex: number;
   readonly content: string;
+  /** The stored `document_chunks.content_hash`; optional so a hand-built fixture keeps working. */
+  readonly contentHash?: string;
 }
 
 /**
@@ -340,6 +343,12 @@ export interface CompileChunksRequest<TCommitted> {
     prepared: PreparedIngest,
     classification: ClassificationAudit,
   ) => Promise<TCommitted>;
+  /**
+   * The caller's ledger write, run INSIDE tx2 after the decisions and findings persisted, and only
+   * when the run was not withheld by a grave contradiction — so a refused, failed or withheld
+   * compile never records a ledger row.
+   */
+  readonly recordLedger?: (tx: Database) => Promise<void>;
 }
 
 /** What one compile run produced, including whatever the caller's last step returned. */
@@ -421,7 +430,16 @@ export async function compileChunks<TCommitted>(
     changeOf: (prepared) => graphChangeFromCompile(prepared, params.stackId),
     assess: (prepared) => assessmentDeps(prepared, run, engine),
     between: (prepared) => classifyStage(prepared, classification),
-    persist: (tx, phases) => commitStage(tx, phases, commitWith),
+    persist: async (tx, phases) => {
+      const outcome = await commitStage(tx, phases, commitWith);
+      const run: ContradictionOutcome = phases.assessment.kind === "assessed"
+        ? { ...phases.assessment, ...outcome.stored } : phases.assessment;
+      if (request.recordLedger !== undefined &&
+          withheldCompileRefusal(params.stackId, run) === undefined) {
+        await request.recordLedger(tx);
+      }
+      return outcome;
+    },
   });
   const { prepared, verdict, assessment } = linted;
   const { committed, stored } = linted.persisted;

@@ -480,7 +480,12 @@ const EXTRACTION_PROMPT_TAIL =
   "{text}\n" +
   "-------\n";
 
-const EXTRACTION_PROMPT = EXTRACTION_PROMPT_HEAD + EXTRACTION_PROMPT_TAIL;
+/**
+ * The strict extraction prompt template, exported so the prompt version identity
+ * (`core/extraction-versions.ts`) hashes the SAME bytes this module sends rather than a copy
+ * that could drift from them.
+ */
+export const EXTRACTION_PROMPT = EXTRACTION_PROMPT_HEAD + EXTRACTION_PROMPT_TAIL;
 
 /** One concrete example triple, rendered only when the ontology admits it. */
 interface PromptExample {
@@ -742,7 +747,11 @@ function renderPrompt(
  * `{catalog}`, `{max_triplets_per_chunk}` and `{text}` are filled by
  * {@link buildOpenExtractionPrompt}.
  */
-const OPEN_EXTRACTION_PROMPT =
+/**
+ * The open extraction prompt template, exported for the same reason as {@link EXTRACTION_PROMPT}:
+ * the version identity hashes this exact template instead of duplicating its text.
+ */
+export const OPEN_EXTRACTION_PROMPT =
   "Given the following text, extract the knowledge graph according to the provided schema. " +
   "The type lists in the schema and in the catalog below are ORIENTATION and never an admission " +
   "filter: report every entity and every relation the text supports, and when no listed type or " +

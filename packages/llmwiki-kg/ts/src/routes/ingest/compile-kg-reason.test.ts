@@ -1,8 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-kg-reason.test.ts
  * @description `POST /stacks/:stackId/compile-kg`: the additive `reason` a skipped document carries
- * (`no_chunks` | `no_document_row`), its absence on every other entry, the unchanged `totals` shape
- * and the zero-document Stack answer.
+ * (`no_chunks` | `no_document_row` | `unchanged`), its absence on every other entry, the unchanged
+ * `totals` shape and the zero-document Stack answer.
  */
 import "../../core/extraction-provider-env.js";
 
@@ -151,10 +151,13 @@ test("leaves the additive reason key absent from a failed document entry", async
 });
 
 test("rejects an unknown skip reason and accepts no_document_row at the DTO boundary", () => {
-  expect([...COMPILE_KG_SKIP_REASONS]).toEqual(["no_chunks", "no_document_row"]);
+  expect([...COMPILE_KG_SKIP_REASONS]).toEqual(["no_chunks", "no_document_row", "unchanged"]);
   expect(() => CompileKgDocument.parse({ ...SKIPPED_BASE, reason: "not_a_reason" })).toThrow();
   const parsed = CompileKgDocument.parse({ ...SKIPPED_BASE, reason: "no_document_row" });
   expect(parsed.reason).toBe("no_document_row");
+  expect(CompileKgDocument.parse({ ...SKIPPED_BASE, reason: "unchanged" }).reason).toBe(
+    "unchanged",
+  );
 });
 
 test("rejects a null or mis-cased skip reason at the DTO boundary", () => {

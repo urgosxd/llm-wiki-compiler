@@ -7,6 +7,7 @@
  */
 import "../core/extraction-provider-env.js";
 
+import { sql } from "drizzle-orm";
 import type { Express } from "express";
 import request from "supertest";
 import { expect, it } from "vitest";
@@ -23,10 +24,12 @@ import {
   COMPILE_RESPONSE_KEYS,
   compileUrl,
   createStack,
+  database,
   skipReason,
   stackSnapshot,
   useDomainPrefix,
 } from "../routes/ingest-harness.js";
+import { withFixtureTenant } from "../routes/fixture-tenant.js";
 import {
   compileKgOk,
   compileKgUrl,
@@ -82,6 +85,17 @@ async function seededDocument(): Promise<{ stackId: string; documentId: string }
   return { stackId, documentId };
 }
 
+/**
+ * Forgets the document compile ledger rows of one Stack, so the next request starts from the same
+ * state the previous one did — the T3 ledger makes `mode=changed` stateful, and a parity pin must
+ * compare two requests against one state.
+ */
+async function clearLedger(stackId: string): Promise<void> {
+  await withFixtureTenant(database(), { stackId }, (tx) =>
+    tx.execute(sql`delete from kg_document_compiles where stack_id = ${stackId}`),
+  );
+}
+
 test("refuses a non-string mode with the established argument error and writes nothing", async () => {
   const stackId = await createStack();
   const before = await stackSnapshot(stackId);
@@ -116,9 +130,11 @@ test("refuses an unknown mode with the enum idiom on both branches and writes no
 test("mode on the stack-level branch matches the HTTP route for the same query", async () => {
   const { stackId } = await seededDocument();
   for (const mode of ["all", "changed"] as const) {
+    await clearLedger(stackId);
     resetStub();
     setToolResponse([ANSWER]);
     const http = await request(app).post(`${compileKgUrl(stackId)}?mode=${mode}`).expect(200);
+    await clearLedger(stackId);
     resetStub();
     setToolResponse([ANSWER]);
     const answer = await compileKg({ stackId, mode });
@@ -130,11 +146,13 @@ test("mode on the stack-level branch matches the HTTP route for the same query",
 test("mode on the documentId branch matches the HTTP route for the same query", async () => {
   const { stackId, documentId } = await seededDocument();
   for (const mode of ["all", "changed"] as const) {
+    await clearLedger(stackId);
     resetStub();
     setToolResponse([ANSWER]);
     const http = await request(app)
       .post(compileUrl(stackId, documentId, `?mode=${mode}`))
       .expect(200);
+    await clearLedger(stackId);
     resetStub();
     setToolResponse([ANSWER]);
     const answer = await compileKg({ stackId, documentId, mode });
