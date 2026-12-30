@@ -485,7 +485,7 @@ is simply absent; `/mcp` then falls through to the viewer's `404`
 **Why it counts as ingest-capable.** The tool union it serves names the ingest tools themselves —
 `ingest_source`, `compile_wiki`, `ingest_jobs_list`, `ingest_job_status`, `ingest_job_delete`
 (`WIKI_MCP_TOOL_NAMES`, `packages/wiki/src/mcp/tool-names.ts:39-46`), registered at
-`packages/wiki/src/mcp/tools.ts:70-71` (`ingest_source`) and `:113-114` (`compile_wiki`), and
+`packages/wiki/src/mcp/tools.ts:71-72` (`ingest_source`) and `:114-116` (`compile_wiki`), and
 composed into the union server. An `ingest_source`
 call reaches the same service `POST /api/ingest` reaches; it is a different **transport**, not a
 different capability.
@@ -1022,18 +1022,26 @@ The branches:
 **Request: query string only, no body.** What this paragraph said until main's `76cd94a2` moved that
 call was accurate for the code it then described: this route read `?stackId=` by calling
 `resolveRequestStack(req, undefined)` itself. It now calls `queryStackOf`
-(`packages/api/src/host/api.ts:541-548`), which asks the same question one level down through
-`namedStackOf` (`:336`) — query first, and the body it does not carry second. The module comment
-states why: "a compile carries no body to put a Stack in" (`api.ts:499-501`).
+(`packages/api/src/host/api.ts:573-580`), which asks the same question one level down through
+`namedStackOf` (`:360-371`) — query first, and the body it does not carry second. The module comment
+states why: "a compile carries no body to put a Stack or a mode in" (`api.ts:524-528`). The optional
+`mode` query parameter is settled first (`settleCompileMode`,
+`packages/api/src/host/api-compile-mode.ts:91-100`, called at `api.ts:528-529`), before the Stack, so
+an invalid value answers `400` even when the request also names no Stack. A repeated parameter takes
+its last occurrence.
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
-| `stackId` (query) | string | conditional | none | `stackIdProblem` → `400`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:541-548`, `:336-341` |
+| `stackId` (query) | string | conditional | none | `stackIdProblem` → `400`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:573-580`, `:360-371` |
+| `mode` (query) | string | no | `changed` | `changed` or `all` (wiki-owned `COMPILE_MODES`); any other value, including blank, → `400 invalid_request`; repeated parameter takes its last occurrence; absent forwards no `mode` key so the compiler resolves its default | `api-compile-mode.ts:91-100`, called at `api.ts:528-529` |
 
 **Success `200`:** `CompileResult` spread plus a `dimensions` report
-(`packages/api/src/host/api.ts:522`): `{...result, dimensions: compileReportOf(result)}`.
-Keys: `compiled`, `skipped`, `deleted`, `concepts[]`, `pages[]`, `errors[]`, plus the additive
-`dimensions` key (`api.ts:518-522`).
+(`packages/api/src/host/api.ts:554`): `{...result, dimensions: compileReportOf(result)}`.
+Keys: `compiled`, `skipped`, `deleted`, `concepts[]`, `pages[]`, `errors[]`, the additive `mode`
+key — the resolved compile mode (`"changed"` or `"all"`, filled by the compiler on every result;
+an absent `?mode=` resolves to `"changed"`) — plus the additive `dimensions` key
+(`api.ts:539-554`). `mode` is echoed here and on the MCP `compile_wiki` result; `compile_kg` never
+echoes `mode` (`docs/mcp-payload-pins.md`, "The `compile_wiki` payload and mode contract").
 
 `dimensions` is an **array, never an object**: `compileReportOf` returns
 `readonly DimensionOutcome[]` (`packages/api/src/host/compile-report.ts:79-85`). It always carries
@@ -1052,6 +1060,7 @@ one entry per known dimension, in canonical order — `wiki` then `kg` (`KNOWN_D
   "concepts": [],
   "pages": [],
   "errors": [],
+  "mode": "changed",
   "dimensions": [
     {
       "name": "wiki",
@@ -1067,11 +1076,12 @@ one entry per known dimension, in canonical order — `wiki` then `kg` (`KNOWN_D
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api.ts:542`, `:336-341` | Fatal | Nothing |
-| `403` | origin policy | `api.ts:465-472` | Fatal | Nothing |
-| `409` | `stack_unnamed` / `404` `unknown_stack` / `404` `stack_inactive` / `503` `stack_lookup_failed` | `respond.ts:61-110` via `api.ts:544-547` | **Must branch** | Nothing ("a refused compile takes no lock, passes no journal gate, reads no page and writes no artifact" — `api.ts:486-488`) |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `api.ts:514-517` | **Must branch** — retryable, the compile never started | Nothing |
-| `500` | `internal_error` | `api.ts:523-525` | Fatal | Possibly (a compile that began may have written pages; compile is repeatable) |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api.ts:530-531`, `:367-369` | Fatal | Nothing |
+| `400` | `` {"error":{"code":"invalid_request","message":"`mode` must be one of changed, all; any other value names no compile mode, so nothing was compiled."}} `` | `api-compile-mode.ts:98` via `api.ts:528-529` | Fatal — validated before Stack settlement, so it also wins over a missing or malformed `stackId` | Nothing |
+| `403` | origin policy | `api.ts:490-496` | Fatal | Nothing |
+| `409` | `stack_unnamed` / `404` `unknown_stack` / `404` `stack_inactive` / `503` `stack_lookup_failed` | `respond.ts:61-110` via `api.ts:530-531`, `:573-580` | **Must branch** | Nothing ("a refused compile takes no lock, passes no journal gate, reads no page and writes no artifact" — `api.ts:512-513`) |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `api.ts:546-549` | **Must branch** — retryable, the compile never started | Nothing |
+| `500` | `internal_error` | `api.ts:555-557` | Fatal | Possibly (a compile that began may have written pages; compile is repeatable) |
 | `500` | **empty body — 0 bytes, no `Content-Type`** | `writeFallbackError`, `packages/api/src/host/server.ts:698-702`, reached through the dispatcher's catch (`:646`, `:651`) | Fatal, opaque — nothing to parse, no `error.code` | Possibly |
 
 ### 5.3 `GET /api/ingest/jobs`

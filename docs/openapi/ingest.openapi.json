@@ -202,7 +202,7 @@
         "x-source": "packages/api/src/host/api.ts:918",
         "x-source-anchor": "pathname === \"/api/compile\"",
         "x-reachable-today": true,
-        "description": "Compiles the sources directory into wiki pages. It reads NO body at all — the Stack can only arrive as ?stackId= (packages/api/src/host/api.ts:494-500) — and it answers 200 with the compile result plus an additive `dimensions` report.\n\nNO 422. This operation emits the {error:{code,message}} envelope only.",
+        "description": "Compiles the sources directory into wiki pages. It reads NO body at all — the Stack can only arrive as ?stackId= and the compile mode as ?mode= (packages/api/src/host/api.ts:524-528) — and it answers 200 with the compile result plus an additive `dimensions` report. `mode` defaults to `changed` (source-level incremental); `all` forces full re-extraction and re-rendering of every source; an absent `?mode=` forwards no mode key and the compiler resolves `changed`, echoed as the additive `mode` key on the 200 body.\n\nNO 422. This operation emits the {error:{code,message}} envelope only.",
         "parameters": [
           {
             "name": "stackId",
@@ -214,11 +214,27 @@
             },
             "x-source": "packages/api/src/host/api.ts:573",
             "x-source-anchor": "async function queryStackOf"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "Compile mode: `changed` (the default) compiles incrementally, extracting only new or changed sources and skipping unchanged ones; `all` forces a full compile that re-extracts and re-renders every source. Validated before Stack settlement; a repeated parameter takes its last occurrence; any other value answers 400 invalid_request.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "changed",
+                "all"
+              ],
+              "default": "changed"
+            },
+            "x-source": "packages/api/src/host/api-compile-mode.ts:91",
+            "x-source-anchor": "export function settleCompileMode"
           }
         ],
         "responses": {
           "200": {
-            "description": "The compile result, with `dimensions` added (packages/api/src/host/api.ts:522).",
+            "description": "The compile result, with the additive `mode` key (resolved compile mode, `changed` or `all`) and `dimensions` added (packages/api/src/host/api.ts:554).",
             "content": {
               "application/json": {
                 "schema": {
@@ -230,7 +246,7 @@
             }
           },
           "400": {
-            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "description": "A malformed stackId or an invalid mode (anything outside changed|all, including blank). Both answer invalid_request; the mode is validated before the Stack. Branch on error.code = invalid_request.",
             "x-client-action": "branch",
             "content": {
               "application/json": {

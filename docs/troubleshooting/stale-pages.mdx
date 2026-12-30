@@ -62,7 +62,7 @@ You don't need to run a dedicated freshness check to know about stale pages. The
 1. **Recompiles the sources that changed** - every source whose hash no longer matches `.llmwiki/state.json` goes back through the two-phase LLM pipeline.
 2. **Marks orphaned pages** - a page whose every owning source was deleted is marked orphaned, so nothing serves it as current.
 
-Pages whose sources did not change are not reprocessed, so a repair costs only the changed work. Neither surface takes a stale-only selector, so a repair pass and a normal pass are the same operation - which also means the run picks up source files that have never been compiled.
+Pages whose sources did not change are not reprocessed, so a repair costs only the changed work. Neither surface takes a stale-only selector, so a repair pass and a normal pass are the same operation - which also means the run picks up source files that have never been compiled. Both surfaces accept `mode: "all"` (`?mode=all` on `POST /api/compile`) to force a full compile that re-extracts and re-renders every source when you want the repair to ignore the incremental skip.
 
 ## No review policy: a compile writes everything it generates
 

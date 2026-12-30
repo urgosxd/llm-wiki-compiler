@@ -38,6 +38,7 @@ import {
   ensureCompileProviderAvailable,
   ensureProviderAvailable,
 } from "../utils/provider-guard.js";
+import { COMPILE_MODES, DEFAULT_COMPILE_MODE } from "../utils/types.js";
 import { jsonResult, errorResult } from "./result.js";
 import { registerJobTools } from "./job-tools.js";
 import { registerResolutionTools } from "./resolution-tools.js";
@@ -116,21 +117,38 @@ function registerCompileTool(server: McpServer, root: string): void {
     {
       title: "Compile Wiki",
       description:
-        "Run the incremental compile pipeline: extract concepts from new/changed " +
-        "sources, generate wiki pages, resolve interlinks, and rebuild the index. " +
+        "Run the compile pipeline: extract concepts from sources, generate wiki pages, " +
+        "resolve interlinks, and rebuild the index. " +
+        `mode selects the compile mode: ${DEFAULT_COMPILE_MODE} (the default) extracts only ` +
+        "new or changed sources and skips unchanged ones, while all is a forced full " +
+        "compile that re-extracts and re-renders every source. " +
         "Requires an LLM provider with credentials. " +
         STACK_ARG_REQUIRED_NOTE,
-      inputSchema: { stackId: STACK_ID_SCHEMA },
+      inputSchema: {
+        stackId: STACK_ID_SCHEMA,
+        mode: z
+          .enum(COMPILE_MODES)
+          .optional()
+          .describe(
+            `${DEFAULT_COMPILE_MODE} (the default) compiles incrementally, extracting only ` +
+              "new or changed sources and skipping unchanged ones; all forces a full compile " +
+              "that re-extracts and re-renders every source",
+          ),
+      },
     },
-    async ({ stackId }) => {
+    async ({ stackId, mode }) => {
       ensureCompileProviderAvailable();
       // Compile WRITES pages, so the Stack it is given decides which tenant the output
       // lands in. The run's environment IS that Stack: the pipeline resolves every
       // seam, the compile state, the database handle and the journal from it, and every
       // one of those defaults to `process.env` — the deployment this process serves,
       // not the Stack the caller named. So the per-request env is handed over
-      // explicitly rather than left implicit.
-      const result = await withRequestEnv(stackId, (env) => compileAndReport(root, { env }));
+      // explicitly rather than left implicit. An omitted mode is not forwarded, leaving
+      // the options object identical to the pre-mode shape; the compiler resolves its own
+      // default.
+      const result = await withRequestEnv(stackId, (env) =>
+        compileAndReport(root, { env, ...(mode === undefined ? {} : { mode }) }),
+      );
       if (isRefusal(result)) return refusalResult(result);
       return jsonResult(result);
     },

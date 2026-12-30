@@ -15,6 +15,7 @@
  */
 
 import type { Dimension } from "../dimensions/types.js";
+import type { CompileMode } from "../utils/types.js";
 
 export interface SdkCompileOptions {
   /**
@@ -40,6 +41,16 @@ export interface SdkCompileOptions {
    * False prevents embedding-provider calls and pending-embedding retries.
    */
   embeddings?: boolean;
+  /**
+   * How much extraction work the compile performs.
+   *
+   * `changed` (the default) is the source-level incremental compile: only new,
+   * changed and deleted sources are processed, unchanged sources are skipped and
+   * the run exits early when nothing changed. `all` is the forced full compile:
+   * every source is treated as changed and re-extracted and re-rendered,
+   * bypassing the extraction snapshot cache.
+   */
+  mode?: CompileMode;
 }
 
 /**

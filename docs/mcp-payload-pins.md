@@ -895,6 +895,55 @@ pins that the adapter forwards `mode` in the route query on both branches; and
 description) and description. The assertions are `toEqual` on the whole payload — no
 `toMatchObject`, `objectContaining` or `expect.any()` on these shapes.
 
+## The `compile_wiki` payload and mode contract
+
+`compile_wiki` is the MCP face of `POST /api/compile`: it runs the wiki compile through
+`compileAndReport` (`packages/wiki/src/mcp/tools.ts`) with the per-request Stack environment and
+returns the `CompileResult` JSON unmodified. The HTTP twin and its query settlement are documented
+in `docs/ingest-api-contract.md` §5.2.
+
+**Arguments: `stackId` is required, `mode` is an optional `changed` | `all` enum (default
+`changed`).** The enum comes from the wiki-owned `COMPILE_MODES` (`@repo/wiki/utils-types`), so the
+wiki surface validates its own vocabulary and never imports the knowledge graph's. The schema is a
+zod enum registered with the MCP SDK, so a value outside it is refused by the SDK before the handler
+runs: `isError: true` carrying `MCP error -32602: Input validation error: Invalid arguments for tool
+compile_wiki: Invalid option: expected one of "changed"|"all" at mode` — no compile, no lock, no
+state write, no provider call. `changed` (the default) is the source-level incremental compile: only
+new, changed and deleted sources are processed, unchanged sources are skipped and the run exits
+early when nothing changed. `all` is the forced full compile: every source is treated as changed,
+re-extracted and re-rendered, bypassing the extraction snapshot cache; `augmentWithAffectedSources`
+and the changed-mode early exit are unchanged.
+
+**An omitted `mode` forwards NO `mode` key.** The tool hands `compileAndReport` the same options
+object it always did (`{ env }`), and the compiler resolves its own `changed` default. An explicit
+`mode` is forwarded verbatim.
+
+**The response echoes the resolved mode as an ADDITIVE `mode` key — the deliberate divergence from
+`compile_kg`.** The KG contract never echoes `mode` in any response body (`compile_kg` keeps the same
+key sets whatever mode was requested). The wiki does: `CompileResult` carries `mode` as the mode the
+run RESOLVED to (`"changed"` or `"all"`, filled on every result including early exits, lock-busy
+and recompile refusals), and both `compile_wiki` and `POST /api/compile` spread that result
+unmodified. Do not drop the key to "match KG", and do not add it to the KG bodies: the two
+dimensions settled this difference on purpose (S3). The rest of the payload is the `CompileResult`
+keys the tool has always returned:
+
+```text
+{ compiled, skipped, deleted, concepts, pages, errors, mode }
+```
+
+plus `busy: true` on a lock-busy result (still a JSON payload, not an `isError`; HTTP answers 409 for
+the same outcome) and `orphanedPages` only when the run removed pages. `mode` is never omitted and
+never `null`.
+
+**Pins.** `test/mcp/compile-wiki-mode.test.ts` pins the `tools/list` schema and description, the
+omitted-vs-explicit forwarding, and the SDK `-32602` refusal through a real client;
+`test/mcp/tools-list-requires-stack.test.ts` pins the required `stackId` and the shared description
+phrases; `test/compiler/compile-mode.test.ts` and `test/compiler/compile-mode-probes.test.ts` pin the
+compiler's `changed`/`all` behaviour and resolved `mode`;
+`packages/api/src/host/api-compile-mode.test.ts` pins the HTTP query settlement; and
+`packages/api/src/host/compile-dimension-report.test.ts` pins the `POST /api/compile` 200 key set
+including `mode`.
+
 ## A refuted finding names its retired edges, and a refusal never closes a block
 
 `list_contradictions` and its HTTP twin `GET /stacks/:stackId/contradictions` serve the finding DTO

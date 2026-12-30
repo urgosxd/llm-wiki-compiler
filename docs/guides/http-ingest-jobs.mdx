@@ -198,7 +198,7 @@ A refusal writes nothing: the stored row is byte-identical afterwards, and a ref
 
 ## Whole-Stack compile jobs
 
-`POST /api/compile` stays synchronous and answers `200` with the compile result. Beside it, a whole-Stack recompile can run as a durable **compile job**: accepted immediately, then reporting its five steps as they settle.
+`POST /api/compile` stays synchronous and answers `200` with the compile result. It accepts an optional `?mode=changed|all` query parameter (default `changed`): `changed` compiles incrementally, extracting only new or changed sources and skipping unchanged ones, while `all` forces a full compile that re-extracts and re-renders every source. The body echoes the resolved mode as an additive `mode` key, and a value outside `changed`/`all` answers `400 invalid_request` before any Stack or compile work. Beside it, a whole-Stack recompile can run as a durable **compile job**: accepted immediately, then reporting its five steps as they settle.
 
 ```bash
 curl -sS -X POST 'http://127.0.0.1:4173/api/compile/jobs?stackId=<id>'

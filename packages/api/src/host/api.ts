@@ -97,6 +97,7 @@ import { handleResolutionRequest, isResolutionRequest, readJsonBody, respondToTh
 import { handleRetractionRequest } from "./api-retraction.js";
 import { claimCompileJobRoutes, type CompileJobRouteHostDeps } from "./compile-jobs/compile-job-routes.js";
 import { DEFAULT_ONTOLOGY_CONTRACT, retryRequestOf, settleOntologyContract } from "./api-ontology-contract.js";
+import { settleCompileMode } from "./api-compile-mode.js";
 
 /**
  * The dimensions port this mount threads to the ingest service.
@@ -520,9 +521,12 @@ async function handleCompile(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
-  // Query string only: a compile carries no body to put a Stack in, and `POST /api/ingest`
-  // accepts `?stackId=` for exactly this reason -- a client that writes and reads with one
-  // shape must not have to learn a second one here.
+  // Query string only: a compile carries no body to put a Stack or a mode in, and
+  // `POST /api/ingest` accepts `?stackId=` for exactly this reason -- a client that writes
+  // and reads with one shape must not have to learn a second one here. The mode settles
+  // BEFORE the Stack so an invalid value answers 400 even when the request also names none.
+  const settled = settleCompileMode(req, res);
+  if (settled === undefined) return;
   const named = await queryStackOf(req, res);
   if (named === undefined) return;
   const stackId = named.value;
@@ -530,8 +534,12 @@ async function handleCompile(
     // The Stack travels down as the RUN's environment, never into `process.env`: one env for
     // the whole compile is what lets a per-request host compile two Stacks at once. With no
     // database configured the request named nothing, there is no Stack to publish, and the run
-    // keeps `process.env` exactly as it always did (S7).
-    const options = stackId === undefined ? {} : { env: buildIngestEnv(stackId) };
+    // keeps `process.env` exactly as it always did (S7). An absent mode stays absent so the
+    // options object keeps its pre-mode shape and the compiler resolves its own default.
+    const options = {
+      ...(stackId === undefined ? {} : { env: buildIngestEnv(stackId) }),
+      ...settled,
+    };
     const result: CompileResult = await compileAndReport(root, options);
     // `busy` means the service returned without doing the work; the request never
     // started rather than failing, so it is a conflict a client can retry.
