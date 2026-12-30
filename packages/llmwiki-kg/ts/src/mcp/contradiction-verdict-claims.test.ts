@@ -453,7 +453,7 @@ describe.skipIf(skipReason !== false)("the fill is idempotent", () => {
     const { app, stackId, documentId, extraction } = await compiled();
     const first = await rowsOf(stackId);
     setToolResponse([extraction]);
-    await request(app).post(compileUrl(stackId, documentId, OPEN_QUERY)).expect(200);
+    await request(app).post(compileUrl(stackId, documentId, `${OPEN_QUERY}&mode=all`)).expect(200);
     const second = await rowsOf(stackId);
 
     // The same candidates are judged again, so the rows are re-written rather than added.

@@ -7,7 +7,8 @@
  * ## Order of stages
  *
  * validate `:stackId` (`400 invalid_request`) -> validate `?mode` (`400 invalid_request` when it is
- * neither absent nor one of `COMPILE_MODES`) -> KG-local Stack liveness lookup and live-document
+ * neither absent nor one of `COMPILE_MODES`; absent resolves to the default `changed`) -> KG-local
+ * Stack liveness lookup and live-document
  * listing (`404 unknown_stack` / `404 stack_inactive` / `503 stack_lookup_failed`) -> take the Stack
  * lock and every live document's lock (`409 busy` before compiling anything) -> generation-provider
  * availability (`503 provider_unavailable`) -> compile each live document in order -> release every
@@ -74,7 +75,7 @@ import type {
   CompileKgTotalsDto,
 } from "./compile-kg-models.js";
 import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
-import { COMPILE_MODES } from "./models.js";
+import { COMPILE_MODES, DEFAULT_COMPILE_MODE } from "./models.js";
 import type { CompileMode } from "./models.js";
 import { parseStackId, queryValue } from "./request.js";
 import type { IngestParams } from "./request.js";
@@ -487,7 +488,10 @@ async function compileStackKg(
     return;
   }
   try {
-    await compileUnderLock(res, stackId, world.documents, { ...context, mode: mode ?? "all" });
+    await compileUnderLock(res, stackId, world.documents, {
+      ...context,
+      mode: mode ?? DEFAULT_COMPILE_MODE,
+    });
   } finally {
     await held.release();
   }

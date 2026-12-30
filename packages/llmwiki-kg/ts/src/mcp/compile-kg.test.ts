@@ -34,7 +34,7 @@ describe("compile_kg registry schema", () => {
     expect(schema.properties?.["dryRun"]?.type).toBe("boolean");
     expect(schema.properties?.["mode"]?.type).toBe("string");
     expect(schema.properties?.["mode"]?.enum).toEqual(["all", "changed"]);
-    expect(schema.properties?.["mode"]?.description).toContain("default all");
+    expect(schema.properties?.["mode"]?.description).toContain("default changed");
   });
 });
 

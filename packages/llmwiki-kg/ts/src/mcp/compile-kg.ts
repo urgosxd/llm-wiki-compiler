@@ -261,7 +261,7 @@ type CheckedModeArg =
 /**
  * Validate the optional `mode` argument against the shared compile-mode set.
  *
- * Absent leaves the route's own default (`all`). A non-string is refused in the established
+ * Absent leaves the route's own default (`changed`). A non-string is refused in the established
  * argument-error idiom, and a string outside {@link COMPILE_MODES} names no compile mode.
  *
  * @param args - The tool arguments.

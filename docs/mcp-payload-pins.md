@@ -695,10 +695,11 @@ boolean.`), never coerced. A present `mode` must be the string `all` or `changed
 is an `isError` argument error (`Error: 'mode' must be a string.`), and any other string is
 refused with the enum idiom (`Error: 'mode' must be one of all, changed.`).
 
-**`mode` is `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly as
-today: `all` re-extracts every chunk of every live document the branch compiles and neither reads
-nor writes the document compile ledger or the L2 chunk extraction cache
-(`public.chunk_extractions`). `changed` requests the incremental compile: an L1-unchanged document
+**`mode` is `changed` (the default) or `all` on BOTH branches.** The KG default moved from `all`
+to `changed` (deliberate contract change): absent `mode` behaves as `changed`, the incremental
+compile. Explicit `all` is the full compile: it re-extracts every chunk of every live document the
+branch compiles and neither reads nor writes the document compile ledger or the L2 chunk extraction
+cache (`public.chunk_extractions`). `changed`: an L1-unchanged document
 (a ledger row matching its chunk state and version identity) skips description synthesis and
 semantic assessment; when its chunks also all have a usable cached raw answer it skips extraction
 too (the whole-stack body reports it `skipped` with `reason: "unchanged"`; the `documentId` branch
@@ -743,7 +744,7 @@ and `totals`:
 
 Do not wrap it in `outcome` or any discriminator, and do not rename or reorder a key: the MCP
 result is one text block over the body the route's own `CompileKgResult.parse` validated. The
-three additive counters are unconditional integers, present in every mode (`0` in `mode: "all"`
+three additive counters are unconditional integers, present in every mode (`0` in explicit `mode: "all"`
 and on an empty Stack): `reusedChunks` counts chunks whose extraction was NOT requested from the
 provider (L2 cache hits plus every stored chunk of an L1-skipped unchanged document),
 `extractedChunks` counts chunks for which one provider extraction call was made within a compiled
@@ -755,7 +756,7 @@ subset of `totals.skipped`, which stays the total including `no_chunks` and `no_
 document. `reason` appears only on a `skipped` entry (`no_chunks`, `no_document_row` or
 `unchanged`), `error` only on a `failed` entry, and a withheld contradiction on this branch is
 NOT a refusal: it is a `status: "failed"` entry carrying its `error` sentence inside this 200
-body. `unchanged` appears only on a `mode: "changed"` call: the document compile ledger matches
+body. `unchanged` appears only on a `mode: "changed"` call (the default, explicit or absent): the document compile ledger matches
 the document's `chunks_hash` and version tuple and every chunk has a usable raw answer in
 `public.chunk_extractions`, so extraction, description synthesis and semantic assessment are
 skipped (zero provider calls), the cached answers are re-folded through the same parse/fold,
@@ -879,8 +880,12 @@ payloads for `invalid_request`, `unknown_stack`, `stack_inactive`, `busy`,
 leaves the stored world unchanged;
 `packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts` pins the tokenless `{detail}`,
 non-string detail and non-JSON mapping; `packages/llmwiki-kg/ts/src/mcp/compile-kg-mode.test.ts`
-pins the mode guards, the mode parity with HTTP on both branches, absent-mode preservation and
-that no response body echoes `mode`; `packages/llmwiki-kg/ts/src/routes/ingest/compile-counts-plan.test.ts`
+pins the mode guards, the mode parity with HTTP on both branches, the changed default for an absent
+mode and that no response body echoes `mode`;
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-mode-default.test.ts` pins that a warm unchanged
+document costs zero extraction calls under the default on both routes and over MCP, that explicit
+`mode:"all"` re-extracts everything, that a default dry run plans L2 misses only, and that a cold
+compile is identical under the default and explicit `all`; `packages/llmwiki-kg/ts/src/routes/ingest/compile-counts-plan.test.ts`
 pins the additive counters (`reusedChunks`, `extractedChunks`, `skippedDocuments`,
 `reused_chunks`, `extracted_chunks`) and the changed-mode `CompilePlan` and spend brake;
 `packages/llmwiki-kg/ts/src/mcp/compile-kg-probes.test.ts` pins the empty-Stack totals and the

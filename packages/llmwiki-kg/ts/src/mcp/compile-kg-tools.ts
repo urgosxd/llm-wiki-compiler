@@ -9,7 +9,7 @@
  * `POST /stacks/:stackId/documents/:doc_id/compile` (with `documentId`), so a client reading the
  * description has to learn the things it would otherwise assume the other way: the tool compiles
  * the Stack's knowledge graph ONLY and never the wiki (which is `compile_wiki`), `mode` selects
- * `all` (the default, re-extracting every chunk) or `changed` (incremental compilation) on both
+ * `changed` (the default, incremental compilation) or `all` (re-extracts every chunk) on both
  * branches, `dryRun` applies ONLY with `documentId` because the Stack-level route has no dry run,
  * the accepted answer is the route's 200 body unchanged rather than a wrapper, and the refusals come
  * in two shapes — the route's own tokens in a refused JSON payload with `isError` unset, and
@@ -43,9 +43,9 @@ const COMPILE_KG_DESCRIPTION =
   " descriptions_synthesized, extraction_pending, contradiction_assessment," +
   " contradiction_findings, contradiction_reason, contradiction_detail, reused_chunks," +
   " extracted_chunks)." +
-  " mode selects the compile mode on both branches: all (the default) re-extracts every chunk," +
-  " while changed compiles incrementally, reusing cached chunk extractions and skipping unchanged" +
-  " documents. The mode is never echoed as a key in a response body; the additive counters (and" +
+  " mode selects the compile mode on both branches: changed (the default) compiles incrementally," +
+  " reusing cached chunk extractions and skipping unchanged documents, while all re-extracts every" +
+  " chunk. The mode is never echoed as a key in a response body; the additive counters (and" +
   " the changed-mode plan numbers) report what it did." +
   " dryRun applies ONLY with documentId: true returns the CompilePlan spend-brake plan (dry_run," +
   " planned_chunks, planned_chat_requests, cap, would_refuse, reused_chunks) and writes nothing," +
@@ -93,7 +93,7 @@ export const COMPILE_KG_TOOLS: readonly Tool[] = [
           description:
             "Optional: the UUID of one document in this Stack to compile. When present the tool" +
             " routes to POST /stacks/:stackId/documents/:doc_id/compile and returns its" +
-            " CompileResultDto body. Single-document compile respects the same mode option (all by" +
+            " CompileResultDto body. Single-document compile respects the same mode option (changed by" +
             " default). Omit to compile the whole Stack through POST /stacks/:stackId/compile-kg.",
         },
         dryRun: {
@@ -111,9 +111,9 @@ export const COMPILE_KG_TOOLS: readonly Tool[] = [
           type: "string",
           enum: [...COMPILE_MODES],
           description:
-            "Optional: compile mode on either branch, default all. all compiles every live" +
-            " document and re-extracts every chunk; changed compiles incrementally, reusing" +
-            " cached chunk extractions and skipping unchanged documents. An unknown value is" +
+            "Optional: compile mode on either branch, default changed. changed compiles" +
+            " incrementally, reusing cached chunk extractions and skipping unchanged documents;" +
+            " all compiles every live document and re-extracts every chunk. An unknown value is" +
             " refused as an argument error.",
         },
       },

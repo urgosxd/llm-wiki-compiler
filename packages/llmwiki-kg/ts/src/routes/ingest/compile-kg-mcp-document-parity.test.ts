@@ -47,6 +47,7 @@ import {
   useDomainPrefix,
 } from "../ingest-harness.js";
 import {
+  clearIncrementalState,
   compileKgOk,
   declareStackOntology,
   ingestStored,
@@ -100,6 +101,7 @@ async function httpThenMcp(
 ): Promise<{ readonly http: unknown; readonly answer: ToolAnswer }> {
   setToolResponse([ANSWER]);
   const http = await request(app).post(compileUrl(stackId, documentId, query)).expect(200);
+  await clearIncrementalState(stackId);
   resetStub();
   setToolResponse([ANSWER]);
   const answer = await compileKg({ stackId, ...args });
@@ -290,6 +292,7 @@ test("S7: dryRun false without documentId behaves as the stack-level compile", a
   await ingestStored(app, stackId, BODY, "doc.txt");
   setToolResponse([ANSWER]);
   const httpBody = await compileKgOk(app, stackId);
+  await clearIncrementalState(stackId);
   resetStub();
   setToolResponse([ANSWER]);
   const answer = await compileKg({ stackId, dryRun: false });

@@ -98,7 +98,7 @@ test("compile-kg: keeps one row set across a second compile of a healed document
   expect(healed).toEqual(expectedChunkRows(LEGACY_HEAL_BODY));
 
   setToolResponse(healAnswersFor(chunks));
-  const second = await compileKgOk(app, stackId);
+  const second = await compileKgOk(app, stackId, "?mode=all");
 
   expect(second.documents.map((entry) => entry.status)).toEqual(["compiled"]);
   expect(await chunkRowsOf(stackId, documentId)).toEqual(healed);

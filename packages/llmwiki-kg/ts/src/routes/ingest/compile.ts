@@ -203,7 +203,7 @@ import type {
 } from "./compile-document-core.js";
 import { sendCompileBusy } from "./compile-error-envelope.js";
 import { planChunkHeal, writeChunkHeal } from "./heal-chunks.js";
-import { COMPILE_MODES, CompilePlan, CompileQuery } from "./models.js";
+import { COMPILE_MODES, CompilePlan, CompileQuery, DEFAULT_COMPILE_MODE } from "./models.js";
 import type { CompileCoreDto, CompileMode } from "./models.js";
 import {
   parseIngestRequest,
@@ -421,7 +421,7 @@ function parseDryRun(req: Request): DryRunParse {
 }
 
 /**
- * Reads `?mode=` for this route: absent resolves to the default `all`.
+ * Reads `?mode=` for this route: absent resolves to the default `changed`.
  *
  * Parsed by this route's own schema against the shared {@link COMPILE_MODES} constant so the
  * error is the Pydantic `literal_error` at `["query","mode"]`, reported AFTER `dry_run`.
@@ -432,7 +432,7 @@ function parseDryRun(req: Request): DryRunParse {
 function parseMode(req: Request): ModeParse {
   const raw = { mode: queryValue(req, "mode") };
   const parsed = CompileModeQuery.safeParse(raw);
-  if (parsed.success) return { ok: true, value: parsed.data.mode ?? "all" };
+  if (parsed.success) return { ok: true, value: parsed.data.mode ?? DEFAULT_COMPILE_MODE };
   return {
     ok: false,
     detail: toFastApiValidationError(parsed.error, "query", raw).body.detail,

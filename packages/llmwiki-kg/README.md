@@ -284,14 +284,15 @@ log when a classifier is configured). A document whose source changed must be re
 before it is compiled again — nothing stored records which version of the text a chunk
 set was built from.
 
-`?mode=changed` compiles incrementally over the document compile ledger
+`?mode=changed` (the default) compiles incrementally over the document compile ledger
 (`public.kg_document_compiles`) and the L2 chunk extraction cache (`public.chunk_extractions`).
 An L1-unchanged document (a ledger hit) skips description synthesis and semantic assessment,
 and skips extraction when every chunk also has a usable cached raw answer (zero provider
 calls). A document with no L1 ledger hit is extracted (reusing warm chunks from L2), and still
 runs description synthesis when requested and semantic assessment even when every chunk was
 replayed from the cache — so a previously withheld document is withheld again on retry rather
-than committed. `mode=all` (the default) ignores both caches and behaves exactly as before.
+than committed. The compile default moved from `all` to `changed`: absent `mode` is incremental,
+and explicit `mode=all` (full compile) ignores both caches and behaves exactly as the old default.
 
 #### The extraction request cap
 
@@ -333,11 +334,11 @@ shapes so a plan can never be mistaken for a completion:
 ```
 
 `planned_chunks` and `planned_chat_requests` count the chunks that would be sent to the extraction
-provider: every stored chunk in `mode=all`; in `mode=changed` the L2 cache misses found by the
+provider: every stored chunk in explicit `mode=all`; in `mode=changed` (the default) the L2 cache misses found by the
 read-only preflight for every chunk, including a document the L1 ledger marks unchanged (an
 all-warm unchanged document plans `0`; missing or corrupt L2 rows plan their misses).
-`reused_chunks` counts the chunks that preflight finds warm in L2 (`0` in `mode=all`). In
-`mode=changed` the plan reads the ledger and always runs the read-only L2 preflight, writing no
+`reused_chunks` counts the chunks that preflight finds warm in L2 (`0` in explicit `mode=all`). In
+`mode=changed` (the default) the plan reads the ledger and always runs the read-only L2 preflight, writing no
 ledger row and no cache row.
 
 `would_refuse` is the cap module's own verdict — the route asks

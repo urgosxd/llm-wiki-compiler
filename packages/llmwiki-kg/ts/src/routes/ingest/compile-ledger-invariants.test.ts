@@ -187,7 +187,7 @@ test("mode all re-extracts every document and leaves every ledger row untouched"
   resetStub();
   setToolResponse(Array.from({ length: world.chunksA + world.chunksB }, () => ANSWER));
 
-  const body = await compileKgOk(app, world.stackId);
+  const body = await compileKgOk(app, world.stackId, "?mode=all");
 
   expect(toolCalls()).toBe(world.chunksA + world.chunksB);
   expect(body.documents.map((entry) => entry.status)).toEqual(["compiled", "compiled"]);

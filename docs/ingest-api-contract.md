@@ -1899,10 +1899,11 @@ route's own `CompileModeQuery` against the shared `COMPILE_MODES` constant, NOT 
 | --- | --- | --- | --- | --- | --- |
 | all §6.1 fields | — | — | — | — | `parseIngestRequest` |
 | `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `parseDryRun`, details concatenated by `readCompileRequest` |
-| `?mode` | string enum (`all` \| `changed`) | no | `all` | `literal_error` at `["query","mode"]` (`Input should be 'all' or 'changed'`), appended **after** `?dry_run` in the same `422` array | `modeValidationFailure` in `compile.ts`, using the shared `COMPILE_MODES` constant |
+| `?mode` | string enum (`all` \| `changed`) | no | `changed` | `literal_error` at `["query","mode"]` (`Input should be 'all' or 'changed'`), appended **after** `?dry_run` in the same `422` array | `modeValidationFailure` in `compile.ts`, using the shared `COMPILE_MODES` constant |
 
-`mode` selects the compile mode: `all` (the default) preserves the full extraction of every stored
-chunk; `changed` requests the incremental compile. The response body never echoes `mode`.
+`mode` selects the compile mode: `changed` (the default) requests the incremental compile; explicit
+`all` preserves the full extraction of every stored chunk. The KG compile default moved from `all`
+to `changed` (deliberate contract change). The response body never echoes `mode`.
 
 In `changed` mode the route consults the document compile ledger (`public.kg_document_compiles`) and
 the L2 chunk extraction cache (`public.chunk_extractions`, keyed by `(stack_id, content_hash,
@@ -1929,7 +1930,7 @@ and still withheld on retry — and writes its ledger row in the same commit tra
 classification, unless any chunk failed or was shape-mangled, or the compile was refused or
 withheld, none of which records a row. An L1 miss whose chunks are all warm in L2 therefore runs
 consolidation, description synthesis (when requested) and semantic assessment with zero extraction
-provider calls and records its ledger row only when the compile was not withheld. `mode=all` neither
+provider calls and records its ledger row only when the compile was not withheld. Explicit `mode=all` neither
 reads nor writes either cache and reports `reused_chunks: 0` with `extracted_chunks = chunks_read`;
 compile routes never call `chunkAndEmbed`, so there is no embedding pass to skip.
 
@@ -2001,7 +2002,7 @@ has to infer a fact from a missing key.
 | `contradiction_findings` | integer | how many contradictions it reported — and, being the count the second transaction persisted, how many of this Stack's `kg_contradiction_findings` rows this run stored or refreshed |
 | `contradiction_reason` | `"engine-unconfigured" \| "assessment-failed" \| "budget-exhausted" \| null` | why no judgement was produced; a **closed** set (`z.enum(CONTRADICTION_REASONS)`, `models.ts`) so an unknown string never reaches a client; `null` for a run that ran |
 | `contradiction_detail` | string \| null | the vendor's own failure text, or the pair-ceiling arithmetic behind the reason, kept verbatim so an operator acts on what happened; `null` when there is nothing more to say |
-| `reused_chunks` | integer | chunks whose extraction was not requested from the provider: L2 cache hits plus every stored chunk of an unchanged document the L1 ledger skipped; `0` in `mode=all` and on the unchanged-skipped body it equals `chunks_read` |
+| `reused_chunks` | integer | chunks whose extraction was not requested from the provider: L2 cache hits plus every stored chunk of an unchanged document the L1 ledger skipped; `0` in explicit `mode=all` and on the unchanged-skipped body it equals `chunks_read` |
 | `extracted_chunks` | integer | chunks for which one provider extraction call was made within a compiled or unchanged-skipped document (retries do not inflate it; a document that failed mid-compile contributes no tally); `chunks_read = reused_chunks + extracted_chunks` on every compiled and unchanged-skipped document |
 
 `budget-exhausted` is emitted only by an injected engine runtime with a zero ceiling; an
@@ -2107,8 +2108,8 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 `:71`).
 
 `planned_chunks` and `planned_chat_requests` count the chunks that would be sent to the extraction
-provider. In `mode=all` that is every stored chunk and `reused_chunks` is `0`. In `mode=changed`
-the plan reads the L1 ledger and ALWAYS runs the read-only L2 preflight
+provider. In explicit `mode=all` that is every stored chunk and `reused_chunks` is `0`. In `mode=changed`
+(the default) the plan reads the L1 ledger and ALWAYS runs the read-only L2 preflight
 (`preflightChunkExtractionsOnTransaction`), writing nothing: `planned_chunks` is the L2 cache
 misses and `reused_chunks` the cache hits for every chunk, including a document the L1 ledger
 marks unchanged — an all-warm unchanged document therefore plans `planned_chunks: 0` with
@@ -2362,8 +2363,9 @@ registered on the same ingest router beside §6.1 and §6.2
 compile route. Like that route it carries no viewer origin policy: the KG sub-app's boundary is the
 API key alone.
 
-**`?mode=`** is `all` (the default) or `changed`, parsed against the shared `COMPILE_MODES`
-constant by this route's own query check; an invalid value answers `400 invalid_request` in the
+**`?mode=`** is `changed` (the default) or `all`, parsed against the shared `COMPILE_MODES`
+constant by this route's own query check; the KG compile default moved from `all` to `changed`
+(deliberate contract change). An invalid value answers `400 invalid_request` in the
 route's `{error:{code,message}}` envelope with a message naming both accepted values, before any
 lookup, lock or provider check. The 200 body never echoes `mode`.
 
@@ -2437,14 +2439,14 @@ written):
   failed entry omits the key rather than sending it `null`. The key sits last in the declared order,
   after `error`, so every key that existed before keeps its place.
 - `reason` names the ways a document was skipped: the two read-stage answers below (after the
-  legacy heal was attempted), and `unchanged` for a `mode=changed` document the ledger marks
+  legacy heal was attempted), and `unchanged` for a `mode=changed` (the default) document the ledger marks
   unchanged. `"no_chunks"` is `readDocumentForCompile`'s `no-chunks` answer: the document has no
   stored `document_chunks` rows (an un-ingested document, or one whose empty or whitespace-only body
   persisted no chunk), and the heal found no live corpus row or no chunk in it. `"no_document_row"`
   is its `document-missing` answer, MAPPED FROM `failed` TO `skipped` with this reason: a listed live
   document always has its `stack_documents` row, so the branch is unreachable over HTTP today and
   exists for a caller holding a stale id. A `document-missing` read never attempts a heal.
-  `"unchanged"` appears only in `mode=changed`: the document compile ledger
+  `"unchanged"` appears only in `mode=changed` (the default): the document compile ledger
   (`public.kg_document_compiles`) holds a row for the same `(stack_id, document_id, model_version,
   prompt_version, ontology_version)` with the same `chunks_hash` (SHA-256 over the ordered
   `document_chunks.content_hash` values), and every chunk has a usable raw answer in
@@ -2458,10 +2460,10 @@ written):
   templates, the admission contract, the per-chunk triplet budget, the strict-schema flag and the
   Stack name) and the resolved ontology projection; changing any of them, or any chunk's content
   hash, is a cache miss that re-extracts. The skipped document keeps the graph rows its previous
-  compile wrote; `mode=all` neither reads nor writes the ledger or the chunk extraction cache.
+  compile wrote; explicit `mode=all` neither reads nor writes the ledger or the chunk extraction cache.
 - `totals` keeps exactly `documents`, `compiled`, `skipped`, `failed`, `findingsCreated`,
   `durationMs`, `reusedChunks`, `extractedChunks` and `skippedDocuments`, all present in every
-  mode (`0` in `mode=all` and on an empty Stack). `totals.skipped` stays the total across every
+  mode (`0` in explicit `mode=all` and on an empty Stack). `totals.skipped` stays the total across every
   skip reason (`no_chunks`, `no_document_row`, `unchanged`) while `skippedDocuments` counts only the
   `unchanged` subset. `reusedChunks` counts chunks whose extraction was not requested from the
   provider (L2 cache hits plus every stored chunk of an L1-skipped unchanged document) and
@@ -2470,7 +2472,7 @@ written):
   mid-compile contributes no tally, so its chunks are not counted); both come from the compile
   seam's `ProcessedIngest.cache` tally, and `chunks_read = reusedChunks + extractedChunks` for
   every compiled or unchanged-skipped document.
-  In `mode=all`, `reusedChunks` and `skippedDocuments` are `0` and `extractedChunks` is the chunks
+  In explicit `mode=all`, `reusedChunks` and `skippedDocuments` are `0` and `extractedChunks` is the chunks
   extracted.
 - A Stack with zero live `stack_documents` rows answers `200` with `documents: []` and every counter
   at `0` — there is no separate empty-stack mode and no per-document error.

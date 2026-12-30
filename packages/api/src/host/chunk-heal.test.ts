@@ -17,6 +17,12 @@
  * With no live corpus row there is nothing to heal from, and BOTH routes must say so in their own
  * unchanged language: `compile-kg` skips with `reason:'no_chunks'`, and the document compile keeps
  * its 409 prose `detail` body.
+ *
+ * ## Why the second compile is a default-changed one
+ *
+ * The KG compile default `mode` is `changed`: a second `compile-kg` of the healed document skips it
+ * as `unchanged` with zero extraction calls, and the per-document compile answers the zero-counter
+ * unchanged body — both leaving the single healed chunk row set intact.
  */
 import "../../../../test/dimensions/kg-runtime-provider-env.js";
 
@@ -174,10 +180,22 @@ it("chunk-heal: keeps one row set across a second compile-kg and doc compile", a
 
   const second = await wire.compileKg(world, LEDGER_API_KEY);
   expect(second.status).toBe(200);
-  expect(entriesOf(second).map((entry) => entry["status"])).toEqual(["compiled"]);
+  expect(entriesOf(second).map((entry) => [entry["status"], entry["reason"]])).toEqual([
+    ["skipped", "unchanged"],
+  ]);
+  expect(second.body["totals"]).toMatchObject({
+    reusedChunks: ingested.length,
+    extractedChunks: 0,
+    skippedDocuments: 1,
+  });
   expect(await persistedChunksOf(world.stackId, documentId)).toEqual(healed);
 
   const single = await wire.compileDocument(world, documentId, LEDGER_API_KEY);
   expect(single.status).toBe(200);
+  expect(single.body).toMatchObject({
+    chunks_read: ingested.length,
+    reused_chunks: ingested.length,
+    extracted_chunks: 0,
+  });
   expect(await persistedChunksOf(world.stackId, documentId)).toEqual(healed);
 }, 180_000);

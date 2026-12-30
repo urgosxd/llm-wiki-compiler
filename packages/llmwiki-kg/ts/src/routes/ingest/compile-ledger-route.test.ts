@@ -168,7 +168,7 @@ test("re-extracts when the Stack's ontology declaration changes between changed 
 
 test("mode all writes no ledger row and still extracts on every run", async () => {
   const { stackId, documentId } = await seededCompileDocument(app, BODY);
-  const first = await compileWithAnswer(stackId, "");
+  const first = await compileWithAnswer(stackId, "?mode=all");
   expect(first.documents[0]?.status).toBe("compiled");
   expect(toolCalls()).toBe(1);
   expect(await documentLedgerRows(stackId, documentId)).toEqual([]);

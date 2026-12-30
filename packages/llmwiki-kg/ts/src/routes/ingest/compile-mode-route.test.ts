@@ -1,9 +1,9 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-mode-route.test.ts
  * @description The `mode` query contract on both compile routes (S2): absent, `all` and `changed`
- * are accepted with today's body shape, an invalid mode answers the whole-stack route's `400
- * invalid_request` envelope and the document route's `422 literal_error` at `["query","mode"]`
- * after `dry_run`, and no refused request writes anything.
+ * are accepted with today's body shape (absent resolves to the default `changed`), an invalid mode
+ * answers the whole-stack route's `400 invalid_request` envelope and the document route's `422
+ * literal_error` at `["query","mode"]` after `dry_run`, and no refused request writes anything.
  */
 import "../../core/extraction-provider-env.js";
 
@@ -22,7 +22,9 @@ import {
 import {
   COMPILE_FIXTURE_ANSWER as ANSWER,
   COMPILE_FIXTURE_BODY as BODY,
+  compileKgOk,
   compileKgUrl,
+  resetStub,
   seededCompileDocument,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
@@ -74,6 +76,25 @@ test("answers 400 invalid_request for an unknown mode on the whole-stack route a
   expect(response.body.error.message).toContain("changed");
   expect(await stackSnapshot(stackId)).toEqual(before);
   expect(toolCalls()).toBe(0);
+});
+
+test("treats an absent mode as changed on a warm document and explicit all re-extracts it", async () => {
+  const { stackId } = await seededCompileDocument(app);
+  setToolResponse([ANSWER]);
+  await compileKgOk(app, stackId);
+  resetStub();
+
+  const absent = await compileKgOk(app, stackId);
+  expect(absent.documents.map((entry) => [entry["status"], entry["reason"]])).toEqual([
+    ["skipped", "unchanged"],
+  ]);
+  expect(toolCalls()).toBe(0);
+
+  resetStub();
+  setToolResponse([ANSWER]);
+  const all = await compileKgOk(app, stackId, "?mode=all");
+  expect(all.documents.map((entry) => entry["status"])).toEqual(["compiled"]);
+  expect(toolCalls()).toBe(1);
 });
 
 test("accepts absent, all and changed modes on the document route with no mode in the body", async () => {

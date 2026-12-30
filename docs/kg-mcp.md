@@ -1703,10 +1703,11 @@ the string `all` or `changed`: a non-string answers `Error: 'mode' must be a str
 other string answers `Error: 'mode' must be one of all, changed.` as an `isError` result before
 either route is called.
 
-**`mode` selects `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly
-as today: `all` re-extracts every chunk of every live document the branch compiles and neither
-reads nor writes the document compile ledger or the L2 chunk extraction cache
-(`public.chunk_extractions`). `changed` requests the incremental compile: an L1-unchanged document
+**`mode` selects `changed` (the default) or `all` on BOTH branches.** The KG default moved from
+`all` to `changed` (deliberate contract change): absent `mode` behaves as `changed`, the incremental
+compile. Explicit `all` is the full compile: it re-extracts every chunk of every live document the
+branch compiles and neither reads nor writes the document compile ledger or the L2 chunk extraction
+cache (`public.chunk_extractions`). `changed`: an L1-unchanged document
 whose stored chunk state and `(model_version, prompt_version, ontology_version)` tuple match its
 ledger row skips description synthesis and semantic assessment; when its chunks also all have a
 usable cached raw answer it skips extraction too (zero provider calls), re-folds the cached answers

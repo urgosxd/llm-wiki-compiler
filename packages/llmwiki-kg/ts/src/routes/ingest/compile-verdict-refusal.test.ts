@@ -90,13 +90,13 @@ import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   buildApp,
   committedCycle,
-  compiled,
   cycleWorld,
   FINDING_ID,
   namedFindingId,
   realFindings,
   SECOND_ANSWER,
 } from "./compile-verdict-refusal-fixtures.js";
+import { compileAndReset } from "./ingest-compile-helpers.js";
 
 useDomainPrefix("verdict");
 
@@ -267,7 +267,8 @@ describe.skipIf(skipReason !== false)("the refusal terminates: the token it name
     // 4. The SAME document, through the SAME app, over the SAME graph: it ingests now, and its rows
     //    land. This is the gate's own verdict showing the accepted finding is gone from its read —
     //    the production read is what folded `proceed` out of a Stack that still holds the cycle.
-    const admitted = await compiled(app, world.stackId, world.documentId, SECOND_ANSWER);
+    const admitted = await compileAndReset(app, world.stackId, world.documentId,
+      SECOND_ANSWER, "?ontology_contract=open&mode=all");
     expect(admitted.status).toBe(200);
     const after = await stackFingerprint(world.stackId);
     expect(admitted.body.entities_extracted).toBeGreaterThan(0);

@@ -26,6 +26,7 @@ import {
   useDomainPrefix,
 } from "../ingest-harness.js";
 import {
+  clearIncrementalState,
   compileKgOk,
   declareStackOntology,
   ingestStored,
@@ -83,6 +84,7 @@ it.skipIf(skipReason !== false)(
     resetStub();
     setToolResponse([ANSWER_A, ANSWER_B]);
     const httpBody = await compileKgOk(app, stackId);
+    await clearIncrementalState(stackId);
     resetStub();
     setToolResponse([ANSWER_A, ANSWER_B]);
     const answer = await callCompileKg(stackId);

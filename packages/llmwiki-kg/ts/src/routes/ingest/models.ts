@@ -294,14 +294,25 @@ export const INGEST_CONTRACTS = ["open", "strict", "persist"] as const;
 /**
  * The two compile modes shared by BOTH compile routes.
  *
- * `all` is the default and keeps today's behaviour of extracting every chunk. `changed` opts into
- * the incremental compile. Each route parses its own query against this one constant, and neither
- * extends the shared {@link CompileQuery}.
+ * `changed` is the default (see {@link DEFAULT_COMPILE_MODE}): it requests the incremental compile,
+ * reusing the document compile ledger and the L2 chunk extraction cache. `all` opts into the full
+ * compile and re-extracts every stored chunk. The order is the pinned error-message order
+ * (`all, changed`) and is deliberately NOT the default order.
  */
 export const COMPILE_MODES = ["all", "changed"] as const;
 
 /** One compile mode. */
 export type CompileMode = (typeof COMPILE_MODES)[number];
+
+/**
+ * The compile mode a request that names none resolves to on BOTH compile routes and in MCP
+ * `compile_kg`.
+ *
+ * Deliberately `changed`: absent `mode` used to mean `all` and the default moved to `changed`
+ * (deliberate contract change), so a repeat compile of an unchanged document costs no provider
+ * call. `all` stays available as the explicit full-compile opt-in.
+ */
+export const DEFAULT_COMPILE_MODE: CompileMode = "changed";
 
 /**
  * Query-parameter validator for `ontology_contract`.

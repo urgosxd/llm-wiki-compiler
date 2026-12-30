@@ -2,8 +2,8 @@
  * @file packages/llmwiki-kg/ts/src/mcp/compile-kg-mode.test.ts
  * @description `compile_kg`'s `mode` argument contract (S2): the strict handler guards refuse a
  * non-string and an unknown value in the established sentence idioms before any route runs, both
- * branches match the HTTP route for the same mode, absent mode keeps today's behaviour, and mode
- * is never echoed in a response body.
+ * branches match the HTTP route for the same mode, absent mode defaults to `changed` (a warm
+ * unchanged document answers zero extraction calls), and mode is never echoed in a response body.
  */
 import "../core/extraction-provider-env.js";
 
@@ -27,6 +27,7 @@ import {
   useDomainPrefix,
 } from "../routes/ingest-harness.js";
 import {
+  chunkRowsOf,
   clearIncrementalState,
   compileKgOk,
   compileKgUrl,
@@ -139,19 +140,39 @@ test("mode on the documentId branch matches the HTTP route for the same query", 
   }
 });
 
-test("preserves absent mode on both branches", async () => {
-  const { stackId, documentId } = await seededCompileDocument(app);
-  resetStub();
+test("absent mode defaults to changed on the stack-level branch", async () => {
+  const { stackId } = await seededCompileDocument(app);
   setToolResponse([ANSWER]);
-  const httpStack = await compileKgOk(app, stackId);
-  expectStackKgParity(await mcpWithAnswer({ stackId }), httpStack);
+  await compileKgOk(app, stackId);
+  resetStub();
 
+  const httpStack = await compileKgOk(app, stackId);
+  expect(httpStack.documents.map((entry) => [entry["status"], entry["reason"]])).toEqual([
+    ["skipped", "unchanged"],
+  ]);
+  expect(toolCalls()).toBe(0);
+  expectStackKgParity(await mcpWithAnswer({ stackId }), httpStack);
+  expect(toolCalls()).toBe(0);
+});
+
+test("absent mode defaults to changed on the documentId branch", async () => {
+  const { stackId, documentId } = await seededCompileDocument(app);
+  const chunks = (await chunkRowsOf(stackId, documentId)).length;
+  setToolResponse(Array.from({ length: chunks }, () => ANSWER));
+  await request(app).post(compileUrl(stackId, documentId)).expect(200);
   resetStub();
-  setToolResponse([ANSWER]);
+
   const httpDocument = await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  expect(httpDocument.body).toMatchObject({
+    extracted_chunks: 0,
+    reused_chunks: chunks,
+    entities_extracted: 0,
+  });
+  expect(toolCalls()).toBe(0);
   const documentAnswer = await mcpWithAnswer({ stackId, documentId });
   expect(documentAnswer.isError).toBe(false);
   expect(JSON.parse(documentAnswer.text)).toEqual(httpDocument.body);
+  expect(toolCalls()).toBe(0);
 });
 
 test("accepts mode with dryRun on the document branch without echoing it", async () => {

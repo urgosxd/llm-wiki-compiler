@@ -4,7 +4,8 @@
  * `POST /api/ingest` whose extracted claims form a real contradiction, compiled through
  * `POST /stacks/:stackId/compile-kg` — both `compiled`, `totals.findingsCreated` at least one
  * PERSISTED finding from the real contradiction engine — and then one document through
- * `POST /stacks/:stackId/documents/:doc_id/compile` answering 200.
+ * `POST /stacks/:stackId/documents/:doc_id/compile` answering 200 with the default `changed`
+ * mode's zero-extraction unchanged body (the compile-kg run warmed its L1 ledger and L2 cache).
  *
  * ## Why the finding is real and not a counter stub
  *
@@ -145,9 +146,16 @@ describe("compile-kg over two really ingested contradicting documents", () => {
     expect(await storedFindingCount(world.stackId)).toBeGreaterThanOrEqual(1);
     disableEngine();
     const documentId = (await liveDocumentIds(world.stackId))[0] ?? "";
-    await armExtraction(queue(DELETION_ANSWER, 4));
     const single = await wire.compileDocument(world, documentId, LEDGER_API_KEY);
     expect(single.status).toBe(200);
-    expect(single.body["relationships_written"]).toBeGreaterThanOrEqual(1);
+    expect(single.body).toMatchObject({
+      extracted_chunks: 0,
+      entities_extracted: 0,
+      relationships_extracted: 0,
+      relationships_written: 0,
+      extraction_pending: false,
+    });
+    expect(single.body["reused_chunks"]).toBe(single.body["chunks_read"]);
+    expect(single.body["chunks_read"]).toBeGreaterThanOrEqual(1);
   }, 300_000);
 });

@@ -95,17 +95,13 @@ test("answers a zero-counter CompileResultDto for an unchanged document in chang
 
 test("mode all on the document route writes no ledger row and extracts on every run", async () => {
   const { stackId, documentId } = await seededCompileDocument(app, BODY);
-  setToolResponse([ANSWER]);
-  await compileDocumentOk(app, stackId, documentId);
-  expect(toolCalls()).toBe(1);
-  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
-  resetStub();
-  setToolResponse([ANSWER]);
-
-  await compileDocumentOk(app, stackId, documentId, "?mode=all");
-
-  expect(toolCalls()).toBe(1);
-  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
+  for (const run of [1, 2]) {
+    resetStub();
+    setToolResponse([ANSWER]);
+    await compileDocumentOk(app, stackId, documentId, "?mode=all");
+    expect(toolCalls(), `run ${String(run)}`).toBe(1);
+    expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
+  }
 });
 
 test("records no ledger row when the compile is withheld by a grave contradiction", async () => {
