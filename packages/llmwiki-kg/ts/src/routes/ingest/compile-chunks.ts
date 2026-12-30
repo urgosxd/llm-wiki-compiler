@@ -145,8 +145,10 @@ import type { ClassificationStage, CommitOutcome } from "./compile-stages.js";
 import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import { refuseUnlessClear } from "./verdict-gate.js";
 import type { FindingReader, VerdictOutcome } from "./verdict-gate.js";
+import type { ChunkExtractionCacheSettings, ChunkExtractionRunReport } from "../../core/chunk-extraction-cache.js";
+import { contradictionOutcomeFor, extractionOptionsFor, isCleanForLedger, shouldSynthesizeWithCache, skippedAssessmentForCache, type ContradictionSkipped } from "../../core/chunk-extraction-cache-compile.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
-import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from "../../core/graph-extraction.js";
+import type { ExtractionContract, ExtractionOutcome } from "../../core/graph-extraction.js";
 import { deriveIdentityKey } from "../../core/identity/key.js";
 import { resolveIdentities } from "../../core/identity/resolve.js";
 import type { KnownIdentity } from "../../core/identity/types.js";
@@ -222,7 +224,8 @@ const PENDING_STATE = "pending";
  */
 export type ContradictionOutcome =
   | (ContradictionAssessedFindings & PersistedContradictionFindings)
-  | ContradictionNotAssessed;
+  | ContradictionNotAssessed
+  | ContradictionSkipped;
 
 /**
  * The fields of a chunk one run actually reads.
@@ -272,6 +275,8 @@ export interface ProcessedIngest {
   readonly extractionAudit?: ExtractionAudit;
   /** Absent when the run kept nothing outside the catalog and capped nothing. */
   readonly openAudit?: OpenAudit;
+  /** Present only when the L2 chunk cache was injected: reused versus extracted chunk count. */
+  readonly cache?: ChunkExtractionRunReport;
 }
 
 /** Everything the candidate write hands to the classifier, and what the audit needs. */
@@ -338,17 +343,15 @@ export interface CompileChunksRequest<TCommitted> {
    * describe it — the compile route writes its audit blob and builds its payload
    * there.
    */
-  readonly commitWith: (
-    tx: Database,
-    prepared: PreparedIngest,
-    classification: ClassificationAudit,
-  ) => Promise<TCommitted>;
+  readonly commitWith: (tx: Database, prepared: PreparedIngest, classification: ClassificationAudit) => Promise<TCommitted>;
   /**
    * The caller's ledger write, run INSIDE tx2 after the decisions and findings persisted, and only
    * when the run was not withheld by a grave contradiction — so a refused, failed or withheld
    * compile never records a ledger row.
    */
   readonly recordLedger?: (tx: Database) => Promise<void>;
+  /** Opt-in L2 chunk extraction cache, injected from the route layer in `mode:"changed"`. */
+  readonly chunkCache?: ChunkExtractionCacheSettings;
 }
 
 /** What one compile run produced, including whatever the caller's last step returned. */
@@ -412,7 +415,8 @@ export async function compileChunks<TCommitted>(
   const engine = request.contradictions ?? contradictionRuntime();
   // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
   // here, and none may be: the gate now needs what this produced, so it runs first.
-  const processed = await extractAndSynthesize(params, chunks, input.document);
+  const processed = await extractAndSynthesize(params, chunks, input.document, request.chunkCache);
+  const skipAssessment = skippedAssessmentForCache(processed.cache);
   // ONE call into the lint layer. `core/lint/compile-lint.ts` owns the three phases below AND the
   // transaction boundaries they run in, which is what makes this seam a caller of the linter
   // instead of the thing that orchestrates it: the write and the DETERMINISTIC verdict share tx1,
@@ -428,13 +432,14 @@ export async function compileChunks<TCommitted>(
     write: (tx) => prepareIngest(tx, { params, input }, processed),
     refuse: (verdict) => refuseUnlessClear(verdict, params.stackId, params.docId),
     changeOf: (prepared) => graphChangeFromCompile(prepared, params.stackId),
-    assess: (prepared) => assessmentDeps(prepared, run, engine),
+    assess: (prepared) => assessmentDeps(prepared, run, skipAssessment ? undefined : engine),
     between: (prepared) => classifyStage(prepared, classification),
     persist: async (tx, phases) => {
       const outcome = await commitStage(tx, phases, commitWith);
       const run: ContradictionOutcome = phases.assessment.kind === "assessed"
         ? { ...phases.assessment, ...outcome.stored } : phases.assessment;
-      if (request.recordLedger !== undefined &&
+      const clean = isCleanForLedger(processed.extraction);
+      if (request.recordLedger !== undefined && clean &&
           withheldCompileRefusal(params.stackId, run) === undefined) {
         await request.recordLedger(tx);
       }
@@ -443,8 +448,7 @@ export async function compileChunks<TCommitted>(
   });
   const { prepared, verdict, assessment } = linted;
   const { committed, stored } = linted.persisted;
-  const contradictions: ContradictionOutcome =
-    assessment.kind === "assessed" ? { ...assessment, ...stored } : assessment;
+  const contradictions = contradictionOutcomeFor(skipAssessment, assessment, stored);
   return { prepared, classification: linted.between.report, committed, verdict, contradictions };
 }
 
@@ -494,6 +498,7 @@ async function extractAndSynthesize(
   params: IngestParams,
   chunks: readonly CompileChunk[],
   document: DocumentRow,
+  chunkCache?: ChunkExtractionCacheSettings,
 ): Promise<ProcessedIngest> {
   // ONE resolution of the Stack's declaration feeds every consumer below: the extractor,
   // the admission filter and the audit's `declared` flag, so they cannot disagree.
@@ -503,13 +508,14 @@ async function extractAndSynthesize(
     extractionChunks(chunks),
     document.stack_name,
     resolved.ontology,
-    extractionOptions(contract),
+    extractionOptionsFor(contract, chunkCache),
   );
   // Admission is applied HERE, on what the extraction produced, rather than in the
   // extractor: the contract is a property of this request, and this is the seam that
   // turns an extraction into this document's rows.
   const extraction = admittedExtraction(extracted, contract);
-  const shouldSynthesize = params.synthesizeDescriptions ?? document.stack_synthesize_default;
+  const requestedSynthesis = params.synthesizeDescriptions ?? document.stack_synthesize_default;
+  const shouldSynthesize = shouldSynthesizeWithCache(requestedSynthesis, extracted.cache);
   if (shouldSynthesize) {
     await synthesizeEntityDescriptions(extraction, extractionChunks(chunks));
   }
@@ -523,6 +529,7 @@ async function extractAndSynthesize(
     antisymmetricRelationshipTypes: resolved.ontology.antisymmetricRelationshipTypes,
     ...(extractionAudit === undefined ? {} : { extractionAudit }),
     ...(openAudit === undefined ? {} : { openAudit }),
+    ...(extracted.cache === undefined ? {} : { cache: extracted.cache }),
   };
 }
 
@@ -583,22 +590,6 @@ export function admittedExtraction(
       (relationship) => relationship.ontologyVerdict !== "rejected",
     ),
   };
-}
-
-/**
- * The admission contract one run asks the extractor for.
- *
- * The value arrives RESOLVED from {@link resolveOntologyContract}: an explicit
- * `ontology_contract` is taken as given, and an absent one is `open` for a Stack that
- * declared an ontology and `strict` for one that declared none. Both the extractor and
- * the admission seam read this one value, so the schema the model is shown and the filter
- * its answer passes through cannot disagree.
- *
- * @param contract - The resolved contract for this run.
- * @returns The extraction options for this run.
- */
-function extractionOptions(contract: ExtractionContract): ExtractionOptions {
-  return Object.freeze({ contract });
 }
 
 /** The key an existing identity holds for the raw name derivation, when one matches (D3). */

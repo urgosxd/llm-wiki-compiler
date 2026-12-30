@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
 import type { Sql } from "postgres";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createSuiteDatabase, type SuiteDatabase } from "../fixtures/per-run-database.js";
 
@@ -301,4 +301,58 @@ export function expectSameCatalog(
     ];
   });
   expect({ sides, divergences }).toEqual({ sides, divergences: [] });
+}
+
+/** One suite's tables catalogued against the shared dropped-and-recreated database pool. */
+export interface MirrorRun {
+  readonly tableId: string;
+  readonly suites: SuiteDatabase[];
+  oneTable(label: string, copy: string): Promise<TableCatalog>;
+  dropAll(): Promise<void>;
+}
+
+/**
+ * Build the per-suite catalog runner for ONE mirrored relation.
+ *
+ * @param table - The unqualified relation name (`public.<table>` is compared).
+ * @returns A runner whose minted databases are dropped by `dropAll`.
+ */
+export function mirrorRun(table: string): MirrorRun {
+  const suites: SuiteDatabase[] = [];
+  const id = tableId(table);
+  return {
+    tableId: id,
+    suites,
+    async oneTable(label, copy) {
+      const catalogs = await catalogFromCopy(label, copy, [table], suites);
+      return catalogs[table];
+    },
+    async dropAll() {
+      for (const suite of suites) await suite.drop();
+    },
+  };
+}
+
+/** The three catalogs every mirror parity suite compares. */
+export interface MirrorParityCatalogs {
+  readonly mirror: TableCatalog;
+  readonly migrated: TableCatalog;
+  readonly reformatted: TableCatalog;
+}
+
+/**
+ * Registers the two shared parity cases: the migration copy and a reformatted migration must
+ * each produce the schema mirror's catalog.
+ *
+ * @param catalogs - Getter for the catalogs loaded in `beforeAll`.
+ */
+export function describeMirrorParity(catalogs: () => MirrorParityCatalogs): void {
+  it("has the same catalog objects whichever copy created it", () => {
+    const { mirror, migrated } = catalogs();
+    expectSameCatalog(migrated, mirror, "the migration copy vs the schema mirror");
+  });
+  it("is compared structurally: reformatting the migration changes no catalog object", () => {
+    const { mirror, reformatted } = catalogs();
+    expectSameCatalog(reformatted, mirror, "a reformatted migration vs the schema mirror");
+  });
 }

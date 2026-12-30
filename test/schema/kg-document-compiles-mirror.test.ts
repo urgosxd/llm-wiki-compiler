@@ -21,7 +21,6 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { SuiteDatabase } from "../fixtures/per-run-database.js";
 import { testDatabaseUrl } from "../fixtures/test-database.js";
 import * as mirrorHarness from "./mirror-harness.js";
 
@@ -31,25 +30,8 @@ const MIGRATION = "packages/llmwiki-kg/db/migration_kg_document_compiles.sql";
 
 /** The one compared relation and its schema-qualified name. */
 const TABLE = "kg_document_compiles";
-const TABLE_ID = mirrorHarness.tableId(TABLE);
-
-/** Every database this suite minted, so teardown drops exactly those. */
-const suites: SuiteDatabase[] = [];
-
-/**
- * Catalogs the ledger after one copy created it.
- *
- * @param label - Suite-database label, for the failure text if provisioning fails.
- * @param copy - SQL to apply after the drop.
- * @returns The ledger's catalog.
- */
-async function oneTable(
-  label: string,
-  copy: string,
-): Promise<mirrorHarness.TableCatalog> {
-  const catalogs = await mirrorHarness.catalogFromCopy(label, copy, [TABLE], suites);
-  return catalogs[TABLE];
-}
+const run = mirrorHarness.mirrorRun(TABLE);
+const TABLE_ID = run.tableId;
 
 let mirror: mirrorHarness.TableCatalog;
 let migrated: mirrorHarness.TableCatalog;
@@ -57,14 +39,14 @@ let reformattedCatalog: mirrorHarness.TableCatalog;
 
 beforeAll(async () => {
   testDatabaseUrl();
-  mirror = await oneTable("kg-compiles-mirror", await mirrorHarness.sqlText(SCHEMA));
+  mirror = await run.oneTable("kg-compiles-mirror", await mirrorHarness.sqlText(SCHEMA));
   const upgrade = await mirrorHarness.sqlText(MIGRATION);
-  migrated = await oneTable("kg-compiles-migration", upgrade);
-  reformattedCatalog = await oneTable("kg-compiles-reformatted", mirrorHarness.reformatted(upgrade));
+  migrated = await run.oneTable("kg-compiles-migration", upgrade);
+  reformattedCatalog = await run.oneTable("kg-compiles-reformatted", mirrorHarness.reformatted(upgrade));
 }, 180_000);
 
 afterAll(async () => {
-  for (const suite of suites) await suite.drop();
+  await run.dropAll();
 }, 60_000);
 
 describe(`${TABLE}, declared in schema.sql and in its migration`, () => {
@@ -75,15 +57,9 @@ describe(`${TABLE}, declared in schema.sql and in its migration`, () => {
     expect(migrated.columns.length).toBeGreaterThan(0);
   });
 
-  it("has the same catalog objects whichever copy created it", () => {
-    mirrorHarness.expectSameCatalog(migrated, mirror, "the migration copy vs the schema mirror");
-  });
-
-  it("is compared structurally: reformatting the migration changes no catalog object", () => {
-    mirrorHarness.expectSameCatalog(
-      reformattedCatalog,
-      mirror,
-      "a reformatted migration vs the schema mirror",
-    );
-  });
+  mirrorHarness.describeMirrorParity(() => ({
+    mirror,
+    migrated,
+    reformatted: reformattedCatalog,
+  }));
 });

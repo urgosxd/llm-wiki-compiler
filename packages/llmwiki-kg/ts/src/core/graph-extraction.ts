@@ -37,42 +37,25 @@
  * Nothing is filtered by it: the triplet still travels `rejectTriplet`.
  */
 
-import { callTool } from "./llm_clients.js";
+import type {
+  ChunkExtractionCacheSettings,
+  ChunkExtractionRunReport,
+} from "./chunk-extraction-cache.js";
+import {
+  chunkOutputWithCache,
+  type ChunkOutput,
+} from "./chunk-extraction-cache-replay.js";
 import { extractionModel } from "./llm/endpoints.js";
-import { ProviderUnavailableError, withProviderRetry } from "./llm/retry.js";
-import { countSchemaViolations } from "./llm/schema-validation.js";
-import { strictSchemaEnabled } from "./llm/strict-policy.js";
-import {
-  buildExtractionPrompt,
-  buildOpenExtractionPrompt,
-  buildOpenToolSchema,
-  buildToolSchema,
-  type ToolSchema,
-  type TripletBudgetOptions,
-  type TripletTruncation,
-} from "./graph-prompt.js";
-import {
-  isShapeMangled,
-  parseStandaloneEntities,
-  parseTriplets,
-  type StandaloneEntity,
-  type Triplet,
-} from "./graph-parse.js";
-import {
-  admitStandaloneEntities,
-  parseTripletsWithOntology,
-  type ClassifiedEndpoint,
-  type Ontology,
-  type OntologyClassification,
-  type RejectedTriplet,
-  type RejectedTripletDetail,
+import { ProviderUnavailableError } from "./llm/retry.js";
+import type { TripletBudgetOptions, TripletTruncation } from "./graph-prompt.js";
+import type { Triplet } from "./graph-parse.js";
+import type {
+  ClassifiedEndpoint,
+  Ontology,
+  OntologyClassification,
+  RejectedTriplet,
 } from "./ontology.js";
-import {
-  OpenAdmissionError,
-  admitOpenTriplets,
-  type CatalogMismatch,
-  type OpenRejection,
-} from "./open-admission.js";
+import type { CatalogMismatch, OpenRejection } from "./open-admission.js";
 import {
   EXTRACTED_CONFIDENCE,
   EXTRACTION_PIPELINE,
@@ -142,6 +125,8 @@ export interface ExtractionOutcome
     OpenExtractionReport {
   readonly entities: ClassifiedEntity[];
   readonly relationships: ClassifiedRelationship[];
+  /** Present only when a chunk cache was injected: how many chunks were reused or extracted. */
+  readonly cache?: ChunkExtractionRunReport;
 }
 
 /**
@@ -166,240 +151,11 @@ export interface ExtractionOptions extends TripletBudgetOptions {
    * oracle-parity behaviour.
    */
   readonly contract?: ExtractionContract;
-}
-
-/** What one open chunk contributed beyond the legacy triplets and entities. */
-interface OpenChunkExtras {
-  readonly outsideCatalog: readonly CatalogMismatch[];
-  readonly rejections: readonly OpenRejection[];
-  readonly truncation: TripletTruncation | undefined;
-}
-
-/** What one chunk contributed: admitted triplets, what was dropped, and nodes. */
-interface ChunkOutput {
-  readonly triplets: readonly Triplet[];
-  readonly rejected: readonly RejectedTriplet[];
-  readonly standalone: readonly StandaloneEntity[];
   /**
-   * The rejected triplets of this chunk, paired with the rows they must produce.
-   *
-   * Empty on the open contract, which refuses nothing for the declaration's sake, and
-   * empty on a run without an ontology. Present so the fold can write what the verdict
-   * decided instead of counting it and discarding it (S1). The endpoints of these
-   * triplets travel inside them, each with its own class, so there is no second channel
-   * for the same nodes that could disagree with this one.
+   * Opt-in L2 chunk extraction cache. Absent keeps today's path untouched: no cache reads,
+   * no cache writes and no `cache` report on the result.
    */
-  readonly rejectedDetails: readonly RejectedTripletDetail[];
-  /**
-   * Type positions the returned payload put outside the schema's `enum`s.
-   *
-   * Not a fourth outcome: the chunk answers like any other, and its triplets are
-   * handled exactly as they always were. This is a diagnostic ABOUT the answer,
-   * and it exists because on a provider that treats the schema's `enum` as a hint
-   * the model's non-compliance used to be invisible — it read like a legitimate
-   * type the model chose.
-   *
-   * Always 0 when the provider enforces the schema (`strict: true`), and always 0
-   * on a run with no ontology, which has no `enum` to fall outside of.
-   */
-  readonly schemaViolations: number;
-  /**
-   * Whether the provider answered with no usable envelope at all.
-   *
-   * The third outcome, and the one that used to be invisible: a response that is
-   * non-blank but exposes neither a `triplets` array nor an `entities` array
-   * yields zero of both, exactly like prose with nothing to extract in it.
-   * Always `false` when {@link failure} is set: the provider never answered, so
-   * there is no shape to judge, and reporting both would double-count one chunk.
-   */
-  readonly shapeMangled: boolean;
-  /**
-   * Why this chunk produced nothing, or `undefined` when it answered.
-   *
-   * Separate from "returned zero triplets", which is a legitimate answer a model
-   * gives for prose with no facts in it. Collapsing the two is what made an
-   * outage look like a thin corpus. The error itself is carried, not just a flag,
-   * because the caller that decides an outage is fatal has to report WHY.
-   */
-  readonly failure?: unknown;
-  /** What only an open run reports; absent on a strict run, whose shape is unchanged. */
-  readonly open?: OpenChunkExtras;
-}
-
-/** An answer carrying either a result or the reason there is none. */
-function emptyOutput(failure?: unknown): ChunkOutput {
-  return {
-    triplets: [],
-    rejected: [],
-    standalone: [],
-    rejectedDetails: [],
-    // A chunk that never got an answer is a failure, not a mangled shape.
-    shapeMangled: false,
-    // And not a schema violation either: there is no payload to judge.
-    schemaViolations: 0,
-    ...(failure === undefined ? {} : { failure }),
-  };
-}
-
-/**
- * Asks the model for one chunk's triplets, retrying a transient failure.
- *
- * The retry wrapper is the first half of the fix for a silent empty graph: one
- * transient response must not cost a chunk. The `catch` is the second half — it
- * marks the chunk as failed rather than reporting an empty contribution, so
- * `extractGraphFromChunks` can tell an outage from a document with no facts.
- *
- * A permanent failure (a bad credential) is not retried by the policy and lands
- * here immediately, which is correct: the answer would not change.
- */
-async function chunkTriplets(
-  chunk: ChunkResult,
-  stackName: string,
-  ontology: Ontology | undefined,
-  options: ExtractionOptions,
-): Promise<ChunkOutput> {
-  // A negative guard, not a switch: only `open` leaves the enforcing path. `persist`
-  // deliberately falls through here — it enforces the declaration like `strict` does,
-  // and its refused rows travel on so both classes are stored with their reason.
-  if (options.contract === "open" && ontology !== undefined) {
-    return openChunkTriplets(chunk, stackName, ontology, options);
-  }
-  const prompt = buildExtractionPrompt(chunk.content, chunk.chunkIndex, stackName, ontology);
-  // Built once, outside the retry: every attempt advertises the same schema, and
-  // the client-side validator reads its `enum`s from this very object, so the
-  // schema checked here is the one the model was shown.
-  const schema = buildToolSchema(ontology);
-  try {
-    const argumentsJson = await withProviderRetry(() => callTool(prompt, schema));
-    const standalone = standaloneFor(argumentsJson, ontology);
-    const shapeMangled = isShapeMangled(argumentsJson);
-    const schemaViolations = advisoryViolations(argumentsJson, schema, ontology);
-    if (ontology === undefined) {
-      return {
-        triplets: parseTriplets(argumentsJson),
-        rejected: [],
-        standalone,
-        rejectedDetails: [],
-        shapeMangled,
-        schemaViolations,
-      };
-    }
-    const parsed = parseTripletsWithOntology(argumentsJson, ontology);
-    return {
-      triplets: parsed.triplets,
-      rejected: parsed.rejected,
-      standalone,
-      // The triplets travel on so their EDGE becomes a row too, and their endpoints'
-      // classes travel with them.
-      rejectedDetails: parsed.rejectedTriplets,
-      shapeMangled,
-      schemaViolations,
-    };
-  } catch (error) {
-    // The retries are spent. Report WHY the chunk produced nothing; whether that
-    // is fatal is decided by the caller, the only place that knows how many
-    // chunks succeeded.
-    return emptyOutput(error);
-  }
-}
-
-/**
- * Asks the model for one chunk's answer under the OPEN contract.
- *
- * Three differences from the strict path above, and nothing else:
- *
- * 1. the prompt and the tool schema offer the catalog as orientation
- *    ({@link buildOpenExtractionPrompt}, {@link buildOpenToolSchema}), so the model
- *    is never told a type it proposes is illegal;
- * 2. admission keeps every structurally valid candidate and reports what the
- *    catalog does not name instead of dropping it ({@link admitOpenTriplets});
- * 3. the per-chunk budget's truncation record travels with the answer instead of
- *    being discarded, because a capped answer must be legible as capped (S9).
- *
- * `schemaViolations` is 0 by construction: the open schema declares no `enum` for
- * a type position to fall outside of. That is not a missing counter — it is the
- * same reason `advisoryViolations` returns 0 when no ontology is supplied.
- *
- * `OpenAdmissionError` is rethrown rather than absorbed: it means this module and
- * the oracle-parity parser disagreed about an answer, which is a bug here and must
- * not be laundered into "the provider failed for this chunk".
- */
-async function openChunkTriplets(
-  chunk: ChunkResult,
-  stackName: string,
-  ontology: Ontology,
-  options: ExtractionOptions,
-): Promise<ChunkOutput> {
-  const prompt = buildOpenExtractionPrompt(chunk.content, chunk.chunkIndex, stackName, ontology, options);
-  const schema = buildOpenToolSchema(ontology);
-  try {
-    const argumentsJson = await withProviderRetry(() => callTool(prompt, schema));
-    const admitted = admitOpenTriplets(argumentsJson, ontology, {
-      chunkIndex: chunk.chunkIndex,
-      ...(options.maxTripletsPerChunk === undefined
-        ? {}
-        : { maxTripletsPerChunk: options.maxTripletsPerChunk }),
-    });
-    return {
-      triplets: admitted.triplets,
-      // The declaration turned nothing away: what it does not name is reported in
-      // `open.outsideCatalog` as KEPT.
-      rejected: [],
-      // The rescued endpoints of the open contract were never in a rejected triplet:
-      // the scan refused them for structure, and the declaration admitted the rest.
-      standalone: [...admitted.entities, ...admitted.rescued],
-      rejectedDetails: [],
-      shapeMangled: isShapeMangled(argumentsJson),
-      schemaViolations: 0,
-      open: {
-        outsideCatalog: admitted.outsideCatalog,
-        rejections: admitted.rejected,
-        truncation: admitted.truncation,
-      },
-    };
-  } catch (error) {
-    if (error instanceof OpenAdmissionError) throw error;
-    return emptyOutput(error);
-  }
-}
-
-/**
- * Counts the schema violations this run can actually attribute to the provider.
- *
- * Both conditions matter. With no ontology there is no `enum` to fall outside of,
- * so a count against `DEFAULT_ENTITIES` would invent a constraint the model was
- * never given. With `strict: true` the provider itself rejects an out-of-schema
- * type, so a count there would be measuring a rule the request already enforced.
- *
- * @param argumentsJson - The model's tool-call argument string.
- * @param schema - The schema sent with the request.
- * @param ontology - The enforced declaration, or `undefined` for none.
- * @returns How many `type` positions fell outside the schema's `enum`s.
- */
-function advisoryViolations(
-  argumentsJson: string,
-  schema: ToolSchema,
-  ontology: Ontology | undefined,
-): number {
-  if (ontology === undefined || strictSchemaEnabled()) {
-    return 0;
-  }
-  return countSchemaViolations(argumentsJson, schema);
-}
-
-/**
- * Reads the entities that took part in no relationship, enforcing if asked.
- *
- * Separate from the triplet parse because the two have different contracts: the
- * triplet path mirrors the oracle and must keep doing so, while `entities` is an
- * addition with no oracle behaviour to reproduce.
- */
-function standaloneFor(
-  argumentsJson: string,
-  ontology: Ontology | undefined,
-): readonly StandaloneEntity[] {
-  const parsed = parseStandaloneEntities(argumentsJson);
-  return ontology === undefined ? parsed : admitStandaloneEntities(parsed, ontology);
+  readonly chunkCache?: ChunkExtractionCacheSettings;
 }
 
 /**
@@ -692,6 +448,28 @@ function foldBatch(tally: ExtractionTally, batch: ChunkOutput, chunkIndex: numbe
   }
 }
 
+/** Folds every chunk through the cache-aware output stage and counts reuse versus extraction. */
+async function foldChunkOutputs(
+  chunks: readonly ChunkResult[],
+  stackName: string,
+  ontology: Ontology | undefined,
+  options: ExtractionOptions,
+  tally: ExtractionTally,
+): Promise<ChunkExtractionRunReport | undefined> {
+  const report = options.chunkCache === undefined
+    ? undefined
+    : { extractedChunks: 0, reusedChunks: 0 };
+  for (const chunk of chunks) {
+    const { output, reused } = await chunkOutputWithCache(chunk, stackName, ontology, options);
+    if (report !== undefined) {
+      if (reused) report.reusedChunks += 1;
+      else report.extractedChunks += 1;
+    }
+    foldBatch(tally, output, chunk.chunkIndex);
+  }
+  return report;
+}
+
 export async function extractGraphFromChunks(
   chunks: readonly ChunkResult[],
   stackName: string,
@@ -703,9 +481,7 @@ export async function extractGraphFromChunks(
   }
 
   const tally = emptyTally();
-  for (const chunk of chunks) {
-    foldBatch(tally, await chunkTriplets(chunk, stackName, ontology, options), chunk.chunkIndex);
-  }
+  const report = await foldChunkOutputs(chunks, stackName, ontology, options, tally);
 
   // EVERY chunk failed: there is no partial result to protect, so this is an
   // outage rather than a thin extraction. Throwing here is what makes the kg
@@ -745,5 +521,7 @@ export async function extractGraphFromChunks(
       : { structuralRejections: tally.structuralRejections }),
     // Absent when no per-chunk cap dropped anything (S9).
     ...(tally.truncations.length === 0 ? {} : { truncations: tally.truncations }),
+    // Present only when the route opted into the L2 cache.
+    ...(report === undefined ? {} : { cache: report }),
   };
 }

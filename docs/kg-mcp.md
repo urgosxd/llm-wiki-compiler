@@ -1705,12 +1705,19 @@ either route is called.
 
 **`mode` selects `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly
 as today: `all` re-extracts every chunk of every live document the branch compiles and neither
-reads nor writes the document compile ledger. `changed` requests the incremental compile: a
-document whose stored chunk state and `(model_version, prompt_version, ontology_version)` tuple
-match its ledger row skips its LLM extraction — the Stack-level answer marks it `status:
-"skipped"` with `reason: "unchanged"` (counted in `totals.skipped`), and the `documentId` branch
-answers a `CompileResultDto` with zero extraction counters and `extraction_pending: false`. The
-mode is a request selector only and is never echoed in a response body. Over HTTP,
+reads nor writes the document compile ledger or the L2 chunk extraction cache
+(`public.chunk_extractions`). `changed` requests the incremental compile: an unchanged document
+whose stored chunk state and `(model_version, prompt_version, ontology_version)` tuple match its
+ledger row and whose chunks all have a usable cached raw answer skips extraction and description
+synthesis (zero provider calls), re-folds the cached answers through the same parse/fold with the
+current chunk index, still runs consolidation/verdict/audit (cached raw extractions are re-folded
+and replayed through consolidation idempotently: rows upsert, the observable snapshot stays
+unchanged) and skips semantic assessment; the Stack-level answer marks it `status: "skipped"` with
+`reason: "unchanged"` (counted in `totals.skipped`), and the `documentId` branch answers a valid
+`CompileResultDto` with zero extraction counters and `extraction_pending: false`. A changed
+document extracts only the chunks missing from L2 (each fresh answer is cached unless it failed or
+was shape-mangled), and a run with zero fresh chunks skips semantic assessment — its stored
+findings persist. The mode is a request selector only and is never echoed in a response body. Over HTTP,
 the whole-stack route parses `?mode=` and answers `400 invalid_request` in its
 `{error:{code,message}}` envelope for a value outside `all`/`changed`; the per-document route
 appends `?mode=` after `?dry_run=` and answers `422 literal_error` at `["query","mode"]`. The

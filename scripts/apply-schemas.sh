@@ -340,12 +340,26 @@ readonly SCHEMA_FILES=(
   # `test/schema/kg-document-compiles-mirror.test.ts`; registered here because an operator file the
   # runner never applies is a deployment whose incremental compile never skips anything.
   "packages/llmwiki-kg/db/migration_kg_document_compiles.sql"
+  # The L2 chunk extraction cache: one row per RAW per-chunk provider answer, keyed by
+  # (stack_id, content_hash, model_version, prompt_version, ontology_version). It references
+  # `public.stacks` (created by the KG schema, first above) and grants to `llmwiki_app` (created by
+  # the tenancy migration, earlier), so it needs both and depends on nothing else -- APPENDED at the
+  # end, never reordered, so a concurrent change to this list merges cleanly. Mirrored into
+  # `schema.sql` GROUP 22 for the fresh install and compared by
+  # `test/schema/chunk-extractions-mirror.test.ts`; registered here because an operator file the
+  # runner never applies is a deployment whose incremental compile never reuses a chunk.
+  "packages/llmwiki-kg/db/migration_chunk_extractions.sql"
 )
 
 # Tenant-isolated relations a complete database must expose. Used by --check to
 # report drift instead of assuming the files above are all that exist.
 readonly REQUIRED_TENANT_TABLES=(
   "public.backfeed_queue"
+  # The L2 chunk extraction cache. Rows are one Stack's cached RAW chunk answers, so a missing
+  # policy is a cross-tenant read of another Stack's source content -- and a cross-tenant REWRITE:
+  # a session that could write this table unbound could poison another tenant's extraction cache.
+  # Absent from this list, `--check` could never fail on it.
+  "public.chunk_extractions"
   # The contradiction registry. `contradiction_case_transitions` carries no `stack_id` of its
   # own -- it inherits its tenant through the case it records -- but it is a tenant table all the
   # same, so a missing policy on it is a cross-tenant read of another Stack's audit history.

@@ -697,11 +697,16 @@ refused with the enum idiom (`Error: 'mode' must be one of all, changed.`).
 
 **`mode` is `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly as
 today: `all` re-extracts every chunk of every live document the branch compiles and neither reads
-nor writes the document compile ledger. `changed` requests the incremental compile: a document
-whose chunk state and version identity match its ledger row skips its LLM extraction (the
-whole-stack body reports it `skipped` with `reason: "unchanged"`; the `documentId` branch answers a
-zero-counter `CompileResultDto`), and a changed document compiles and records its ledger row in
-the compile's commit transaction. The mode is never echoed in a response body. Over HTTP the whole-stack route answers
+nor writes the document compile ledger or the L2 chunk extraction cache
+(`public.chunk_extractions`). `changed` requests the incremental compile: an unchanged document
+whose chunk state and version identity match its ledger row and whose chunks all have a usable
+cached raw answer skips extraction and description synthesis (the whole-stack body reports it
+`skipped` with `reason: "unchanged"`; the `documentId` branch answers a zero-counter
+`CompileResultDto`), re-folds the cached answers through the same parse/fold, still runs
+consolidation/verdict/audit (cached raw extractions are re-folded and replayed through consolidation
+idempotently: rows upsert, the observable snapshot stays unchanged) and skips semantic assessment. A changed document extracts only chunks missing from L2 (each fresh answer is cached
+unless it failed or was shape-mangled) and compiles and records its ledger row in the compile's
+commit transaction; a zero-fresh run skips semantic assessment. The mode is never echoed in a response body. Over HTTP the whole-stack route answers
 `400 invalid_request` in its `{error:{code,message}}` envelope for a value outside `all`/`changed`;
 the per-document route appends `?mode=` after `?dry_run=` and answers `422 literal_error` at
 `["query","mode"]` (`Input should be 'all' or 'changed'`). The MCP guard runs before either route
@@ -738,8 +743,14 @@ validated. `reason` appears only on a `skipped` entry (`no_chunks`, `no_document
 only on a `failed` entry, and a withheld contradiction on this branch is NOT a refusal: it is a
 `status: "failed"` entry carrying its `error` sentence inside this 200 body. `unchanged` appears
 only on a `mode: "changed"` call: the document compile ledger matches the document's
-`chunks_hash` and version tuple, so its LLM extraction is skipped and `totals.skipped` counts it.
-On the `documentId` branch an unchanged `mode: "changed"` compile answers a `CompileResultDto`
+`chunks_hash` and version tuple and every chunk has a usable raw answer in
+`public.chunk_extractions`, so extraction and description synthesis are skipped (zero provider
+calls), the cached answers are re-folded through the same parse/fold, consolidation/verdict/audit
+still run with cached raw extractions re-folded and replayed through consolidation idempotently
+(rows upsert; the observable snapshot stays unchanged), and semantic assessment is skipped;
+`totals.skipped` counts it. A missing or malformed cache row falls back to extraction and
+synthesis and answers `compiled` rather than `unchanged`. On the `documentId` branch an unchanged
+`mode: "changed"` compile answers a `CompileResultDto`
 with zero extraction counters (`chunks_read` = stored chunk count, `extraction_pending: false`,
 `contradiction_assessment: "not-assessed"`, `contradiction_reason: null`).
 

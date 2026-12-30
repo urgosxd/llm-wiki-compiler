@@ -1704,3 +1704,54 @@ begin
     end if;
 end
 $$;
+
+
+-- ============================================================
+-- GROUP 22: The L2 chunk extraction cache
+-- ============================================================
+-- MIRRORED FROM `migration_chunk_extractions.sql`, in the same idempotent form and with the same
+-- effect. That file is the upgrade an existing database runs; this group is the container's init
+-- script, which is all a fresh volume gets. The column meanings and the key decisions are
+-- documented in full in the migration file:
+--
+--   the key is the tenant + chunk identity + version tuple
+--       `(stack_id, content_hash, model_version, prompt_version, ontology_version)`, so a retry
+--       updates the one row it already has and changing any version is a new key by construction.
+--
+--   `raw` is the RAW provider answer
+--       the `argumentsJson` payload as a jsonb object, replayed through the same parse/admission
+--       branch as a fresh answer; a failed or shape-mangled answer is never stored.
+--
+--   the Stack foreign key cascades
+--       the cache is an optimization, never an audit log: deleting a Stack leaves no cached
+--       extraction about rows that no longer exist.
+--
+-- APPENDED, never inserted: the served prose in `core/health/report.ts` and
+-- `core/health/staleness.ts` cites this file by ABSOLUTE line number (GROUP 17's header states
+-- this convention). An append cannot move a citation.
+create table if not exists public.chunk_extractions (
+    stack_id uuid not null references public.stacks(id) on delete cascade,
+    content_hash text not null,
+    model_version text not null,
+    prompt_version text not null,
+    ontology_version text not null,
+    raw jsonb not null,
+    cached_at timestamptz not null default now(),
+    primary key (stack_id, content_hash, model_version, prompt_version, ontology_version)
+);
+
+alter table public.chunk_extractions enable row level security;
+alter table public.chunk_extractions force row level security;
+
+drop policy if exists tenant_isolation on public.chunk_extractions;
+create policy tenant_isolation on public.chunk_extractions
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'llmwiki_app') then
+        execute 'grant select, insert, update, delete on public.chunk_extractions to llmwiki_app';
+    end if;
+end
+$$;

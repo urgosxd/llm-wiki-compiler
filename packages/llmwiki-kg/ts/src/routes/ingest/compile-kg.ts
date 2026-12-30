@@ -50,7 +50,9 @@ import type { ClassificationRuntime } from "./classify-stage.js";
 import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import type { TransactionRunner } from "./compile-chunks.js";
 import {
+  chunkCacheFor,
   documentCompileKey,
+  extractedChunksOf,
   isDocumentUnchanged,
   persistedFindingCount,
   runDocumentCompile,
@@ -310,17 +312,21 @@ async function compileOneDocument(
     const read = await context.run((tx) => readForCompileWithHeal(tx, params));
     if (read.kind !== "ready") return skippedEntryFor(doc, read, elapsed(started));
     const ledger = context.mode === "changed" ? documentCompileKey(read, params) : undefined;
-    if (ledger !== undefined && await context.run(async (tx) => isDocumentUnchanged(tx, params, ledger))) {
-      return skippedEntry(doc, "unchanged", elapsed(started));
-    }
+    const unchanged = ledger !== undefined &&
+      await context.run((tx) => isDocumentUnchanged(tx, params, ledger));
+    const chunkCache = ledger === undefined ? undefined : chunkCacheFor(context.run, ledger);
     const compiled = await runDocumentCompile({
       read,
       params,
       run: context.run,
       readFindings: context.readFindings,
       ...(context.classification === undefined ? {} : { classification: context.classification }),
-      ...(ledger === undefined ? {} : { ledger }),
+      ...(chunkCache === undefined ? {} : { chunkCache }),
+      ...(ledger === undefined || unchanged ? {} : { ledger }),
     });
+    if (unchanged && extractedChunksOf(compiled) === 0) {
+      return skippedEntry(doc, "unchanged", elapsed(started));
+    }
     return compiledEntry(stackId, doc, compiled, started);
   } catch (error) {
     return failedEntry(doc, started, errorMessage(error));

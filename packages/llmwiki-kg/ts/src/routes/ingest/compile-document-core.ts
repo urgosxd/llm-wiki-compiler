@@ -11,6 +11,8 @@
 import { sql } from "drizzle-orm";
 
 import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
+import { createChunkExtractionCachePort } from "../../core/chunk-extraction-cache.js";
+import type { ChunkExtractionCacheSettings } from "../../core/chunk-extraction-cache.js";
 import {
   documentChunksHash,
   documentCompileVersions,
@@ -86,6 +88,41 @@ async function readStoredChunks(
     content: row.content,
     contentHash: effectiveContentHash(row.content_hash, row.content),
   }));
+}
+
+/**
+ * The opt-in L2 cache settings for one changed-mode compile: the injected port plus the version
+ * tuple the ledger key already derived, so chunk keys and the ledger key can never disagree.
+ *
+ * @param run - How this deployment opens a short transaction for each cache read/write.
+ * @param key - The document compile key carrying the three version identities.
+ * @returns The cache settings the compile seam consumes.
+ */
+export function chunkCacheFor(
+  run: TransactionRunner,
+  key: DocumentCompileKey,
+): ChunkExtractionCacheSettings {
+  return {
+    port: createChunkExtractionCachePort(run),
+    versions: {
+      modelVersion: key.modelVersion,
+      promptVersion: key.promptVersion,
+      ontologyVersion: key.ontologyVersion,
+    },
+  };
+}
+
+/**
+ * How many chunks one compile extracted from the provider (not reused from L2).
+ *
+ * @param compiled - What one compile seam run produced.
+ * @returns The extracted chunk count, or every chunk when no cache was active.
+ */
+export function extractedChunksOf(
+  compiled: Pick<CompiledChunks<unknown>, "prepared">,
+): number {
+  const processed = compiled.prepared.processed;
+  return processed.cache?.extractedChunks ?? processed.chunks.length;
 }
 
 /** The ledger identity of one document compile in `mode:"changed"`. */
@@ -240,6 +277,8 @@ export interface DocumentCompileRequest {
   readonly classification?: ClassificationRuntime;
   /** Present only in `mode:"changed"`: the ledger key this compile records in its commit tx. */
   readonly ledger?: DocumentCompileKey;
+  /** Present only in `mode:"changed"`: the opt-in L2 chunk extraction cache. */
+  readonly chunkCache?: ChunkExtractionCacheSettings;
 }
 
 /**
@@ -253,7 +292,7 @@ export interface DocumentCompileRequest {
 export async function runDocumentCompile(
   request: DocumentCompileRequest,
 ): Promise<CompiledChunks<CompileCoreDto>> {
-  const { read, params, run, readFindings, classification, ledger } = request;
+  const { read, params, run, readFindings, classification, ledger, chunkCache } = request;
   return compileChunks({
     chunks: read.chunks,
     input: read.input,
@@ -261,6 +300,7 @@ export async function runDocumentCompile(
     run,
     readFindings,
     ...(classification === undefined ? {} : { classification }),
+    ...(chunkCache === undefined ? {} : { chunkCache }),
     ...(ledger === undefined
       ? {}
       : { recordLedger: (tx: Database) => recordDocumentCompile(tx, params.stackId, params.docId, ledger) }),
@@ -320,6 +360,14 @@ type ContradictionWireFields = Pick<
  * @returns The four fields to merge into the payload.
  */
 function contradictionReport(outcome: ContradictionOutcome): ContradictionWireFields {
+  if (outcome.kind === "skipped") {
+    return {
+      contradiction_assessment: "not-assessed",
+      contradiction_findings: 0,
+      contradiction_reason: null,
+      contradiction_detail: null,
+    };
+  }
   if (outcome.kind === "not-assessed") {
     return {
       contradiction_assessment: "not-assessed",

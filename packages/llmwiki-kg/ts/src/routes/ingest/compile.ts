@@ -174,6 +174,8 @@ import {
 } from "@repo/foundation/extraction-request-cap";
 import type { ExtractionRequestCapResolution } from "@repo/foundation/extraction-request-cap";
 
+import { preflightChunkExtractionsOnTransaction } from "../../core/chunk-extraction-cache.js";
+import type { ChunkExtractionCacheSettings } from "../../core/chunk-extraction-cache.js";
 import { defaultCompileLock, documentCompileLockKey } from "../../core/compile-lock.js";
 import type { CompileLock } from "../../core/compile-lock.js";
 import type { Database } from "../../db.js";
@@ -184,8 +186,10 @@ import { classificationRuntime } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 import type { CompiledChunks, TransactionRunner } from "./compile-chunks.js";
 import {
+  chunkCacheFor,
   compileResponse,
   documentCompileKey,
+  extractedChunksOf,
   isDocumentUnchanged,
   readDocumentForCompile,
   runDocumentCompile,
@@ -553,6 +557,8 @@ interface CompileStages {
   readonly classification: ClassificationRuntime | undefined;
   /** The ledger key to record in the commit tx, present only in `mode:"changed"`. */
   readonly ledger?: DocumentCompileKey;
+  /** The opt-in L2 cache settings, present only in `mode:"changed"`. */
+  readonly chunkCache?: ChunkExtractionCacheSettings;
   /** The response, written only when the verdict refuses the run. */
   readonly res: Response;
 }
@@ -574,7 +580,7 @@ interface CompileStages {
 async function compiledOrRefused(
   stages: CompileStages,
 ): Promise<CompiledChunks<CompileCoreDto> | undefined> {
-  const { chunks, input, params, run, readFindings, classification, ledger, res } = stages;
+  const { chunks, input, params, run, readFindings, classification, ledger, chunkCache, res } = stages;
   try {
     return await runDocumentCompile({
       read: { input, chunks },
@@ -582,6 +588,7 @@ async function compiledOrRefused(
       run,
       readFindings,
       ...(classification === undefined ? {} : { classification }),
+      ...(chunkCache === undefined ? {} : { chunkCache }),
       ...(ledger === undefined ? {} : { ledger }),
     });
   } catch (error) {
@@ -602,6 +609,33 @@ interface CompileAttempt {
   readonly classification: ClassificationRuntime | undefined;
 }
 
+/**
+ * The planned extraction request count one run is judged against by the spend brake: every chunk
+ * in `mode:"all"`, only the chunks missing from L2 in `mode:"changed"`.
+ *
+ * @param read - The stored chunks.
+ * @param params - The validated request.
+ * @param run - How this deployment opens a short read transaction.
+ * @param chunkCache - The changed-mode cache settings, or `undefined` in `mode:"all"`.
+ * @returns The number of chat requests the run plans to make.
+ */
+async function plannedChunkRequests(
+  read: CompileRead,
+  params: IngestParams,
+  run: TransactionRunner,
+  chunkCache: ChunkExtractionCacheSettings | undefined,
+): Promise<number> {
+  if (chunkCache === undefined) return read.chunks.length;
+  const plan = await run((tx) =>
+    preflightChunkExtractionsOnTransaction(tx, {
+      stackId: params.stackId,
+      chunks: read.chunks,
+      versions: chunkCache.versions,
+    }),
+  );
+  return plan.extractedChunks;
+}
+
 /** Runs the read, budget and compile stages of one validated request and writes its response. */
 async function runCompileStages(attempt: CompileAttempt): Promise<void> {
   const { request, res, run } = attempt;
@@ -610,21 +644,11 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
   const ledger = request.mode === "changed" && request.dryRun !== true
     ? documentCompileKey(read, request.params)
     : undefined;
-  if (ledger !== undefined) {
-    const unchanged = await run(async (tx) => {
-      if (!(await isDocumentUnchanged(tx, request.params, ledger))) return undefined;
-      return await unchangedCompileResponse(tx, read, request.params);
-    });
-    if (unchanged !== undefined) {
-      res.status(200).json(unchanged);
-      return;
-    }
-  }
-  // The brake (S1, S2): `read.chunks.length` IS the planned extraction request count,
-  // because extraction sends one chat request per chunk and these chunks are already in
-  // hand. Whatever the plan or the refusal decides, it decides it before a provider is
-  // called and writes nothing.
-  if (sendPlanOrRefusal(res, read.chunks.length, request.dryRun, resolveExtractionRequestCap())) {
+  const unchanged = ledger !== undefined &&
+    await run((tx) => isDocumentUnchanged(tx, request.params, ledger));
+  const chunkCache = ledger === undefined ? undefined : chunkCacheFor(run, ledger);
+  const plannedRequests = await plannedChunkRequests(read, request.params, run, chunkCache);
+  if (sendPlanOrRefusal(res, plannedRequests, request.dryRun, resolveExtractionRequestCap())) {
     return;
   }
   const compiled = await compiledOrRefused({
@@ -634,7 +658,8 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
     run,
     readFindings: attempt.readFindings,
     classification: attempt.classification,
-    ...(ledger === undefined ? {} : { ledger }),
+    ...(chunkCache === undefined ? {} : { chunkCache }),
+    ...(ledger === undefined || unchanged ? {} : { ledger }),
     res,
   });
   // A refusal already answered for itself and wrote nothing.
@@ -645,6 +670,11 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
   const withheld = withheldCompileRefusal(request.params.stackId, compiled.contradictions);
   if (withheld !== undefined) {
     res.status(WITHHELD_STATUS).json(withheld);
+    return;
+  }
+  if (unchanged && extractedChunksOf(compiled) === 0) {
+    const unchangedBody = await run((tx) => unchangedCompileResponse(tx, read, request.params));
+    res.status(200).json(unchangedBody);
     return;
   }
   res.status(200).json(compileResponse(compiled));

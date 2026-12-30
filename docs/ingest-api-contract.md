@@ -625,8 +625,8 @@ package's own object schema (`settleOntologyContract`,
 
 What the three values do to the extraction:
 
-- `open` takes the extractor's open path (`openChunkTriplets`,
-  `packages/llmwiki-kg/ts/src/core/graph-extraction.ts:264`): the Stack's
+- `open` takes the extractor's open path (`interpretOpenChunk`,
+  `packages/llmwiki-kg/ts/src/core/chunk-extraction-cache-replay.ts:172`): the Stack's
   declaration orients the model instead of admitting, so a candidate outside it is admitted with
   the type and predicate the model proposed. When the declaration describes types, the open
   prompt renders the same *Type guidance (when to use each declared type)* block and *Examples*
@@ -1904,18 +1904,30 @@ route's own `CompileModeQuery` against the shared `COMPILE_MODES` constant, NOT 
 `mode` selects the compile mode: `all` (the default) preserves the full extraction of every stored
 chunk; `changed` requests the incremental compile. The response body never echoes `mode`.
 
-In `changed` mode the route consults the document compile ledger (`public.kg_document_compiles`):
-a row keyed by `(stack_id, document_id, model_version, prompt_version, ontology_version)` whose
-`chunks_hash` equals the SHA-256 of the document's ordered `document_chunks.content_hash` values
-means the document is unchanged. The route then skips the LLM extraction (zero chat requests, no
-graph write — the rows the previous compile wrote remain) and answers `200` with a valid
+In `changed` mode the route consults the document compile ledger (`public.kg_document_compiles`) and
+the L2 chunk extraction cache (`public.chunk_extractions`, keyed by `(stack_id, content_hash,
+model_version, prompt_version, ontology_version)`): a ledger row keyed by `(stack_id, document_id,
+model_version, prompt_version, ontology_version)` whose `chunks_hash` equals the SHA-256 of the
+document's ordered `document_chunks.content_hash` values marks the document unchanged. When every
+chunk also has a usable cached raw answer, the route skips extraction and description synthesis
+(zero provider calls), re-folds the cached raw answers through the same parse/admission branch with
+the current chunk index, still runs consolidation, the deterministic verdict and the audit
+(cached raw extractions are re-folded and replayed through consolidation idempotently: rows upsert,
+the observable snapshot stays unchanged), and — because zero chunks were freshly extracted —
+skips semantic assessment (existing findings persist). It answers `200` with a valid
 `CompileResult` carrying zero extraction counters: `chunks_read` is the stored chunk count,
 `entities_extracted`/`relationships_extracted`/`relationships_written` are `0`,
 `descriptions_synthesized` is `false`, `extraction_pending` is `false`, and the assessment fields
-read `not-assessed` / `0` / `null` / `null` because no assessment ran. A changed document compiles
-exactly as in `all` mode and its ledger row is written in the same commit transaction as the
-classification, so a refused, failed or withheld compile records no row. `mode=all` neither reads
-nor writes the ledger.
+read `not-assessed` / `0` / `null` / `null`. A missing, malformed or invalid cache row is treated
+as a miss: the chunk is re-extracted, the fresh raw answer is validated and upserted (never a
+provider failure or a shape-mangled answer), and the document compiles. A changed document
+extracts only the chunks missing from L2, synthesizes descriptions when at least one chunk was
+freshly extracted, assesses its committed change set as today, and writes its ledger row in the
+same commit transaction as the classification — unless any chunk failed or was shape-mangled, or
+the compile was refused or withheld, none of which records a row. An L1 miss whose chunks are all
+warm in L2 still runs consolidation and records its ledger row with zero LLM calls. `mode=all`
+neither reads nor writes either cache; compile routes never call `chunkAndEmbed`, so there is no
+embedding pass to skip.
 
 **Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
 through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
@@ -2410,13 +2422,18 @@ written):
   `"unchanged"` appears only in `mode=changed`: the document compile ledger
   (`public.kg_document_compiles`) holds a row for the same `(stack_id, document_id, model_version,
   prompt_version, ontology_version)` with the same `chunks_hash` (SHA-256 over the ordered
-  `document_chunks.content_hash` values), so the LLM extraction is skipped with zero chat requests
-  and no graph write. The version identity hashes the extraction model identity (model id and
-  provider scheme), the extraction prompt/schema ingredients (both prompt templates, the admission
-  contract, the per-chunk triplet budget, the strict-schema flag and the Stack name) and the
-  resolved ontology projection; changing any of them, or any chunk's content hash, is a cache miss
-  that re-extracts. In this slice the skipped document keeps the graph rows its previous compile
-  wrote; `mode=all` neither reads nor writes the ledger.
+  `document_chunks.content_hash` values), and every chunk has a usable raw answer in
+  `public.chunk_extractions`; extraction and description synthesis are skipped (zero provider
+  calls), the cached answers are re-folded through the same parse/fold, consolidation/verdict/audit
+  still run with cached raw extractions re-folded and replayed through consolidation idempotently
+  (rows upsert; the observable snapshot stays unchanged), and semantic assessment is skipped
+  with existing findings persisting. A missing or malformed cache row falls back to extraction and
+  synthesis and the entry reports `compiled`. The version identity hashes the extraction model
+  identity (model id and provider scheme), the extraction prompt/schema ingredients (both prompt
+  templates, the admission contract, the per-chunk triplet budget, the strict-schema flag and the
+  Stack name) and the resolved ontology projection; changing any of them, or any chunk's content
+  hash, is a cache miss that re-extracts. The skipped document keeps the graph rows its previous
+  compile wrote; `mode=all` neither reads nor writes the ledger or the chunk extraction cache.
 - `totals` carries NO per-reason counters: it keeps exactly `documents`, `compiled`, `skipped`,
   `failed`, `findingsCreated` and `durationMs`, and `totals.skipped` already counts every skipped
   entry whatever its reason.
