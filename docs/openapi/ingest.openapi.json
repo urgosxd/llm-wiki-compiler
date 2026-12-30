@@ -398,10 +398,10 @@
         "tags": ["jobs"],
         "operationId": "createCompileJob",
         "summary": "Accept a whole-Stack recompile as a durable compile job",
-        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:238",
+        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:243",
         "x-source-anchor": "req.method === \"POST\" && pathname === \"/api/compile/jobs\"",
         "x-reachable-today": true,
-        "description": "Creates a durable compile job for the named Stack and answers 202 immediately; the five ordered steps (wiki, kg, lintKg, lintCorpus, prose) run detached in-process. A held Stack compile lock answers 409 busy without creating a job; an unwired host answers 503 jobs_unavailable before any Stack lookup. The prose step of a recompile-all job runs scope \"all\" (bounded by LLMWIKI_CONTRADICTION_MAX_PAIRS) and its findings stay in the contradiction table served by GET /stacks/:id/contradictions; the job carries counts only, never a duplicate prose DTO.",
+        "description": "Creates a durable compile job for the named Stack and answers 202 immediately; the five ordered steps (wiki, kg, lintKg, lintCorpus, prose) run detached in-process. Optional ?mode=changed|all (default changed) is persisted on the job row and propagated to the wiki and kg steps (prose and lint steps ignore it): changed is incremental on both, all forces full extraction on both; a repeated mode parameter takes its LAST occurrence. Guard order: an unwired host answers 503 jobs_unavailable before any Stack lookup; Stack settlement runs next; mode settles before the lock (400 invalid_request for any value outside changed/all, leaving no lock and no job row); then a held Stack compile lock answers 409 busy without creating a job. The prose step of a recompile-all job runs scope \"all\" (bounded by LLMWIKI_CONTRADICTION_MAX_PAIRS) and its findings stay in the contradiction table served by GET /stacks/:id/contradictions; the job carries counts only, never a duplicate prose DTO.",
         "parameters": [
           {
             "name": "stackId",
@@ -409,11 +409,24 @@
             "required": false,
             "description": "The Stack to recompile. With a database configured, a request that names no Stack is refused by name.",
             "schema": { "type": "string" }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "Compile mode for the job's wiki and kg steps: `changed` (the default) compiles incrementally on both, skipping unchanged sources and reusing the KG ledger/cache; `all` forces a full compile that re-extracts and re-renders everything on both. Settled after Stack settlement and before the lock; a repeated parameter takes its last occurrence; any other value (blank included) answers 400 invalid_request without taking the lock or creating a job.",
+            "schema": {
+              "type": "string",
+              "enum": ["changed", "all"],
+              "default": "changed"
+            },
+            "x-source": "packages/api/src/host/api-compile-mode.ts:91",
+            "x-source-anchor": "export function settleCompileMode"
           }
         ],
         "responses": {
           "202": {
-            "description": "The accepted job: {jobId, kind, stackId, status: queued, createdAt, steps}.",
+            "description": "The accepted job: {jobId, kind, stackId, status: queued, mode, createdAt, steps}; mode is the resolved compile mode (changed by default).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/CompileJobAccepted" }
@@ -421,7 +434,7 @@
             }
           },
           "400": {
-            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "description": "A malformed stackId, or (POST only) a mode outside changed|all including blank. Both answer invalid_request; Stack settlement runs before mode, and mode settles before the lock. Branch on error.code = invalid_request.",
             "x-client-action": "fatal",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
           },
@@ -459,7 +472,7 @@
         "tags": ["jobs"],
         "operationId": "listCompileJobs",
         "summary": "Recent compile jobs of one Stack, newest transition first",
-        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:243",
+        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:248",
         "x-source-anchor": "req.method === \"GET\" && pathname === \"/api/compile/jobs\"",
         "x-reachable-today": true,
         "description": "Lists up to 50 durable compile jobs for the named Stack, newest transition first, each projected through CompileJobView with statusReason and stalledSince derived on read. Retention matches the ingest queue: 50-job listing cap and a settle-never-delete reaper, no TTL.",
@@ -483,7 +496,7 @@
                   "properties": {
                     "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/CompileJobView" } }
                   },
-                  "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:176",
+                  "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:179",
                   "x-source-anchor": "jobs: jobs.map((job) => compileJobViewOf(job, stackId, options))"
                 }
               }
@@ -530,7 +543,7 @@
         "tags": ["jobs"],
         "operationId": "getCompileJob",
         "summary": "One compile job's derived view, with statusReason and stalledSince attached on read",
-        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:36",
+        "x-source": "packages/api/src/host/compile-jobs/compile-job-routes.ts:37",
         "x-source-anchor": "COMPILE_JOB_PATH_PREFIX = \"/api/compile/jobs/\"",
         "x-reachable-today": true,
         "description": "Returns one CompileJobView for the named Stack, with statusReason and stalledSince derived on read (never persisted). A job id from another Stack answers 404 job_not_found; an unwired host answers 503 jobs_unavailable before Stack settlement.",
@@ -2643,16 +2656,17 @@
       },
       "CompileJobView": {
         "type": "object",
-        "description": "One compile job as every reader sees it (S4): the stored snapshot plus kind, source and stackId projected on read, with statusReason and stalledSince derived on read.",
-        "x-source": "packages/wiki/src/services/compile-jobs/view.ts:29",
+        "description": "One compile job as every reader sees it (S4): the stored snapshot plus kind, source, stackId and mode projected on read, with statusReason and stalledSince derived on read.",
+        "x-source": "packages/wiki/src/services/compile-jobs/view.ts:30",
         "x-source-anchor": "export interface CompileJobView {",
-        "required": ["id", "kind", "stackId", "source", "status", "createdAt", "updatedAt", "steps", "dimensions", "lint"],
+        "required": ["id", "kind", "stackId", "source", "status", "mode", "createdAt", "updatedAt", "steps", "dimensions", "lint"],
         "properties": {
           "id": { "type": "string" },
           "kind": { "const": "compile" },
           "stackId": { "type": "string" },
           "source": { "const": "recompile" },
           "status": { "$ref": "#/components/schemas/CompileJobStatus" },
+          "mode": { "type": "string", "enum": ["changed", "all"], "default": "changed", "description": "The compile mode the job was accepted with, persisted in wiki.compile_job.mode. The wiki and kg steps receive it; prose and lint steps ignore it." },
           "createdAt": { "type": "string" },
           "updatedAt": { "type": "string" },
           "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CompileStep" } },
@@ -2671,15 +2685,16 @@
       },
       "CompileJobAccepted": {
         "type": "object",
-        "description": "The 202 body of POST /api/compile/jobs: the job id, its kind/stack, a queued status and the five queued steps.",
-        "x-source": "packages/wiki/src/services/compile-jobs/view.ts:47",
+        "description": "The 202 body of POST /api/compile/jobs: the job id, its kind/stack, a queued status, the resolved mode and the five queued steps.",
+        "x-source": "packages/wiki/src/services/compile-jobs/view.ts:49",
         "x-source-anchor": "export interface CompileJobAccepted {",
-        "required": ["jobId", "kind", "stackId", "status", "createdAt", "steps"],
+        "required": ["jobId", "kind", "stackId", "status", "mode", "createdAt", "steps"],
         "properties": {
           "jobId": { "type": "string" },
           "kind": { "const": "compile" },
           "stackId": { "type": "string" },
           "status": { "const": "queued" },
+          "mode": { "type": "string", "enum": ["changed", "all"], "default": "changed" },
           "createdAt": { "type": "string" },
           "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CompileStep" } }
         }

@@ -64,6 +64,7 @@ function runningSnapshot(id: string, updatedAt: string): CompileJob {
   return {
     id,
     status: "running",
+    mode: "changed",
     createdAt: updatedAt,
     updatedAt,
     steps: [
@@ -154,6 +155,25 @@ describe("compile reaper refusals", () => {
       expect((await readCompileJob(harness.db, harness.stackId, onBound.id))?.status).toBe(
         "running",
       );
+    });
+  }, 60_000);
+});
+
+describe("compile reaper mode preservation", () => {
+  it("keeps the job's stored all mode after settling an abandoned row", async () => {
+    await withCompileStack(async (harness) => {
+      requireDatabase(harness);
+      const job = await createCompileJob(harness.db, harness.stackId, {
+        now: new Date(SILENT_SINCE),
+        mode: "all",
+        steps: runningSnapshot("unused", SILENT_SINCE).steps,
+      });
+
+      await settleAbandonedJobs(harness.db, [harness.stackId], OPTIONS);
+
+      const stored = await readCompileJob(harness.db, harness.stackId, job.id);
+      expect(stored?.status).toBe("failed");
+      expect(stored?.mode).toBe("all");
     });
   }, 60_000);
 });

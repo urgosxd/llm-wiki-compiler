@@ -89,6 +89,7 @@ export function createWikiStep(deps: WikiStepDeps = {}): CompileJobStep {
     const result = await compile(context.root, {
       env: context.env,
       jobObserver: observer,
+      mode: context.mode,
     });
     return outcomeFromCompileResult(result);
   };

@@ -41,6 +41,7 @@ function runningJob(updatedAt: string): CompileJob {
   return {
     id: "cmp_01J8ZQK4N7Q9V0R2T4X6B8D0FR",
     status: "running",
+    mode: "changed",
     createdAt: updatedAt,
     updatedAt,
     steps: [

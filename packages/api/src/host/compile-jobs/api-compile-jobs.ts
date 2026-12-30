@@ -16,6 +16,7 @@ import type { ServerResponse } from "node:http";
 import type { DatabaseHandle } from "@repo/foundation";
 import { resolveIngestJobStuckAfterMs, type JobStatusOptions } from "@repo/wiki/job-status";
 import type { IngestJobMirrorQueue } from "@repo/wiki/job-durable-registry";
+import type { CompileMode } from "@repo/wiki/utils-types";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
 import {
   defaultCompileLock,
@@ -43,6 +44,8 @@ export interface CompileJobRunContext {
   readonly root: string;
   /** Stack the accepted job belongs to. */
   readonly stackId: string;
+  /** Resolved compile mode the accepted job carries; steps forward it. */
+  readonly mode: CompileMode;
   /** The accepted snapshot (`running` with five queued steps). */
   readonly job: CompileJob;
   /** Queue one transition snapshot for durable write, in per-job order. */
@@ -78,6 +81,8 @@ export interface CompileJobAcceptRequest {
   readonly root: string;
   /** Stack that owns the job; the caller settles its authority first. */
   readonly stackId: string;
+  /** Explicit compile mode; absent lets the store apply the `changed` default. */
+  readonly mode?: CompileMode;
   /** Response the 202 or refusal is written to. */
   readonly res: ServerResponse;
 }
@@ -154,6 +159,7 @@ function launchDetached(run: DetachedRun): void {
   const context: CompileJobRunContext = {
     root: run.request.root,
     stackId: run.request.stackId,
+    mode: run.job.mode,
     job: run.job,
     commit: (next) => mirror.mirror(next, run.request.stackId),
     flush: () => mirror.flushMirror(),
@@ -175,7 +181,10 @@ async function acceptUnderLock(
   held: HeldCompileLocks,
 ): Promise<void> {
   const now = (deps.now ?? (() => new Date()))();
-  const job = await createCompileJob(db, request.stackId, { now });
+  const job = await createCompileJob(db, request.stackId, {
+    now,
+    ...(request.mode === undefined ? {} : { mode: request.mode }),
+  });
   const view = compileJobViewOf(job, request.stackId, statusOptionsOf(now, deps));
   writeJson(request.res, 202, compileJobAcceptedOf(view));
   launchDetached({ request, deps, db, runner, job, held });

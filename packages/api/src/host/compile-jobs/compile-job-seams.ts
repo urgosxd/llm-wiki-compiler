@@ -9,6 +9,7 @@
  * adapter through the same seam.
  */
 import type { DatabaseHandle } from "@repo/foundation";
+import type { CompileMode } from "@repo/wiki/utils-types";
 import type { DimensionOutcome } from "../../../../wiki/src/dimensions/outcome.js";
 import type {
   CompileJobLint,
@@ -51,6 +52,8 @@ export interface CompileJobStepContext {
   readonly stackId: string;
   /** Identity of the compile job being updated. */
   readonly jobId: string;
+  /** Compile mode the accepted job carries; wiki and kg steps forward it. */
+  readonly mode: CompileMode;
   /** Environment resolved for this run; carries the Stack id. */
   readonly env: NodeJS.ProcessEnv;
   /** Database handle when the host supplied one. */

@@ -21,6 +21,7 @@ import {
 } from "@repo/wiki/viewer-respond";
 import type { ViewerServerConfig } from "@repo/wiki/viewer-server";
 import { respondToThrow } from "../api-resolutions.js";
+import { settleCompileMode } from "../api-compile-mode.js";
 import {
   listCompileJobs,
   readCompileJob,
@@ -102,9 +103,11 @@ function compileJobIdFromPath(pathname: string): string | undefined {
 /**
  * `POST /api/compile/jobs` — create a durable compile job and answer 202.
  *
- * The unwired check runs BEFORE Stack settlement, so an unwired host answers 503 without a
- * database lookup. The acceptance lock, 409 busy and detached runner belong to
- * {@link acceptAsyncCompile}; a throw is mapped to the mount's error envelope.
+ * Guard order: the unwired check runs BEFORE Stack settlement, so an unwired host answers
+ * 503 without a database lookup; the Stack prologue settles the tenant next; then `?mode=`
+ * settles (400 `invalid_request` for any value outside `changed`/`all`, last occurrence
+ * wins), BEFORE the lock or any job row exists. The acceptance lock, 409 busy and detached
+ * runner belong to {@link acceptAsyncCompile}; a throw is mapped to the mount's envelope.
  *
  * @param root - Project root the run mutates.
  * @param req - Incoming request, for its query string.
@@ -125,8 +128,10 @@ async function handleCompileJobCreate(
   }
   const stackId = await settledStackOf(req, res, settleStack);
   if (stackId === undefined) return;
+  const settledMode = settleCompileMode(req, res);
+  if (settledMode === undefined) return;
   try {
-    await acceptAsyncCompile({ root, stackId, res }, deps);
+    await acceptAsyncCompile({ root, stackId, res, ...settledMode }, deps);
   } catch (error) {
     respondToThrow(res, root, error);
   }

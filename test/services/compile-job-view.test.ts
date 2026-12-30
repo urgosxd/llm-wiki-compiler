@@ -52,6 +52,7 @@ function freshJob(overrides: Partial<CompileJob> = {}): CompileJob {
   return {
     id: "cmp_01J8ZQK4N7Q9V0R2T4X6B8D0FR",
     status: "running",
+    mode: "changed",
     createdAt: AT,
     updatedAt: AT,
     steps: queuedCompileSteps(),
@@ -106,6 +107,7 @@ describe("CompileJobView keys (S4)", () => {
       stackId: STACK_ID,
       source: "recompile",
       status: "running",
+      mode: "changed",
       createdAt: AT,
       updatedAt: AT,
       steps: job.steps,
@@ -181,6 +183,7 @@ describe("compile acceptance payload (S4)", () => {
       kind: "compile",
       stackId: STACK_ID,
       status: "queued",
+      mode: "changed",
       createdAt: AT,
       steps: view.steps,
     });
@@ -188,6 +191,7 @@ describe("compile acceptance payload (S4)", () => {
       "createdAt",
       "jobId",
       "kind",
+      "mode",
       "stackId",
       "status",
       "steps",

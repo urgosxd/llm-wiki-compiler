@@ -140,6 +140,7 @@ async function runStep(input: RunStepInput): Promise<CompileStepOutcome> {
     root: input.context.root,
     stackId: input.context.stackId,
     jobId: input.jobId,
+    mode: input.context.mode,
     env: input.env,
     ...(input.db === undefined ? {} : { db: input.db }),
     now: input.clock,

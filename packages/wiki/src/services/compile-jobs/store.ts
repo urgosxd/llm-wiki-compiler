@@ -11,6 +11,7 @@
 import { sql } from "drizzle-orm";
 import { withTenant } from "../../dimensions/wiki/page-store.js";
 import type { DimensionOutcome } from "../../dimensions/outcome.js";
+import { COMPILE_MODES, DEFAULT_COMPILE_MODE, type CompileMode } from "../../utils/types.js";
 import { mintCompileJobId } from "./id.js";
 import {
   queuedCompileSteps,
@@ -31,7 +32,7 @@ const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 50;
 
 /** The columns every compile-job select returns, with timestamps as text. */
-const COMPILE_JOB_COLUMNS = sql`job_id, status, steps, lint, dimensions,
+const COMPILE_JOB_COLUMNS = sql`job_id, status, mode, steps, lint, dimensions,
   to_json(created_at) #>> '{}' as created_at,
   to_json(updated_at) #>> '{}' as updated_at`;
 
@@ -49,6 +50,7 @@ const INITIAL_LINT: CompileJobLint = {
 export type StoredCompileJobRow = {
   readonly job_id: unknown;
   readonly status: unknown;
+  readonly mode: unknown;
   readonly steps: unknown;
   readonly lint: unknown;
   readonly dimensions: unknown;
@@ -64,6 +66,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** True when `value` is one of the persisted compile-job statuses. */
 function isCompileJobStatus(value: unknown): value is CompileJobStatus {
   return typeof value === "string" && STATUSES.has(value);
+}
+
+/** True when `value` names one of the wiki compile modes. */
+function isCompileMode(value: unknown): value is CompileMode {
+  return typeof value === "string" && (COMPILE_MODES as readonly string[]).includes(value);
 }
 
 /** Normalize a timestamp column value to UTC ISO-8601 with millisecond precision. */
@@ -88,6 +95,7 @@ export function parseStoredCompileJob(row: StoredCompileJobRow): CompileJob | un
     createdAt === undefined ||
     updatedAt === undefined ||
     !isCompileJobStatus(row.status) ||
+    !isCompileMode(row.mode) ||
     !Array.isArray(row.steps) ||
     !isRecord(row.lint) ||
     !Array.isArray(row.dimensions)
@@ -97,6 +105,7 @@ export function parseStoredCompileJob(row: StoredCompileJobRow): CompileJob | un
   return {
     id: row.job_id,
     status: row.status,
+    mode: row.mode,
     createdAt,
     updatedAt,
     steps: row.steps as readonly CompileStep[],
@@ -116,9 +125,9 @@ export async function saveCompileJob(db: Database, stackId: string, job: Compile
   await withTenant(db, stackId, async (tx) => {
     await tx.execute(sql`
       insert into wiki.compile_job
-        (stack_id, job_id, status, steps, lint, dimensions, created_at, updated_at)
+        (stack_id, job_id, status, mode, steps, lint, dimensions, created_at, updated_at)
       values (
-        ${stackId}, ${job.id}, ${job.status},
+        ${stackId}, ${job.id}, ${job.status}, ${job.mode},
         ${JSON.stringify(job.steps)}::jsonb,
         ${JSON.stringify(job.lint)}::jsonb,
         ${JSON.stringify(job.dimensions)}::jsonb,
@@ -126,6 +135,7 @@ export async function saveCompileJob(db: Database, stackId: string, job: Compile
       )
       on conflict (stack_id, job_id) do update set
         status = excluded.status,
+        mode = excluded.mode,
         steps = excluded.steps,
         lint = excluded.lint,
         dimensions = excluded.dimensions,
@@ -152,6 +162,7 @@ export async function createCompileJob(
   const job: CompileJob = {
     id: mintCompileJobId(),
     status: input.status ?? "running",
+    mode: input.mode ?? DEFAULT_COMPILE_MODE,
     createdAt: at,
     updatedAt: at,
     steps: input.steps ?? queuedCompileSteps(),

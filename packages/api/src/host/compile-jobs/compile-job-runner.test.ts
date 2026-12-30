@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { createClient, createDatabase } from "@repo/kg/db";
-import type { CompileResult } from "@repo/wiki/utils-types";
+import type { CompileMode, CompileResult } from "@repo/wiki/utils-types";
 import type { LintSummary } from "../../../../wiki/src/linter/types.js";
 import { acceptAsyncCompile } from "./api-compile-jobs.js";
 import {
@@ -100,6 +100,7 @@ async function runJob(
   await runner({
     root: ROOT,
     stackId: harness.stackId,
+    mode: job.mode,
     job,
     commit: (next) => {
       commits.push(next);
@@ -241,11 +242,12 @@ type CompileWiki = NonNullable<CompileJobRunnerDeps["compileWiki"]>;
 
 /** A compiler double that drives every observer channel the pipeline uses. */
 function observingCompiler(
-  seen: { env?: NodeJS.ProcessEnv },
+  seen: { env?: NodeJS.ProcessEnv; mode?: CompileMode },
   result: CompileResult,
 ): CompileWiki {
   return async (_root, options = {}) => {
     seen.env = options.env;
+    seen.mode = options.mode;
     const compile = options.jobObserver?.compile;
     compile?.stage("extraction");
     compile?.progress({ completed: 1, total: 4 });
@@ -280,7 +282,7 @@ describe("compile-job observer seam", () => {
   it("records wiki compile stages through compileOnlyObserver into the durable job", async () => {
     await withCompileStack(async (harness) => {
       requireDatabase(harness);
-      const seen: { env?: NodeJS.ProcessEnv } = {};
+      const seen: { env?: NodeJS.ProcessEnv; mode?: CompileMode } = {};
       const result: CompileResult = {
         compiled: 2,
         skipped: 1,
@@ -296,6 +298,7 @@ describe("compile-job observer seam", () => {
       });
 
       expect(seen.env?.["AKS_STACK_ID"]).toBe(harness.stackId);
+      expect(seen.mode).toBe("changed");
       expectObserverProgress(commits);
       expect(job.steps[0]).toMatchObject({
         status: "ok",

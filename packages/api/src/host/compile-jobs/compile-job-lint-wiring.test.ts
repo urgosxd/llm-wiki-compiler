@@ -22,6 +22,7 @@ function literalJob(): CompileJob {
   return {
     id: "cmp_lint_wiring",
     status: "running",
+    mode: "changed",
     createdAt: at,
     updatedAt: at,
     steps: queuedCompileSteps(),
@@ -49,6 +50,7 @@ function pureContext(): CompileJobStepContext {
     root: "/tmp/compile-job-lint-wiring",
     stackId: "00000000-0000-4000-8000-000000000000",
     jobId: "cmp_lint_wiring",
+    mode: "changed",
     env: {},
     now: () => new Date("2024-06-01T00:00:00.000Z"),
     publish: () => undefined,
@@ -115,6 +117,7 @@ async function runLintMerge(): Promise<CompileJob> {
     root: "/tmp/compile-job-lint-wiring",
     stackId: "00000000-0000-4000-8000-000000000000",
     job: last,
+    mode: last.mode,
     commit: (next) => { last = next; },
     flush: async () => [],
   });

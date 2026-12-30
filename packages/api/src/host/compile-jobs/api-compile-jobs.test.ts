@@ -158,6 +158,7 @@ function expectedAccepted(stackId: string): Record<string, unknown> {
     kind: "compile",
     stackId,
     status: "queued",
+    mode: "changed",
     createdAt: AT,
     steps: STEP_NAMES.map((name) => ({
       name,

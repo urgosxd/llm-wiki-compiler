@@ -70,6 +70,7 @@ it("answers 202 with the queued view and completes through the wired prose step"
         kind: "compile",
         stackId: harness.stackId,
         status: "queued",
+        mode: "changed",
         createdAt: AT,
         steps: QUEUED_STEPS,
       });

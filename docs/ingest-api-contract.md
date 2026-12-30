@@ -521,9 +521,9 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
 | 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:105` | **Adjacent, not part of the 13**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
 | 17 | KG | POST | `"/stacks/:stackId/compile-kg"` | `POST /stacks/:stackId/compile-kg` | `createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:199` | Whole-stack compile: every live document of the Stack, sequentially, under the compile lock, answering the `{error:{code,message}}` contract envelope (§6.4) |
-| 18 | host | POST | `"/api/compile/jobs"` | `POST /api/compile/jobs` | `claimCompileJobRoutes` → `handleCompileJobCreate`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:115` (accepted through `acceptAsyncCompile`, `api-compile-jobs.ts:195`) | Accept a whole-Stack recompile as a durable compile job: `202` with five queued steps, `409 busy` without creating a job, `503 jobs_unavailable` unwired (§5.11) |
-| 19 | host | GET | `"/api/compile/jobs"` | `GET /api/compile/jobs` | `handleCompileJobList`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:166` | List a Stack's compile jobs, newest transition first, capped at 50 (§5.11) |
-| 20 | host | GET | `COMPILE_JOB_PATH_PREFIX` (`"/api/compile/jobs/"`, `compile-job-routes.ts:36`) | `GET /api/compile/jobs/:jobId` | `handleCompileJobRead`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:190` | One compile job's derived view, with `statusReason`/`stalledSince` attached on read (§5.11) |
+| 18 | host | POST | `"/api/compile/jobs"` | `POST /api/compile/jobs` | `claimCompileJobRoutes` → `handleCompileJobCreate`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:118` (accepted through `acceptAsyncCompile`, `api-compile-jobs.ts:204`) | Accept a whole-Stack recompile as a durable compile job: optional `?mode=changed\|all` (default `changed`, invalid `400 invalid_request`), `202` with five queued steps, `409 busy` without creating a job, `503 jobs_unavailable` unwired (§5.11) |
+| 19 | host | GET | `"/api/compile/jobs"` | `GET /api/compile/jobs` | `handleCompileJobList`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:171` | List a Stack's compile jobs, newest transition first, capped at 50 (§5.11) |
+| 20 | host | GET | `COMPILE_JOB_PATH_PREFIX` (`"/api/compile/jobs/"`, `compile-job-routes.ts:37`) | `GET /api/compile/jobs/:jobId` | `handleCompileJobRead`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:195` | One compile job's derived view, with `statusReason`/`stalledSince` attached on read (§5.11) |
 
 ---
 
@@ -1596,7 +1596,7 @@ retraction path with a different method, it is answered by the graph app, and it
 `Provenance: read from code`
 
 **Additive, and outside §3's census.** These three host routes (`claimCompileJobRoutes`,
-`packages/api/src/host/compile-jobs/compile-job-routes.ts:229`) were added after the head §1
+`packages/api/src/host/compile-jobs/compile-job-routes.ts:234`) were added after the head §1
 measured; the counts in §3 are the ingest-related routes at that head. `POST /api/compile` (§5.2)
 is unchanged: still synchronous `200` with `{...CompileResult, dimensions}` or `409 busy`.
 
@@ -1604,26 +1604,40 @@ is unchanged: still synchronous `200` with `{...CompileResult, dimensions}` or `
 state machine: its record is one ordered list of five steps plus a lint snapshot and a `dimensions`
 array. It lives in its own table `wiki.compile_job`
 (`packages/wiki/src/dimensions/wiki/migration_wiki_jobs.sql:79`, PK `(stack_id, job_id)`, RLS
-`tenant_isolation` policy at `:116`), never in `wiki.ingest_job`, and its ids are `cmp_<ULID>`
+`tenant_isolation` policy at `:127`), never in `wiki.ingest_job`, and its ids are `cmp_<ULID>`
 (`mintCompileJobId`, `packages/wiki/src/services/compile-jobs/id.ts`), not `ing_…`.
 
 **Request.** All three routes read `?stackId=` through the mount's `queryStackOf`
 (`packages/api/src/host/api.ts:565-572`) — the same query-first Stack settlement as
-`POST /api/compile` (§5.2). No body is read, even on `POST`. `:jobId` is one path segment; a
-nested path or a percent-escape is not claimed by this module.
+`POST /api/compile` (§5.2). `POST /api/compile/jobs` additionally accepts an optional
+`?mode=changed|all` query (default `changed`), settled by the same `settleCompileMode` helper
+`POST /api/compile` uses (`packages/api/src/host/api-compile-mode.ts:91`): the LAST occurrence of
+a repeated parameter wins, an absent parameter leaves the `changed` default, and any other value
+(blank included) answers `400 invalid_request` with the wiki-owned message
+`` `mode` must be one of changed, all; any other value names no compile mode, so nothing was compiled. ``.
+The two `GET` routes ignore `?mode=`. No body is read, even on `POST`. `:jobId` is one path segment; a nested path or a percent-escape
+is not claimed by this module.
+
+Guard order on `POST`: unwired host → `503 jobs_unavailable`; Stack settlement prologue → `400`
+malformed `stackId`, `409 stack_unnamed`, `404`/`503` Stack refusals; then `mode` settlement → `400
+invalid_request`; only then the Stack compile lock (`409 busy`) and the durable job row. An invalid
+`mode` therefore takes no lock and creates no job row, and a malformed `stackId` answers its Stack
+refusal before `mode` is examined.
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
 | `stackId` (query) | string | conditional | none | `stackIdProblem` → `400 invalid_request`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:565-572`, `:359-368` |
+| `mode` (query, `POST` only) | string | no | `changed` | `COMPILE_MODES`: `changed \| all`; repeated parameter takes its LAST occurrence; any other value (blank included) → `400 invalid_request` after Stack settlement and before the lock | `settleCompileMode`, `packages/api/src/host/api-compile-mode.ts:91` |
 
 **`POST /api/compile/jobs` — success `202`:** `CompileJobAccepted`
-(`packages/wiki/src/services/compile-jobs/view.ts:47`, built by `compileJobAcceptedOf` at `:110`):
-`{jobId, kind: "compile", stackId, status: "queued", createdAt, steps}`. `steps` is the five queued
-step snapshots in execution order (`wiki`, `kg`, `lintKg`, `lintCorpus`, `prose`). The durable row
-exists before the response is sent (`createCompileJob`,
-`packages/wiki/src/services/compile-jobs/store.ts:146`, records it `running`), and the detached run
-starts after the `202` (`acceptAsyncCompile`,
-`packages/api/src/host/compile-jobs/api-compile-jobs.ts:195`).
+(`packages/wiki/src/services/compile-jobs/view.ts:49`, built by `compileJobAcceptedOf` at `:114`):
+`{jobId, kind: "compile", stackId, status: "queued", mode, createdAt, steps}`. `mode` is the
+resolved compile mode (`changed` by default, or the explicit `all`), persisted on the job row.
+`steps` is the five queued step snapshots in execution order (`wiki`, `kg`, `lintKg`, `lintCorpus`,
+`prose`). The durable row exists before the response is sent (`createCompileJob`,
+`packages/wiki/src/services/compile-jobs/store.ts:156`, records it `running` with its mode), and
+the detached run starts after the `202` (`acceptAsyncCompile`,
+`packages/api/src/host/compile-jobs/api-compile-jobs.ts:204`).
 
 *Shape derived from code, values illustrative:*
 
@@ -1633,6 +1647,7 @@ starts after the `202` (`acceptAsyncCompile`,
   "kind": "compile",
   "stackId": "<uuid>",
   "status": "queued",
+  "mode": "changed",
   "createdAt": "2026-12-28T00:00:00.000Z",
   "steps": [
     { "name": "wiki", "status": "queued", "startedAt": null, "endedAt": null, "summary": "", "counts": {}, "reasons": [] }
@@ -1642,21 +1657,22 @@ starts after the `202` (`acceptAsyncCompile`,
 
 **`GET /api/compile/jobs` — success `200`:** `{"jobs": [<CompileJobView>…]}` — durable rows of
 one Stack only, newest transition first (`order by updated_at desc`), capped at **50**
-(`COMPILE_JOBS_LIST_LIMIT = 50`, `compile-job-routes.ts:39`; store clamp `MAX_LIST_LIMIT = 50`,
-`store.ts:31`, `listCompileJobs` at `:197`). Each entry is projected through `compileJobViewOf`
-(`view.ts:82`) with `statusReason`/`stalledSince` attached on read.
+(`COMPILE_JOBS_LIST_LIMIT = 50`, `compile-job-routes.ts:40`; store clamp `MAX_LIST_LIMIT = 50`,
+`store.ts:32`, `listCompileJobs` at `:208`). Each entry is projected through `compileJobViewOf`
+(`view.ts:85`) with `statusReason`/`stalledSince` attached on read.
 
 **`GET /api/compile/jobs/:jobId` — success `200`:** one `CompileJobView`, not wrapped. An unknown
 id answers `404 job_not_found`, and a job id from another Stack is indistinguishable from an
 unknown id because both queries bind `stack_id` inside `withTenant`.
 
-**`CompileJobView`** (`view.ts:29`): `id`, `kind: "compile"`, `stackId`, `source: "recompile"`,
-`status`, `createdAt`, `updatedAt`, `steps`, `dimensions`, `lint`, optional `statusReason`, optional
-`stalledSince`.
+**`CompileJobView`** (`view.ts:30`): `id`, `kind: "compile"`, `stackId`, `source: "recompile"`,
+`status`, `mode`, `createdAt`, `updatedAt`, `steps`, `dimensions`, `lint`, optional `statusReason`,
+optional `stalledSince`.
 
 | Member | Shape |
 | --- | --- |
 | `status` | `running \| done \| failed \| busy \| partial`. `failed` when any step is `failed`/`busy`; `partial` when no step failed and one is `skipped`/`warning`; `done` otherwise (`compileJobStatusOf`, `compile-job-runner.ts:119`) |
+| `mode` | `changed \| all` — the compile mode the job was accepted with, persisted in `wiki.compile_job.mode` (default `changed`). The `wiki` step receives it as `CompileOptions.mode` and the `kg` step as the `compile-kg` query `mode` (`compile-job-wiki-steps.ts`, `compile-job-kg-steps.ts`); `prose` and both lint steps ignore it. `changed` is incremental on both compile steps; `all` forces full re-extraction on both. Parsed against `COMPILE_MODES`: a row whose stored mode names neither value is unreadable and declined |
 | `steps[]` | Exactly `{name, status, startedAt, endedAt, summary, counts, reasons}` (`CompileStep`, `packages/wiki/src/services/compile-jobs/types.ts:46`), never extra keys. `name` ∈ `wiki, kg, lintKg, lintCorpus, prose` in that execution order; `status` ∈ `ok, warning, skipped, failed, busy, running, queued` |
 | `dimensions` | `readonly DimensionOutcome[]`, the same union `POST /api/compile` returns (§5.2, §9.3) |
 | `lint` | `{verdict, byDimension, findingsByDimension}`: `verdict` is `LintDecision` (`proceed \| review \| dismiss`); `byDimension[dim]` is `DimensionLintState` (`findingCount`, `findingsByThreat`, `untieredCount`, `blocked`); `findingsByDimension[dim]` is `DimensionFindingsPage` (`findings`, `truncated`, `omittedCount`), ordered and capped at `MAX_FINDINGS_PER_DIMENSION = 1000` (`lint-findings.ts:151`); the invariant `findings.length + omittedCount === findingCount` holds per dimension (`types.ts:1117-1119`) |
@@ -1666,7 +1682,7 @@ unknown id because both queries bind `stack_id` inside `withTenant`.
 **Per-step deadlines and failure propagation.** Each step runs under its own deadline, resolved
 once per accepted job from the same `env` the steps receive (`resolveCompileJobDeadlines`,
 `packages/api/src/host/compile-jobs/compile-job-deadlines.ts:78`, called from
-`compile-job-runner.ts:262`). Precedence is `deps.deadlinesMs` > env > built-in default: the
+`compile-job-runner.ts:263`). Precedence is `deps.deadlinesMs` > env > built-in default: the
 programmatic `CompileJobRunnerDeps.deadlinesMs` override (`compile-job-runner.ts:67`) wins as-is
 (no re-parse), otherwise the step's variable is parsed as a trimmed positive integer, and an
 absent, blank, zero, negative, fractional or non-numeric value falls back to the default.
@@ -1684,12 +1700,19 @@ defaults in `DEFAULT_COMPILE_JOB_DEADLINES_MS` (`:27`). Expiry settles the step 
 `deadline exceeded: step '<name>' did not finish within <ms>ms` (`timeoutOutcome`,
 `compile-job-runner.ts:108`), and late progress or settlement from the abandoned promise is
 ignored. The job is **fail-fast**: a step that settles `failed` or `busy` marks every later step
-`skipped` with reason `previous step '<name>' failed` (`skippedSnapshot`, `:232`), and the job
+`skipped` with reason `previous step '<name>' failed` (`skippedSnapshot`, `:233`), and the job
 settles `failed`, never `partial`. There is no `AbortSignal` in this fix, so abandoned in-flight
 work can keep running in the background after its step is marked failed: `runStep`
-(`compile-job-runner.ts:137-164`) races `Promise.race([work, expiry])` (`:150-163`) and abandons
+(`compile-job-runner.ts:137-165`) races `Promise.race([work, expiry])` (`:151-164`) and abandons
 the step promise instead of cancelling it. **Named follow-up:** thread an `AbortSignal` through the
-step seam and cancel the abandoned work in `runStep` (`compile-job-runner.ts:150-163`).
+step seam and cancel the abandoned work in `runStep` (`compile-job-runner.ts:151-164`).
+
+**Incremental by default on both compile steps.** A compile job is incremental on `wiki` and `kg`
+by default: an accepted job with no `?mode=` persists `mode: "changed"`, the `wiki` step compiles
+with `CompileOptions.mode: "changed"` (source-level incremental) and the `kg` step calls
+`compile-kg` with query `mode: "changed"` (L1/L2 ledger and cache reuse). An explicit
+`?mode=all` persists `all` and forces a full compile on both steps; the `prose` step still runs
+scope `all` and both lint steps are unaffected by the job's mode.
 
 **The `prose` step.** Runs with scope `all` — the whole Stack (`PROSE_AUDIT_CHANGE_SET`) — the only
 compile path that does; synchronous `POST /api/compile`, `compile-kg` (§6.4) and per-document
@@ -1715,13 +1738,14 @@ no in-memory registry path for compile jobs).
 
 | Status | Body / code | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track compile jobs"}}` | `writeCompileJobsUnavailable`, `compile-job-routes.ts:61`; `api-compile-jobs.ts:35`, `:202` | **Must branch** — this host tracks no compile jobs | Nothing; settled BEFORE Stack settlement and before the lock |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track compile jobs"}}` | `writeCompileJobsUnavailable`, `compile-job-routes.ts:62`; `api-compile-jobs.ts:36`, `:211` | **Must branch** — this host tracks no compile jobs | Nothing; settled BEFORE Stack settlement, mode and the lock |
 | `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `passesOriginPolicy`, `packages/api/src/host/api.ts:489` | Fatal | Nothing; runs first |
 | `400` | `invalid_request` / `<stackIdProblem>` | `queryStackOf` → `namedStackOf`, `api.ts:565-572`, `:359-368` | Fatal | Nothing |
-| `409` | `stack_unnamed` | the same prologue (`settledStackOf`, `compile-job-routes.ts:74`, `writeStackRefusal`) | **Must branch** — retry with `?stackId=` | Nothing |
+| `400` | `invalid_request` / `` `mode` must be one of changed, all; any other value names no compile mode, so nothing was compiled. `` (`POST` only) | `settleCompileMode`, `packages/api/src/host/api-compile-mode.ts:91`, called from `handleCompileJobCreate`, `compile-job-routes.ts:118` after Stack settlement and before the lock | Fatal — retry with `changed` or `all` | Nothing; no lock, no job row |
+| `409` | `stack_unnamed` | the same prologue (`settledStackOf`, `compile-job-routes.ts:75`, `writeStackRefusal`) | **Must branch** — retry with `?stackId=` | Nothing |
 | `404`/`404`/`503` | `unknown_stack` / `stack_inactive` / `stack_lookup_failed` | `respond.ts:82-113` via `stackRefusalFor` | **Must branch** | Nothing |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` (`POST` only) | `acceptAsyncCompile`, `api-compile-jobs.ts:208` | **Must branch** — retryable; **no job is created** | Nothing |
-| `404` | `{"error":{"code":"job_not_found","message":"no compile job '<jobId>'"}}` (`GET` one only; empty id → `no compile job ''`) | `handleCompileJobRead`, `compile-job-routes.ts:190-203` | **Must branch** — stop polling this id | Nothing |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` (`POST` only) | `acceptAsyncCompile`, `api-compile-jobs.ts:217` | **Must branch** — retryable; **no job is created** | Nothing |
+| `404` | `{"error":{"code":"job_not_found","message":"no compile job '<jobId>'"}}` (`GET` one only; empty id → `no compile job ''`) | `handleCompileJobRead`, `compile-job-routes.ts:195-208` | **Must branch** — stop polling this id | Nothing |
 | `500` | `internal_error`, OR the dispatcher's empty-bodied fallback | `respondToThrow`, `api-resolutions.ts:148-159`; `writeFallbackError`, `server.ts:704-707` | Fatal | Possibly |
 
 The `409 busy` lock is the Stack compile lock `kg:compile:stack:<stackId>` (`stackCompileLockKey`,

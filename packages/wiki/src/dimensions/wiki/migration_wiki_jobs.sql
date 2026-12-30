@@ -86,6 +86,11 @@ create table if not exists wiki.compile_job (
     -- `running`, `done`, `failed`, `busy` or `partial`, promoted for the status index.
     status text not null,
 
+    -- The compile mode the job was accepted with: `changed` (the default) or `all`.
+    -- Every row that predates the column was accepted before mode existed, when
+    -- the job was incremental on both compile steps, so `changed` is what it ran.
+    mode text not null default 'changed',
+
     -- The ordered step snapshots (`wiki`, `kg`, `lintKg`, `lintCorpus`, `prose`).
     steps jsonb not null,
 
@@ -100,6 +105,12 @@ create table if not exists wiki.compile_job (
 
     primary key (stack_id, job_id)
 );
+
+-- The additive mode column for databases created before it existed. Idempotent
+-- (`if not exists`), so re-running this registered file on an up-to-date database is
+-- a no-op; the default is the whole backfill for rows already stored.
+alter table wiki.compile_job
+    add column if not exists mode text not null default 'changed';
 
 -- Newest-first listing is the only read that is not by id.
 create index if not exists idx_compile_job_recent

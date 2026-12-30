@@ -22,6 +22,7 @@
  */
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database as KgDatabase, TransactionRunner } from "@repo/kg/db";
+import type { CompileMode } from "@repo/wiki/utils-types";
 import { createCompileKgHandler } from "../../../../llmwiki-kg/ts/src/routes/ingest/compile-kg.js";
 import { lintKg } from "../../../../llmwiki-kg/ts/src/mcp/lint-kg.js";
 import { withTenant } from "../../../../wiki/src/dimensions/wiki/page-store.js";
@@ -45,6 +46,8 @@ export interface KgStepDeps {
   readonly db?: DatabaseHandle;
   /** Shared lock for the per-document keys; defaults to the process compile lock. */
   readonly compileLock?: CompileLock;
+  /** Handler factory override (deterministic suites); defaults to `createCompileKgHandler`. */
+  readonly compileKg?: typeof createCompileKgHandler;
 }
 
 /** What the `lintKg` step may inject. */
@@ -119,11 +122,16 @@ function responseShim(resolve: (answer: KgStepAnswer) => void): Parameters<KgHan
  *
  * @param handler - Handler built by `createCompileKgHandler`.
  * @param stackId - Stack the path segment names.
+ * @param mode - Compile mode the synthetic request carries as `query.mode`.
  * @returns The HTTP status and body the handler wrote.
  */
-function invokeCompileKgHandler(handler: KgHandler, stackId: string): Promise<KgStepAnswer> {
+function invokeCompileKgHandler(
+  handler: KgHandler,
+  stackId: string,
+  mode: CompileMode,
+): Promise<KgStepAnswer> {
   return new Promise((resolve) => {
-    const req = { params: { stackId } } as unknown as Parameters<KgHandler>[0];
+    const req = { params: { stackId }, query: { mode } } as unknown as Parameters<KgHandler>[0];
     handler(req, responseShim(resolve), () => undefined);
   });
 }
@@ -229,11 +237,12 @@ export function createKgStep(deps: KgStepDeps = {}): CompileJobStep {
   return async (context) => {
     const db = deps.db;
     if (db === undefined) return unavailableStep("kg");
-    const handler = createCompileKgHandler({
+    const buildHandler = deps.compileKg ?? createCompileKgHandler;
+    const handler = buildHandler({
       run: transactionRunnerFor(db, context.stackId),
       compileLocks: lockForKgStep(context.stackId, deps.compileLock ?? defaultCompileLock),
     });
-    return outcomeFromKgAnswer(await invokeCompileKgHandler(handler, context.stackId));
+    return outcomeFromKgAnswer(await invokeCompileKgHandler(handler, context.stackId, context.mode));
   };
 }
 

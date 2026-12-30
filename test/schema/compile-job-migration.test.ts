@@ -106,15 +106,26 @@ describe("wiki.compile_job registration and columns", () => {
 
   it("declares the composite key, jsonb snapshots and timestamps", () => {
     const body = compileJobBody() ?? "";
-    expect(body).toMatch(/\bstack_id\s+uuid\s+not\s+null\s+references\s+stacks\(id\)\s+on\s+delete\s+cascade\b/i);
-    expect(body).toMatch(/\bjob_id\s+text\s+not\s+null\b/i);
-    expect(body).toMatch(/\bstatus\s+text\s+not\s+null\b/i);
-    expect(body).toMatch(/\bsteps\s+jsonb\s+not\s+null\b/i);
-    expect(body).toMatch(/\blint\s+jsonb\s+not\s+null\b/i);
-    expect(body).toMatch(/\bdimensions\s+jsonb\s+not\s+null\b/i);
-    expect(body).toMatch(/\bcreated_at\s+timestamptz\s+not\s+null\b/i);
-    expect(body).toMatch(/\bupdated_at\s+timestamptz\s+not\s+null\b/i);
-    expect(body).toMatch(/\bprimary\s+key\s*\(\s*stack_id\s*,\s*job_id\s*\)/i);
+    const required: readonly RegExp[] = [
+      /\bstack_id\s+uuid\s+not\s+null\s+references\s+stacks\(id\)\s+on\s+delete\s+cascade\b/i,
+      /\bjob_id\s+text\s+not\s+null\b/i,
+      /\bstatus\s+text\s+not\s+null\b/i,
+      /\bmode\s+text\s+not\s+null\s+default\s+'changed'/i,
+      /\bsteps\s+jsonb\s+not\s+null\b/i,
+      /\blint\s+jsonb\s+not\s+null\b/i,
+      /\bdimensions\s+jsonb\s+not\s+null\b/i,
+      /\bcreated_at\s+timestamptz\s+not\s+null\b/i,
+      /\bupdated_at\s+timestamptz\s+not\s+null\b/i,
+      /\bprimary\s+key\s*\(\s*stack_id\s*,\s*job_id\s*\)/i,
+    ];
+    for (const pattern of required) expect(body).toMatch(pattern);
+  });
+
+  it("adds mode defaulting to changed through an idempotent alter for existing databases", () => {
+    const sql = oneLine(stripComments(readRepoFile(MIGRATION)));
+    expect(sql).toMatch(
+      /alter table wiki\.compile_job add column if not exists mode text not null default 'changed'/i,
+    );
   });
 });
 

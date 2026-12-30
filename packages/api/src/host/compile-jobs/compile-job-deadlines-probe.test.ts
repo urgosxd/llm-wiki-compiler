@@ -60,6 +60,7 @@ function startProbe(steps: CompileJobStepOverrides, deps: CompileJobRunnerDeps =
   const job: CompileJob = {
     id: "cmp_probe",
     status: "running",
+    mode: "changed",
     createdAt: PROBE_INSTANT,
     updatedAt: PROBE_INSTANT,
     steps: queuedCompileSteps(),
@@ -70,6 +71,7 @@ function startProbe(steps: CompileJobStepOverrides, deps: CompileJobRunnerDeps =
   const done = runner({
     root: "/tmp/compile-job-deadlines-probe-root",
     stackId: PROBE_STACK,
+    mode: job.mode,
     job,
     commit: (snapshot) => snapshots.push(snapshot),
     flush: () => Promise.resolve([]),

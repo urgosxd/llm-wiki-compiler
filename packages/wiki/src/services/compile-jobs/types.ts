@@ -9,6 +9,7 @@
  * by a READ (see `status.ts`), never persisted.
  */
 import type { LintDecision } from "@repo/foundation";
+import type { CompileMode } from "../../utils/types.js";
 import type { DimensionOutcome } from "../../dimensions/outcome.js";
 import type { DimensionName } from "../../dimensions/types.js";
 import type {
@@ -87,6 +88,8 @@ export interface CompileJobLint {
 export interface CompileJob {
   readonly id: string;
   readonly status: CompileJobStatus;
+  /** The compile mode the job was accepted with; default `changed`. */
+  readonly mode: CompileMode;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly steps: readonly CompileStep[];
@@ -101,6 +104,7 @@ export interface CompileJob {
 /** What a caller may override when creating a compile job. */
 export interface CreateCompileJobInput {
   readonly status?: CompileJobStatus;
+  readonly mode?: CompileMode;
   readonly steps?: readonly CompileStep[];
   readonly lint?: CompileJobLint;
   readonly dimensions?: readonly DimensionOutcome[];

@@ -52,6 +52,7 @@ function snapshot(updatedAt: string): CompileJob {
   return {
     id: mintCompileJobId(),
     status: "running",
+    mode: "changed",
     createdAt: BASE_AT,
     updatedAt,
     steps: queuedCompileSteps(),

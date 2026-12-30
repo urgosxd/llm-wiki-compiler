@@ -67,6 +67,7 @@ function abandonedCompileSnapshotOf(job: CompileJob, nowIso: string): CompileJob
   return {
     id: job.id,
     status: "failed",
+    mode: job.mode,
     createdAt: job.createdAt,
     updatedAt: nowIso,
     steps: settledStepsOf(job.steps, nowIso, reason),
@@ -83,7 +84,7 @@ async function staleCompileRowsOf(
 ): Promise<readonly CompileJob[]> {
   const rows = await withTenant(db, stackId, async (tx) =>
     tx.execute<StoredCompileJobRow>(sql`
-      select job_id, status, steps, lint, dimensions,
+      select job_id, status, mode, steps, lint, dimensions,
         to_json(created_at) #>> '{}' as created_at,
         to_json(updated_at) #>> '{}' as updated_at
       from wiki.compile_job

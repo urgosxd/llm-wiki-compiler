@@ -50,6 +50,7 @@ function freshJob(): CompileJob {
   return {
     id: "cmp_deadline_test",
     status: "running",
+    mode: "changed",
     createdAt: AT,
     updatedAt: AT,
     steps: queuedCompileSteps(),
@@ -91,6 +92,7 @@ function startRun(steps: CompileJobStepOverrides, deps: CompileJobRunnerDeps = {
   const run = runner({
     root: ROOT,
     stackId: STACK_ID,
+    mode: freshJob().mode,
     job: freshJob(),
     commit: (next) => {
       commits.push(next);

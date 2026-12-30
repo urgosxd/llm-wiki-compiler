@@ -9,6 +9,7 @@
  * the wire shape stays exactly the seven documented keys.
  */
 import type { DimensionOutcome } from "../../dimensions/outcome.js";
+import type { CompileMode } from "../../utils/types.js";
 import type { JobStatusOptions } from "../ingest/jobs/status.js";
 import type { JobStatusReason } from "../ingest/jobs/types.js";
 import { withCompileJobStatus } from "./status.js";
@@ -32,6 +33,7 @@ export interface CompileJobView {
   readonly stackId: string;
   readonly source: "recompile";
   readonly status: CompileJobStatus;
+  readonly mode: CompileMode;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly steps: readonly CompileStep[];
@@ -49,6 +51,7 @@ export interface CompileJobAccepted {
   readonly kind: "compile";
   readonly stackId: string;
   readonly status: "queued";
+  readonly mode: CompileMode;
   readonly createdAt: string;
   readonly steps: readonly CompileStep[];
 }
@@ -91,6 +94,7 @@ export function compileJobViewOf(
     stackId,
     source: COMPILE_JOB_SOURCE,
     status: derived.status,
+    mode: derived.mode,
     createdAt: derived.createdAt,
     updatedAt: derived.updatedAt,
     steps: derived.steps.map(stepViewOf),
@@ -113,6 +117,7 @@ export function compileJobAcceptedOf(view: CompileJobView): CompileJobAccepted {
     kind: view.kind,
     stackId: view.stackId,
     status: "queued",
+    mode: view.mode,
     createdAt: view.createdAt,
     steps: view.steps,
   };
