@@ -6,10 +6,7 @@
  * route reports. Kept beside the cache modules so `compile-chunks.ts` stays under its line cap
  * without changing any non-cached path (`mode:"all"`).
  */
-import type {
-  ChunkExtractionCacheSettings,
-  ChunkExtractionRunReport,
-} from "./chunk-extraction-cache.js";
+import type { ChunkExtractionCacheSettings } from "./chunk-extraction-cache.js";
 import type { ExtractionContract, ExtractionOptions } from "./graph-extraction.js";
 import type { ExtractionResult } from "./extraction-types.js";
 import type { ContradictionAssessment } from "./lint/semantic-contradiction.js";
@@ -17,13 +14,14 @@ import type { PersistedContradictionFindings } from "./lint/contradiction-store.
 import type { ContradictionOutcome } from "../routes/ingest/compile-chunks.js";
 
 /**
- * The assessment was deliberately skipped because `mode:"changed"` found zero fresh chunk
- * extraction for this document: nothing changed, existing findings persist, and no billed
- * request is made. Its wire fields are `not-assessed` / `0` / `null` / `null`.
+ * The assessment was deliberately skipped because the L1 document ledger marks this document
+ * unchanged for its current chunk hashes and version tuple: nothing changed, existing findings
+ * persist, and no billed request is made. Its wire fields are `not-assessed` / `0` / `null` /
+ * `null`.
  */
 export interface ContradictionSkipped {
   readonly kind: "skipped";
-  readonly reason: "no-fresh-extraction";
+  readonly reason: "document-unchanged";
 }
 
 /**
@@ -44,29 +42,32 @@ export function extractionOptionsFor(
 }
 
 /**
- * Whether semantic assessment is skipped because a changed-mode run extracted zero chunks.
+ * Whether semantic assessment is skipped: only an L1-unchanged document (`mode:"changed"` ledger
+ * hit for the current chunks_hash and version tuple) skips it. A document with no L1 ledger hit
+ * MUST be assessed even when every chunk was replayed from the L2 cache, so a previously withheld
+ * document is withheld again on retry instead of committing its graph changes.
  *
- * @param cache - The run's cache report, absent when no cache was active.
- * @returns True only for a cache-active run with zero fresh extraction.
+ * @param unchanged - Whether the L1 ledger marks the document unchanged.
+ * @returns True only for an L1-unchanged document.
  */
-export function skippedAssessmentForCache(
-  cache: ChunkExtractionRunReport | undefined,
-): boolean {
-  return cache !== undefined && cache.extractedChunks === 0;
+export function skippedAssessmentForUnchanged(unchanged: boolean): boolean {
+  return unchanged;
 }
 
 /**
- * Whether description synthesis runs: requested AND at least one fresh chunk (or no cache).
+ * Whether description synthesis runs: requested AND the L1 ledger does not mark the document
+ * unchanged. A document with no L1 ledger hit synthesizes as today even when every chunk was
+ * replayed from the L2 cache.
  *
  * @param requested - The per-call override or the Stack default.
- * @param cache - The run's cache report, absent when no cache was active.
+ * @param unchanged - Whether the L1 ledger marks the document unchanged.
  * @returns True when the second LLM pass should run.
  */
-export function shouldSynthesizeWithCache(
+export function shouldSynthesizeWithUnchanged(
   requested: boolean,
-  cache: ChunkExtractionRunReport | undefined,
+  unchanged: boolean,
 ): boolean {
-  return requested && (cache === undefined || cache.extractedChunks > 0);
+  return requested && !unchanged;
 }
 
 /**
@@ -82,7 +83,7 @@ export function isCleanForLedger(extraction: ExtractionResult): boolean {
 /**
  * The contradiction outcome a compile reports, replacing the assessment when it was skipped.
  *
- * @param skipped - Whether zero fresh extraction skipped the assessment.
+ * @param skipped - Whether the L1 ledger marked the document unchanged.
  * @param assessment - What the assessment phase produced.
  * @param stored - What tx2 persisted from the assessment.
  * @returns The outcome the route layer reads.
@@ -92,6 +93,6 @@ export function contradictionOutcomeFor(
   assessment: ContradictionAssessment,
   stored: PersistedContradictionFindings,
 ): ContradictionOutcome {
-  if (skipped) return { kind: "skipped", reason: "no-fresh-extraction" };
+  if (skipped) return { kind: "skipped", reason: "document-unchanged" };
   return assessment.kind === "assessed" ? { ...assessment, ...stored } : assessment;
 }

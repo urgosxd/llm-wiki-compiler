@@ -22,6 +22,7 @@ import {
   CACHE_BODY,
   cacheAnswerFor,
   declareCacheOntologyOn,
+  deleteLedgerOn,
   normalizedEventsOn,
   normalizedGraphOn,
   queueCacheChunkResponders,
@@ -86,6 +87,13 @@ async function graphOf(stackId: string) {
 /** Reads the normalized semantic graph events of one Stack under its tenant binding. */
 async function eventsOf(stackId: string) {
   return await withFixtureTenant(database(), { stackId }, (tx) => normalizedEventsOn(tx, stackId));
+}
+
+/** Queue `count` description-synthesis chat answers on the recording double. */
+function queueSynthesis(count: number): void {
+  for (let index = 0; index < count; index += 1) {
+    chatResponses.push(() => ({ choices: [{ message: { content: `desc ${String(index)}` } }] }));
+  }
 }
 
 /** One document's ledger row count under its Scope. */
@@ -174,9 +182,7 @@ test("an unchanged document with synthesis enabled makes zero LLM calls on rerun
   const chunks = (await chunkRowsOf(stackId, documentId)).length;
   resetStub();
   queueCacheChunkResponders(chunks);
-  for (let index = 0; index < 6; index += 1) {
-    chatResponses.push(() => ({ choices: [{ message: { content: `desc ${String(index)}` } }] }));
-  }
+  queueSynthesis(6);
   const first = await request(app)
     .post(compileUrl(stackId, documentId, `${PERSIST_QUERY}&mode=changed`))
     .expect(200);
@@ -192,6 +198,33 @@ test("an unchanged document with synthesis enabled makes zero LLM calls on rerun
   expect(second.body.descriptions_synthesized).toBe(false);
   expect(toolCalls()).toBe(0);
   expect(await stackFingerprint(stackId)).toEqual(before);
+});
+
+test("an L1 miss with every chunk warm still synthesizes descriptions when requested", async () => {
+  const stackId = await createStack({ synthesize: true });
+  await withFixtureTenant(database(), { stackId }, (tx) => declareCacheOntologyOn(tx, stackId));
+  const documentId = await ingestStored(app, stackId, CACHE_BODY, "miss-synth.txt");
+  const chunks = (await chunkRowsOf(stackId, documentId)).length;
+  resetStub();
+  queueCacheChunkResponders(chunks);
+  queueSynthesis(6);
+  await request(app)
+    .post(compileUrl(stackId, documentId, `${PERSIST_QUERY}&mode=changed`))
+    .expect(200);
+  await withFixtureTenant(database(), { stackId }, (tx) =>
+    deleteLedgerOn(tx, stackId, documentId),
+  );
+  resetStub();
+  queueSynthesis(6);
+
+  const second = await request(app)
+    .post(compileUrl(stackId, documentId, `${PERSIST_QUERY}&mode=changed`))
+    .expect(200);
+
+  expect(second.body.descriptions_synthesized).toBe(true);
+  expect(second.body.reused_chunks).toBe(chunks);
+  expect(second.body.extracted_chunks).toBe(0);
+  expect(toolCalls()).toBe(6);
 });
 
 test("an L1 miss with every chunk warm in L2 makes no LLM calls and records the ledger", async () => {

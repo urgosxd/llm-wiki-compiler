@@ -682,7 +682,7 @@ so its accepted bodies and refusal tokens are the routes' own rather than a seco
   `packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts`) and compiles every live document of
   the Stack sequentially;
 - with `documentId` it mirrors `POST /stacks/:stackId/documents/:doc_id/compile`
-  (`createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:752`) and compiles
+  (`createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:762`) and compiles
   that one document.
 
 **Arguments are strict and optional only where the routes support them.** `stackId` is required;
@@ -698,15 +698,19 @@ refused with the enum idiom (`Error: 'mode' must be one of all, changed.`).
 **`mode` is `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly as
 today: `all` re-extracts every chunk of every live document the branch compiles and neither reads
 nor writes the document compile ledger or the L2 chunk extraction cache
-(`public.chunk_extractions`). `changed` requests the incremental compile: an unchanged document
-whose chunk state and version identity match its ledger row and whose chunks all have a usable
-cached raw answer skips extraction and description synthesis (the whole-stack body reports it
-`skipped` with `reason: "unchanged"`; the `documentId` branch answers a zero-counter
-`CompileResultDto`), re-folds the cached answers through the same parse/fold, still runs
-consolidation/verdict/audit (cached raw extractions are re-folded and replayed through consolidation
-idempotently: rows upsert, the observable snapshot stays unchanged) and skips semantic assessment. A changed document extracts only chunks missing from L2 (each fresh answer is cached
-unless it failed or was shape-mangled) and compiles and records its ledger row in the compile's
-commit transaction; a zero-fresh run skips semantic assessment. The mode is never echoed as a key in a response body; the key sets stay the same whatever mode was requested and the additive counters report what the mode did. Over HTTP the whole-stack route answers
+(`public.chunk_extractions`). `changed` requests the incremental compile: an L1-unchanged document
+(a ledger row matching its chunk state and version identity) skips description synthesis and
+semantic assessment; when its chunks also all have a usable cached raw answer it skips extraction
+too (the whole-stack body reports it `skipped` with `reason: "unchanged"`; the `documentId` branch
+answers a zero-counter `CompileResultDto`), re-folds the cached answers through the same parse/fold,
+still runs consolidation/verdict/audit (cached raw extractions are re-folded and replayed through
+consolidation idempotently: rows upsert, the observable snapshot stays unchanged) and leaves its
+existing findings persisted. A document with NO L1 ledger hit extracts only chunks missing from L2
+(each fresh answer is cached unless it failed or was shape-mangled), runs description synthesis
+when requested and semantic assessment as today even when every chunk was replayed from L2 — so a
+previously withheld document is assessed again and still withheld on retry — and compiles and
+records its ledger row in the compile's commit transaction only when the compile was clean and not
+withheld. The mode is never echoed as a key in a response body; the key sets stay the same whatever mode was requested and the additive counters report what the mode did. Over HTTP the whole-stack route answers
 `400 invalid_request` in its `{error:{code,message}}` envelope for a value outside `all`/`changed`;
 the per-document route appends `?mode=` after `?dry_run=` and answers `422 literal_error` at
 `["query","mode"]` (`Input should be 'all' or 'changed'`). The MCP guard runs before either route
@@ -753,13 +757,16 @@ document. `reason` appears only on a `skipped` entry (`no_chunks`, `no_document_
 NOT a refusal: it is a `status: "failed"` entry carrying its `error` sentence inside this 200
 body. `unchanged` appears only on a `mode: "changed"` call: the document compile ledger matches
 the document's `chunks_hash` and version tuple and every chunk has a usable raw answer in
-`public.chunk_extractions`, so extraction and description synthesis are skipped (zero provider
-calls), the cached answers are re-folded through the same parse/fold, consolidation/verdict/audit
-still run with cached raw extractions re-folded and replayed through consolidation idempotently
-(rows upsert; the observable snapshot stays unchanged), and semantic assessment is skipped;
+`public.chunk_extractions`, so extraction, description synthesis and semantic assessment are
+skipped (zero provider calls), the cached answers are re-folded through the same parse/fold,
+consolidation/verdict/audit still run with cached raw extractions re-folded and replayed through
+consolidation idempotently (rows upsert; the observable snapshot stays unchanged);
 `totals.skipped` counts it and `totals.skippedDocuments` names that subset while `reusedChunks`
 covers its chunks and `extractedChunks` stays `0`. A missing or malformed cache row falls back to
-extraction and synthesis and answers `compiled` rather than `unchanged`. On the `documentId`
+extraction and answers `compiled` rather than `unchanged` (synthesis and semantic assessment stay
+skipped for an L1-unchanged document). A document with no L1 ledger hit is not `unchanged`: it is
+assessed and synthesized as today even when every chunk was replayed from L2, so a previously
+withheld document is assessed again and still withheld on retry. On the `documentId`
 branch an unchanged `mode: "changed"` compile answers a `CompileResultDto` with
 `reused_chunks = chunks_read`, `extracted_chunks = 0`, zero extraction counters
 (`chunks_read` = stored chunk count, `extraction_pending: false`,

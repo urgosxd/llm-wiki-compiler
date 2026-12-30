@@ -343,6 +343,7 @@ async function compileOneDocument(
       ...(incremental.ledger === undefined || incremental.unchanged
         ? {}
         : { ledger: incremental.ledger }),
+      unchanged: incremental.unchanged,
     });
     return compiledOutcome(stackId, doc, compiled, started, incremental.unchanged);
   } catch (error) {

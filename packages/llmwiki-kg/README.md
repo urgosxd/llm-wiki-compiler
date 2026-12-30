@@ -284,6 +284,15 @@ log when a classifier is configured). A document whose source changed must be re
 before it is compiled again — nothing stored records which version of the text a chunk
 set was built from.
 
+`?mode=changed` compiles incrementally over the document compile ledger
+(`public.kg_document_compiles`) and the L2 chunk extraction cache (`public.chunk_extractions`).
+An L1-unchanged document (a ledger hit) skips description synthesis and semantic assessment,
+and skips extraction when every chunk also has a usable cached raw answer (zero provider
+calls). A document with no L1 ledger hit is extracted (reusing warm chunks from L2), and still
+runs description synthesis when requested and semantic assessment even when every chunk was
+replayed from the cache — so a previously withheld document is withheld again on retry rather
+than committed. `mode=all` (the default) ignores both caches and behaves exactly as before.
+
 #### The extraction request cap
 
 Extraction sends **one chat request per stored chunk**, so a compile's cost is decided by

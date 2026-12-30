@@ -1760,7 +1760,7 @@ export const IngestQuery = z.object({
 | `:stackId` | UUID string | **yes** | — | `pydanticUuid()` — **a non-UUID is `422` `uuid_parsing`** | `models.ts:123` |
 | `:doc_id` | UUID string | **yes** | — | same | `models.ts:126` |
 | `?synthesize_descriptions` | boolean | no | `null` → the Stack's own default | `pydanticBoolean()`: accepts `true`/`false`/`1`/`0`; `""` and `"maybe"` are `422 bool_parsing`; a repeated parameter takes the **last** value | `models.ts:129-140`, `request.ts:64-70` |
-| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` when the Stack declares an ontology, `"strict"` when it declares none | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section. The parser leaves an absent value undefined and the contract is resolved where the Stack's declaration is read | `models.ts:140-176`, `request.ts:184`, `ontology-contract.ts:50`, `compile-chunks.ts:476-477` |
+| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` when the Stack declares an ontology, `"strict"` when it declares none | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section. The parser leaves an absent value undefined and the contract is resolved where the Stack's declaration is read | `models.ts:140-176`, `request.ts:184`, `ontology-contract.ts:50`, `compile-chunks.ts:481-482` |
 
 **Bound inside a regex/enum, called out:** the two UUID parameters carry an implicit format limit
 (non-UUID → `422`), and `ontology_contract` is a closed enum — there is no free-text value.
@@ -1770,7 +1770,7 @@ port a call between the two surfaces.** On the KG routes an omitted `ontology_co
 where the Stack's declaration is read: **`open` for a Stack that declares an ontology, `strict` for
 one that declares none** (`resolveOntologyContract`,
 `packages/llmwiki-kg/ts/src/routes/ingest/ontology-contract.ts:50`, called with the one Stack read
-at `compile-chunks.ts:476-477`; the `kg` dimension resolves the same way). Explicit `open`, `strict`
+at `compile-chunks.ts:481-482`; the `kg` dimension resolves the same way). Explicit `open`, `strict`
 and `persist` are unchanged. `POST /api/ingest` reads `ontology_contract` with the same spelling,
 the same three values and the same last-occurrence rule, but an absent parameter there settles
 **`persist`** whatever the Stack declares (§5.1), because the contract is settled before any Stack
@@ -1908,31 +1908,34 @@ In `changed` mode the route consults the document compile ledger (`public.kg_doc
 the L2 chunk extraction cache (`public.chunk_extractions`, keyed by `(stack_id, content_hash,
 model_version, prompt_version, ontology_version)`): a ledger row keyed by `(stack_id, document_id,
 model_version, prompt_version, ontology_version)` whose `chunks_hash` equals the SHA-256 of the
-document's ordered `document_chunks.content_hash` values marks the document unchanged. When every
-chunk also has a usable cached raw answer, the route skips extraction and description synthesis
-(zero provider calls), re-folds the cached raw answers through the same parse/admission branch with
-the current chunk index, still runs consolidation, the deterministic verdict and the audit
-(cached raw extractions are re-folded and replayed through consolidation idempotently: rows upsert,
-the observable snapshot stays unchanged), and — because zero chunks were freshly extracted —
-skips semantic assessment (existing findings persist). It answers `200` with a valid
-`CompileResult` carrying zero extraction counters: `chunks_read` is the stored chunk count,
+document's ordered `document_chunks.content_hash` values marks the document unchanged. An
+L1-unchanged document skips description synthesis and semantic assessment (existing findings
+persist); when every chunk also has a usable cached raw answer it skips extraction too (zero
+provider calls), re-folds the cached raw answers through the same parse/admission branch with the
+current chunk index, still runs consolidation, the deterministic verdict and the audit (cached raw
+extractions are re-folded and replayed through consolidation idempotently: rows upsert, the
+observable snapshot stays unchanged), and answers `200` with a valid `CompileResult` carrying zero
+extraction counters: `chunks_read` is the stored chunk count,
 `entities_extracted`/`relationships_extracted`/`relationships_written` are `0`,
 `descriptions_synthesized` is `false`, `extraction_pending` is `false`, the assessment fields read
 `not-assessed` / `0` / `null` / `null`, `reused_chunks` is the stored chunk count and
 `extracted_chunks` is `0`. A missing, malformed or invalid cache row is treated as a miss: the
 chunk is re-extracted, the fresh raw answer is validated and upserted (never a provider failure or
-a shape-mangled answer), and the document compiles. A changed document extracts only the chunks
-missing from L2, synthesizes descriptions when at least one chunk was freshly extracted, assesses
-its committed change set as today, and writes its ledger row in the same commit transaction as the
-classification — unless any chunk failed or was shape-mangled, or the compile was refused or
-withheld, none of which records a row. An L1 miss whose chunks are all warm in L2 still runs
-consolidation and records its ledger row with zero LLM calls. `mode=all` neither reads nor writes
-either cache and reports `reused_chunks: 0` with `extracted_chunks = chunks_read`; compile routes
-never call `chunkAndEmbed`, so there is no embedding pass to skip.
+a shape-mangled answer), and the document compiles (description synthesis and semantic assessment
+stay skipped for an L1-unchanged document). A document with no L1 ledger hit extracts only the
+chunks missing from L2, synthesizes descriptions when requested, assesses its committed change set
+as today even when every chunk was warm in L2 — so a previously withheld document is assessed again
+and still withheld on retry — and writes its ledger row in the same commit transaction as the
+classification, unless any chunk failed or was shape-mangled, or the compile was refused or
+withheld, none of which records a row. An L1 miss whose chunks are all warm in L2 therefore runs
+consolidation, description synthesis (when requested) and semantic assessment with zero extraction
+provider calls and records its ledger row only when the compile was not withheld. `mode=all` neither
+reads nor writes either cache and reports `reused_chunks: 0` with `extracted_chunks = chunks_read`;
+compile routes never call `chunkAndEmbed`, so there is no embedding pass to skip.
 
 **Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
 through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
-`compile.ts:717-739`) **before** its read stage, so a key already held answers `409`
+`compile.ts:727-749`) **before** its read stage, so a key already held answers `409`
 `{"error":{"code":"busy","message":"another compile is in progress"}}` before anything is read or
 healed and before any provider call or write — the lock is released in `finally`. A whole-stack
 compile (§6.4) holds the same per-document key. That `409 busy` body is the one shape on this route
@@ -2121,13 +2124,13 @@ row.
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `compileDocument`, `compile.ts:727-733` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `compileDocument`, `compile.ts:737-743` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
 | `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:201-206` | **Must branch** | Nothing |
 | `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `compile.ts:267-274`, sent at `:371` after the heal attempt | **Must branch** — run phase one first | Nothing |
 | `500` | `{"detail":"<cap problem>"}` | `compile.ts:236` (`INVALID_CAP_STATUS`), sent at `:533` | Fatal (deployment defect) | Nothing |
 | `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:228` (`OVER_CAP_STATUS`), sent at `:556` inside the try/catch at `:549-558` | **Must branch** — raise the cap or ingest less | Nothing |
-| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:244`, `:615`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
-| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:690` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
+| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:244`, `:618`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
+| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:675` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 
@@ -2670,7 +2673,7 @@ finding, and which one a caller sees depends on the door it came through:
 1. **The KG compile route refuses structurally, and it cannot be resolved.**
    `POST /stacks/:stackId/documents/:doc_id/compile` answers
    `409 {"detail": "<sentence>"}` — no `code`, no `pending`, no token
-   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:615` sends it, and the gate's throw happens
+   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:618` sends it, and the gate's throw happens
    INSIDE the write transaction — `refuseUnlessClear` in
    `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts` — so the whole write is rolled back). The sentence names the
    finding's `kgf:` id, its rule, `HIGH threat`, its subject and the rule's own message, and offers

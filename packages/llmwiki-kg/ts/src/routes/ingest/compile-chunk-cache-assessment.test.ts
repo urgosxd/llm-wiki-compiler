@@ -1,9 +1,10 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-chunk-cache-assessment.test.ts
- * @description S5 semantic-assessment decision for incremental compiles: a document with zero
- * fresh extraction in `mode:"changed"` skips semantic assessment entirely (no billed request, no
- * stale-finding retirement; stored findings persist), while a run with a fresh chunk assesses as
- * before. Covers an unchanged document replay and an L1 miss whose chunks are all warm in L2.
+ * @description S5 semantic-assessment decision for incremental compiles: an L1-unchanged document
+ * in `mode:"changed"` skips semantic assessment entirely (no billed request, no stale-finding
+ * retirement; stored findings persist), while a document with no L1 ledger hit assesses as before
+ * even when every chunk replays from L2. Covers an unchanged document replay, an L1 miss whose
+ * chunks are all warm in L2, and a previously withheld document retried in changed mode.
  */
 import "../../core/extraction-provider-env.js";
 
@@ -20,6 +21,7 @@ import {
 import { enableEngineTransport } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import { deleteLedgerOn, ledgerRowsOn } from "../../core/chunk-extraction-cache-test-fixtures.js";
 import { setToolResponse, toolCalls } from "../../core/extraction-harness.js";
+import { storedFindings } from "../contradiction-findings-fixtures.js";
 import {
   COMPILE_RESPONSE_KEYS,
   compileUrl,
@@ -32,6 +34,7 @@ import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   compileKgUrl,
   declareStackOntology,
+  documentLedgerRows,
   ingestStored,
   resetStub,
   useCompileKgSuite,
@@ -84,7 +87,7 @@ async function assessedWorld(): Promise<{
   return { stackId, documentId, urls };
 }
 
-test("zero fresh extraction skips assessment and keeps existing findings on both routes", async () => {
+test("an unchanged document skips assessment; an L1 miss with warm L2 assesses again", async () => {
   const world = await assessedWorld();
   const first = await request(app).post(`${compileKgUrl(world.stackId)}?mode=changed`).expect(200);
   expect((first.body as CompileKgBody).documents[0]?.status).toBe("compiled");
@@ -112,11 +115,35 @@ test("zero fresh extraction skips assessment and keeps existing findings on both
     .expect(200);
 
   expect(Object.keys(third.body as Record<string, unknown>)).toEqual([...COMPILE_RESPONSE_KEYS]);
-  expect((third.body as Record<string, unknown>)["contradiction_assessment"]).toBe("not-assessed");
-  expect((third.body as Record<string, unknown>)["contradiction_findings"]).toBe(0);
+  expect((third.body as Record<string, unknown>)["contradiction_assessment"]).toBe("assessed");
+  expect((third.body as Record<string, unknown>)["contradiction_findings"]).toBe(1);
   expect((third.body as Record<string, unknown>)["contradiction_reason"]).toBeNull();
   expect((third.body as Record<string, unknown>)["contradiction_detail"]).toBeNull();
   expect(toolCalls()).toBe(1);
-  expect(world.urls.length).toBe(1);
+  expect(world.urls.length).toBe(2);
   expect(await findingCount(world.stackId)).toBe(1);
+});
+
+test("a withheld changed-mode retry is assessed again and stays withheld with no ledger row", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const documentId = await ingestStored(app, stackId, FIXTURE_BODY, "withheld.txt");
+  setToolResponse([citaPairNoNodeCandidates()]);
+  const urls = enableEngineTransport();
+  const query = "?ontology_contract=open&mode=changed";
+
+  const first = await request(app).post(compileUrl(stackId, documentId, query)).expect(409);
+  expect((first.body as Record<string, unknown>)["code"]).toBe("compile_withheld_by_contradiction");
+  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
+  expect(toolCalls()).toBe(1);
+
+  const second = await request(app).post(compileUrl(stackId, documentId, query)).expect(409);
+  expect((second.body as Record<string, unknown>)["code"]).toBe("compile_withheld_by_contradiction");
+  expect(toolCalls()).toBe(1);
+  expect(urls).toHaveLength(2);
+  expect(await documentLedgerRows(stackId, documentId)).toEqual([]);
+  const findings = await storedFindings(database(), stackId);
+  expect(findings.map((finding) => `${finding.rule}:${finding.threat}`)).toEqual([
+    "kg.semantic-contradiction:HIGH",
+  ]);
 });

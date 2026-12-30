@@ -324,6 +324,8 @@ export interface DocumentCompileRequest {
   readonly ledger?: DocumentCompileKey;
   /** Present only in `mode:"changed"`: the opt-in L2 chunk extraction cache. */
   readonly chunkCache?: ChunkExtractionCacheSettings;
+  /** True only when the L1 ledger matches this document's chunks_hash and version tuple. */
+  readonly unchanged?: boolean;
 }
 
 /**
@@ -337,7 +339,7 @@ export interface DocumentCompileRequest {
 export async function runDocumentCompile(
   request: DocumentCompileRequest,
 ): Promise<CompiledChunks<CompileCoreDto>> {
-  const { read, params, run, readFindings, classification, ledger, chunkCache } = request;
+  const { read, params, run, readFindings, classification, ledger, chunkCache, unchanged } = request;
   return compileChunks({
     chunks: read.chunks,
     input: read.input,
@@ -346,6 +348,7 @@ export async function runDocumentCompile(
     readFindings,
     ...(classification === undefined ? {} : { classification }),
     ...(chunkCache === undefined ? {} : { chunkCache }),
+    documentUnchanged: unchanged === true,
     ...(ledger === undefined
       ? {}
       : { recordLedger: (tx: Database) => recordDocumentCompile(tx, params.stackId, params.docId, ledger) }),

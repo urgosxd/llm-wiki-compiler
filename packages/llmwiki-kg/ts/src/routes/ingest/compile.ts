@@ -609,6 +609,7 @@ async function compiledOrRefused(
       ...(incremental.ledger === undefined || incremental.unchanged
         ? {}
         : { ledger: incremental.ledger }),
+      unchanged: incremental.unchanged,
     });
   } catch (error) {
     // A block is a question for a human, never a fault: it answers the router's own `detail`

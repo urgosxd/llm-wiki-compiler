@@ -1669,7 +1669,7 @@ written by the replacement call itself.
   the Stack sequentially;
 - with `documentId` it mirrors `POST /stacks/:stackId/documents/:doc_id/compile`, adapting that
   route's OWN exported handler (`createCompileHandler`,
-  `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:752`), and compiles that one document.
+  `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:762`), and compiles that one document.
 
 Registry entry in `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`, handler in
 `packages/llmwiki-kg/ts/src/mcp/compile-kg.ts`, dispatch arm in
@@ -1706,20 +1706,22 @@ either route is called.
 **`mode` selects `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly
 as today: `all` re-extracts every chunk of every live document the branch compiles and neither
 reads nor writes the document compile ledger or the L2 chunk extraction cache
-(`public.chunk_extractions`). `changed` requests the incremental compile: an unchanged document
+(`public.chunk_extractions`). `changed` requests the incremental compile: an L1-unchanged document
 whose stored chunk state and `(model_version, prompt_version, ontology_version)` tuple match its
-ledger row and whose chunks all have a usable cached raw answer skips extraction and description
-synthesis (zero provider calls), re-folds the cached answers through the same parse/fold with the
-current chunk index, still runs consolidation/verdict/audit (cached raw extractions are re-folded
-and replayed through consolidation idempotently: rows upsert, the observable snapshot stays
-unchanged) and skips semantic assessment; the Stack-level answer marks it `status: "skipped"` with
+ledger row skips description synthesis and semantic assessment; when its chunks also all have a
+usable cached raw answer it skips extraction too (zero provider calls), re-folds the cached answers
+through the same parse/fold with the current chunk index, still runs
+consolidation/verdict/audit (cached raw extractions are re-folded and replayed through
+consolidation idempotently: rows upsert, the observable snapshot stays unchanged) and leaves its
+existing findings persisted; the Stack-level answer marks it `status: "skipped"` with
 `reason: "unchanged"` (counted in `totals.skipped` and named in `totals.skippedDocuments`, with its
 chunks counted in `totals.reusedChunks`), and the `documentId` branch answers a valid
 `CompileResultDto` with zero extraction counters, `reused_chunks = chunks_read`,
-`extracted_chunks = 0` and `extraction_pending: false`. A changed
-document extracts only the chunks missing from L2 (each fresh answer is cached unless it failed or
-was shape-mangled), and a run with zero fresh chunks skips semantic assessment — its stored
-findings persist. The mode is never echoed as a key in any response body; the bodies keep the same
+`extracted_chunks = 0` and `extraction_pending: false`. A document with no L1 ledger hit extracts
+only the chunks missing from L2 (each fresh answer is cached unless it failed or was shape-mangled),
+runs description synthesis when requested and semantic assessment as today even when every chunk was
+replayed from L2 — so a previously withheld document is assessed again and still withheld on retry
+— and records its ledger row only when the compile was clean and not withheld. The mode is never echoed as a key in any response body; the bodies keep the same
 key sets whatever mode was requested, while the additive counters (`totals.reusedChunks`,
 `totals.extractedChunks`, `totals.skippedDocuments`, `reused_chunks`, `extracted_chunks`) and the
 changed-mode plan numbers reflect what the mode did. The counters come from the compile seam's

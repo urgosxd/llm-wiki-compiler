@@ -146,7 +146,7 @@ import { withheldCompileRefusal } from "./compile-block-refusal.js";
 import { refuseUnlessClear } from "./verdict-gate.js";
 import type { FindingReader, VerdictOutcome } from "./verdict-gate.js";
 import type { ChunkExtractionCacheSettings, ChunkExtractionRunReport } from "../../core/chunk-extraction-cache.js";
-import { contradictionOutcomeFor, extractionOptionsFor, isCleanForLedger, shouldSynthesizeWithCache, skippedAssessmentForCache, type ContradictionSkipped } from "../../core/chunk-extraction-cache-compile.js";
+import { contradictionOutcomeFor, extractionOptionsFor, isCleanForLedger, shouldSynthesizeWithUnchanged, skippedAssessmentForUnchanged, type ContradictionSkipped } from "../../core/chunk-extraction-cache-compile.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
 import type { ExtractionContract, ExtractionOutcome } from "../../core/graph-extraction.js";
 import { deriveIdentityKey } from "../../core/identity/key.js";
@@ -352,6 +352,13 @@ export interface CompileChunksRequest<TCommitted> {
   readonly recordLedger?: (tx: Database) => Promise<void>;
   /** Opt-in L2 chunk extraction cache, injected from the route layer in `mode:"changed"`. */
   readonly chunkCache?: ChunkExtractionCacheSettings;
+  /**
+   * Whether the L1 document ledger marks this document unchanged for its current chunk hashes and
+   * version tuple (`mode:"changed"` only). Only an unchanged document skips description synthesis
+   * and semantic assessment; a document with no ledger hit is assessed and synthesized as today
+   * even when every chunk replays from L2.
+   */
+  readonly documentUnchanged?: boolean;
 }
 
 /** What one compile run produced, including whatever the caller's last step returned. */
@@ -415,8 +422,8 @@ export async function compileChunks<TCommitted>(
   const engine = request.contradictions ?? contradictionRuntime();
   // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
   // here, and none may be: the gate now needs what this produced, so it runs first.
-  const processed = await extractAndSynthesize(params, chunks, input.document, request.chunkCache);
-  const skipAssessment = skippedAssessmentForCache(processed.cache);
+  const processed = await extractAndSynthesize(params, chunks, input.document, request);
+  const skipAssessment = skippedAssessmentForUnchanged(request.documentUnchanged === true);
   // ONE call into the lint layer. `core/lint/compile-lint.ts` owns the three phases below AND the
   // transaction boundaries they run in, which is what makes this seam a caller of the linter
   // instead of the thing that orchestrates it: the write and the DETERMINISTIC verdict share tx1,
@@ -436,10 +443,8 @@ export async function compileChunks<TCommitted>(
     between: (prepared) => classifyStage(prepared, classification),
     persist: async (tx, phases) => {
       const outcome = await commitStage(tx, phases, commitWith);
-      const run: ContradictionOutcome = phases.assessment.kind === "assessed"
-        ? { ...phases.assessment, ...outcome.stored } : phases.assessment;
-      const clean = isCleanForLedger(processed.extraction);
-      if (request.recordLedger !== undefined && clean &&
+      const run: ContradictionOutcome = phases.assessment.kind === "assessed" ? { ...phases.assessment, ...outcome.stored } : phases.assessment;
+      if (request.recordLedger !== undefined && isCleanForLedger(processed.extraction) &&
           withheldCompileRefusal(params.stackId, run) === undefined) {
         await request.recordLedger(tx);
       }
@@ -492,13 +497,14 @@ function assessmentDeps(
  * @param params - The validated request.
  * @param chunks - The chunks to extract from.
  * @param document - The row whose Stack name, ontology and synthesis default apply.
+ * @param request - The compile request slice carrying the L2 cache and the L1 unchanged flag.
  * @returns The extraction, its audit sections, and the chunks it read.
  */
 async function extractAndSynthesize(
   params: IngestParams,
   chunks: readonly CompileChunk[],
   document: DocumentRow,
-  chunkCache?: ChunkExtractionCacheSettings,
+  request: Pick<CompileChunksRequest<unknown>, "chunkCache" | "documentUnchanged">,
 ): Promise<ProcessedIngest> {
   // ONE resolution of the Stack's declaration feeds every consumer below: the extractor,
   // the admission filter and the audit's `declared` flag, so they cannot disagree.
@@ -508,14 +514,14 @@ async function extractAndSynthesize(
     extractionChunks(chunks),
     document.stack_name,
     resolved.ontology,
-    extractionOptionsFor(contract, chunkCache),
+    extractionOptionsFor(contract, request.chunkCache),
   );
   // Admission is applied HERE, on what the extraction produced, rather than in the
   // extractor: the contract is a property of this request, and this is the seam that
   // turns an extraction into this document's rows.
   const extraction = admittedExtraction(extracted, contract);
   const requestedSynthesis = params.synthesizeDescriptions ?? document.stack_synthesize_default;
-  const shouldSynthesize = shouldSynthesizeWithCache(requestedSynthesis, extracted.cache);
+  const shouldSynthesize = shouldSynthesizeWithUnchanged(requestedSynthesis, request.documentUnchanged === true);
   if (shouldSynthesize) {
     await synthesizeEntityDescriptions(extraction, extractionChunks(chunks));
   }
