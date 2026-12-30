@@ -45,6 +45,12 @@ const CompileKgTotals = z.object({
   failed: z.number().int(),
   findingsCreated: z.number().int(),
   durationMs: z.number().int(),
+  /** Chunks whose extraction was not requested from the provider in this run. */
+  reusedChunks: z.number().int(),
+  /** Chunks for which one provider extraction call was made (retries excluded). */
+  extractedChunks: z.number().int(),
+  /** Documents skipped because `mode:"changed"` found them unchanged. */
+  skippedDocuments: z.number().int(),
 });
 
 /** The run's aggregate counters. */

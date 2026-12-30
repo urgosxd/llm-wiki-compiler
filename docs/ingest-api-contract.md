@@ -1917,21 +1917,22 @@ the observable snapshot stays unchanged), and — because zero chunks were fresh
 skips semantic assessment (existing findings persist). It answers `200` with a valid
 `CompileResult` carrying zero extraction counters: `chunks_read` is the stored chunk count,
 `entities_extracted`/`relationships_extracted`/`relationships_written` are `0`,
-`descriptions_synthesized` is `false`, `extraction_pending` is `false`, and the assessment fields
-read `not-assessed` / `0` / `null` / `null`. A missing, malformed or invalid cache row is treated
-as a miss: the chunk is re-extracted, the fresh raw answer is validated and upserted (never a
-provider failure or a shape-mangled answer), and the document compiles. A changed document
-extracts only the chunks missing from L2, synthesizes descriptions when at least one chunk was
-freshly extracted, assesses its committed change set as today, and writes its ledger row in the
-same commit transaction as the classification — unless any chunk failed or was shape-mangled, or
-the compile was refused or withheld, none of which records a row. An L1 miss whose chunks are all
-warm in L2 still runs consolidation and records its ledger row with zero LLM calls. `mode=all`
-neither reads nor writes either cache; compile routes never call `chunkAndEmbed`, so there is no
-embedding pass to skip.
+`descriptions_synthesized` is `false`, `extraction_pending` is `false`, the assessment fields read
+`not-assessed` / `0` / `null` / `null`, `reused_chunks` is the stored chunk count and
+`extracted_chunks` is `0`. A missing, malformed or invalid cache row is treated as a miss: the
+chunk is re-extracted, the fresh raw answer is validated and upserted (never a provider failure or
+a shape-mangled answer), and the document compiles. A changed document extracts only the chunks
+missing from L2, synthesizes descriptions when at least one chunk was freshly extracted, assesses
+its committed change set as today, and writes its ledger row in the same commit transaction as the
+classification — unless any chunk failed or was shape-mangled, or the compile was refused or
+withheld, none of which records a row. An L1 miss whose chunks are all warm in L2 still runs
+consolidation and records its ledger row with zero LLM calls. `mode=all` neither reads nor writes
+either cache and reports `reused_chunks: 0` with `extracted_chunks = chunks_read`; compile routes
+never call `chunkAndEmbed`, so there is no embedding pass to skip.
 
 **Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
 through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
-`compile.ts:614-636`) **before** its read stage, so a key already held answers `409`
+`compile.ts:717-739`) **before** its read stage, so a key already held answers `409`
 `{"error":{"code":"busy","message":"another compile is in progress"}}` before anything is read or
 healed and before any provider call or write — the lock is released in `finally`. A whole-stack
 compile (§6.4) holds the same per-document key. That `409 busy` body is the one shape on this route
@@ -1940,7 +1941,7 @@ that uses the contract `{error:{code,message}}` envelope instead of `{detail}`.
 **The legacy heal (`heal-chunks.ts`).** A `no-chunks` read is not answered at once: the route first
 attempts the provider-free heal (`packages/llmwiki-kg/ts/src/routes/ingest/heal-chunks.ts`, whose
 shared seam `readForCompileWithHeal` the whole-stack route uses; this route composes
-`planChunkHeal` and `writeChunkHeal` itself, `readHealingLegacy` at `compile.ts:306-320`). The join
+`planChunkHeal` and `writeChunkHeal` itself, `readHealingLegacy` at `compile.ts:317-338`). The join
 is the identity pair the API already publishes — `stack_documents.storage_path =
 wiki.source_documents.source_identity` for the same `stack_id`, with LIVE rows on both sides
 (`forgotten_at is null`, `superseded_at is null`, `retracted_at is null`) and never a hash match.
@@ -1960,10 +1961,10 @@ without the wiki schema (`42P01`) is treated as no source match, never a `500`. 
 request heals nothing (a dry run writes no stored row), so a legacy document it cannot plan without
 writing keeps this `409`.
 
-**Success `200` (real run):** `CompileResult` (`models.ts:179-208`) — note `chunks_read` instead of
+**Success `200` (real run):** `CompileResult` (`models.ts`) — note `chunks_read` instead of
 `chunks_created`, and no `truncated`. The nine keys `CompileCore` declares come first, in this order,
-`extraction_pending` included; **four** key/semantic-assessment keys are appended to them, and a real
-run emits all thirteen:
+`extraction_pending` included; **four** semantic-assessment keys and **two** additive chunk
+counters are appended after them, and a real run emits all fifteen:
 
 ```json
 {
@@ -1979,21 +1980,26 @@ run emits all thirteen:
   "contradiction_assessment": "assessed",
   "contradiction_findings": 1,
   "contradiction_reason": null,
-  "contradiction_detail": null
+  "contradiction_detail": null,
+  "reused_chunks": 0,
+  "extracted_chunks": 12
 }
 ```
 
-The four appended fields (declared by `CompileResult.extend`, `models.ts:156-185`; filled by
-`contradictionReport` and re-parsed by `compileResponse` in `compile-document-core.ts`)
-are **unconditional**: a client never has to infer a fact from a missing key.
+The appended fields (declared by `CompileResult.extend`, `models.ts`; the assessment fields are
+filled by `contradictionReport` and the two counters by `compileResponse` from the compile seam's
+`ProcessedIngest.cache` tally, in `compile-document-core.ts`) are **unconditional**: a client never
+has to infer a fact from a missing key.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `extraction_pending` | `false` | always `false` here, and the mirror image of the ingest body's `true`: this run DID extract, so `entities_extracted` and `relationships_extracted` above are computed counts, and a `0` among them is a finding rather than a placeholder |
 | `contradiction_assessment` | `"assessed" \| "not-assessed"` | whether the semantic contradiction engine judged this compile's committed diff |
 | `contradiction_findings` | integer | how many contradictions it reported — and, being the count the second transaction persisted, how many of this Stack's `kg_contradiction_findings` rows this run stored or refreshed |
-| `contradiction_reason` | `"engine-unconfigured" \| "assessment-failed" \| "budget-exhausted" \| null` | why no judgement was produced; a **closed** set (`z.enum(CONTRADICTION_REASONS)`, `models.ts:102-106`) so an unknown string never reaches a client; `null` for a run that ran |
+| `contradiction_reason` | `"engine-unconfigured" \| "assessment-failed" \| "budget-exhausted" \| null` | why no judgement was produced; a **closed** set (`z.enum(CONTRADICTION_REASONS)`, `models.ts`) so an unknown string never reaches a client; `null` for a run that ran |
 | `contradiction_detail` | string \| null | the vendor's own failure text, or the pair-ceiling arithmetic behind the reason, kept verbatim so an operator acts on what happened; `null` when there is nothing more to say |
+| `reused_chunks` | integer | chunks whose extraction was not requested from the provider: L2 cache hits plus every stored chunk of an unchanged document the L1 ledger skipped; `0` in `mode=all` and on the unchanged-skipped body it equals `chunks_read` |
+| `extracted_chunks` | integer | chunks for which one provider extraction call was made within a compiled or unchanged-skipped document (retries do not inflate it; a document that failed mid-compile contributes no tally); `chunks_read = reused_chunks + extracted_chunks` on every compiled and unchanged-skipped document |
 
 `budget-exhausted` is emitted only by an injected engine runtime with a zero ceiling; an
 environment-configured deployment cannot produce it, because a non-positive
@@ -2081,34 +2087,47 @@ because the contradiction still stands. An open block whose finding the assessme
 human answer, so the withheld rows are served again and the finding stops asking questions. `GET /aks/v1/export` and the rendered pages stay wide, and
 `GET /aks/v1/export` is the archival copy rather than a retrieval answer.
 Every other
-judgement answers `200` with the twelve fields above. `409` therefore has three shapes on this
+judgement answers `200` with the fifteen fields above. `409` therefore has three shapes on this
 route — the deterministic lint verdict (see §8), the two non-verdict refusals, and this withheld
 write — and the body's `code` is what separates the third: the verdict gate rolled its rows back,
 this one left them stored.
 
-**Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:220-226`), never refused for cost —
-the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:468-500`):
+**Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts`), never refused for cost —
+the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts`):
 
 ```json
-{ "dry_run": true, "planned_chunks": 12, "planned_chat_requests": 12, "cap": 1000, "would_refuse": false }
+{ "dry_run": true, "planned_chunks": 12, "planned_chat_requests": 12, "cap": 1000, "would_refuse": false, "reused_chunks": 0 }
 ```
 
 `cap` is whatever `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS` resolves to, and **`1000` when that variable
 is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extraction-request-cap.ts:59`,
 `:71`).
 
+`planned_chunks` and `planned_chat_requests` count the chunks that would be sent to the extraction
+provider. In `mode=all` that is every stored chunk and `reused_chunks` is `0`. In `mode=changed`
+the plan reads the L1 ledger and ALWAYS runs the read-only L2 preflight
+(`preflightChunkExtractionsOnTransaction`), writing nothing: `planned_chunks` is the L2 cache
+misses and `reused_chunks` the cache hits for every chunk, including a document the L1 ledger
+marks unchanged — an all-warm unchanged document therefore plans `planned_chunks: 0` with
+`reused_chunks` equal to `chunks_read`, while missing or corrupt L2 rows plan their misses.
+`would_refuse` is computed on those planned chat requests, so a fully cached document never
+answers `would_refuse: true`; the `mode=changed` spend brake (the real run's `413` path) bounds
+the same cache-miss extraction requests rather than `chunks_read`, including for an L1-unchanged
+document whose L2 rows are missing or unusable, and a dry run writes no ledger row and no cache
+row.
+
 **Errors**
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `compileDocument`, `compile.ts:624-630` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `compileDocument`, `compile.ts:727-733` (message via `sendCompileBusy`, `compile-error-envelope.ts`) | **Must branch** — another compile holds this document's or this Stack's compile lock; retry later | **Nothing** — refused before any provider call or write |
 | `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:201-206` | **Must branch** | Nothing |
-| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `compile.ts:256-263`, sent at `:350-356` after the heal attempt | **Must branch** — run phase one first | Nothing |
-| `500` | `{"detail":"<cap problem>"}` | `compile.ts:225` (`INVALID_CAP_STATUS`), sent at `:475` | Fatal (deployment defect) | Nothing |
-| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:217` (`OVER_CAP_STATUS`), sent at `:497` inside the try/catch at `:490-499` | **Must branch** — raise the cap or ingest less | Nothing |
-| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:233`, `:550`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
-| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:590-593` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
+| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `compile.ts:267-274`, sent at `:371` after the heal attempt | **Must branch** — run phase one first | Nothing |
+| `500` | `{"detail":"<cap problem>"}` | `compile.ts:236` (`INVALID_CAP_STATUS`), sent at `:533` | Fatal (deployment defect) | Nothing |
+| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:228` (`OVER_CAP_STATUS`), sent at `:556` inside the try/catch at `:549-558` | **Must branch** — raise the cap or ingest less | Nothing |
+| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:244`, `:615`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — the STRUCTURAL door, and it fires TODAY: a Stack that violates a requirement its own ontology declares is refused here on every compile (§8.4). The body is `{"detail":"‹sentence›"}` with no `code` and no token; the SEMANTIC door is the next row | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
+| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:690` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 
@@ -2401,7 +2420,10 @@ written):
     "skipped": 0,
     "failed": 0,
     "findingsCreated": 0,
-    "durationMs": 15
+    "durationMs": 15,
+    "reusedChunks": 0,
+    "extractedChunks": 1,
+    "skippedDocuments": 0
   }
 }
 ```
@@ -2434,9 +2456,19 @@ written):
   Stack name) and the resolved ontology projection; changing any of them, or any chunk's content
   hash, is a cache miss that re-extracts. The skipped document keeps the graph rows its previous
   compile wrote; `mode=all` neither reads nor writes the ledger or the chunk extraction cache.
-- `totals` carries NO per-reason counters: it keeps exactly `documents`, `compiled`, `skipped`,
-  `failed`, `findingsCreated` and `durationMs`, and `totals.skipped` already counts every skipped
-  entry whatever its reason.
+- `totals` keeps exactly `documents`, `compiled`, `skipped`, `failed`, `findingsCreated`,
+  `durationMs`, `reusedChunks`, `extractedChunks` and `skippedDocuments`, all present in every
+  mode (`0` in `mode=all` and on an empty Stack). `totals.skipped` stays the total across every
+  skip reason (`no_chunks`, `no_document_row`, `unchanged`) while `skippedDocuments` counts only the
+  `unchanged` subset. `reusedChunks` counts chunks whose extraction was not requested from the
+  provider (L2 cache hits plus every stored chunk of an L1-skipped unchanged document) and
+  `extractedChunks` counts chunks for which one provider extraction call was made within a
+  compiled or unchanged-skipped document (retries do not inflate it; a document that failed
+  mid-compile contributes no tally, so its chunks are not counted); both come from the compile
+  seam's `ProcessedIngest.cache` tally, and `chunks_read = reusedChunks + extractedChunks` for
+  every compiled or unchanged-skipped document.
+  In `mode=all`, `reusedChunks` and `skippedDocuments` are `0` and `extractedChunks` is the chunks
+  extracted.
 - A Stack with zero live `stack_documents` rows answers `200` with `documents: []` and every counter
   at `0` — there is no separate empty-stack mode and no per-document error.
 - `findingsCreated` is the count the contradiction assessment persisted for that document;
@@ -2638,7 +2670,7 @@ finding, and which one a caller sees depends on the door it came through:
 1. **The KG compile route refuses structurally, and it cannot be resolved.**
    `POST /stacks/:stackId/documents/:doc_id/compile` answers
    `409 {"detail": "<sentence>"}` — no `code`, no `pending`, no token
-   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:550` sends it, and the gate's throw happens
+   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:615` sends it, and the gate's throw happens
    INSIDE the write transaction — `refuseUnlessClear` in
    `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts` — so the whole write is rolled back). The sentence names the
    finding's `kgf:` id, its rule, `HIGH threat`, its subject and the rule's own message, and offers

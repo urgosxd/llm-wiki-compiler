@@ -81,6 +81,9 @@ const TOTALS_KEYS = [
   "failed",
   "findingsCreated",
   "durationMs",
+  "reusedChunks",
+  "extractedChunks",
+  "skippedDocuments",
 ];
 
 /** The fixture app, adopted from the shared compile-kg lifecycle. */
@@ -214,6 +217,9 @@ test("mixed stack skips only the unchanged document with exact entries, totals a
     skipped: 1,
     failed: 0,
     findingsCreated: 0,
+    reusedChunks: world.chunksA,
+    extractedChunks: world.chunksB,
+    skippedDocuments: 1,
   });
 });
 
@@ -267,6 +273,9 @@ test("mode all re-extracts every document and leaves every ledger row untouched"
     skipped: 0,
     failed: 0,
     findingsCreated: 0,
+    reusedChunks: 0,
+    extractedChunks: world.chunksA + world.chunksB,
+    skippedDocuments: 0,
   });
   expect(await ledgerRows(world.stackId, world.docA)).toEqual(ledgerA);
   expect(await ledgerRows(world.stackId, world.docB)).toEqual(ledgerB);

@@ -205,6 +205,20 @@ export const CompileResult = CompileCore.extend({
    * than on a summary; `null` when there is nothing more to say.
    */
   contradiction_detail: z.string().nullable(),
+  /**
+   * Chunks this compile reused without requesting an extraction from the provider: L2 cache hits
+   * plus every stored chunk of an unchanged document `mode:"changed"` skipped via the L1 ledger.
+   *
+   * `0` in `mode:"all"`, where every stored chunk is sent to the provider.
+   */
+  reused_chunks: z.number().int(),
+  /**
+   * Chunks for which this compile made one provider extraction call (retries do not inflate it).
+   *
+   * `chunks_read` equals `reused_chunks + extracted_chunks` on every compiled and unchanged-skipped
+   * document.
+   */
+  extracted_chunks: z.number().int(),
 });
 
 /** The compile response payload, derived from {@link CompileResult} so they cannot drift. */
@@ -226,9 +240,12 @@ export type CompileResultDto = z.infer<typeof CompileResult>;
  *
  * - `dry_run` — always `true`. A literal rather than a boolean, because a payload that
  *   can say `false` can be mistaken for a completion.
- * - `planned_chunks` — the stored `document_chunks` rows this run would extract from.
+ * - `planned_chunks` — the stored chunks this run would send to the extraction provider:
+ *   every chunk in `mode:"all"`; in `mode:"changed"` the L2 cache misses the read-only
+ *   preflight finds for every chunk, including an unchanged document (all-warm yields `0`;
+ *   missing or corrupt L2 rows yield their misses).
  * - `planned_chat_requests` — the chat requests that implies BEFORE RETRIES. Extraction
- *   sends one chat request per chunk, so it equals `planned_chunks`; it is reported
+ *   sends one chat request per planned chunk, so it equals `planned_chunks`; it is reported
  *   separately because the equal sign is a property of the extraction step, not of the
  *   chunk count, and a future change to how chunks are batched has exactly one place to
  *   show up. A real run can issue MORE than this: `withProviderRetry` retries a transient
@@ -239,6 +256,8 @@ export type CompileResultDto = z.infer<typeof CompileResult>;
  * - `would_refuse` — what the real run would do, obtained by asking the cap module's own
  *   `assertWithinExtractionRequestCap` about `planned_chunks` and `cap` and catching its
  *   refusal, so the plan and the real run cannot disagree about the boundary.
+ * - `reused_chunks` — chunks the read-only L2 preflight finds warm (so an all-warm unchanged
+ *   document reports its chunks here); `0` in `mode:"all"`.
  */
 export const CompilePlan = z.object({
   dry_run: z.literal(true),
@@ -246,6 +265,7 @@ export const CompilePlan = z.object({
   planned_chat_requests: z.number().int(),
   cap: z.number().int(),
   would_refuse: z.boolean(),
+  reused_chunks: z.number().int(),
 });
 
 /** The dry-run payload, derived from {@link CompilePlan} so they cannot drift. */

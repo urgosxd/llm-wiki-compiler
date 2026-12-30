@@ -221,7 +221,7 @@ function expectPrefixUnchanged(body: Record<string, unknown>): void {
  * that.
  *
  * @param overrides - The keys this case deliberately changes.
- * @returns The thirteen fields of one real compile response.
+ * @returns The fifteen fields of one real compile response.
  */
 function compileBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -238,6 +238,8 @@ function compileBody(overrides: Record<string, unknown> = {}): Record<string, un
     contradiction_findings: 0,
     contradiction_reason: null,
     contradiction_detail: null,
+    reused_chunks: 0,
+    extracted_chunks: 1,
     ...overrides,
   };
 }
@@ -378,7 +380,7 @@ describe.skipIf(skipReason !== false)("the cases that answered 200 before still 
     const { body, urls } = await compileRoute(app, world, citaSingleNoNodeCandidates());
 
     expectPrefixUnchanged(body);
-    expect(Object.keys(body)).toHaveLength(PREFIX_KEYS.length + 5);
+    expect(Object.keys(body)).toHaveLength(PREFIX_KEYS.length + 7);
     expect(body["contradiction_assessment"]).toBe("assessed");
     expect(body["contradiction_findings"]).toBe(0);
     expect(body["contradiction_reason"]).toBeNull();

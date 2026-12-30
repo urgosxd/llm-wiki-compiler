@@ -125,6 +125,8 @@ test("answers a zero-counter CompileResultDto for an unchanged document in chang
     contradiction_findings: 0,
     contradiction_reason: null,
     contradiction_detail: null,
+    reused_chunks: chunks.length,
+    extracted_chunks: 0,
   });
   expect(toolCalls()).toBe(0);
   expect(await ledgerRows(stackId, documentId)).toEqual(ledgerBefore);

@@ -79,5 +79,16 @@ export function expectStackKgParity(
   expect(answer.isError).toBe(false);
   const mcpBody = JSON.parse(answer.text) as Record<string, unknown>;
   expect(Object.keys(mcpBody)).toEqual(["stackId", "documents", "totals"]);
+  expect(Object.keys(mcpBody["totals"] as Record<string, unknown>)).toEqual([
+    "documents",
+    "compiled",
+    "skipped",
+    "failed",
+    "findingsCreated",
+    "durationMs",
+    "reusedChunks",
+    "extractedChunks",
+    "skippedDocuments",
+  ]);
   expect(withoutDurations(mcpBody)).toEqual(withoutDurations(httpBody));
 }

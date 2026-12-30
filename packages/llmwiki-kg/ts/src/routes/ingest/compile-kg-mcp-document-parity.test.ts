@@ -75,7 +75,14 @@ const BODY = compileBody("runbook", "política anterior", "coordinador");
 const LONG_BODY = compileLongBody();
 
 /** The `CompilePlan` keys, in the order `CompilePlan` declares them. */
-const PLAN_KEYS = ["dry_run", "planned_chunks", "planned_chat_requests", "cap", "would_refuse"];
+const PLAN_KEYS = [
+  "dry_run",
+  "planned_chunks",
+  "planned_chat_requests",
+  "cap",
+  "would_refuse",
+  "reused_chunks",
+];
 
 /** One block row, as the table holds it. */
 type BlockRow = {
@@ -237,6 +244,7 @@ test("S3: dryRun true with documentId equals the HTTP dry_run plan and writes no
     planned_chat_requests: before.chunks,
     cap: KG_EXTRACTION_REQUEST_CAP_DEFAULT,
     would_refuse: false,
+    reused_chunks: 0,
   });
   expect(toolCalls()).toBe(0);
   expect(await stackFingerprint(stackId)).toEqual(before);

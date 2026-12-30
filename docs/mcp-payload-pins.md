@@ -682,7 +682,7 @@ so its accepted bodies and refusal tokens are the routes' own rather than a seco
   `packages/llmwiki-kg/ts/src/routes/ingest/compile-kg.ts`) and compiles every live document of
   the Stack sequentially;
 - with `documentId` it mirrors `POST /stacks/:stackId/documents/:doc_id/compile`
-  (`createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:649`) and compiles
+  (`createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:752`) and compiles
   that one document.
 
 **Arguments are strict and optional only where the routes support them.** `stackId` is required;
@@ -706,7 +706,7 @@ cached raw answer skips extraction and description synthesis (the whole-stack bo
 consolidation/verdict/audit (cached raw extractions are re-folded and replayed through consolidation
 idempotently: rows upsert, the observable snapshot stays unchanged) and skips semantic assessment. A changed document extracts only chunks missing from L2 (each fresh answer is cached
 unless it failed or was shape-mangled) and compiles and records its ledger row in the compile's
-commit transaction; a zero-fresh run skips semantic assessment. The mode is never echoed in a response body. Over HTTP the whole-stack route answers
+commit transaction; a zero-fresh run skips semantic assessment. The mode is never echoed as a key in a response body; the key sets stay the same whatever mode was requested and the additive counters report what the mode did. Over HTTP the whole-stack route answers
 `400 invalid_request` in its `{error:{code,message}}` envelope for a value outside `all`/`changed`;
 the per-document route appends `?mode=` after `?dry_run=` and answers `422 literal_error` at
 `["query","mode"]` (`Input should be 'all' or 'changed'`). The MCP guard runs before either route
@@ -734,46 +734,71 @@ with each `documents` entry in its declared key order:
 and `totals`:
 
 ```text
-{ documents, compiled, skipped, failed, findingsCreated, durationMs }
+{ documents, compiled, skipped, failed, findingsCreated, durationMs, reusedChunks, extractedChunks, skippedDocuments }
 ```
 
-Do not wrap it in `outcome` or any discriminator, do not rename or reorder a key, and do not add
-counters: the MCP result is one text block over the body the route's own `CompileKgResult.parse`
-validated. `reason` appears only on a `skipped` entry (`no_chunks`, `no_document_row` or `unchanged`), `error`
-only on a `failed` entry, and a withheld contradiction on this branch is NOT a refusal: it is a
-`status: "failed"` entry carrying its `error` sentence inside this 200 body. `unchanged` appears
-only on a `mode: "changed"` call: the document compile ledger matches the document's
-`chunks_hash` and version tuple and every chunk has a usable raw answer in
+Do not wrap it in `outcome` or any discriminator, and do not rename or reorder a key: the MCP
+result is one text block over the body the route's own `CompileKgResult.parse` validated. The
+three additive counters are unconditional integers, present in every mode (`0` in `mode: "all"`
+and on an empty Stack): `reusedChunks` counts chunks whose extraction was NOT requested from the
+provider (L2 cache hits plus every stored chunk of an L1-skipped unchanged document),
+`extractedChunks` counts chunks for which one provider extraction call was made within a compiled
+or unchanged-skipped document (retries do not inflate it; a document that failed mid-compile
+contributes no tally, so its chunks are not counted), and `skippedDocuments` counts documents
+skipped for reason `unchanged` — a named
+subset of `totals.skipped`, which stays the total including `no_chunks` and `no_document_row`.
+`chunks_read` equals `reusedChunks + extractedChunks` for every compiled or unchanged-skipped
+document. `reason` appears only on a `skipped` entry (`no_chunks`, `no_document_row` or
+`unchanged`), `error` only on a `failed` entry, and a withheld contradiction on this branch is
+NOT a refusal: it is a `status: "failed"` entry carrying its `error` sentence inside this 200
+body. `unchanged` appears only on a `mode: "changed"` call: the document compile ledger matches
+the document's `chunks_hash` and version tuple and every chunk has a usable raw answer in
 `public.chunk_extractions`, so extraction and description synthesis are skipped (zero provider
 calls), the cached answers are re-folded through the same parse/fold, consolidation/verdict/audit
 still run with cached raw extractions re-folded and replayed through consolidation idempotently
 (rows upsert; the observable snapshot stays unchanged), and semantic assessment is skipped;
-`totals.skipped` counts it. A missing or malformed cache row falls back to extraction and
-synthesis and answers `compiled` rather than `unchanged`. On the `documentId` branch an unchanged
-`mode: "changed"` compile answers a `CompileResultDto`
-with zero extraction counters (`chunks_read` = stored chunk count, `extraction_pending: false`,
+`totals.skipped` counts it and `totals.skippedDocuments` names that subset while `reusedChunks`
+covers its chunks and `extractedChunks` stays `0`. A missing or malformed cache row falls back to
+extraction and synthesis and answers `compiled` rather than `unchanged`. On the `documentId`
+branch an unchanged `mode: "changed"` compile answers a `CompileResultDto` with
+`reused_chunks = chunks_read`, `extracted_chunks = 0`, zero extraction counters
+(`chunks_read` = stored chunk count, `extraction_pending: false`,
 `contradiction_assessment: "not-assessed"`, `contradiction_reason: null`).
 
-With `documentId` and `dryRun` absent or `false` the body is `CompileResultDto`, thirteen keys in
+With `documentId` and `dryRun` absent or `false` the body is `CompileResultDto`, fifteen keys in
 this declared order:
 
 ```text
-{ document_id, chunks_read, entities_extracted, entities_in_stack, relationships_extracted, relationships_written, relationships_in_stack, descriptions_synthesized, extraction_pending, contradiction_assessment, contradiction_findings, contradiction_reason, contradiction_detail }
+{ document_id, chunks_read, entities_extracted, entities_in_stack, relationships_extracted, relationships_written, relationships_in_stack, descriptions_synthesized, extraction_pending, contradiction_assessment, contradiction_findings, contradiction_reason, contradiction_detail, reused_chunks, extracted_chunks }
 ```
 
-With `documentId` and `dryRun: true` the body is `CompilePlan`, five keys in this declared order
+The last two are the same additive integers the Stack-level `totals` report: `reused_chunks` is
+`0` and `extracted_chunks` equals `chunks_read` in `mode: "all"`; in `mode: "changed"` they come
+from the chunk extraction seam's own reuse/extraction tally, and `chunks_read` equals their sum.
+
+With `documentId` and `dryRun: true` the body is `CompilePlan`, six keys in this declared order
 and snake_case spelling:
 
 ```text
-{ dry_run, planned_chunks, planned_chat_requests, cap, would_refuse }
+{ dry_run, planned_chunks, planned_chat_requests, cap, would_refuse, reused_chunks }
 ```
 
 `dry_run` is the literal `true` (never `false`), `cap` is the bound in force, and `would_refuse`
 is the spend brake's own answer, so a plan is never mistaken for a compile result (it carries no
-`chunks_read` and no counters). A dry run is never refused for cost: an over-cap plan answers 200
-with `would_refuse: true`. Nothing is written and no provider is called. `mode` is a request
-selector only and is never a key in any of these bodies: `CompileKgResultDto`, `CompileResultDto`
-and `CompilePlan` keep the same keys whatever mode was requested.
+`chunks_read` and no compile-result counters; `reused_chunks` is a reuse counter, not a compile
+counter). `planned_chunks` and `planned_chat_requests` count the chunks that would be sent to the
+extraction provider: every stored chunk in `mode: "all"`; in `mode: "changed"` the L2 cache
+misses found by the read-only preflight for every chunk, including a document the L1 ledger marks
+unchanged — an all-warm unchanged document therefore plans `0`, while missing or corrupt L2 rows
+plan their misses and are still bounded by the brake. `reused_chunks` counts the chunks that
+preflight finds warm in L2 (`0` in `mode: "all"`). `would_refuse` is computed on the planned
+cache-miss chat requests, so a fully cached document never answers `would_refuse: true`. In `mode: "changed"` the spend brake bounds those cache-miss
+extraction requests; a dry run is never refused for cost (an over-cap plan answers 200 with
+`would_refuse: true`), writes nothing (no ledger row, no cache row) and calls no provider. `mode`
+is a request selector and is never a key in any of these bodies: `CompileKgResultDto`,
+`CompileResultDto` and `CompilePlan` keep the same key sets whatever mode was requested; the
+mode changes what the additive counters and the plan's planned/reused numbers report, never the
+key sets.
 
 **A route refusal is a domain answer, not an `isError` argument error.** Three shapes coexist and
 none is collapsed into another:
@@ -848,7 +873,11 @@ leaves the stored world unchanged;
 `packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts` pins the tokenless `{detail}`,
 non-string detail and non-JSON mapping; `packages/llmwiki-kg/ts/src/mcp/compile-kg-mode.test.ts`
 pins the mode guards, the mode parity with HTTP on both branches, absent-mode preservation and
-that no response body echoes `mode`; `packages/llmwiki-kg/ts/src/mcp/compile-kg-mode-forwarding.test.ts`
+that no response body echoes `mode`; `packages/llmwiki-kg/ts/src/routes/ingest/compile-counts-plan.test.ts`
+pins the additive counters (`reusedChunks`, `extractedChunks`, `skippedDocuments`,
+`reused_chunks`, `extracted_chunks`) and the changed-mode `CompilePlan` and spend brake;
+`packages/llmwiki-kg/ts/src/mcp/compile-kg-probes.test.ts` pins the empty-Stack totals and the
+changed-mode MCP/HTTP parity including the new totals keys; `packages/llmwiki-kg/ts/src/mcp/compile-kg-mode-forwarding.test.ts`
 pins that the adapter forwards `mode` in the route query on both branches; and
 `packages/llmwiki-kg/ts/src/mcp/compile-kg.test.ts` pins the schema (including the `mode` enum and
 description) and description. The assertions are `toEqual` on the whole payload — no

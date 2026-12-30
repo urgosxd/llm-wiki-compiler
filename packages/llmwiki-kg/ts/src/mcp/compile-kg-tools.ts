@@ -32,7 +32,8 @@ const COMPILE_KG_DESCRIPTION =
   " lock and returns the Stack-level CompileKgResultDto summary as JSON, exactly the route's 200" +
   " body unmodified: stackId, documents (one entry per live document with documentId, filename," +
   " status, counters, durationMs, and an optional error or skip reason) and totals (documents," +
-  " compiled, skipped, failed, findingsCreated, durationMs). A withheld contradiction is not a" +
+  " compiled, skipped, failed, findingsCreated, durationMs, reusedChunks, extractedChunks," +
+  " skippedDocuments). A withheld contradiction is not a" +
   " refusal on this branch: the 200 body carries that document as status failed with its error" +
   " sentence." +
   " With documentId it mirrors POST /stacks/:stackId/documents/:doc_id/compile through that" +
@@ -40,13 +41,17 @@ const COMPILE_KG_DESCRIPTION =
   " CompileResultDto body unmodified (document_id, chunks_read, entities_extracted," +
   " entities_in_stack, relationships_extracted, relationships_written, relationships_in_stack," +
   " descriptions_synthesized, extraction_pending, contradiction_assessment," +
-  " contradiction_findings, contradiction_reason, contradiction_detail)." +
+  " contradiction_findings, contradiction_reason, contradiction_detail, reused_chunks," +
+  " extracted_chunks)." +
   " mode selects the compile mode on both branches: all (the default) re-extracts every chunk," +
   " while changed compiles incrementally, reusing cached chunk extractions and skipping unchanged" +
-  " documents. The mode is a request selector and is never echoed in a response body." +
+  " documents. The mode is never echoed as a key in a response body; the additive counters (and" +
+  " the changed-mode plan numbers) report what it did." +
   " dryRun applies ONLY with documentId: true returns the CompilePlan spend-brake plan (dry_run," +
-  " planned_chunks, planned_chat_requests, cap, would_refuse) and writes nothing, while false or" +
-  " absent runs the real compile. dryRun true without documentId is refused with the" +
+  " planned_chunks, planned_chat_requests, cap, would_refuse, reused_chunks) and writes nothing," +
+  " while false or absent runs the real compile. In changed mode planned_chunks counts the cache-miss" +
+  " extraction requests and reused_chunks counts chunks reused from the L1 ledger or L2 cache." +
+  " dryRun true without documentId is refused with the" +
   " invalid_request token because the Stack-level compile-kg route has no dry run; dryRun false" +
   " without documentId behaves as absent." +
   " Results are the bare route bodies per branch (CompileKgResultDto, CompileResultDto or" +
@@ -95,8 +100,10 @@ export const COMPILE_KG_TOOLS: readonly Tool[] = [
           type: "boolean",
           description:
             "Optional: spend-brake plan, ONLY with documentId. true returns the CompilePlan" +
-            " (dry_run, planned_chunks, planned_chat_requests, cap, would_refuse) and writes" +
-            " nothing; false or absent runs the real compile. true without documentId is refused" +
+            " (dry_run, planned_chunks, planned_chat_requests, cap, would_refuse, reused_chunks)" +
+            " and writes nothing; false or absent runs the real compile. In changed mode" +
+            " planned_chunks counts cache-miss extraction requests and reused_chunks counts reused" +
+            " chunks. true without documentId is refused" +
             " invalid_request because the Stack-level compile-kg route has no dry run; false" +
             " without documentId behaves as absent.",
         },

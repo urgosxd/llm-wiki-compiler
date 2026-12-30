@@ -103,8 +103,8 @@ export const RESPONSE_KEYS = [
  * The compile response's keys, in the order `CompileResult` declares them.
  *
  * `CompileCore`'s nine come first — `extraction_pending` is the ninth, and it is `false` here
- * because a compile IS the phase that computed the counters — and the semantic assessment's four
- * are appended by `extend`, so the whole shape is thirteen keys.
+ * because a compile IS the phase that computed the counters — then the semantic assessment's four
+ * appended by `extend`, then the two additive chunk counters, so the whole shape is fifteen keys.
  */
 export const COMPILE_RESPONSE_KEYS = [
   "document_id",
@@ -120,6 +120,8 @@ export const COMPILE_RESPONSE_KEYS = [
   "contradiction_findings",
   "contradiction_reason",
   "contradiction_detail",
+  "reused_chunks",
+  "extracted_chunks",
 ] as const;
 
 vi.hoisted(() => {

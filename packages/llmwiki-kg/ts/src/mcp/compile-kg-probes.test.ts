@@ -8,16 +8,31 @@
 import "../core/extraction-provider-env.js";
 
 import type { Express } from "express";
+import request from "supertest";
 import { expect, it } from "vitest";
 
+import { setToolResponse } from "../core/extraction-harness.js";
 import { connectMcpClient, textOf } from "../mcp-harness.js";
 import {
   createStack,
   skipReason,
   useDomainPrefix,
 } from "../routes/ingest-harness.js";
-import { compileKgOk, useCompileKgSuite } from "../routes/ingest/compile-kg-fixtures.js";
-import { mcpCompileDeps, withoutDurations } from "./compile-kg-test-helpers.js";
+import {
+  compileKgOk,
+  compileKgUrl,
+  declareStackOntology,
+  ingestStored,
+  resetStub,
+  useCompileKgSuite,
+} from "../routes/ingest/compile-kg-fixtures.js";
+import {
+  compileAnswer,
+  compileBody,
+  expectStackKgParity,
+  mcpCompileDeps,
+  withoutDurations,
+} from "./compile-kg-test-helpers.js";
 
 useDomainPrefix("mcp-compile-kg-probes");
 
@@ -53,12 +68,50 @@ test("S3: an empty Stack answers the HTTP route's zero-total body unchanged with
     "failed",
     "findingsCreated",
     "durationMs",
+    "reusedChunks",
+    "extractedChunks",
+    "skippedDocuments",
   ]);
   expect(withoutDurations(mcpBody)).toEqual(withoutDurations(httpBody));
   expect(withoutDurations(mcpBody)).toEqual({
     stackId,
     documents: [],
-    totals: { documents: 0, compiled: 0, skipped: 0, failed: 0, findingsCreated: 0 },
+    totals: {
+      documents: 0,
+      compiled: 0,
+      skipped: 0,
+      failed: 0,
+      findingsCreated: 0,
+      reusedChunks: 0,
+      extractedChunks: 0,
+      skippedDocuments: 0,
+    },
+  });
+});
+
+test("S6: compile_kg changed mode equals the HTTP body including the new totals keys", async () => {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  await ingestStored(app, stackId, compileBody("runbook", "política anterior", "coordinador"));
+  resetStub();
+  setToolResponse([compileAnswer("runbook", "política anterior", "coordinador")]);
+  await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
+  resetStub();
+  const http = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
+  resetStub();
+  const result = await rawCall({ stackId, mode: "changed" });
+  const answer = { isError: result.isError === true, text: textOf(result) };
+  expectStackKgParity(answer, http.body);
+  const totals = (JSON.parse(answer.text) as { totals: Record<string, unknown> }).totals;
+  expect(withoutDurations(totals)).toEqual({
+    documents: 1,
+    compiled: 0,
+    skipped: 1,
+    failed: 0,
+    findingsCreated: 0,
+    reusedChunks: 1,
+    extractedChunks: 0,
+    skippedDocuments: 1,
   });
 });
 

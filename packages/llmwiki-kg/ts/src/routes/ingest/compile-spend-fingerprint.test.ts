@@ -89,7 +89,14 @@ const ANSWER = {
 };
 
 /** The plan's keys, in the order `CompilePlan` declares them. */
-const PLAN_KEYS = ["dry_run", "planned_chunks", "planned_chat_requests", "cap", "would_refuse"];
+const PLAN_KEYS = [
+  "dry_run",
+  "planned_chunks",
+  "planned_chat_requests",
+  "cap",
+  "would_refuse",
+  "reused_chunks",
+];
 
 /** Every key a COMPILE RESULT carries, none of which a plan may answer with. */
 const RESULT_KEYS = [

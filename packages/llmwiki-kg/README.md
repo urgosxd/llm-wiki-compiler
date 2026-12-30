@@ -318,9 +318,18 @@ shapes so a plan can never be mistaken for a completion:
   "planned_chunks": 3,
   "planned_chat_requests": 3,
   "cap": 2,
-  "would_refuse": true
+  "would_refuse": true,
+  "reused_chunks": 0
 }
 ```
+
+`planned_chunks` and `planned_chat_requests` count the chunks that would be sent to the extraction
+provider: every stored chunk in `mode=all`; in `mode=changed` the L2 cache misses found by the
+read-only preflight for every chunk, including a document the L1 ledger marks unchanged (an
+all-warm unchanged document plans `0`; missing or corrupt L2 rows plan their misses).
+`reused_chunks` counts the chunks that preflight finds warm in L2 (`0` in `mode=all`). In
+`mode=changed` the plan reads the ledger and always runs the read-only L2 preflight, writing no
+ledger row and no cache row.
 
 `would_refuse` is the cap module's own verdict — the route asks
 `assertWithinExtractionRequestCap` about `planned_chunks` and `cap` and catches its refusal
@@ -328,10 +337,11 @@ shapes so a plan can never be mistaken for a completion:
 answers "what would this cost" and "would it be allowed" at once. A dry run is **never
 refused for cost** — an over-cap document still answers `200` with `would_refuse: true`,
 because refusing the question would deny the only information the flag provides. The real
-run on that document still answers `413`. An unusable cap value answers `500` for a dry
-run too: a misconfiguration is not a plan.
+run on that document still answers `413`; in `mode=changed` that cap bounds the cache-miss
+extraction requests, so a fully cached document is neither planned as refused nor answered
+`413`. An unusable cap value answers `500` for a dry run too: a misconfiguration is not a plan.
 
-`planned_chat_requests` counts **one planned request per chunk, before retries**. It is
+`planned_chat_requests` counts **one planned request per planned chunk, before retries**. It is
 not the bill: `withProviderRetry` retries a transient provider failure up to
 `TRANSIENT_ATTEMPTS` (3) times, so a real run can send up to three times this many chat
 requests. The cap bounds planned requests, not the number of requests a run ends up

@@ -149,6 +149,9 @@ test("compiles every live document sequentially and reports documents and totals
     failed: 0,
     findingsCreated: 0,
     durationMs: expect.any(Number),
+    reusedChunks: 0,
+    extractedChunks: 2,
+    skippedDocuments: 0,
   });
   expect(toolCalls()).toBe(2);
   const after = await stackSnapshot(stackId);
@@ -171,6 +174,9 @@ test("answers 200 with zero totals and an empty list for a Stack with no documen
       failed: 0,
       findingsCreated: 0,
       durationMs: expect.any(Number),
+      reusedChunks: 0,
+      extractedChunks: 0,
+      skippedDocuments: 0,
     },
   });
   expect(toolCalls()).toBe(0);
@@ -205,6 +211,9 @@ test("marks a document with no stored chunks skipped and compiles the rest", asy
     skipped: 1,
     failed: 0,
     findingsCreated: 0,
+    reusedChunks: 0,
+    extractedChunks: 1,
+    skippedDocuments: 0,
   });
   expect(toolCalls()).toBe(1);
 });
@@ -248,6 +257,9 @@ test("records a failing document and continues with the remaining documents", as
     skipped: 0,
     failed: 1,
     findingsCreated: 0,
+    reusedChunks: 0,
+    extractedChunks: 2,
+    skippedDocuments: 0,
   });
   expect(toolCalls()).toBe(5);
   expect((await stackSnapshot(stackId)).entities).toBeGreaterThan(0);

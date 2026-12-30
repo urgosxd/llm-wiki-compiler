@@ -68,7 +68,14 @@ const LONG_BODY = Array.from(
 ).join(" ");
 
 /** The plan's keys, in the order `CompilePlan` declares them. */
-const PLAN_KEYS = ["dry_run", "planned_chunks", "planned_chat_requests", "cap", "would_refuse"];
+const PLAN_KEYS = [
+  "dry_run",
+  "planned_chunks",
+  "planned_chat_requests",
+  "cap",
+  "would_refuse",
+  "reused_chunks",
+];
 
 /** Builds an app with the production transaction shape and no classifier. */
 function buildApp(): Express {
@@ -143,6 +150,7 @@ describe.skipIf(skipReason !== false)("compile dry run reports the plan (S3)", (
       planned_chat_requests: before.chunks,
       cap: 5,
       would_refuse: false,
+      reused_chunks: 0,
     });
     expect(Object.keys(response.body)).toEqual(PLAN_KEYS);
     expect(toolCalls()).toBe(0);
@@ -169,6 +177,7 @@ describe.skipIf(skipReason !== false)("compile dry run answers a refusal questio
       planned_chat_requests: before.chunks,
       cap,
       would_refuse: true,
+      reused_chunks: 0,
     });
     expect(toolCalls()).toBe(0);
     expect(embeddingCalls()).toBe(0);
@@ -256,6 +265,7 @@ describe.skipIf(skipReason !== false)("dry_run is a compile-only override (S3, i
       planned_chat_requests: 1,
       cap: 5,
       would_refuse: false,
+      reused_chunks: 0,
     });
   });
 });

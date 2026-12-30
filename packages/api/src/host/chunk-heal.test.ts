@@ -154,6 +154,9 @@ it("chunk-heal: answers an empty list and zero totals with no document rows", as
         failed: 0,
         findingsCreated: 0,
         durationMs: expect.any(Number),
+        reusedChunks: 0,
+        extractedChunks: 0,
+        skippedDocuments: 0,
       },
     },
   });

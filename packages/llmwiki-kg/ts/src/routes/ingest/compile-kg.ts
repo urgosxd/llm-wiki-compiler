@@ -35,8 +35,11 @@
  * from the sibling KG routes' `{detail}` envelope (recorded in `odd/tasks/recompile-all-kg.md` L2).
  * The body carries exactly `{stackId, documents:[{documentId, filename, status, findingsCreated?,
  * edgesRetired?, concepts?, durationMs?, error?, reason?}], totals:{documents, compiled, skipped,
- * failed, findingsCreated, durationMs}}` in the declared key order. `reason` is present only on a
- * skipped entry and `totals` carries no per-reason counters: `totals.skipped` already counts them.
+ * failed, findingsCreated, durationMs, reusedChunks, extractedChunks, skippedDocuments}}` in the
+ * declared key order. `reason` is present only on a skipped entry; `totals.skipped` counts every
+ * skip reason while `totals.skippedDocuments` names the `unchanged` subset, and the two chunk
+ * counters come from the compile seam's cache tally (`reusedChunks` 0 and `skippedDocuments` 0 in
+ * `mode:"all"`).
  */
 import { sql } from "drizzle-orm";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
@@ -55,6 +58,7 @@ import {
   extractedChunksOf,
   isDocumentUnchanged,
   persistedFindingCount,
+  reusedChunksOf,
   runDocumentCompile,
 } from "./compile-document-core.js";
 import type { DocumentCompileRead } from "./compile-document-core.js";
@@ -226,6 +230,22 @@ function lockKeysFor(stackId: string, documents: readonly LiveDocument[]): reado
   return [stackCompileLockKey(stackId), ...documents.map((doc) => documentCompileLockKey(doc.id))];
 }
 
+/** The chunk and unchanged-skip counts one document contributes to the run totals. */
+interface DocumentTally {
+  readonly reusedChunks: number;
+  readonly extractedChunks: number;
+  readonly skippedDocuments: number;
+}
+
+/** One document's contract entry paired with the counts it contributes to `totals`. */
+interface DocumentOutcome {
+  readonly entry: CompileKgDocumentDto;
+  readonly tally: DocumentTally;
+}
+
+/** A document that contributed no chunk counts (read-stage skip or failed compile). */
+const NO_TALLY: DocumentTally = { reusedChunks: 0, extractedChunks: 0, skippedDocuments: 0 };
+
 /** The entry for a document the run could not compile. */
 function failedEntry(
   doc: LiveDocument,
@@ -289,18 +309,19 @@ export function skippedEntryFor(
 }
 
 /**
- * Compiles one live document and returns its entry, catching every failure so the loop continues.
+ * Compiles one live document and returns its entry plus tally, catching every failure so the loop
+ * continues.
  *
  * @param stackId - The Stack being compiled.
  * @param doc - The live document.
  * @param context - The compile collaborators.
- * @returns The document's validated contract entry.
+ * @returns The document's validated contract entry and its chunk/unchanged counts.
  */
 async function compileOneDocument(
   stackId: string,
   doc: LiveDocument,
   context: DocumentCompileContext,
-): Promise<CompileKgDocumentDto> {
+): Promise<DocumentOutcome> {
   const started = Date.now();
   const params: IngestParams = {
     ok: true,
@@ -310,7 +331,9 @@ async function compileOneDocument(
   };
   try {
     const read = await context.run((tx) => readForCompileWithHeal(tx, params));
-    if (read.kind !== "ready") return skippedEntryFor(doc, read, elapsed(started));
+    if (read.kind !== "ready") {
+      return { entry: skippedEntryFor(doc, read, elapsed(started)), tally: NO_TALLY };
+    }
     const ledger = context.mode === "changed" ? documentCompileKey(read, params) : undefined;
     const unchanged = ledger !== undefined &&
       await context.run((tx) => isDocumentUnchanged(tx, params, ledger));
@@ -324,13 +347,42 @@ async function compileOneDocument(
       ...(chunkCache === undefined ? {} : { chunkCache }),
       ...(ledger === undefined || unchanged ? {} : { ledger }),
     });
-    if (unchanged && extractedChunksOf(compiled) === 0) {
-      return skippedEntry(doc, "unchanged", elapsed(started));
-    }
-    return compiledEntry(stackId, doc, compiled, started);
+    return compiledOutcome(stackId, doc, compiled, started, unchanged);
   } catch (error) {
-    return failedEntry(doc, started, errorMessage(error));
+    return { entry: failedEntry(doc, started, errorMessage(error)), tally: NO_TALLY };
   }
+}
+
+/**
+ * The outcome of a document the compile seam ran over: skipped as unchanged when the L1 ledger
+ * marked it so and zero chunks were extracted, otherwise compiled with its seam cache tally.
+ *
+ * @param stackId - The Stack being compiled.
+ * @param doc - The live document.
+ * @param compiled - What the compile seam produced.
+ * @param started - When this document's compile started.
+ * @param unchanged - Whether the L1 ledger marked the document unchanged.
+ * @returns The validated entry and its chunk/unchanged counts.
+ */
+function compiledOutcome(
+  stackId: string,
+  doc: LiveDocument,
+  compiled: Awaited<ReturnType<typeof runDocumentCompile>>,
+  started: number,
+  unchanged: boolean,
+): DocumentOutcome {
+  const extractedChunks = extractedChunksOf(compiled);
+  const reusedChunks = reusedChunksOf(compiled);
+  if (unchanged && extractedChunks === 0) {
+    return {
+      entry: skippedEntry(doc, "unchanged", elapsed(started)),
+      tally: { reusedChunks, extractedChunks: 0, skippedDocuments: 1 },
+    };
+  }
+  return {
+    entry: compiledEntry(stackId, doc, compiled, started),
+    tally: { reusedChunks, extractedChunks, skippedDocuments: 0 },
+  };
 }
 
 /** The entry for a document the compile seam ran over. */
@@ -360,31 +412,34 @@ function compiledEntry(
  * @param stackId - The Stack being compiled.
  * @param documents - The live documents, in the listing order.
  * @param context - The compile collaborators.
- * @returns One validated entry per live document, in the same order.
+ * @returns One outcome (entry and tally) per live document, in the same order.
  */
 async function compileLiveDocuments(
   stackId: string,
   documents: readonly LiveDocument[],
   context: DocumentCompileContext,
-): Promise<CompileKgDocumentDto[]> {
-  const entries: CompileKgDocumentDto[] = [];
+): Promise<DocumentOutcome[]> {
+  const outcomes: DocumentOutcome[] = [];
   for (const doc of documents) {
-    entries.push(await compileOneDocument(stackId, doc, context));
+    outcomes.push(await compileOneDocument(stackId, doc, context));
   }
-  return entries;
+  return outcomes;
 }
 
-/** The run's aggregate counters, computed from the entries it produced. */
+/** The run's aggregate counters, computed from the outcomes it produced. */
 function totalsOf(
-  entries: readonly CompileKgDocumentDto[],
+  outcomes: readonly DocumentOutcome[],
   durationMs: number,
 ): CompileKgTotalsDto {
+  const entries = outcomes.map((outcome) => outcome.entry);
   const countOf = (status: string): number =>
     entries.filter((entry) => entry.status === status).length;
   const findingsCreated = entries.reduce(
     (total, entry) => total + (entry.findingsCreated ?? 0),
     0,
   );
+  const sum = (pick: (tally: DocumentTally) => number): number =>
+    outcomes.reduce((total, outcome) => total + pick(outcome.tally), 0);
   return {
     documents: entries.length,
     compiled: countOf("compiled"),
@@ -392,6 +447,9 @@ function totalsOf(
     failed: countOf("failed"),
     findingsCreated,
     durationMs,
+    reusedChunks: sum((tally) => tally.reusedChunks),
+    extractedChunks: sum((tally) => tally.extractedChunks),
+    skippedDocuments: sum((tally) => tally.skippedDocuments),
   };
 }
 
@@ -450,11 +508,11 @@ async function compileUnderLock(
     return;
   }
   const started = Date.now();
-  const entries = await compileLiveDocuments(stackId, documents, context);
+  const outcomes = await compileLiveDocuments(stackId, documents, context);
   const body: CompileKgResultDto = CompileKgResult.parse({
     stackId,
-    documents: entries,
-    totals: totalsOf(entries, elapsed(started)),
+    documents: outcomes.map((outcome) => outcome.entry),
+    totals: totalsOf(outcomes, elapsed(started)),
   });
   res.status(200).json(body);
 }

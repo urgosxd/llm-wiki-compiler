@@ -335,7 +335,7 @@ answered. `lintKgStack` folds its
 findings into the verdict (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), a `HIGH` among
 them would come out `review` (`packages/foundation/src/lint-verdict.ts:117`), and on the compile
 route that verdict is the 409 the gate answers (`refuseUnlessClear`,
-`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:385`; status at `routes/ingest/compile.ts:233`).
+`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:385`; status at `routes/ingest/compile.ts:244`).
 A fixture-annotated finding is how a test reaches the tier without a cyclic graph — never a rule
 invented to reach it (S11).
 
@@ -419,7 +419,7 @@ rule left absent. `lintKgStack` composes the verdict by calling `lintVerdict`
 whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
 returns `review` for a finding that declares the blocking tier — which no shipped rule does today —
 and that decision is the one the compile route answers as `409`
-(`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:233`).
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:244`).
 
 **The questions a finding owes and the `res_` token that holds it are a published consumer contract of their own: see [Finding questions and the run token](finding-questions-contract.md).**
 
@@ -1669,7 +1669,7 @@ written by the replacement call itself.
   the Stack sequentially;
 - with `documentId` it mirrors `POST /stacks/:stackId/documents/:doc_id/compile`, adapting that
   route's OWN exported handler (`createCompileHandler`,
-  `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:649`), and compiles that one document.
+  `packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:752`), and compiles that one document.
 
 Registry entry in `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`, handler in
 `packages/llmwiki-kg/ts/src/mcp/compile-kg.ts`, dispatch arm in
@@ -1713,11 +1713,19 @@ synthesis (zero provider calls), re-folds the cached answers through the same pa
 current chunk index, still runs consolidation/verdict/audit (cached raw extractions are re-folded
 and replayed through consolidation idempotently: rows upsert, the observable snapshot stays
 unchanged) and skips semantic assessment; the Stack-level answer marks it `status: "skipped"` with
-`reason: "unchanged"` (counted in `totals.skipped`), and the `documentId` branch answers a valid
-`CompileResultDto` with zero extraction counters and `extraction_pending: false`. A changed
+`reason: "unchanged"` (counted in `totals.skipped` and named in `totals.skippedDocuments`, with its
+chunks counted in `totals.reusedChunks`), and the `documentId` branch answers a valid
+`CompileResultDto` with zero extraction counters, `reused_chunks = chunks_read`,
+`extracted_chunks = 0` and `extraction_pending: false`. A changed
 document extracts only the chunks missing from L2 (each fresh answer is cached unless it failed or
 was shape-mangled), and a run with zero fresh chunks skips semantic assessment — its stored
-findings persist. The mode is a request selector only and is never echoed in a response body. Over HTTP,
+findings persist. The mode is never echoed as a key in any response body; the bodies keep the same
+key sets whatever mode was requested, while the additive counters (`totals.reusedChunks`,
+`totals.extractedChunks`, `totals.skippedDocuments`, `reused_chunks`, `extracted_chunks`) and the
+changed-mode plan numbers reflect what the mode did. The counters come from the compile seam's
+tally: `extractedChunks`/`extracted_chunks` count chunks with one provider extraction call within
+a compiled or unchanged-skipped document (a document that failed mid-compile contributes no
+tally), and `skippedDocuments` names the unchanged subset of `skipped`. Over HTTP,
 the whole-stack route parses `?mode=` and answers `400 invalid_request` in its
 `{error:{code,message}}` envelope for a value outside `all`/`changed`; the per-document route
 appends `?mode=` after `?dry_run=` and answers `422 literal_error` at `["query","mode"]`. The
@@ -1733,15 +1741,24 @@ call.
 
 `dryRun: false` without `documentId` is ignored and behaves as absent (the whole-Stack compile).
 With `documentId`, `dryRun: true` is the spend brake: it answers the `CompilePlan`
-(`dry_run: true`, `planned_chunks`, `planned_chat_requests`, `cap`, `would_refuse`) and writes
-nothing; `dryRun: false` or absent runs the real compile.
+(`dry_run: true`, `planned_chunks`, `planned_chat_requests`, `cap`, `would_refuse`, `reused_chunks`)
+and writes nothing (no ledger row, no cache row); `dryRun: false` or absent runs the real compile.
+In `mode: "changed"` the plan and the spend brake always run the read-only L2 preflight and count
+its cache misses as the planned extraction requests, including for a document the L1 ledger marks
+unchanged (an all-warm unchanged document plans `0` with `reused_chunks` equal to `chunks_read`;
+missing or corrupt L2 rows plan their misses and are bounded by the brake), so `would_refuse` is
+computed on those cache-miss requests and a fully cached document is neither planned as refused
+nor answered `413`, while a document with missing or unusable L2 rows is refused when its misses
+exceed the cap.
 
 **The accepted answer is the answered route's 200 body UNMODIFIED, per branch.** With only
-`stackId` it is `CompileKgResultDto` (`stackId`, `documents`, `totals`, declared key order); a
-withheld contradiction there is NOT a refusal but a `status: "failed"` document entry on a 200.
-With `documentId` it is `CompileResultDto` (thirteen keys in declared order) for a real compile or
-`CompilePlan` for `dryRun: true`. Neither body echoes `mode`: the keys are the same whatever mode
-was requested. There is no wrapper and no discriminator. The pinned shapes and
+`stackId` it is `CompileKgResultDto` (`stackId`, `documents`, `totals` with
+documents, compiled, skipped, failed, findingsCreated, durationMs, reusedChunks, extractedChunks,
+skippedDocuments, declared key order); a withheld contradiction there is NOT a refusal but a
+`status: "failed"` document entry on a 200. With `documentId` it is `CompileResultDto` (fifteen
+keys in declared order) for a real compile or `CompilePlan` for `dryRun: true`. Neither body
+echoes `mode` as a key: the key sets are the same whatever mode was requested. There is no wrapper
+and no discriminator. The pinned shapes and
 reasons are in `docs/mcp-payload-pins.md` (section "The `compile_kg` payload and refusal
 contract").
 

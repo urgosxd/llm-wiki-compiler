@@ -129,8 +129,11 @@
  *
  * Extraction sends one chat request per chunk, so the planned request count is already in
  * hand when the read stage returns: it is `read.chunks.length`, the number of
- * `document_chunks` rows this run would extract from. Nothing is tokenised or modelled to
- * obtain it, and no second estimate of cost is invented.
+ * `document_chunks` rows this run would extract from. In `mode:"changed"` it is instead the
+ * L2 cache misses read through the read-only preflight (`planExtraction`), always consulted
+ * (an all-warm unchanged document yields `0`; missing or corrupt L2 rows yield their misses),
+ * so the brake bounds what would really be sent. Nothing is tokenised or modelled to obtain
+ * it, and no second estimate of cost is invented.
  *
  * The brake therefore runs between the read and {@link compileChunks}: over the cap the
  * request is REFUSED, never truncated. Extracting a prefix of the chunks and reporting
@@ -320,7 +323,14 @@ async function readHealingLegacy(
   if (read.kind !== "no-chunks") return read;
   const plan = await planChunkHeal(tx, params.stackId, params.docId);
   if (plan.kind !== "plan") return read;
-  if (sendPlanOrRefusal(res, plan.chunks.length, false, resolveExtractionRequestCap())) {
+  if (
+    sendPlanOrRefusal(
+      res,
+      { plannedChunks: plan.chunks.length, reusedChunks: 0 },
+      false,
+      resolveExtractionRequestCap(),
+    )
+  ) {
     return undefined;
   }
   await writeChunkHeal(tx, params.stackId, params.docId, plan.chunks);
@@ -489,6 +499,12 @@ function readCompileRequest(req: Request, res: Response): CompileRequest | undef
   return undefined;
 }
 
+/** What the spend brake plans: extraction requests to send and chunks reused from L1/L2. */
+interface ExtractionPlan {
+  readonly plannedChunks: number;
+  readonly reusedChunks: number;
+}
+
 /**
  * The answers that stop before the provider stage: `500` for an unusable cap, the plan a
  * dry run reports, and the `413` an over-cap run earns.
@@ -502,14 +518,14 @@ function readCompileRequest(req: Request, res: Response): CompileRequest | undef
  * never refused for cost, and the real run on the same document still is.
  *
  * @param res - The response, written when this returns `true`.
- * @param chunks - The stored chunks, which IS the planned extraction request count.
+ * @param plan - The planned extraction requests and reused chunk count.
  * @param dryRun - The request's flag, `undefined` when it did not say.
  * @param capRun - The resolved cap, or the reason none can be.
  * @returns True when a response was already sent and the caller must stop.
  */
 function sendPlanOrRefusal(
   res: Response,
-  chunks: number,
+  plan: ExtractionPlan,
   dryRun: boolean | undefined,
   capRun: ExtractionRequestCapResolution,
 ): boolean {
@@ -521,16 +537,17 @@ function sendPlanOrRefusal(
     res.status(200).json(
       CompilePlan.parse({
         dry_run: true,
-        planned_chunks: chunks,
-        planned_chat_requests: chunks,
+        planned_chunks: plan.plannedChunks,
+        planned_chat_requests: plan.plannedChunks,
         cap: capRun.cap,
-        would_refuse: wouldRefuse(chunks, capRun.cap),
+        would_refuse: wouldRefuse(plan.plannedChunks, capRun.cap),
+        reused_chunks: plan.reusedChunks,
       }),
     );
     return true;
   }
   try {
-    assertWithinExtractionRequestCap(chunks, capRun.cap);
+    assertWithinExtractionRequestCap(plan.plannedChunks, capRun.cap);
     return false;
   } catch (error) {
     // Only the cap's own refusal is answered here; anything else is a real failure and
@@ -610,22 +627,25 @@ interface CompileAttempt {
 }
 
 /**
- * The planned extraction request count one run is judged against by the spend brake: every chunk
- * in `mode:"all"`, only the chunks missing from L2 in `mode:"changed"`.
+ * What one run is judged against by the spend brake: every chunk in `mode:"all"`, only the chunks
+ * the read-only L2 preflight finds missing in `mode:"changed"` — always consulted, including for
+ * a document the L1 ledger marks unchanged, because its L2 rows can be missing or corrupt.
  *
  * @param read - The stored chunks.
  * @param params - The validated request.
  * @param run - How this deployment opens a short read transaction.
  * @param chunkCache - The changed-mode cache settings, or `undefined` in `mode:"all"`.
- * @returns The number of chat requests the run plans to make.
+ * @returns The planned extraction requests and reused chunk count.
  */
-async function plannedChunkRequests(
+async function planExtraction(
   read: CompileRead,
   params: IngestParams,
   run: TransactionRunner,
   chunkCache: ChunkExtractionCacheSettings | undefined,
-): Promise<number> {
-  if (chunkCache === undefined) return read.chunks.length;
+): Promise<ExtractionPlan> {
+  if (chunkCache === undefined) {
+    return { plannedChunks: read.chunks.length, reusedChunks: 0 };
+  }
   const plan = await run((tx) =>
     preflightChunkExtractionsOnTransaction(tx, {
       stackId: params.stackId,
@@ -633,7 +653,7 @@ async function plannedChunkRequests(
       versions: chunkCache.versions,
     }),
   );
-  return plan.extractedChunks;
+  return { plannedChunks: plan.extractedChunks, reusedChunks: plan.reusedChunks };
 }
 
 /** Runs the read, budget and compile stages of one validated request and writes its response. */
@@ -641,14 +661,12 @@ async function runCompileStages(attempt: CompileAttempt): Promise<void> {
   const { request, res, run } = attempt;
   const read = await run((tx) => loadCompileRead(tx, request.params, res, request.dryRun === true));
   if (read === undefined) return;
-  const ledger = request.mode === "changed" && request.dryRun !== true
-    ? documentCompileKey(read, request.params)
-    : undefined;
+  const ledger = request.mode === "changed" ? documentCompileKey(read, request.params) : undefined;
   const unchanged = ledger !== undefined &&
     await run((tx) => isDocumentUnchanged(tx, request.params, ledger));
   const chunkCache = ledger === undefined ? undefined : chunkCacheFor(run, ledger);
-  const plannedRequests = await plannedChunkRequests(read, request.params, run, chunkCache);
-  if (sendPlanOrRefusal(res, plannedRequests, request.dryRun, resolveExtractionRequestCap())) {
+  const plan = await planExtraction(read, request.params, run, chunkCache);
+  if (sendPlanOrRefusal(res, plan, request.dryRun, resolveExtractionRequestCap())) {
     return;
   }
   const compiled = await compiledOrRefused({

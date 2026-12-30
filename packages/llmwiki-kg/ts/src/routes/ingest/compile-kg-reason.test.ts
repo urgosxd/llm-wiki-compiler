@@ -55,7 +55,7 @@ const COMPILED_KEYS = [
 /** The keys a failed document entry declares, in the contract's order. */
 const FAILED_KEYS = ["documentId", "filename", "status", "durationMs", "error"];
 
-/** The `totals` keys: the run's six counters, none of them per-reason. */
+/** The `totals` keys, in the contract's declared order. */
 const TOTALS_KEYS = [
   "documents",
   "compiled",
@@ -63,6 +63,9 @@ const TOTALS_KEYS = [
   "failed",
   "findingsCreated",
   "durationMs",
+  "reusedChunks",
+  "extractedChunks",
+  "skippedDocuments",
 ];
 
 /** The `it` every case in this file uses, skipped only when this process has no database. */
@@ -181,6 +184,9 @@ test("answers 200 with an empty list and zero totals for a Stack with no documen
     skipped: 0,
     failed: 0,
     findingsCreated: 0,
+    reusedChunks: 0,
+    extractedChunks: 0,
+    skippedDocuments: 0,
   });
   expect(typeof body.totals.durationMs).toBe("number");
 });

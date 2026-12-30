@@ -125,6 +125,18 @@ export function extractedChunksOf(
   return processed.cache?.extractedChunks ?? processed.chunks.length;
 }
 
+/**
+ * How many chunks one compile reused without asking the provider (cache hits or an L1 skip).
+ *
+ * @param compiled - What one compile seam run produced.
+ * @returns The reused chunk count, or zero when no cache was active.
+ */
+export function reusedChunksOf(
+  compiled: Pick<CompiledChunks<unknown>, "prepared">,
+): number {
+  return compiled.prepared.processed.cache?.reusedChunks ?? 0;
+}
+
 /** The ledger identity of one document compile in `mode:"changed"`. */
 export interface DocumentCompileKey {
   readonly chunksHash: string;
@@ -239,6 +251,8 @@ export async function unchangedCompileResponse(
     contradiction_findings: 0,
     contradiction_reason: null,
     contradiction_detail: null,
+    reused_chunks: read.chunks.length,
+    extracted_chunks: 0,
   });
 }
 
@@ -404,5 +418,7 @@ export function compileResponse(compiled: CompiledChunks<CompileCoreDto>): Compi
   return CompileResult.parse({
     ...compiled.committed,
     ...contradictionReport(compiled.contradictions),
+    reused_chunks: reusedChunksOf(compiled),
+    extracted_chunks: extractedChunksOf(compiled),
   });
 }

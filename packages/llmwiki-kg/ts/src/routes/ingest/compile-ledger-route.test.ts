@@ -149,6 +149,7 @@ test("skips an unchanged document in changed mode with zero LLM calls and leaves
   await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
   const ledgerBefore = await ledgerRows(stackId, documentId);
   const stackBefore = await stackFingerprint(stackId);
+  const chunks = await chunkRowsOf(stackId, documentId);
   resetStub();
 
   const response = await request(app).post(`${compileKgUrl(stackId)}?mode=changed`).expect(200);
@@ -165,6 +166,9 @@ test("skips an unchanged document in changed mode with zero LLM calls and leaves
     failed: 0,
     findingsCreated: 0,
     durationMs: expect.any(Number),
+    reusedChunks: chunks.length,
+    extractedChunks: 0,
+    skippedDocuments: 1,
   });
   expect(toolCalls()).toBe(0);
   expect(await stackFingerprint(stackId)).toEqual(stackBefore);
