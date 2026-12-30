@@ -1884,20 +1884,25 @@ and for the path parameters of **this** route, the pinned contract is
 ### 6.2 `POST /stacks/:stackId/documents/:doc_id/compile` (phase two)
 
 **Request:** the same path parameters and the same `IngestQuery` flags as §6.1, **plus** its own
-`?dry_run=`:
+`?dry_run=` and `?mode=`:
 
 ```ts
 export const CompileQuery = z.object({
   dry_run: pydanticBoolean().optional(),
 });
 ```
-(`models.ts:199-201`; read only by this route — parsed by `parseDryRun` at `compile.ts:383-391`,
-called from `readCompileRequest` at `:441`)
+(`CompileQuery` is read only by this route — parsed by `parseDryRun`; `?mode=` is parsed by this
+route's own `CompileModeQuery` against the shared `COMPILE_MODES` constant, NOT added to
+`CompileQuery`)
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
-| all §6.1 fields | — | — | — | — | `request.ts:169-198` |
-| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:383-391` (`parseDryRun`), read at `:441`, details concatenated at `:443-448` |
+| all §6.1 fields | — | — | — | — | `parseIngestRequest` |
+| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `parseDryRun`, details concatenated by `readCompileRequest` |
+| `?mode` | string enum (`all` \| `changed`) | no | `all` | `literal_error` at `["query","mode"]` (`Input should be 'all' or 'changed'`), appended **after** `?dry_run` in the same `422` array | `modeValidationFailure` in `compile.ts`, using the shared `COMPILE_MODES` constant |
+
+`mode` selects the compile mode: `all` (the default) preserves the full extraction of every stored
+chunk; `changed` requests the incremental compile. The response body never echoes `mode`.
 
 **Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
 through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
@@ -2302,14 +2307,20 @@ method set — never a union that includes `PUT`).
 
 ### 6.4 `POST /stacks/:stackId/compile-kg` (whole-stack compile)
 
-**Request: the path parameter only — no body and no `Content-Type` required.** The route is
+**Request: the path parameter plus an optional `?mode=` query — no body and no `Content-Type`
+required.** The route is
 registered on the same ingest router beside §6.1 and §6.2
 (`packages/llmwiki-kg/ts/src/routes/ingest/router.ts`), so it inherits the same router-level
 `X-API-Key` guard and the host re-serves it through the same `/stacks` graph mount as the document
 compile route. Like that route it carries no viewer origin policy: the KG sub-app's boundary is the
 API key alone.
 
-**Order of stages.** Validate `:stackId` → KG-local Stack liveness lookup and live-document listing
+**`?mode=`** is `all` (the default) or `changed`, parsed against the shared `COMPILE_MODES`
+constant by this route's own query check; an invalid value answers `400 invalid_request` in the
+route's `{error:{code,message}}` envelope with a message naming both accepted values, before any
+lookup, lock or provider check. The 200 body never echoes `mode`.
+
+**Order of stages.** Validate `:stackId` and `?mode` → KG-local Stack liveness lookup and live-document listing
 → take the Stack compile lock and every live document's compile lock (non-blocking, all or none) →
 check the generation provider → compile each live document sequentially → release every lock in
 `finally` → `200`.
@@ -2414,7 +2425,7 @@ routes keep `{detail}`:
 
 | Status | `error.code` | When | Stored state |
 | --- | --- | --- | --- |
-| `400` | `invalid_request` | Malformed `:stackId` (not a Stack UUID): ``"`stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read."`` | Nothing read or written |
+| `400` | `invalid_request` | Malformed `:stackId` (not a Stack UUID): ``"`stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read."`` OR a `?mode` outside `all`/`changed`: ``"`mode` must be one of all, changed; any other value names no compile mode, so nothing was read."`` | Nothing read or written |
 | `404` | `unknown_stack` | No Stack row carries the id (`No Stack '<id>' exists.`). | Nothing read or written |
 | `404` | `stack_inactive` | The Stack row exists with `active = false` (`Stack '<id>' exists but is inactive, so it cannot serve this request.`). | Nothing written |
 | `409` | `busy` | The Stack compile lock or any live document's compile lock is held (`another compile is in progress`). | Nothing compiled |

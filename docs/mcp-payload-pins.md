@@ -686,15 +686,23 @@ so its accepted bodies and refusal tokens are the routes' own rather than a seco
   that one document.
 
 **Arguments are strict and optional only where the routes support them.** `stackId` is required;
-`documentId` and `dryRun` are optional. A present `documentId` must be a non-blank canonical UUID
-— a non-string, blank or non-UUID value is an `isError` argument error (`Error: 'documentId' must
-be a string.` / `Error: 'documentId' must not be blank.` / `Error: 'documentId' must be a UUID.`),
-never a route refusal token. A present `dryRun` must be a JSON boolean — `"false"` as text is an
-`isError` argument error (`Error: 'dryRun' must be a boolean.`), never coerced.
+`documentId`, `dryRun` and `mode` are optional. A present `documentId` must be a non-blank
+canonical UUID — a non-string, blank or non-UUID value is an `isError` argument error
+(`Error: 'documentId' must be a string.` / `Error: 'documentId' must not be blank.` /
+`Error: 'documentId' must be a UUID.`), never a route refusal token. A present `dryRun` must be a
+JSON boolean — `"false"` as text is an `isError` argument error (`Error: 'dryRun' must be a
+boolean.`), never coerced. A present `mode` must be the string `all` or `changed` — a non-string
+is an `isError` argument error (`Error: 'mode' must be a string.`), and any other string is
+refused with the enum idiom (`Error: 'mode' must be one of all, changed.`).
 
-**The `documentId` branch is NOT incremental.** It re-extracts every chunk of that document; it
-does not skip unchanged chunks. `skipUnchanged`, `changed` and `mode` are NOT supported: the
-incremental semantics does not exist yet and belongs to a separate feature.
+**`mode` is `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly as
+today: `all` re-extracts every chunk of every live document the branch compiles. `changed`
+requests the incremental compile, reusing cached chunk extractions and skipping unchanged
+documents. The mode is never echoed in a response body. Over HTTP the whole-stack route answers
+`400 invalid_request` in its `{error:{code,message}}` envelope for a value outside `all`/`changed`;
+the per-document route appends `?mode=` after `?dry_run=` and answers `422 literal_error` at
+`["query","mode"]` (`Input should be 'all' or 'changed'`). The MCP guard runs before either route
+call.
 
 **`dryRun` applies ONLY with `documentId`.** The Stack-level route accepts no `dry_run`; only the
 per-document route parses it (`parseDryRun`), and `dry_run: true` is the spend brake that returns
@@ -744,7 +752,9 @@ and snake_case spelling:
 `dry_run` is the literal `true` (never `false`), `cap` is the bound in force, and `would_refuse`
 is the spend brake's own answer, so a plan is never mistaken for a compile result (it carries no
 `chunks_read` and no counters). A dry run is never refused for cost: an over-cap plan answers 200
-with `would_refuse: true`. Nothing is written and no provider is called.
+with `would_refuse: true`. Nothing is written and no provider is called. `mode` is a request
+selector only and is never a key in any of these bodies: `CompileKgResultDto`, `CompileResultDto`
+and `CompilePlan` keep the same keys whatever mode was requested.
 
 **A route refusal is a domain answer, not an `isError` argument error.** Three shapes coexist and
 none is collapsed into another:
@@ -817,8 +827,12 @@ payloads for `invalid_request`, `unknown_stack`, `stack_inactive`, `busy`,
 `provider_unavailable` and the `dryRun`-without-`documentId` guard, and that each refused call
 leaves the stored world unchanged;
 `packages/llmwiki-kg/ts/src/mcp/compile-kg-mapping.test.ts` pins the tokenless `{detail}`,
-non-string detail and non-JSON mapping; and `packages/llmwiki-kg/ts/src/mcp/compile-kg.test.ts`
-pins the schema and description. The assertions are `toEqual` on the whole payload — no
+non-string detail and non-JSON mapping; `packages/llmwiki-kg/ts/src/mcp/compile-kg-mode.test.ts`
+pins the mode guards, the mode parity with HTTP on both branches, absent-mode preservation and
+that no response body echoes `mode`; `packages/llmwiki-kg/ts/src/mcp/compile-kg-mode-forwarding.test.ts`
+pins that the adapter forwards `mode` in the route query on both branches; and
+`packages/llmwiki-kg/ts/src/mcp/compile-kg.test.ts` pins the schema (including the `mode` enum and
+description) and description. The assertions are `toEqual` on the whole payload — no
 `toMatchObject`, `objectContaining` or `expect.any()` on these shapes.
 
 ## A refuted finding names its retired edges, and a refusal never closes a block

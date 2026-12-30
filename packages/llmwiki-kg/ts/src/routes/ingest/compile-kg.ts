@@ -6,7 +6,8 @@
  *
  * ## Order of stages
  *
- * validate `:stackId` (`400 invalid_request`) -> KG-local Stack liveness lookup and live-document
+ * validate `:stackId` (`400 invalid_request`) -> validate `?mode` (`400 invalid_request` when it is
+ * neither absent nor one of `COMPILE_MODES`) -> KG-local Stack liveness lookup and live-document
  * listing (`404 unknown_stack` / `404 stack_inactive` / `503 stack_lookup_failed`) -> take the Stack
  * lock and every live document's lock (`409 busy` before compiling anything) -> generation-provider
  * availability (`503 provider_unavailable`) -> compile each live document in order -> release every
@@ -67,7 +68,8 @@ import type {
   CompileKgTotalsDto,
 } from "./compile-kg-models.js";
 import { COMPILE_MISSING_RUNNER_MESSAGE } from "./compile.js";
-import { parseStackId } from "./request.js";
+import { COMPILE_MODES } from "./models.js";
+import { parseStackId, queryValue } from "./request.js";
 import type { IngestParams } from "./request.js";
 import { readStackFindings } from "./verdict-gate.js";
 import type { FindingReader } from "./verdict-gate.js";
@@ -75,6 +77,31 @@ import type { FindingReader } from "./verdict-gate.js";
 /** The one malformed-id sentence this route answers `400 invalid_request` with. */
 const STACK_ID_REFUSAL =
   "`stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read.";
+
+/** The refusal a `mode` query value outside {@link COMPILE_MODES} earns on this route. */
+const COMPILE_MODE_REFUSAL =
+  "`mode` must be one of all, changed; any other value names no compile mode, so nothing was read.";
+
+/** The error message of whatever was thrown. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * True when the request names no `mode` or names one of {@link COMPILE_MODES}.
+ *
+ * A synthetic request built without `query` (the compile job's in-process call) names no mode and
+ * therefore keeps the default; repeated parameters take the last value through {@link queryValue}.
+ *
+ * @param req - The request.
+ * @returns True when the mode is absent or valid.
+ */
+function validCompileMode(req: Request): boolean {
+  const query = req.query as Record<string, unknown> | undefined;
+  if (query === undefined) return true;
+  const mode = queryValue(req, "mode");
+  return mode === undefined || (COMPILE_MODES as readonly unknown[]).includes(mode);
+}
 
 /** A live document as the Stack lookup returned it. */
 export interface LiveDocument {
@@ -113,11 +140,6 @@ interface DocumentCompileContext {
   readonly run: TransactionRunner;
   readonly readFindings: FindingReader;
   readonly classification: ClassificationRuntime | undefined;
-}
-
-/** The error message of whatever was thrown. */
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Milliseconds since `started`. */
@@ -377,6 +399,10 @@ async function compileStackKg(
   const parsed = parseStackId(req.params["stackId"]);
   if (!parsed.ok) {
     sendCompileError(res, 400, "invalid_request", STACK_ID_REFUSAL);
+    return;
+  }
+  if (!validCompileMode(req)) {
+    sendCompileError(res, 400, "invalid_request", COMPILE_MODE_REFUSAL);
     return;
   }
   const stackId = parsed.value;

@@ -18,13 +18,13 @@ function compileKgEntry(): Tool {
   return found;
 }
 
-describe("compile_kg registry entry", () => {
-  it("requires only stackId and declares optional documentId and dryRun", () => {
+describe("compile_kg registry schema", () => {
+  it("requires only stackId and declares optional documentId, dryRun and mode", () => {
     const schema = compileKgEntry().inputSchema as {
-      properties?: Record<string, { type?: string; description?: string }>;
+      properties?: Record<string, { type?: string; description?: string; enum?: readonly string[] }>;
       required?: readonly string[];
     };
-    expect(Object.keys(schema.properties ?? {})).toEqual(["stackId", "documentId", "dryRun"]);
+    expect(Object.keys(schema.properties ?? {})).toEqual(["stackId", "documentId", "dryRun", "mode"]);
     expect(schema.required).toEqual(["stackId"]);
     expect(schema.properties?.["stackId"]).toEqual({
       type: "string",
@@ -32,9 +32,14 @@ describe("compile_kg registry entry", () => {
     });
     expect(schema.properties?.["documentId"]?.type).toBe("string");
     expect(schema.properties?.["dryRun"]?.type).toBe("boolean");
+    expect(schema.properties?.["mode"]?.type).toBe("string");
+    expect(schema.properties?.["mode"]?.enum).toEqual(["all", "changed"]);
+    expect(schema.properties?.["mode"]?.description).toContain("default all");
   });
+});
 
-  it("describes the KG-only compile, both branches, the non-incremental rule and dryRun scope", () => {
+describe("compile_kg registry description", () => {
+  it("describes the KG-only compile, both branches, the compile mode and dryRun scope", () => {
     const description = compileKgEntry().description ?? "";
     for (const phrase of [
       "knowledge graph",
@@ -46,14 +51,19 @@ describe("compile_kg registry entry", () => {
       "CompilePlan",
       "POST /stacks/:stackId/compile-kg",
       "POST /stacks/:stackId/documents/:doc_id/compile",
-      "NOT incremental",
+      "mode",
+      "all",
+      "changed",
+      "incremental",
       "re-extracts every chunk",
       "dryRun",
       "documentId",
       "invalid_request",
-      "skipUnchanged",
     ]) {
       expect(description, phrase).toContain(phrase);
+    }
+    for (const stale of ["NOT incremental", "mode are not supported", "skipUnchanged"]) {
+      expect(description, stale).not.toContain(stale);
     }
   });
 });

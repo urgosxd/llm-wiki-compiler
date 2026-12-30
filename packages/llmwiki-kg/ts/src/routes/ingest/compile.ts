@@ -165,6 +165,7 @@
  */
 
 import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { z } from "zod";
 
 import {
   ExtractionRequestCapError,
@@ -190,7 +191,7 @@ import {
 import type { CompileRead, DocumentCompileRead } from "./compile-document-core.js";
 import { sendCompileBusy } from "./compile-error-envelope.js";
 import { planChunkHeal, writeChunkHeal } from "./heal-chunks.js";
-import { CompilePlan, CompileQuery } from "./models.js";
+import { COMPILE_MODES, CompilePlan, CompileQuery } from "./models.js";
 import type { CompileCoreDto } from "./models.js";
 import {
   parseIngestRequest,
@@ -357,6 +358,11 @@ async function loadCompileRead(
   return { input: read.input, chunks: read.chunks };
 }
 
+/** The compile route's own `mode` validator, parsed after `dry_run`. */
+const CompileModeQuery = z.object({
+  mode: z.enum(COMPILE_MODES).optional(),
+});
+
 /** The compile route's own query override, or the FastAPI query entry refusing it. */
 type DryRunParse =
   | { readonly ok: true; readonly value: boolean | undefined }
@@ -388,6 +394,22 @@ function parseDryRun(req: Request): DryRunParse {
     ok: false,
     detail: toFastApiValidationError(parsed.error, "query", raw).body.detail,
   };
+}
+
+/**
+ * The `422` detail an invalid `?mode=` earns, or `undefined` when it is absent or valid.
+ *
+ * Parsed by this route's own schema against the shared {@link COMPILE_MODES} constant so the
+ * error is the Pydantic `literal_error` at `["query","mode"]`, reported AFTER `dry_run`.
+ *
+ * @param req - The request.
+ * @returns The query entry refusing the value, or `undefined` when it passes.
+ */
+function modeValidationFailure(req: Request): ValidationFailure["body"]["detail"] | undefined {
+  const raw = { mode: queryValue(req, "mode") };
+  const parsed = CompileModeQuery.safeParse(raw);
+  if (parsed.success) return undefined;
+  return toFastApiValidationError(parsed.error, "query", raw).body.detail;
 }
 
 /**
@@ -428,9 +450,9 @@ interface CompileRequest {
 /**
  * Validates the compile request and sends the ONE `422` it may earn.
  *
- * The shared entries come first and `dry_run` last, which is the order the endpoint has
- * reported since the flag existed, so a request that fails several entries still receives
- * a single response carrying all of them.
+ * The shared entries come first, `dry_run` after them and `mode` last, which preserves the order
+ * the endpoint has reported since `dry_run` existed, so a request that fails several entries still
+ * receives a single response carrying all of them.
  *
  * @param req - The request.
  * @param res - The response, used when validation fails.
@@ -439,10 +461,12 @@ interface CompileRequest {
 function readCompileRequest(req: Request, res: Response): CompileRequest | undefined {
   const params = parseIngestRequest(req);
   const dryRun = parseDryRun(req);
-  if (params.ok && dryRun.ok) return { params, dryRun: dryRun.value };
+  const mode = modeValidationFailure(req);
+  if (params.ok && dryRun.ok && mode === undefined) return { params, dryRun: dryRun.value };
   sendValidationFailure(res, [
     ...(params.ok ? [] : params.detail),
     ...(dryRun.ok ? [] : dryRun.detail),
+    ...(mode ?? []),
   ]);
   return undefined;
 }

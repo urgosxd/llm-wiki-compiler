@@ -272,6 +272,18 @@ export const DocIdParams = z.object({ doc_id: pydanticUuid() });
 export const INGEST_CONTRACTS = ["open", "strict", "persist"] as const;
 
 /**
+ * The two compile modes shared by BOTH compile routes.
+ *
+ * `all` is the default and keeps today's behaviour of extracting every chunk. `changed` opts into
+ * the incremental compile. Each route parses its own query against this one constant, and neither
+ * extends the shared {@link CompileQuery}.
+ */
+export const COMPILE_MODES = ["all", "changed"] as const;
+
+/** One compile mode. */
+export type CompileMode = (typeof COMPILE_MODES)[number];
+
+/**
  * Query-parameter validator for `ontology_contract`.
  *
  * ## What it selects, and why it is named this way
@@ -333,6 +345,8 @@ export const IngestQuery = z.object({
  * It accepts what `synthesize_descriptions` accepts (`1`/`true`/`0`/`false`) and refuses
  * anything else in the same query section of the same `422`, reported AFTER the ingest
  * parameters so the order stays `synthesize_descriptions`, `ontology_contract`, `dry_run`.
+ * The compile route's own `mode` query is parsed separately, after `dry_run`, so it is not
+ * declared here either.
  */
 export const CompileQuery = z.object({
   dry_run: pydanticBoolean().optional(),

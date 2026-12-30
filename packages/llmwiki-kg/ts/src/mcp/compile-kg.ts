@@ -12,9 +12,9 @@
  * bodies and the refusal envelopes — belongs to `routes/ingest/compile-kg.ts` and
  * `routes/ingest/compile.ts`. Re-implementing any of it here would be a second contract free to
  * disagree with the first. The adapter supplies the fields each handler reads (`req.params.stackId`
- * for both, plus `req.params.doc_id` and the `dry_run` query on the per-document branch) and
- * captures the status and JSON body it writes, the same shape `kg-maintenance.ts` uses for the
- * synthesize route.
+ * for both, the `mode` query on both branches, plus `req.params.doc_id` and the `dry_run` query on
+ * the per-document branch) and captures the status and JSON body it writes, the same shape
+ * `kg-maintenance.ts` uses for the synthesize route.
  *
  * ## How the answers map
  *
@@ -30,9 +30,9 @@
  *  - any tokenless `{detail}` or non-JSON body is an `isError` result carrying `Error: <detail>`
  *    verbatim, inventing no token;
  *  - argument errors (missing, non-string or blank `stackId`; non-string, blank or non-UUID
- *    `documentId`; non-boolean `dryRun`) are `isError` results in the established sentence idiom,
- *    while a non-blank `stackId` that is not a UUID is forwarded so the route's own refusal answers
- *    it;
+ *    `documentId`; non-boolean `dryRun`; non-string or unknown `mode`) are `isError` results in the
+ *    established sentence idiom, while a non-blank `stackId` that is not a UUID is forwarded so the
+ *    route's own refusal answers it;
  *  - `dryRun: true` without `documentId` is refused with the route's existing `invalid_request`
  *    token and `isError` unset, because the Stack-level route accepts no dry run; `dryRun: false`
  *    without `documentId` behaves as absent.
@@ -48,6 +48,8 @@ import { createCompileHandler } from "../routes/ingest/compile.js";
 import type { CompileRouterDependencies } from "../routes/ingest/compile.js";
 import { createCompileKgHandler } from "../routes/ingest/compile-kg.js";
 import type { CompileKgRouterDependencies } from "../routes/ingest/compile-kg.js";
+import { COMPILE_MODES } from "../routes/ingest/models.js";
+import type { CompileMode } from "../routes/ingest/models.js";
 import { readStackFindings } from "../routes/ingest/verdict-gate.js";
 import { isStackId } from "../stack-id.js";
 import type { McpDependencies } from "./handlers.js";
@@ -251,6 +253,35 @@ function checkedDryRunArg(args: Record<string, unknown>): CheckedDryRunArg {
   return { dryRun: value };
 }
 
+/** What {@link checkedModeArg} answers: the compile mode if given, or the refusal to return. */
+type CheckedModeArg =
+  | { readonly mode?: CompileMode; readonly refusal?: undefined }
+  | { readonly mode?: undefined; readonly refusal: CallToolResult };
+
+/**
+ * Validate the optional `mode` argument against the shared compile-mode set.
+ *
+ * Absent leaves the route's own default (`all`). A non-string is refused in the established
+ * argument-error idiom, and a string outside {@link COMPILE_MODES} names no compile mode.
+ *
+ * @param args - The tool arguments.
+ * @returns The compile mode, or the refusal result to answer with.
+ */
+function checkedModeArg(args: Record<string, unknown>): CheckedModeArg {
+  if (!Object.hasOwn(args, "mode")) return {};
+  const value = args["mode"];
+  if (typeof value !== "string") {
+    return { refusal: errorResult("Error: 'mode' must be a string.") };
+  }
+  const mode = COMPILE_MODES.find((candidate) => candidate === value);
+  if (mode === undefined) {
+    return {
+      refusal: errorResult(`Error: 'mode' must be one of ${COMPILE_MODES.join(", ")}.`),
+    };
+  }
+  return { mode };
+}
+
 /** The route collaborators both compile routes take, structurally the same four fields. */
 type CompileRouteDependencies = CompileKgRouterDependencies & CompileRouterDependencies;
 
@@ -305,10 +336,17 @@ function nextFor(resolve: (answer: CompileKgAnswer) => void): NextFunction {
 }
 
 /** Invoke the exported whole-stack compile handler in-process and await its answered body. */
-function invokeCompileKg(dependencies: McpDependencies, stackId: string): Promise<CompileKgAnswer> {
+function invokeCompileKg(
+  dependencies: McpDependencies,
+  stackId: string,
+  mode: CompileMode | undefined,
+): Promise<CompileKgAnswer> {
   const handler = createCompileKgHandler(routeDependencies(dependencies));
   return new Promise((resolve) => {
-    const request = { params: { stackId } } as unknown as Request;
+    const request = {
+      params: { stackId },
+      query: mode === undefined ? {} : { mode },
+    } as unknown as Request;
     handler(request, responseFor(resolve), nextFor(resolve));
   });
 }
@@ -319,12 +357,16 @@ function invokeCompileDocument(
   stackId: string,
   documentId: string,
   dryRun: boolean,
+  mode: CompileMode | undefined,
 ): Promise<CompileKgAnswer> {
   const handler = createCompileHandler(routeDependencies(dependencies));
   return new Promise((resolve) => {
     const request = {
       params: { stackId, doc_id: documentId },
-      query: dryRun ? { dry_run: "true" } : {},
+      query: {
+        ...(dryRun ? { dry_run: "true" } : {}),
+        ...(mode === undefined ? {} : { mode }),
+      },
     } as unknown as Request;
     handler(request, responseFor(resolve), nextFor(resolve));
   });
@@ -333,7 +375,8 @@ function invokeCompileDocument(
 /**
  * Compile one Stack's or one document's knowledge graph through the exported route handlers.
  *
- * @param args - The tool arguments: required `stackId`, optional `documentId` and `dryRun`.
+ * @param args - The tool arguments: required `stackId`, optional `documentId`, `dryRun` and
+ *   `mode`.
  * @param dependencies - Where the compile's transactions and locks go, and the optional
  *   `compile` collaborators mirroring both compile routes' own dependencies.
  * @returns The route's 200 body as JSON (`CompileKgResultDto`, `CompileResultDto` or
@@ -350,6 +393,8 @@ export async function compileKgTool(
   if (document.refusal !== undefined) return document.refusal;
   const dryRun = checkedDryRunArg(args);
   if (dryRun.refusal !== undefined) return dryRun.refusal;
+  const mode = checkedModeArg(args);
+  if (mode.refusal !== undefined) return mode.refusal;
   if (dryRun.dryRun === true && document.documentId === undefined) {
     return invalidRequestResult(DRY_RUN_REQUIRES_DOCUMENT_MESSAGE);
   }
@@ -359,8 +404,9 @@ export async function compileKgTool(
       stack.stackId,
       document.documentId,
       dryRun.dryRun === true,
+      mode.mode,
     );
     return compileDocumentResult(answer, document.documentId);
   }
-  return compileKgResult(await invokeCompileKg(dependencies, stack.stackId));
+  return compileKgResult(await invokeCompileKg(dependencies, stack.stackId, mode.mode));
 }

@@ -3,20 +3,21 @@
  * @description The `compile_kg` registry entry, declared in its own slice so `tools.ts` stays
  * inside the file-size budget and the entry is spliced in registration order.
  *
- * ## Why the description states both branches, the non-incremental rule and the refusals
+ * ## Why the description states both branches, the compile mode and the refusals
  *
  * `compile_kg` is the MCP face of `POST /stacks/:stackId/compile-kg` (with only `stackId`) and of
  * `POST /stacks/:stackId/documents/:doc_id/compile` (with `documentId`), so a client reading the
  * description has to learn the things it would otherwise assume the other way: the tool compiles
- * the Stack's knowledge graph ONLY and never the wiki (which is `compile_wiki`), the single-document
- * branch is NOT incremental (it re-extracts every chunk of that document), `dryRun` applies ONLY
- * with `documentId` because the Stack-level route has no dry run, the accepted answer is the route's
- * 200 body unchanged rather than a wrapper, and the refusals come in two shapes — the route's own
- * tokens in a refused JSON payload with `isError` unset, and argument errors as `isError` results
- * naming the field.
+ * the Stack's knowledge graph ONLY and never the wiki (which is `compile_wiki`), `mode` selects
+ * `all` (the default, re-extracting every chunk) or `changed` (incremental compilation) on both
+ * branches, `dryRun` applies ONLY with `documentId` because the Stack-level route has no dry run,
+ * the accepted answer is the route's 200 body unchanged rather than a wrapper, and the refusals come
+ * in two shapes — the route's own tokens in a refused JSON payload with `isError` unset, and
+ * argument errors as `isError` results naming the field.
  */
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
+import { COMPILE_MODES } from "../routes/ingest/models.js";
 import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
 
 /** The `compile_kg` description: both KG compile routes over MCP. */
@@ -39,9 +40,10 @@ const COMPILE_KG_DESCRIPTION =
   " CompileResultDto body unmodified (document_id, chunks_read, entities_extracted," +
   " entities_in_stack, relationships_extracted, relationships_written, relationships_in_stack," +
   " descriptions_synthesized, extraction_pending, contradiction_assessment," +
-  " contradiction_findings, contradiction_reason, contradiction_detail). Single-document compile" +
-  " is NOT incremental: it re-extracts every chunk of that document. skipUnchanged, changed and" +
-  " mode are not supported." +
+  " contradiction_findings, contradiction_reason, contradiction_detail)." +
+  " mode selects the compile mode on both branches: all (the default) re-extracts every chunk," +
+  " while changed compiles incrementally, reusing cached chunk extractions and skipping unchanged" +
+  " documents. The mode is a request selector and is never echoed in a response body." +
   " dryRun applies ONLY with documentId: true returns the CompilePlan spend-brake plan (dry_run," +
   " planned_chunks, planned_chat_requests, cap, would_refuse) and writes nothing, while false or" +
   " absent runs the real compile. dryRun true without documentId is refused with the" +
@@ -61,7 +63,9 @@ const COMPILE_KG_DESCRIPTION =
   " unknown_stack, stack_inactive, stack_lookup_failed, busy, provider_unavailable," +
   " internal_error)." +
   " Argument errors are error results naming the field: a missing, non-string or blank stackId;" +
-  " a non-string, blank or non-UUID documentId; a non-boolean dryRun." +
+  " a non-string, blank or non-UUID documentId; a non-boolean dryRun; a non-string mode" +
+  " (Error: 'mode' must be a string.) or a mode outside all and changed" +
+  " (Error: 'mode' must be one of all, changed.)." +
   " This operation calls the configured extraction provider; a dry run calls none. " +
   REQUIRED_STACK_DESCRIPTION;
 
@@ -84,9 +88,8 @@ export const COMPILE_KG_TOOLS: readonly Tool[] = [
           description:
             "Optional: the UUID of one document in this Stack to compile. When present the tool" +
             " routes to POST /stacks/:stackId/documents/:doc_id/compile and returns its" +
-            " CompileResultDto body. Single-document compile is NOT incremental: it re-extracts" +
-            " every chunk of that document. Omit to compile the whole Stack through" +
-            " POST /stacks/:stackId/compile-kg.",
+            " CompileResultDto body. Single-document compile respects the same mode option (all by" +
+            " default). Omit to compile the whole Stack through POST /stacks/:stackId/compile-kg.",
         },
         dryRun: {
           type: "boolean",
@@ -96,6 +99,15 @@ export const COMPILE_KG_TOOLS: readonly Tool[] = [
             " nothing; false or absent runs the real compile. true without documentId is refused" +
             " invalid_request because the Stack-level compile-kg route has no dry run; false" +
             " without documentId behaves as absent.",
+        },
+        mode: {
+          type: "string",
+          enum: [...COMPILE_MODES],
+          description:
+            "Optional: compile mode on either branch, default all. all compiles every live" +
+            " document and re-extracts every chunk; changed compiles incrementally, reusing" +
+            " cached chunk extractions and skipping unchanged documents. An unknown value is" +
+            " refused as an argument error.",
         },
       },
       required: ["stackId"],

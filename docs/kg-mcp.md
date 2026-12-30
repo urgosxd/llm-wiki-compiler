@@ -98,8 +98,8 @@ mark in the same transaction, `replace_document` replaces one live document's co
 through the PUT's shared core, re-chunking, re-extracting and reconciling the subjects the source
 no longer states, `compile_kg` compiles the Stack's knowledge graph through the whole-stack
 route's own exported handler (`stackId` alone) or one document through the per-document compile
-route's handler (`documentId`, not incremental; `dryRun` only with `documentId`), and does not
-compile the wiki; `kg_maintenance` runs
+route's handler (`documentId`; `mode` `all`/`changed` on both branches; `dryRun` only with
+`documentId`), and does not compile the wiki; `kg_maintenance` runs
 the three maintenance operations the HTTP routes own. The three
 flow-parity tools are
 [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
@@ -177,7 +177,7 @@ the eighteen that do not say why.
 | `supersede_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeSuperseded` event that the single projector marks it replaced with: it selects no rows by verdict and returns no rows to narrow |
 | `supersede_document` | absent (its whole schema is `stackId`, `documentId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live document row and appends a `DocumentSuperseded` event that the same command marks it replaced with, in one transaction, reconciling the subjects only that document attributed (retiring them with the act's `reason` and `actor`, or detaching only this document's attribution when another document still supports them): it selects no rows by verdict and returns no rows to narrow |
 | `replace_document` | absent (its whole schema is `stackId`, `documentId`, `content` and the optional `filename`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/replace-document-tools.ts`) | — | names one live document row and replaces its content in place through the PUT's shared core, returning the `DocumentReplaceResponse` document rather than graph rows: it selects no rows by verdict and returns no rows to narrow |
-| `compile_kg` | absent (its whole schema is `stackId`, optional `documentId` and optional `dryRun`, `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`) | — | compiles the Stack's knowledge graph through the whole-stack route's own exported handler (`stackId` alone) or one document through the per-document compile route's handler (`documentId`, not incremental; `dryRun: true` returns the spend-brake plan), returning the route's `CompileKgResultDto`, `CompileResultDto` or `CompilePlan` body rather than graph rows: it selects no rows by verdict and returns no rows to narrow |
+| `compile_kg` | absent (its whole schema is `stackId`, optional `documentId`, `dryRun` and `mode`, `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`) | — | compiles the Stack's knowledge graph through the whole-stack route's own exported handler (`stackId` alone) or one document through the per-document compile route's handler (`documentId`, with `mode` selecting `all`/`changed`; `dryRun: true` returns the spend-brake plan), returning the route's `CompileKgResultDto`, `CompileResultDto` or `CompilePlan` body rather than graph rows: it selects no rows by verdict and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:57-60`), so the wording cannot drift between
@@ -1674,8 +1674,9 @@ written by the replacement call itself.
 Registry entry in `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`, handler in
 `packages/llmwiki-kg/ts/src/mcp/compile-kg.ts`, dispatch arm in
 `packages/llmwiki-kg/ts/src/mcp/dispatch.ts`. The adapter supplies only what each handler reads
-(`req.params.stackId`, plus `req.params.doc_id` and the `dry_run` query on the per-document
-branch) and captures the status and JSON body it writes; every compile rule — Stack validation,
+(`req.params.stackId`, the `mode` query on both branches, plus `req.params.doc_id` and the
+`dry_run` query on the per-document branch) and captures the status and JSON body it writes; every
+compile rule — Stack validation,
 liveness lookup, lock keys, provider availability, the sequential live-document loop, the
 per-document read/heal/spend-brake/verdict stages, the withheld-contradiction entry and the 200
 bodies — stays in the routes' cores. An optional `McpDependencies.compile` group (`run`,
@@ -1690,18 +1691,27 @@ description says so and the tool writes no page. Use `compile_kg` after an inges
 configured extraction provider for every live document the whole-Stack branch compiles (or for
 the named document only); a `dryRun` call calls no provider at all.
 
-**Arguments are JSON: `stackId` required, `documentId` and `dryRun` optional.** A missing,
+**Arguments are JSON: `stackId` required, `documentId`, `dryRun` and `mode` optional.** A missing,
 non-string or blank `stackId` is an `isError` result in the established sentence idiom
 (`Error: 'stackId' must be provided.` / `must be a string.` / `must not be blank.`); a non-blank
 string that is not a UUID is forwarded to the route and earns that route's own refusal. A present
 `documentId` must be a non-blank canonical UUID: a non-string, blank or non-UUID value answers
 `Error: 'documentId' must be a string.` / `Error: 'documentId' must not be blank.` /
 `Error: 'documentId' must be a UUID.` as an `isError` result. A present `dryRun` must be a JSON
-boolean (`Error: 'dryRun' must be a boolean.`), never coerced from text.
+boolean (`Error: 'dryRun' must be a boolean.`), never coerced from text. A present `mode` must be
+the string `all` or `changed`: a non-string answers `Error: 'mode' must be a string.`, and any
+other string answers `Error: 'mode' must be one of all, changed.` as an `isError` result before
+either route is called.
 
-**The `documentId` branch is NOT incremental.** It re-extracts every chunk of that document; it
-does not skip unchanged chunks. `skipUnchanged`, `changed` and `mode` are not supported — the
-incremental semantics does not exist yet and belongs to a separate feature.
+**`mode` selects `all` (the default) or `changed` on BOTH branches.** Absent `mode` behaves exactly
+as today: `all` re-extracts every chunk of every live document the branch compiles. `changed`
+requests the incremental compile, reusing cached chunk extractions and skipping unchanged
+documents. The mode is a request selector only and is never echoed in a response body. Over HTTP,
+the whole-stack route parses `?mode=` and answers `400 invalid_request` in its
+`{error:{code,message}}` envelope for a value outside `all`/`changed`; the per-document route
+appends `?mode=` after `?dry_run=` and answers `422 literal_error` at `["query","mode"]`. The
+MCP tool guards the argument itself, so an invalid mode is an `isError` result before any route
+call.
 
 **`dryRun` applies ONLY with `documentId`.** The Stack-level route accepts no `dry_run`, so
 `dryRun: true` without `documentId` answers this refused payload with `isError` unset:
@@ -1719,7 +1729,8 @@ nothing; `dryRun: false` or absent runs the real compile.
 `stackId` it is `CompileKgResultDto` (`stackId`, `documents`, `totals`, declared key order); a
 withheld contradiction there is NOT a refusal but a `status: "failed"` document entry on a 200.
 With `documentId` it is `CompileResultDto` (thirteen keys in declared order) for a real compile or
-`CompilePlan` for `dryRun: true`. There is no wrapper and no discriminator. The pinned shapes and
+`CompilePlan` for `dryRun: true`. Neither body echoes `mode`: the keys are the same whatever mode
+was requested. There is no wrapper and no discriminator. The pinned shapes and
 reasons are in `docs/mcp-payload-pins.md` (section "The `compile_kg` payload and refusal
 contract").
 
@@ -2121,9 +2132,10 @@ rows without a provider too. `kg_maintenance` calls a model only in two of its t
 reported (`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:340-347`); and `replace_document` calls
 the configured embedding and extraction provider only for an accepted replacement, while a
 same-hash no-op and a refused call call none (`packages/llmwiki-kg/ts/src/mcp/replace-document.ts:197`);
-and `compile_kg` calls the configured extraction provider for every live document the whole-Stack
-branch compiles (or for the named document on the `documentId` branch), while a `dryRun: true`
-plan, an argument error, a refused envelope or an unconfigured-provider refusal calls none
+and `compile_kg` calls the configured extraction provider for the documents and chunks its
+compile mode extracts on either branch (or for the named document on the `documentId` branch),
+while a `dryRun: true` plan, an argument error, a refused envelope or an unconfigured-provider
+refusal calls none
 (`packages/llmwiki-kg/ts/src/mcp/compile-kg.ts`).
 Those eighteen therefore inherit a boot
 gate they do not need.
