@@ -42,6 +42,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { defaultCompileLock } from "../core/compile-lock.js";
 import { createTransactionRunner, db } from "../db.js";
+import type { TransactionRunner } from "../db.js";
 import { classificationRuntime } from "../routes/ingest/classify-stage.js";
 import { createCompileHandler } from "../routes/ingest/compile.js";
 import type { CompileRouterDependencies } from "../routes/ingest/compile.js";
@@ -108,14 +109,31 @@ function detailSentenceOf(body: unknown): string {
  *   `isError` result preserving the HTTP sentence.
  */
 export function compileKgResult(answer: CompileKgAnswer): CallToolResult {
+  const shared = answeredOrRefusal(answer);
+  if (shared !== undefined) return shared;
+  return errorResult(`Error: ${detailSentenceOf(answer.body)}`);
+}
+
+/**
+ * The 200 answer and the tokenised-envelope answer both result mappers share.
+ *
+ * @param answer - The status and body the exported handler wrote.
+ * @param documentId - The document a refused payload names, or `undefined` for the Stack-level
+ *   payload shape.
+ * @returns The shared result, or `undefined` when the body needs the caller's own mapping.
+ */
+function answeredOrRefusal(
+  answer: CompileKgAnswer,
+  documentId?: string,
+): CallToolResult | undefined {
   if (answer.status === 200) return textResult(JSON.stringify(answer.body));
   const refusal = errorEnvelopeOf(answer.body);
-  if (refusal !== undefined) {
-    return textResult(
-      JSON.stringify({ outcome: "refused", reason: refusal.code, message: refusal.message }),
-    );
-  }
-  return errorResult(`Error: ${detailSentenceOf(answer.body)}`);
+  if (refusal === undefined) return undefined;
+  const payload =
+    documentId === undefined
+      ? { outcome: "refused", reason: refusal.code, message: refusal.message }
+      : { outcome: "refused", documentId, reason: refusal.code, message: refusal.message };
+  return textResult(JSON.stringify(payload));
 }
 
 /**
@@ -131,18 +149,8 @@ export function compileDocumentResult(
   answer: CompileKgAnswer,
   documentId: string,
 ): CallToolResult {
-  if (answer.status === 200) return textResult(JSON.stringify(answer.body));
-  const refusal = errorEnvelopeOf(answer.body);
-  if (refusal !== undefined) {
-    return textResult(
-      JSON.stringify({
-        outcome: "refused",
-        documentId,
-        reason: refusal.code,
-        message: refusal.message,
-      }),
-    );
-  }
+  const shared = answeredOrRefusal(answer, documentId);
+  if (shared !== undefined) return shared;
   const withheld = withheldEnvelopeOf(answer.body);
   if (withheld !== undefined) {
     return textResult(
@@ -246,6 +254,11 @@ function checkedDryRunArg(args: Record<string, unknown>): CheckedDryRunArg {
 /** The route collaborators both compile routes take, structurally the same four fields. */
 type CompileRouteDependencies = CompileKgRouterDependencies & CompileRouterDependencies;
 
+/** The transaction runner for one compile: the caller's, or one bound to the caller's handle. */
+function runnerFor(dependencies: McpDependencies): TransactionRunner {
+  return dependencies.compile?.run ?? createTransactionRunner(dependencies.database ?? db);
+}
+
 /**
  * The route collaborators the tool runs either exported handler with.
  *
@@ -258,7 +271,7 @@ type CompileRouteDependencies = CompileKgRouterDependencies & CompileRouterDepen
 function routeDependencies(dependencies: McpDependencies): CompileRouteDependencies {
   const injected = dependencies.compile;
   return {
-    run: injected?.run ?? createTransactionRunner(dependencies.database ?? db),
+    run: runnerFor(dependencies),
     decisions: injected?.decisions ?? classificationRuntime,
     findings: injected?.findings ?? readStackFindings,
     compileLocks: injected?.compileLocks ?? defaultCompileLock,

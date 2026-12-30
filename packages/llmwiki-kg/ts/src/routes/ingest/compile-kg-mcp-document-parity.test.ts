@@ -19,15 +19,21 @@ import {
 } from "@repo/foundation/extraction-request-cap";
 
 import { createCompileLock, documentCompileLockKey } from "../../core/compile-lock.js";
+import type { CompileLock } from "../../core/compile-lock.js";
 import {
   citaPairNoNodeCandidates,
-  classified,
   FIXTURE_BODY,
 } from "../../core/contradiction/contradiction-test-fixtures.js";
 import { enableEngineTransport } from "../../core/contradiction/contradiction-transport-fixtures.js";
 import { setToolResponse, toolCalls } from "../../core/extraction-harness.js";
-import { createTransactionRunner } from "../../db.js";
-import type { McpDependencies } from "../../mcp/handlers.js";
+import {
+  compileAnswer,
+  compileBody,
+  compileLongBody,
+  expectStackKgParity,
+  mcpCompileDeps,
+  severeSystemOne,
+} from "../../mcp/compile-kg-test-helpers.js";
 import { connectMcpClient, textOf } from "../../mcp-harness.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
@@ -61,25 +67,15 @@ useCompileKgSuite((next) => {
   app = next;
 });
 
-/** One document's extraction answer. */
-const ANSWER = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "deja sin efecto" },
-      object: { type: "policy", name: "política anterior" },
-    },
-  ],
-  entities: [{ type: "role", name: "coordinador" }],
-};
-
-const BODY = "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
+/** One document's extraction answer and the prose it compiles over. */
+const ANSWER = compileAnswer("runbook", "política anterior", "coordinador");
+const BODY = compileBody("runbook", "política anterior", "coordinador");
 
 /** A body long enough that the host chunker yields more than one row. */
-const LONG_BODY = Array.from(
-  { length: 120 },
-  (_, index) => `Section ${String(index + 1)}. The coordinator reviews the runbook.`,
-).join(" ");
+const LONG_BODY = compileLongBody();
+
+/** The `CompilePlan` keys, in the order `CompilePlan` declares them. */
+const PLAN_KEYS = ["dry_run", "planned_chunks", "planned_chat_requests", "cap", "would_refuse"];
 
 /** One block row, as the table holds it. */
 type BlockRow = {
@@ -87,47 +83,24 @@ type BlockRow = {
   readonly finding_id: string;
 };
 
-/** MCP dependencies mirroring the fixture app's wiring over the same database. */
-function mcpDeps(lock = createCompileLock(TEST_DATABASE_URL)): McpDependencies {
-  return {
-    database: database(),
-    compile: {
-      run: createTransactionRunner(database()),
-      decisions: () => undefined,
-      compileLocks: lock,
-    },
-  };
+/** One compile answer as the tool returned it. */
+interface ToolAnswer {
+  readonly isError: boolean;
+  readonly text: string;
 }
 
 /** Call `compile_kg` over the real in-memory transport and return its single text block. */
 async function compileKg(
   args: Record<string, unknown>,
-  lock = createCompileLock(TEST_DATABASE_URL),
-): Promise<{ isError: boolean; text: string }> {
-  const mcp = await connectMcpClient(mcpDeps(lock), "compile-kg-document-parity");
+  lock?: CompileLock,
+): Promise<ToolAnswer> {
+  const mcp = await connectMcpClient(mcpCompileDeps(lock), "compile-kg-document-parity");
   try {
     const result = await mcp.client.callTool({ name: "compile_kg", arguments: args });
     return { isError: result.isError === true, text: textOf(result) };
   } finally {
     await mcp.close();
   }
-}
-
-/** One body with every `durationMs` removed, the only field a clock may vary. */
-function withoutDuration(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value), (key, inner) =>
-    key === "durationMs" ? undefined : inner,
-  );
-}
-
-/** The grave band, so the engine withholds the compile after its rows land. */
-function severeSystemOne(): Promise<Response> {
-  return Promise.resolve(
-    new Response(JSON.stringify(classified("direct_contradiction", 0.9, "severe")), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-  );
 }
 
 /** One Stack's open contradiction blocks, in `block_id` order. */
@@ -138,6 +111,80 @@ async function storedBlocks(stackId: string): Promise<readonly BlockRow[]> {
       where stack_id = ${stackId} order by block_id
     `),
   );
+}
+
+/** Creates a declared Stack and ingests one fixture document through the HTTP route. */
+async function seededDocument(
+  body = BODY,
+  filename = "doc.txt",
+): Promise<{ readonly stackId: string; readonly documentId: string }> {
+  const stackId = await createStack();
+  await declareStackOntology(stackId);
+  const documentId = await ingestStored(app, stackId, body, filename);
+  return { stackId, documentId };
+}
+
+/** Compiles one seeded document over HTTP then over MCP, arming the same answer for each. */
+async function httpThenMcp(
+  stackId: string,
+  documentId: string,
+  args: Record<string, unknown>,
+  query = "",
+): Promise<{ readonly http: unknown; readonly answer: ToolAnswer }> {
+  setToolResponse([ANSWER]);
+  const http = await request(app).post(compileUrl(stackId, documentId, query)).expect(200);
+  resetStub();
+  setToolResponse([ANSWER]);
+  const answer = await compileKg({ stackId, ...args });
+  return { http: http.body, answer };
+}
+
+/** Asserts a tokenless refusal result: `isError` true and the exact text. */
+function expectErrorText(answer: ToolAnswer, text: string): void {
+  expect(answer.isError).toBe(true);
+  expect(answer.text).toBe(text);
+}
+
+/** Asserts the MCP answer is the HTTP `CompileResultDto`, whole-object and key order. */
+function expectCompileResult(answer: ToolAnswer, http: unknown): void {
+  expect(answer.isError).toBe(false);
+  const body = JSON.parse(answer.text) as Record<string, unknown>;
+  expect(Object.keys(body)).toEqual([...COMPILE_RESPONSE_KEYS]);
+  expect(body).toEqual(http);
+}
+
+/** Asserts the MCP answer is the HTTP `CompilePlan`, exact key order, and returns it. */
+function expectCompilePlan(answer: ToolAnswer, http: unknown): Record<string, unknown> {
+  expect(answer.isError).toBe(false);
+  const plan = JSON.parse(answer.text) as Record<string, unknown>;
+  expect(Object.keys(plan)).toEqual(PLAN_KEYS);
+  expect(plan).toEqual(http);
+  return plan;
+}
+
+/** Asserts one refused payload: exact key order, whole object and `isError` false. */
+function expectDocumentRefused(
+  answer: ToolAnswer,
+  keys: readonly string[],
+  expected: Record<string, unknown>,
+): void {
+  expect(answer.isError).toBe(false);
+  const payload = JSON.parse(answer.text) as Record<string, unknown>;
+  expect(Object.keys(payload)).toEqual(keys);
+  expect(payload).toEqual(expected);
+}
+
+/** Compiles one document and asserts a tokenless refusal leaves the stored world untouched. */
+async function expectTokenlessRefusal(
+  stackId: string,
+  documentId: string,
+  sentence: string,
+): Promise<void> {
+  const before = await stackFingerprint(stackId);
+  const answer = await compileKg({ stackId, documentId });
+  expectErrorText(answer, `Error: ${sentence}`);
+  expect(await stackFingerprint(stackId)).toEqual(before);
+  expect(toolCalls()).toBe(0);
 }
 
 /** The exact refused payload a withheld per-document compile answers. */
@@ -169,39 +216,21 @@ function expectedWithheld(
 }
 
 test("S3: compile_kg with documentId equals the HTTP per-document compile 200 body", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
-  setToolResponse([ANSWER]);
-  const http = await request(app).post(compileUrl(stackId, documentId)).expect(200);
-  resetStub();
-  setToolResponse([ANSWER]);
-  const answer = await compileKg({ stackId, documentId });
-  expect(answer.isError).toBe(false);
-  const body = JSON.parse(answer.text) as Record<string, unknown>;
-  expect(Object.keys(body)).toEqual([...COMPILE_RESPONSE_KEYS]);
-  expect(body).toEqual(http.body);
+  const { stackId, documentId } = await seededDocument();
+  const { http, answer } = await httpThenMcp(stackId, documentId, { documentId });
+  expectCompileResult(answer, http);
 });
 
 test("S3: dryRun true with documentId equals the HTTP dry_run plan and writes nothing", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
+  const { stackId, documentId } = await seededDocument();
   const before = await stackFingerprint(stackId);
-  const http = await request(app)
-    .post(compileUrl(stackId, documentId, "?dry_run=true"))
-    .expect(200);
-  const answer = await compileKg({ stackId, documentId, dryRun: true });
-  expect(answer.isError).toBe(false);
-  const plan = JSON.parse(answer.text) as Record<string, unknown>;
-  expect(Object.keys(plan)).toEqual([
-    "dry_run",
-    "planned_chunks",
-    "planned_chat_requests",
-    "cap",
-    "would_refuse",
-  ]);
-  expect(plan).toEqual(http.body);
+  const { http, answer } = await httpThenMcp(
+    stackId,
+    documentId,
+    { documentId, dryRun: true },
+    "?dry_run=true",
+  );
+  const plan = expectCompilePlan(answer, http);
   expect(plan).toEqual({
     dry_run: true,
     planned_chunks: before.chunks,
@@ -214,40 +243,28 @@ test("S3: dryRun true with documentId equals the HTTP dry_run plan and writes no
 });
 
 test("S7: a withheld contradiction answers a refused payload keeping pending whole", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, FIXTURE_BODY, "contradiction.txt");
+  const { stackId, documentId } = await seededDocument(FIXTURE_BODY, "contradiction.txt");
   enableEngineTransport(severeSystemOne);
   setToolResponse([citaPairNoNodeCandidates()]);
   const answer = await compileKg({ stackId, documentId });
   const [block] = await storedBlocks(stackId);
   if (block === undefined) throw new Error("expected one open contradiction block");
-  const payload = JSON.parse(answer.text) as Record<string, unknown>;
-  expect(answer.isError).toBe(false);
-  expect(Object.keys(payload)).toEqual([
-    "outcome",
-    "documentId",
-    "reason",
-    "message",
-    "pending",
-  ]);
-  expect(payload).toEqual(expectedWithheld(stackId, documentId, block));
+  expectDocumentRefused(
+    answer,
+    ["outcome", "documentId", "reason", "message", "pending"],
+    expectedWithheld(stackId, documentId, block),
+  );
 });
 
 test("S7: a held document lock answers busy refused payload carrying documentId", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
+  const { stackId, documentId } = await seededDocument();
   const lock = createCompileLock(TEST_DATABASE_URL);
   const held = await lock.tryAcquire([documentCompileLockKey(documentId)]);
   if (held === undefined) throw new Error("could not hold the fixture compile lock");
   try {
     const before = await stackFingerprint(stackId);
     const answer = await compileKg({ stackId, documentId }, lock);
-    const payload = JSON.parse(answer.text) as Record<string, unknown>;
-    expect(answer.isError).toBe(false);
-    expect(Object.keys(payload)).toEqual(["outcome", "documentId", "reason", "message"]);
-    expect(payload).toEqual({
+    expectDocumentRefused(answer, ["outcome", "documentId", "reason", "message"], {
       outcome: "refused",
       documentId,
       reason: "busy",
@@ -263,37 +280,28 @@ test("S7: a held document lock answers busy refused payload carrying documentId"
 test("S7: an unknown document answers an error result carrying the route's 404 detail", async () => {
   const stackId = await createStack();
   const documentId = randomUUID();
-  const before = await stackFingerprint(stackId);
-  const answer = await compileKg({ stackId, documentId });
-  expect(answer.isError).toBe(true);
-  expect(answer.text).toBe(`Error: Document ${documentId} not found in Stack ${stackId}`);
-  expect(await stackFingerprint(stackId)).toEqual(before);
-  expect(toolCalls()).toBe(0);
+  await expectTokenlessRefusal(
+    stackId,
+    documentId,
+    `Document ${documentId} not found in Stack ${stackId}`,
+  );
 });
 
 test("S7: a document with no stored chunks answers an error result carrying the 409 detail", async () => {
   const stackId = await createStack();
   const documentId = await createDocument(stackId, BODY);
-  const before = await stackFingerprint(stackId);
-  const answer = await compileKg({ stackId, documentId });
-  expect(answer.isError).toBe(true);
-  expect(answer.text).toBe(`Error: ${noStoredChunksDetail(stackId, documentId)}`);
-  expect(await stackFingerprint(stackId)).toEqual(before);
-  expect(toolCalls()).toBe(0);
+  await expectTokenlessRefusal(stackId, documentId, noStoredChunksDetail(stackId, documentId));
 });
 
 test("S7: an over-cap document answers an error result carrying the route's 413 sentence", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, LONG_BODY, "long.txt");
+  const { stackId, documentId } = await seededDocument(LONG_BODY, "long.txt");
   const before = await stackFingerprint(stackId);
   expect(before.chunks).toBeGreaterThan(1);
   process.env[KG_EXTRACTION_REQUEST_CAP_ENV_VAR] = String(before.chunks - 1);
   try {
     const http = await request(app).post(compileUrl(stackId, documentId)).expect(413);
     const answer = await compileKg({ stackId, documentId });
-    expect(answer.isError).toBe(true);
-    expect(answer.text).toBe(`Error: ${String(http.body.detail)}`);
+    expectErrorText(answer, `Error: ${String(http.body.detail)}`);
     expect(await stackFingerprint(stackId)).toEqual(before);
     expect(toolCalls()).toBe(0);
   } finally {
@@ -305,8 +313,7 @@ test("S7: a malformed stackId on the document branch maps the 422 body to an err
   const documentId = randomUUID();
   const http = await request(app).post(compileUrl("not-a-uuid", documentId)).expect(422);
   const answer = await compileKg({ stackId: "not-a-uuid", documentId });
-  expect(answer.isError).toBe(true);
-  expect(answer.text).toBe(`Error: ${JSON.stringify(http.body)}`);
+  expectErrorText(answer, `Error: ${JSON.stringify(http.body)}`);
 });
 
 test("S7: dryRun false without documentId behaves as the stack-level compile", async () => {
@@ -318,47 +325,26 @@ test("S7: dryRun false without documentId behaves as the stack-level compile", a
   resetStub();
   setToolResponse([ANSWER]);
   const answer = await compileKg({ stackId, dryRun: false });
-  expect(answer.isError).toBe(false);
-  const mcpBody = JSON.parse(answer.text) as Record<string, unknown>;
-  expect(Object.keys(mcpBody)).toEqual(["stackId", "documents", "totals"]);
-  expect(withoutDuration(mcpBody)).toEqual(withoutDuration(httpBody));
+  expectStackKgParity(answer, httpBody);
 });
 
 test("S7: dryRun false with documentId equals the HTTP per-document real compile body", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
-  setToolResponse([ANSWER]);
-  const http = await request(app).post(compileUrl(stackId, documentId)).expect(200);
-  resetStub();
-  setToolResponse([ANSWER]);
-  const answer = await compileKg({ stackId, documentId, dryRun: false });
-  expect(answer.isError).toBe(false);
-  const body = JSON.parse(answer.text) as Record<string, unknown>;
-  expect(Object.keys(body)).toEqual([...COMPILE_RESPONSE_KEYS]);
-  expect(body).toEqual(http.body);
+  const { stackId, documentId } = await seededDocument();
+  const { http, answer } = await httpThenMcp(stackId, documentId, { documentId, dryRun: false });
+  expectCompileResult(answer, http);
 });
 
 test("S7: an uppercase canonical documentId plans the same CompilePlan as HTTP", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  const documentId = await ingestStored(app, stackId, BODY, "doc.txt");
+  const { stackId, documentId } = await seededDocument();
   const upper = documentId.toUpperCase();
   expect(upper).not.toBe(documentId);
-  const http = await request(app)
-    .post(compileUrl(stackId, upper, "?dry_run=true"))
-    .expect(200);
-  const answer = await compileKg({ stackId, documentId: upper, dryRun: true });
-  expect(answer.isError).toBe(false);
-  const plan = JSON.parse(answer.text) as Record<string, unknown>;
-  expect(Object.keys(plan)).toEqual([
-    "dry_run",
-    "planned_chunks",
-    "planned_chat_requests",
-    "cap",
-    "would_refuse",
-  ]);
-  expect(plan).toEqual(http.body);
+  const { http, answer } = await httpThenMcp(
+    stackId,
+    upper,
+    { documentId: upper, dryRun: true },
+    "?dry_run=true",
+  );
+  expectCompilePlan(answer, http);
   expect(toolCalls()).toBe(0);
 });
 
@@ -375,8 +361,7 @@ test("S7: documentId is validated before dryRun and dryRun must be a boolean", a
   ];
   for (const [args, expected] of cases) {
     const answer = await compileKg(args);
-    expect(answer.isError, JSON.stringify(args)).toBe(true);
-    expect(answer.text, JSON.stringify(args)).toBe(expected);
+    expectErrorText(answer, expected);
   }
   expect(await stackFingerprint(stackId)).toEqual(before);
   expect(toolCalls()).toBe(0);

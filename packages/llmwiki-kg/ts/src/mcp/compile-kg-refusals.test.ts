@@ -12,12 +12,10 @@ import { expect, it } from "vitest";
 
 import { createCompileLock, stackCompileLockKey } from "../core/compile-lock.js";
 import { toolCalls } from "../core/extraction-harness.js";
-import { createTransactionRunner } from "../db.js";
 import { connectMcpClient, textOf } from "../mcp-harness.js";
 import type { McpDependencies } from "./handlers.js";
 import {
   createStack,
-  database,
   skipReason,
   stackSnapshot,
   TEST_DATABASE_URL,
@@ -29,6 +27,7 @@ import {
   ingestStored,
   useCompileKgSuite,
 } from "../routes/ingest/compile-kg-fixtures.js";
+import { mcpCompileDeps } from "./compile-kg-test-helpers.js";
 
 useDomainPrefix("mcp-compile-kg-refusals");
 
@@ -44,18 +43,6 @@ useCompileKgSuite((next) => {
 /** The production compile lock bound to this process's own database. */
 function fixtureLock(): ReturnType<typeof createCompileLock> {
   return createCompileLock(TEST_DATABASE_URL);
-}
-
-/** MCP dependencies mirroring the fixture app's wiring. */
-function mcpDeps(lock = fixtureLock()): McpDependencies {
-  return {
-    database: database(),
-    compile: {
-      run: createTransactionRunner(database()),
-      decisions: () => undefined,
-      compileLocks: lock,
-    },
-  };
 }
 
 /** One decoded `compile_kg` answer from a real in-memory MCP session. */
@@ -87,18 +74,20 @@ async function callCompileKg(
 }
 
 /** Sets environment overrides and returns the previous values for restoration. */
-function swapEnv(overrides: Record<string, string>): Record<string, string | undefined> {
-  const saved: Record<string, string | undefined> = {};
-  for (const [name, value] of Object.entries(overrides)) {
-    saved[name] = process.env[name];
-    process.env[name] = value;
+function swapEnv(overrides: Record<string, string>): Map<string, string | undefined> {
+  const previous = new Map<string, string | undefined>();
+  for (const name of Object.keys(overrides)) {
+    previous.set(name, process.env[name]);
+    const value = overrides[name];
+    if (value !== undefined) process.env[name] = value;
   }
-  return saved;
+  return previous;
 }
 
 /** Puts environment variables back, deleting those that were absent. */
-function restoreEnv(saved: Record<string, string | undefined>): void {
-  for (const [name, value] of Object.entries(saved)) {
+function restoreEnv(previous: Map<string, string | undefined>): void {
+  for (const name of previous.keys()) {
+    const value = previous.get(name);
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
@@ -111,22 +100,39 @@ function expectRefused(answer: Answer, expected: Record<string, unknown>): void 
   expect(answer.payload).toEqual(expected);
 }
 
+/** Runs one argument-error table and asserts each case names its field with `isError`. */
+async function expectArgumentErrors(
+  cases: ReadonlyArray<readonly [Record<string, unknown>, string]>,
+): Promise<void> {
+  for (const [args, expected] of cases) {
+    const answer = await callCompileKg(mcpCompileDeps(), args);
+    expect(answer.isError, JSON.stringify(args)).toBe(true);
+    expect(answer.text, JSON.stringify(args)).toBe(expected);
+  }
+}
+
+/** One Stack with an ingested document, and the stored world snapshot before the call. */
+async function seededWorld(): Promise<{
+  readonly stackId: string;
+  readonly before: Awaited<ReturnType<typeof stackSnapshot>>;
+}> {
+  const stackId = await createStack();
+  await ingestStored(app, stackId, "El runbook cita la política.");
+  await declareStackOntology(stackId);
+  return { stackId, before: await stackSnapshot(stackId) };
+}
+
 test("answers an isError result for a missing, non-string or blank stackId", async () => {
-  const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+  await expectArgumentErrors([
     [{}, "Error: 'stackId' must be provided."],
     [{ stackId: 42 }, "Error: 'stackId' must be a string."],
     [{ stackId: null }, "Error: 'stackId' must be a string."],
     [{ stackId: "   " }, "Error: 'stackId' must not be blank."],
-  ];
-  for (const [args, expected] of cases) {
-    const answer = await callCompileKg(mcpDeps(), args);
-    expect(answer.isError, JSON.stringify(args)).toBe(true);
-    expect(answer.text, JSON.stringify(args)).toBe(expected);
-  }
+  ]);
 });
 
 test("maps the route's invalid_request envelope to a refused payload", async () => {
-  const answer = await callCompileKg(mcpDeps(), { stackId: "not-a-uuid" });
+  const answer = await callCompileKg(mcpCompileDeps(), { stackId: "not-a-uuid" });
   expectRefused(answer, {
     outcome: "refused",
     reason: "invalid_request",
@@ -139,17 +145,12 @@ test("answers an isError result for a bad documentId or dryRun and writes nothin
   const stackId = await createStack();
   const documentId = randomUUID();
   const before = await stackSnapshot(stackId);
-  const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+  await expectArgumentErrors([
     [{ stackId, documentId: 42 }, "Error: 'documentId' must be a string."],
     [{ stackId, documentId: "   " }, "Error: 'documentId' must not be blank."],
     [{ stackId, documentId: "not-a-uuid" }, "Error: 'documentId' must be a UUID."],
     [{ stackId, documentId, dryRun: "true" }, "Error: 'dryRun' must be a boolean."],
-  ];
-  for (const [args, expected] of cases) {
-    const answer = await callCompileKg(mcpDeps(), args);
-    expect(answer.isError, JSON.stringify(args)).toBe(true);
-    expect(answer.text, JSON.stringify(args)).toBe(expected);
-  }
+  ]);
   expect(await stackSnapshot(stackId)).toEqual(before);
   expect(toolCalls()).toBe(0);
 });
@@ -157,7 +158,7 @@ test("answers an isError result for a bad documentId or dryRun and writes nothin
 test("refuses dryRun true without documentId as invalid_request and writes nothing", async () => {
   const stackId = await createStack();
   const before = await stackSnapshot(stackId);
-  const answer = await callCompileKg(mcpDeps(), { stackId, dryRun: true });
+  const answer = await callCompileKg(mcpCompileDeps(), { stackId, dryRun: true });
   expectRefused(answer, {
     outcome: "refused",
     reason: "invalid_request",
@@ -171,7 +172,7 @@ test("refuses dryRun true without documentId as invalid_request and writes nothi
 
 test("maps an unknown Stack to unknown_stack with the route's sentence", async () => {
   const stackId = randomUUID();
-  const answer = await callCompileKg(mcpDeps(), { stackId });
+  const answer = await callCompileKg(mcpCompileDeps(), { stackId });
   expectRefused(answer, {
     outcome: "refused",
     reason: "unknown_stack",
@@ -183,7 +184,7 @@ test("maps an inactive Stack to stack_inactive and writes nothing", async () => 
   const stackId = await createStack();
   await deactivateStack(stackId);
   const before = await stackSnapshot(stackId);
-  const answer = await callCompileKg(mcpDeps(), { stackId });
+  const answer = await callCompileKg(mcpCompileDeps(), { stackId });
   expectRefused(answer, {
     outcome: "refused",
     reason: "stack_inactive",
@@ -194,15 +195,12 @@ test("maps an inactive Stack to stack_inactive and writes nothing", async () => 
 });
 
 test("maps a held compile lock to busy and writes nothing", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  await ingestStored(app, stackId, "El runbook cita la política.");
+  const { stackId, before } = await seededWorld();
   const lock = fixtureLock();
   const held = await lock.tryAcquire([stackCompileLockKey(stackId)]);
   if (held === undefined) throw new Error("could not hold the fixture compile lock");
   try {
-    const before = await stackSnapshot(stackId);
-    const answer = await callCompileKg(mcpDeps(lock), { stackId });
+    const answer = await callCompileKg(mcpCompileDeps(lock), { stackId });
     expectRefused(answer, {
       outcome: "refused",
       reason: "busy",
@@ -216,13 +214,10 @@ test("maps a held compile lock to busy and writes nothing", async () => {
 });
 
 test("maps an unconfigured extraction provider to provider_unavailable and writes nothing", async () => {
-  const stackId = await createStack();
-  await declareStackOntology(stackId);
-  await ingestStored(app, stackId, "El runbook cita la política.");
-  const before = await stackSnapshot(stackId);
+  const { stackId, before } = await seededWorld();
   const saved = swapEnv({ EXTRACTION_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "" });
   try {
-    const answer = await callCompileKg(mcpDeps(), { stackId });
+    const answer = await callCompileKg(mcpCompileDeps(), { stackId });
     expectRefused(answer, {
       outcome: "refused",
       reason: "provider_unavailable",

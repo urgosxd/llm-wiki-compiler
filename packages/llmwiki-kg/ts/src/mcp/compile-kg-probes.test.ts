@@ -10,18 +10,14 @@ import "../core/extraction-provider-env.js";
 import type { Express } from "express";
 import { expect, it } from "vitest";
 
-import { createCompileLock } from "../core/compile-lock.js";
-import { createTransactionRunner } from "../db.js";
 import { connectMcpClient, textOf } from "../mcp-harness.js";
-import type { McpDependencies } from "./handlers.js";
 import {
   createStack,
-  database,
   skipReason,
-  TEST_DATABASE_URL,
   useDomainPrefix,
 } from "../routes/ingest-harness.js";
 import { compileKgOk, useCompileKgSuite } from "../routes/ingest/compile-kg-fixtures.js";
+import { mcpCompileDeps, withoutDurations } from "./compile-kg-test-helpers.js";
 
 useDomainPrefix("mcp-compile-kg-probes");
 
@@ -32,30 +28,13 @@ useCompileKgSuite((next) => {
   app = next;
 });
 
-function mcpDeps(): McpDependencies {
-  return {
-    database: database(),
-    compile: {
-      run: createTransactionRunner(database()),
-      decisions: () => undefined,
-      compileLocks: createCompileLock(TEST_DATABASE_URL),
-    },
-  };
-}
-
 async function rawCall(args: Record<string, unknown>) {
-  const mcp = await connectMcpClient(mcpDeps(), "mcp-compile-kg-probes");
+  const mcp = await connectMcpClient(mcpCompileDeps(), "mcp-compile-kg-probes");
   try {
     return await mcp.client.callTool({ name: "compile_kg", arguments: args });
   } finally {
     await mcp.close();
   }
-}
-
-function withoutDuration(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value), (key, inner) =>
-    key === "durationMs" ? undefined : inner,
-  );
 }
 
 test("S3: an empty Stack answers the HTTP route's zero-total body unchanged with isError unset", async () => {
@@ -75,8 +54,8 @@ test("S3: an empty Stack answers the HTTP route's zero-total body unchanged with
     "findingsCreated",
     "durationMs",
   ]);
-  expect(withoutDuration(mcpBody)).toEqual(withoutDuration(httpBody));
-  expect(withoutDuration(mcpBody)).toEqual({
+  expect(withoutDurations(mcpBody)).toEqual(withoutDurations(httpBody));
+  expect(withoutDurations(mcpBody)).toEqual({
     stackId,
     documents: [],
     totals: { documents: 0, compiled: 0, skipped: 0, failed: 0, findingsCreated: 0 },
