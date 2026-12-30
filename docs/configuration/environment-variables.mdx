@@ -264,6 +264,8 @@ The bound that governs a blocked ingest's held artifact lives in its own section
 
 ## Compile
 
+Compile mode is a per-request option rather than an environment variable: SDK `wiki.compile({ mode })`, MCP `compile_wiki` and `compile_kg`, `POST /api/compile?mode=`, the KG compile routes (`?mode=`), and `POST /api/compile/jobs?mode=` all accept `changed` or `all`, default to `changed`, and treat `all` as a forced full compile. The compile job's `mode` governs only its `wiki` and `kg` steps. The KG compile default moved from `all` to `changed` — both wiki and KG now default to `changed`. Invalid values are refused before any compile work (`400 invalid_request` on the wiki HTTP routes and compile job, `400` on `compile-kg`, `422` on per-document compile; an `isError` argument error over MCP).
+
 | Variable | Default | Description |
 |---|---|---|
 | `LLMWIKI_COMPILE_CONCURRENCY` | `5` | Maximum LLM calls run in parallel during a compile, across both concept extraction and page generation. Raise it to cut wall-clock on cold starts and large refreshes; lower it to ease a provider's rate limits. Non-positive or non-integer values fall back to the default, and any value above `50` is clamped down with a warning. The SDK's `compile({ concurrency })` overrides this for a single call |

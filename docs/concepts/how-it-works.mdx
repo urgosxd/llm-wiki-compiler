@@ -53,6 +53,8 @@ llmwiki avoids re-processing unchanged work at every layer of the pipeline.
 
 Recompiling after editing one source touches only the pages that source contributed to. Re-running on a fully unchanged corpus completes in a few seconds with no LLM calls.
 
+Incremental is the default on every compile surface: `mode: "changed"` on the SDK `compile()`, MCP `compile_wiki`, and `POST /api/compile` (`?mode=changed`), and the compile job defaults to `changed` for both its `wiki` and `kg` steps. The KG compile surfaces (`compile_kg`, `POST /stacks/:stackId/compile-kg`, and `POST /stacks/:stackId/documents/:doc_id/compile`) also default to `changed`. Passing `mode: "all"` (`?mode=all` on HTTP) forces a full compile that re-extracts and re-renders every source; on the KG surfaces `all` forces full re-extraction with no document-compile ledger or chunk-extraction cache reuse.
+
 ## Hybrid Retrieval
 
 Retrieval runs over the compiled wiki, not raw source chunks.

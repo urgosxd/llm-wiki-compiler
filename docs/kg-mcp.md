@@ -98,7 +98,7 @@ mark in the same transaction, `replace_document` replaces one live document's co
 through the PUT's shared core, re-chunking, re-extracting and reconciling the subjects the source
 no longer states, `compile_kg` compiles the Stack's knowledge graph through the whole-stack
 route's own exported handler (`stackId` alone) or one document through the per-document compile
-route's handler (`documentId`; `mode` `all`/`changed` on both branches; `dryRun` only with
+route's handler (`documentId`; `mode` `changed` by default or `all` full on both branches; `dryRun` only with
 `documentId`), and does not compile the wiki; `kg_maintenance` runs
 the three maintenance operations the HTTP routes own. The three
 flow-parity tools are
@@ -177,7 +177,7 @@ the eighteen that do not say why.
 | `supersede_relationship` | absent (its whole schema is `stackId`, `relationshipId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live relationship row and appends an `EdgeSuperseded` event that the single projector marks it replaced with: it selects no rows by verdict and returns no rows to narrow |
 | `supersede_document` | absent (its whole schema is `stackId`, `documentId`, `supersededBy`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`) | — | names one live document row and appends a `DocumentSuperseded` event that the same command marks it replaced with, in one transaction, reconciling the subjects only that document attributed (retiring them with the act's `reason` and `actor`, or detaching only this document's attribution when another document still supports them): it selects no rows by verdict and returns no rows to narrow |
 | `replace_document` | absent (its whole schema is `stackId`, `documentId`, `content` and the optional `filename`, `reason` and `actor`, `packages/llmwiki-kg/ts/src/mcp/replace-document-tools.ts`) | — | names one live document row and replaces its content in place through the PUT's shared core, returning the `DocumentReplaceResponse` document rather than graph rows: it selects no rows by verdict and returns no rows to narrow |
-| `compile_kg` | absent (its whole schema is `stackId`, optional `documentId`, `dryRun` and `mode`, `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`) | — | compiles the Stack's knowledge graph through the whole-stack route's own exported handler (`stackId` alone) or one document through the per-document compile route's handler (`documentId`, with `mode` selecting `all`/`changed`; `dryRun: true` returns the spend-brake plan), returning the route's `CompileKgResultDto`, `CompileResultDto` or `CompilePlan` body rather than graph rows: it selects no rows by verdict and returns no rows to narrow |
+| `compile_kg` | absent (its whole schema is `stackId`, optional `documentId`, `dryRun` and `mode`, `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`) | — | compiles the Stack's knowledge graph through the whole-stack route's own exported handler (`stackId` alone) or one document through the per-document compile route's handler (`documentId`, with `mode` selecting `changed` (the default) or `all` (full); `dryRun: true` returns the spend-brake plan), returning the route's `CompileKgResultDto`, `CompileResultDto` or `CompilePlan` body rather than graph rows: it selects no rows by verdict and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:57-60`), so the wording cannot drift between
@@ -1703,8 +1703,10 @@ the string `all` or `changed`: a non-string answers `Error: 'mode' must be a str
 other string answers `Error: 'mode' must be one of all, changed.` as an `isError` result before
 either route is called.
 
-**`mode` selects `changed` (the default) or `all` on BOTH branches.** The KG default moved from
-`all` to `changed` (deliberate contract change): absent `mode` behaves as `changed`, the incremental
+**`mode` selects `changed` (the default) or `all` on BOTH branches.** The KG compile default moved
+from `all` to `changed` (deliberate contract change): both the wiki compile surfaces
+(`compile_wiki`, `POST /api/compile`) and the KG compile surfaces now default to `changed`, with
+`all` forcing a full compile. On these routes absent `mode` behaves as `changed`, the incremental
 compile. Explicit `all` is the full compile: it re-extracts every chunk of every live document the
 branch compiles and neither reads nor writes the document compile ledger or the L2 chunk extraction
 cache (`public.chunk_extractions`). `changed`: an L1-unchanged document

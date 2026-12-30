@@ -505,7 +505,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | # | Surface | Method | Path as written in code | Effective served path | Handler | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | host | POST | `"/api/ingest"` | `POST /api/ingest` | `handleIngest`, `packages/api/src/host/api.ts:263` | Ingest one source **and** compile the wiki in one call (or queue it with `async:true`) |
-| 2 | host | POST | `"/api/compile"` | `POST /api/compile` | `handleCompile`, `packages/api/src/host/api.ts:494` | Compile the wiki from `sources/` without ingesting |
+| 2 | host | POST | `"/api/compile"` | `POST /api/compile` | `handleCompile`, `packages/api/src/host/api.ts:494` | Compile the wiki from `sources/` without ingesting; query-string only, optional `?mode=changed\|all` (default `changed`, `all` full; any invalid or blank value answers `400 invalid_request`) (§5.2) |
 | 3 | host | GET | `INGEST_JOBS_PATH` | `GET /api/ingest/jobs` | `handleApiIngestJobs`, `packages/wiki/src/viewer/api-ingest-jobs.ts:220` | List ingest jobs this host knows |
 | 4 | host | GET | `INGEST_JOBS_PREFIX` | `GET /api/ingest/jobs/:jobId` | `writeOneJob`, `packages/wiki/src/viewer/api-ingest-jobs.ts:331` | One job's state, with a derived `statusReason` |
 | 5 | host | DELETE | `JOB_PATH_PREFIX` | `DELETE /api/ingest/jobs/:jobId` | `handleJobDelete`, `packages/api/src/host/api.ts:752` | Clear a settled job row |
@@ -515,12 +515,12 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 9 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Accept the block: publish the held artifact |
 | 10 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Refuse the block, name the change |
 | 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:192` | Phase one: chunk + embed a stored document |
-| 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:196` | Phase two: extract the graph from stored chunks |
+| 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:196` | Phase two: extract the graph from stored chunks; optional `?mode=changed\|all` (default `changed`, `all` full; invalid answers `422 literal_error` at `["query","mode"]`) (§6.2) |
 | 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
 | 14 | host — compiler mount | DELETE | `RETRACTION_PATH` | `DELETE /stacks/:stackId/sources/:identity` | `handleSourceRetractionRequest`, `packages/api/src/host/api-source-retraction.ts:251` | Remove a source from **both** dimensions — its graph rows and its `stack_documents` row are deleted, and the wiki dimension's own source row is marked retracted so it stops being listed — and enqueue the reconciliation compile: `202` with `{deleted, jobId}`. `:identity` is **either** the verbatim `storage_path` — a path two rows share still answers `409 ambiguous_source`, and nothing it answers today changed — **or** one `documentId` from §5.10, which names exactly one row, deletes that row alone, and can never answer `409`. **One additive member, and only in one case.** A `documentId` removal that hits a `storage_path` shared with another row cannot narrow the chunk ledger to the row it deletes, so the ledger is deliberately left alone, and the `202` body carries `notCleaned` — an array of `{table, source, rows, reason}` — so the body is `{"deleted":"<documentId>","jobId":"…","notCleaned":[{"table":"wiki.kg_extracted_chunks","source":"<storage_path>","rows":<n>,"reason":"the chunk ledger is keyed by (stack_id, source, content_hash) and carries no document row id, so the marks of one row cannot be separated from the surviving row's; they are left in place"}]}`: `table` names `wiki.kg_extracted_chunks`, `source` is the shared `storage_path`, `rows` is the real count of ledger rows for that `(stack, source)` left in place, and `reason` is that sentence verbatim. In **every other case** — the locator form and a sole-row `documentId` — the member is **absent, not an empty array**: the body is exactly `{deleted, jobId}` and a client branches on absent-versus-present, never on the array's length |
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
 | 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:105` | **Adjacent, not part of the 13**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
-| 17 | KG | POST | `"/stacks/:stackId/compile-kg"` | `POST /stacks/:stackId/compile-kg` | `createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:199` | Whole-stack compile: every live document of the Stack, sequentially, under the compile lock, answering the `{error:{code,message}}` contract envelope (§6.4) |
+| 17 | KG | POST | `"/stacks/:stackId/compile-kg"` | `POST /stacks/:stackId/compile-kg` | `createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:199` | Whole-stack compile: every live document of the Stack, sequentially, under the compile lock; optional `?mode=changed\|all` (default `changed`, `all` full; invalid answers `400 invalid_request`), answering the `{error:{code,message}}` contract envelope (§6.4) |
 | 18 | host | POST | `"/api/compile/jobs"` | `POST /api/compile/jobs` | `claimCompileJobRoutes` → `handleCompileJobCreate`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:118` (accepted through `acceptAsyncCompile`, `api-compile-jobs.ts:204`) | Accept a whole-Stack recompile as a durable compile job: optional `?mode=changed\|all` (default `changed`, invalid `400 invalid_request`), `202` with five queued steps, `409 busy` without creating a job, `503 jobs_unavailable` unwired (§5.11) |
 | 19 | host | GET | `"/api/compile/jobs"` | `GET /api/compile/jobs` | `handleCompileJobList`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:171` | List a Stack's compile jobs, newest transition first, capped at 50 (§5.11) |
 | 20 | host | GET | `COMPILE_JOB_PATH_PREFIX` (`"/api/compile/jobs/"`, `compile-job-routes.ts:37`) | `GET /api/compile/jobs/:jobId` | `handleCompileJobRead`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:195` | One compile job's derived view, with `statusReason`/`stalledSince` attached on read (§5.11) |
@@ -1034,6 +1034,11 @@ its last occurrence.
 | --- | --- | --- | --- | --- | --- |
 | `stackId` (query) | string | conditional | none | `stackIdProblem` → `400`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:573-580`, `:360-371` |
 | `mode` (query) | string | no | `changed` | `changed` or `all` (wiki-owned `COMPILE_MODES`); any other value, including blank, → `400 invalid_request`; repeated parameter takes its last occurrence; absent forwards no `mode` key so the compiler resolves its default | `api-compile-mode.ts:91-100`, called at `api.ts:528-529` |
+
+The wiki compile is incremental by default: `mode` names that behaviour `changed`, and explicit `all`
+forces a full compile that re-extracts and re-renders every source. The KG compile default moved from
+`all` to `changed` (deliberate contract change), so both wiki and KG now default to `changed` and
+`all` forces a full compile.
 
 **Success `200`:** `CompileResult` spread plus a `dimensions` report
 (`packages/api/src/host/api.ts:554`): `{...result, dimensions: compileReportOf(result)}`.
@@ -1712,7 +1717,9 @@ by default: an accepted job with no `?mode=` persists `mode: "changed"`, the `wi
 with `CompileOptions.mode: "changed"` (source-level incremental) and the `kg` step calls
 `compile-kg` with query `mode: "changed"` (L1/L2 ledger and cache reuse). An explicit
 `?mode=all` persists `all` and forces a full compile on both steps; the `prose` step still runs
-scope `all` and both lint steps are unaffected by the job's mode.
+scope `all` and both lint steps are unaffected by the job's mode. This matches the compile defaults:
+both wiki and KG default to `changed` and `all` forces a full compile (the KG compile default moved
+from `all` to `changed`).
 
 **The `prose` step.** Runs with scope `all` — the whole Stack (`PROSE_AUDIT_CHANGE_SET`) — the only
 compile path that does; synchronous `POST /api/compile`, `compile-kg` (§6.4) and per-document
@@ -1937,7 +1944,8 @@ route's own `CompileModeQuery` against the shared `COMPILE_MODES` constant, NOT 
 
 `mode` selects the compile mode: `changed` (the default) requests the incremental compile; explicit
 `all` preserves the full extraction of every stored chunk. The KG compile default moved from `all`
-to `changed` (deliberate contract change). The response body never echoes `mode`.
+to `changed` (deliberate contract change), so both wiki and KG now default to `changed` and `all`
+forces a full compile. The response body never echoes `mode`.
 
 In `changed` mode the route consults the document compile ledger (`public.kg_document_compiles`) and
 the L2 chunk extraction cache (`public.chunk_extractions`, keyed by `(stack_id, content_hash,
@@ -2399,7 +2407,8 @@ API key alone.
 
 **`?mode=`** is `changed` (the default) or `all`, parsed against the shared `COMPILE_MODES`
 constant by this route's own query check; the KG compile default moved from `all` to `changed`
-(deliberate contract change). An invalid value answers `400 invalid_request` in the
+(deliberate contract change), so both wiki and KG now default to `changed` and `all` forces a full
+compile. An invalid value answers `400 invalid_request` in the
 route's `{error:{code,message}}` envelope with a message naming both accepted values, before any
 lookup, lock or provider check. The 200 body never echoes `mode`.
 

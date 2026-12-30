@@ -65,7 +65,7 @@ Keep in mind that different providers use different models, so regenerated pages
 <Accordion title="Why does compile take a long time?">
 The first compile must run every source through the two-phase LLM pipeline (concept extraction → page generation). For a large corpus, this is expected to take a while.
 
-**Subsequent compiles are incremental.** Hash-based change detection skips any source whose content hasn't changed since the last compile. Re-running on an unchanged corpus typically takes only a few seconds.
+**Subsequent compiles are incremental.** Hash-based change detection skips any source whose content hasn't changed since the last compile; that is the default `mode: "changed"` on `compile()`, `compile_wiki` and `POST /api/compile`. Re-running on an unchanged corpus typically takes only a few seconds. Pass `mode: "all"` (`?mode=all` on `POST /api/compile`) to force a full compile that re-extracts and re-renders every source; the KG compile surfaces default to `changed` too, with `all` forcing full re-extraction.
 
 If the first compile is still slower than expected, consider:
 

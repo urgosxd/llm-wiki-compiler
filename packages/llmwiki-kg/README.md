@@ -227,7 +227,7 @@ Practical recommendation: start with one Stack. If retrieval quality drops as yo
 | Create and manage Stacks | `/stacks` (CRUD) | Each Stack is one compiled knowledge domain |
 | Upload documents | `POST /stacks/{id}/documents` | Hash-deduplicated; same content uploaded twice returns the same record |
 | Store a document's text for retrieval | `POST /stacks/{id}/documents/{doc_id}/ingest` | Chunks and embeds only: no LLM call, no graph rows; idempotent on re-ingestion |
-| Compile documents into knowledge | `POST /stacks/{id}/documents/{doc_id}/compile` | Runs the LLM pipeline over the stored chunks; per document, explicit and on demand — nothing calls it automatically, and repeat compiles of an unchanged document do not change the graph. Bounded by `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS`: over the cap it answers `413` without spending anything. `?dry_run=true` returns the plan instead of running it |
+| Compile documents into knowledge | `POST /stacks/{id}/documents/{doc_id}/compile` | Runs the LLM pipeline over the stored chunks; per document, explicit and on demand — nothing calls it automatically, and repeat compiles of an unchanged document do not change the graph. `?mode=changed` (the default) compiles incrementally and `?mode=all` forces a full re-extraction; the KG compile default moved from `all` to `changed`. Bounded by `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS`: over the cap it answers `413` without spending anything. `?dry_run=true` returns the plan instead of running it (in `mode=changed` the plan counts only L2 cache misses) |
 | Optionally synthesize rich descriptions | Stack setting or `?synthesize_descriptions=true` | One LLM call per entity. Off by default. |
 | List or filter compiled entities | `GET /aks/v1/entities` | Filter by type, confidence, scope |
 | Traverse the knowledge graph | `GET /aks/v1/traverse` | BFS from a starting entity, follows typed relationships |
@@ -291,8 +291,10 @@ and skips extraction when every chunk also has a usable cached raw answer (zero 
 calls). A document with no L1 ledger hit is extracted (reusing warm chunks from L2), and still
 runs description synthesis when requested and semantic assessment even when every chunk was
 replayed from the cache — so a previously withheld document is withheld again on retry rather
-than committed. The compile default moved from `all` to `changed`: absent `mode` is incremental,
-and explicit `mode=all` (full compile) ignores both caches and behaves exactly as the old default.
+than committed. The KG compile default moved from `all` to `changed`: absent `mode` is incremental,
+and explicit `mode=all` (full compile) ignores both caches and behaves exactly as the old default. The
+wiki compile surfaces (`compile_wiki`, `POST /api/compile`) also default to `changed`, with `all`
+forcing a full compile.
 
 #### The extraction request cap
 
