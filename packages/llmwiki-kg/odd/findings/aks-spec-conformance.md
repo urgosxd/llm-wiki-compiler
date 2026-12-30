@@ -261,8 +261,8 @@ Given the following text, extract the knowledge graph according to the provided 
 ```
 
 The clause is the constant `ABSENCE_CLAUSE`
-(`packages/llmwiki-kg/ts/src/core/graph-prompt.ts:465-470`), interpolated into
-`EXTRACTION_PROMPT` (`:472-474`) and into `OPEN_EXTRACTION_PROMPT` (`:745-750`).
+(`packages/llmwiki-kg/ts/src/core/graph-prompt.ts:465-471`), interpolated into
+`EXTRACTION_PROMPT` (`:473-475`, used at `:483`) and into `OPEN_EXTRACTION_PROMPT` (`:745-750`).
 The tool schema's two force fields in `KG_TOOL.parameters.$defs.Relation` are
 required, non-nullable strings over their existing closed vocabularies —
 `polarity` at `:382-390`, `modality` at `:391-399`, `required` still
@@ -339,11 +339,12 @@ a model that cannot express "no force" may drop such a relation or round it to
 `positive`/`asserted`; the clause names the explicit `negative` + admitted
 modality answer to avoid that.
 
-Both byte-pins that observe the strict prompt were rewritten to the new text
-rather than removed (`src/core/extraction-prompt.fixture.ts`,
-`src/core/ontology-prompt.test.ts`, `src/core/open-extraction-contract.test.ts`,
-`src/core/prompt-guidance.test.ts`), the open prompt pins were rewritten in
-`src/core/open-prompt-guidance.test.ts`, and
+The strict prompt byte pin was rewritten to the new text rather than removed in
+`src/core/extraction-prompt.fixture.ts` (its consumer pin in
+`src/core/prompt-guidance.test.ts` was rewritten alongside), the open prompt pins
+were rewritten in `src/core/open-prompt-guidance.test.ts`, and
+`src/core/ontology-prompt.test.ts` and `src/core/open-extraction-contract.test.ts`
+stayed unchanged because they consume the rewritten fixture; and
 `src/core/graph-prompt-absence.test.ts` pins the clause, the non-nullable force
 fields in both schemas, the unchanged parse path and the legacy null tolerance,
 so the bytes stay pinned and any further edit shows up in the diff.
