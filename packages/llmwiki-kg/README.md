@@ -301,6 +301,18 @@ and explicit `mode=all` (full compile) ignores both caches and behaves exactly a
 wiki compile surfaces (`compile_wiki`, `POST /api/compile`) also default to `changed`, with `all`
 forcing a full compile.
 
+Stored chunk content is composed by `composeSectionChunks` (`core/section-chunking.ts`):
+markdown is split by ATX headings (`^#{1,6}\s`) with a heading stack, the 1024/200 sentence
+chunker runs inside each section body, and a bounded header — `document: {document}`,
+`section: {section}` (heading path joined by ` > `, or `—` when no heading) and
+`context: {context}` (deterministic preamble bounded to 300 tokens) — is prepended before
+trimming, hashing and embedding. The stored `content_hash` is the SHA-256 of the composed chunk
+text including the header, and the stored `token_count` includes the header (the 1024-token
+accounting refers to the section body). **Rollout:** `mode=all` re-extracts stored chunks and does
+NOT re-chunk, so documents ingested before this chunk content landed keep their header-less rows
+until they are re-ingested or replaced through `replace_document` / the PUT route; the ERP prod
+document (8 chunks) requires re-ingest or backfill, and no backfill tool was built.
+
 #### The extraction request cap
 
 Extraction sends **one chat request per stored chunk**, so a compile's cost is decided by

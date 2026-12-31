@@ -1742,6 +1742,15 @@ appends `?mode=` after `?dry_run=` and answers `422 literal_error` at `["query",
 MCP tool guards the argument itself, so an invalid mode is an `isError` result before any route
 call.
 
+**Rollout — `mode: "all"` re-extracts stored chunks and does NOT re-chunk.** Stored chunk content
+now carries a bounded `document:`/`section:`/`context:` header prepended before trimming, hashing
+and embedding (see `docs/ingest-api-contract.md` §5.1.2), so `content_hash` covers the header and a
+compile never re-chunks a stored document in either mode. Documents stored before this content
+landed keep their header-less rows and old `content_hash` values until re-ingested or replaced
+through `replace_document` (or the PUT route); the ERP prod document (8 chunks) requires re-ingest
+or backfill, and no backfill tool was built. Because `mode: "all"` ignores both caches, it
+re-extracts whatever chunks are stored and never produces the header on an existing document.
+
 **`dryRun` applies ONLY with `documentId`.** The Stack-level route accepts no `dry_run`, so
 `dryRun: true` without `documentId` answers this refused payload with `isError` unset:
 

@@ -162,10 +162,14 @@ node --experimental-strip-types /tmp/chunk-probe.mjs
 # compatible     chars: 3808 chunks: 1 sizes: 3807
 ```
 
-The probe imported `packages/llmwiki-kg/ts/dist/core/chunking.js` and called `splitText(body)`, which
-is the identical call `chunkAndEmbed` makes (`core/embedding.ts:43`, defaults unchanged), so the
-chunker's number IS the real path's number. There is no second figure to report: the embedder's
-tokenizer sizes the vectors, it does not move a boundary.
+The probe imported `packages/llmwiki-kg/ts/dist/core/chunking.js` and called `splitText(body)` —
+the identical call `chunkAndEmbed` made when this was measured (`core/embedding.ts`), so the
+chunker's number was the real path's number at that commit. **It is no longer: `chunkAndEmbed` now
+composes section chunks through `composeSectionChunks` (`core/section-chunking.ts` — ATX heading
+split, 1024/200 inside each section body, bounded header prepended before hash/embedding), so
+`splitText(body)` over the whole body is not the call the real path makes and `C = 1` is the
+pre-header measurement.** Re-run the probe against `composeSectionChunks` before treating `C` as
+the fixture's chunk count.
 
 ## The call budget — the MEASURED model, and the run that refuted the first one
 

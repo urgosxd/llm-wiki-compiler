@@ -980,20 +980,46 @@ re-ingest cannot fork a second row at one path.
 A compiled ingest also persists the chunks it computed into `public.document_chunks`, in the SAME
 transaction as that `stack_documents` row (`persistHostChunks`,
 `packages/wiki/src/dimensions/kg/chunk-persist.ts`, called from `writeGraphRows` in
-`packages/wiki/src/dimensions/kg/index.ts`). The rows are the host chunker's own output —
-`splitText` boundaries, `countTokens` per chunk, a SHA-256 hex digest of each chunk's UTF-8 text,
-and `chunker_strategy: "sentence"` — written one statement per row with
+`packages/wiki/src/dimensions/kg/index.ts`). The rows are the output of the pure section composer
+`composeSectionChunks` (`packages/llmwiki-kg/ts/src/core/section-chunking.ts`, beside the
+behaviorally unchanged `splitText`). Markdown is parsed line by line for ATX headings
+(`^#{1,6}\s`) with a heading stack and split into one section per heading — the heading line
+stays inline at the top of its section — and the existing 1024/200 sentence-strategy chunker
+runs inside each section body. Every section chunk is then composed by prepending the bounded
+header `CHUNK_HEADER_TEMPLATE` = `document: {document}\nsection: {section}\ncontext: {context}\n\n{body}`
+before the composed text is trimmed, hashed and embedded:
+
+- `document:` is the stored filename / host title (existing data — no new column and no served
+  field).
+- `section:` is the heading path, entries joined by ` > ` (for example
+  `Épicas > E3 · Horarios`), or `—` (U+2014) when no heading applies. The header is
+  deterministic: the same input yields the same chunks and the same hashes.
+- `context:` is a deterministic preamble bounded to `CHUNK_CONTEXT_MAX_TOKENS` (300) tokens: the
+  frontmatter `description:` scalar when present, else the leading prose with frontmatter and
+  heading lines removed and whitespace normalized, else the title.
+
+The stored `content_hash` is the SHA-256 hex digest of the composed chunk text including the
+header; `token_count` is `countTokens` of the composed chunk and therefore includes the header
+(the chunker's 1024-token accounting refers to the SECTION BODY, not to the stored row);
+`chunker_strategy` stays `"sentence"`. Rows are written one statement per row with
 `on conflict (document_id, chunk_index) do update`, so re-ingesting the same source rewrites its
 rows in place and never duplicates them. `embedding` is written `NULL`: the host path stores no
 vector, so vector readers (`where embedding is not null`) keep their current view. A body that is
 empty or whitespace-only yields no chunks, and a compile with no chunks writes no document row.
 
+**Rollout — stored chunks are not re-chunked by a compile.** `mode=all` re-extracts the STORED
+chunks and does NOT re-chunk, so documents ingested before this chunk content landed keep their
+header-less rows and their old `content_hash` values until they are re-ingested (or replaced
+through `replace_document` / `PUT /stacks/:stackId/documents/:documentId`). The ERP prod document
+(8 stored chunks) requires re-ingest or backfill; no backfill tool was built.
+
 A document ingested BEFORE this write existed holds no `document_chunks` rows; the two compile
 routes heal it lazily (`readForCompileWithHeal`, backed by `planChunkHeal` and `writeChunkHeal`, in
 `packages/llmwiki-kg/ts/src/routes/ingest/heal-chunks.ts`; see §6.2 and §6.4). The heal is not a second ingest writer: it reads the document's live
 `wiki.source_documents` row joined on `storage_path = source_identity` (same `stack_id`, live rows
-only, no hash match), re-chunks the recovered body with the same host chunker, writes `embedding`
-NULL and calls no provider.
+only, no hash match), composes the recovered body through the same `composeSectionChunks` entry
+with `wiki.source_documents.title` as the `document:` title, writes the composed `content_hash`
+and `token_count` with `embedding` NULL, and calls no provider.
 
 `source_hash` is a **content-derived column, not the identity**, and its preimage still differs
 between the producers that write it: the compiler hashes `source | NUL | body`, while upload (§6) and
@@ -1957,7 +1983,14 @@ In `changed` mode the route consults the document compile ledger (`public.kg_doc
 the L2 chunk extraction cache (`public.chunk_extractions`, keyed by `(stack_id, content_hash,
 model_version, prompt_version, ontology_version)`): a ledger row keyed by `(stack_id, document_id,
 model_version, prompt_version, ontology_version)` whose `chunks_hash` equals the SHA-256 of the
-document's ordered `document_chunks.content_hash` values marks the document unchanged. An
+document's ordered `document_chunks.content_hash` values marks the document unchanged. Every
+`content_hash` is the SHA-256 of the composed chunk text including the `document:`/`section:`/
+`context:` header (§5.1.2), so changing the document title, a heading path or the preamble moves
+the L2 key and `chunks_hash`, invalidating the L1 ledger row and the L2 lookups in `mode=changed`
+(explicit `mode=all` ignores both caches). No `prompt_version`
+bump is involved and the L2 key shape is unchanged: the extraction prompt framing is unchanged
+(`PROMPT_CHUNK_METADATA_TEMPLATE = "stack_name: {stack_name}\n\n{chunk_content}"`, no
+`chunk_index`, `prompt_version` prefix stays `prompt-v2:`). An
 L1-unchanged document skips description synthesis and semantic assessment (existing findings
 persist); when every chunk also has a usable cached raw answer it skips extraction too (zero
 provider calls), re-folds the cached raw answers through the same parse/admission branch with the
@@ -1982,6 +2015,12 @@ provider calls and records its ledger row only when the compile was not withheld
 reads nor writes either cache and reports `reused_chunks: 0` with `extracted_chunks = chunks_read`;
 compile routes never call `chunkAndEmbed`, so there is no embedding pass to skip.
 
+**Rollout — `mode=all` re-extracts STORED chunks and does NOT re-chunk.** A compile never invokes
+the chunker, so a document whose chunks were stored before the section-context header landed keeps
+its header-less rows and old `content_hash` values in both modes. It requires re-ingest or
+`replace_document` / `PUT /stacks/:stackId/documents/:documentId`; the ERP prod document
+(8 stored chunks) requires re-ingest or backfill, and no backfill tool was built.
+
 **Document compile lock.** A real run (not `?dry_run=true`) takes the document's compile lock
 through the shared non-blocking advisory-lock module (`core/compile-lock.ts`; `compileDocument`,
 `compile.ts:727-749`) **before** its read stage, so a key already held answers `409`
@@ -1998,9 +2037,13 @@ is the identity pair the API already publishes — `stack_documents.storage_path
 wiki.source_documents.source_identity` for the same `stack_id`, with LIVE rows on both sides
 (`forgotten_at is null`, `superseded_at is null`, `retracted_at is null`) and never a hash match.
 The seed text is the corpus row's full markdown with `buildDocument`'s leading frontmatter block and
-its trailing newline stripped, which recovers the body the host ingest chunked; it is re-chunked
-deterministically with the AUTHORITATIVE host chunker (`splitText` defaults, `countTokens`, SHA-256
-hex per chunk, `chunker_strategy: "sentence"`), written with `embedding` NULL and `on conflict
+its trailing newline stripped, which recovers the body the host ingest chunked; it is composed
+deterministically through the same `composeSectionChunks` entry (§5.1.2), with
+`wiki.source_documents.title` as the `document:` title — ATX heading sections, the 1024/200
+sentence chunker inside each section body, and the bounded header prepended before hashing — so
+the stored `content_hash` is the SHA-256 hex of the composed chunk text including the header,
+`token_count` counts the composed chunk (header included; the 1024-token accounting refers to the
+section body), and `chunker_strategy: "sentence"`; written with `embedding` NULL and `on conflict
 (document_id, chunk_index) do update`. The heal calls no embedding or extraction provider and costs
 no request.
 
@@ -2372,7 +2415,10 @@ member even on a deployment whose engine is configured and reachable.
    classes (`truncated` / `original_length` by the upload route's own UTF-8 rule).
 2. The new bytes are re-chunked in place through the ingest path: `document_chunks` is upserted by
    `(document_id, chunk_index)`, every surplus row with `chunk_index >= N` is deleted, and the
-   source's `wiki.kg_extracted_chunks` ledger marks are forgotten.
+   source's `wiki.kg_extracted_chunks` ledger marks are forgotten. The replacement composes its
+   chunks through the same `composeSectionChunks` entry (§5.1.2) with the document's stored
+   `filename` as the `document:` title — the request's `filename` is extension classification
+   only and never rewrites the stored one — so each stored `content_hash` covers the header.
 3. The new content is extracted and its entities/relationships are declared through the same
    consolidation passes a compile writes with (`classification_state: pending`; a later compile
    classifies them — a replacement runs no classifier, no contradiction assessment and no audit
@@ -2435,9 +2481,13 @@ one that declared none).
 §6.2 documents (`readForCompileWithHeal`, built on `planChunkHeal` and `writeChunkHeal`): a live document whose chunk
 rows are missing is re-populated from its live `wiki.source_documents` row (join
 `stack_id` + `source_identity = stack_documents.storage_path`, live rows only, never a hash match)
-with the authoritative host chunker (`splitText` defaults, `countTokens`, SHA-256 hex,
-`chunker_strategy: "sentence"`), `embedding` NULL, `on conflict (document_id, chunk_index) do
-update`. No provider is called and no request is billed; a deployment without the wiki schema
+through the same `composeSectionChunks` entry (§5.1.2) with `wiki.source_documents.title` as the
+`document:` title — ATX heading sections, the 1024/200 sentence chunker inside each section body,
+and the bounded header prepended before hashing — so `content_hash` is the SHA-256 hex of the
+composed chunk text including the header, `token_count` includes the header (the 1024-token
+accounting refers to the section body), and `chunker_strategy` is `"sentence"`; rows are written
+with `embedding` NULL and `on conflict (document_id, chunk_index) do update`. No provider is
+called and no request is billed; a deployment without the wiki schema
 (`42P01`) is treated as no source match. When the heal writes rows the compile continues on them
 and, if all else is well, reports the document `compiled`; when no live corpus row matches or the
 recovered body yields no chunk, the entry stays `skipped` with `reason: "no_chunks"`. A second run
@@ -2498,7 +2548,8 @@ written):
   `"unchanged"` appears only in `mode=changed` (the default): the document compile ledger
   (`public.kg_document_compiles`) holds a row for the same `(stack_id, document_id, model_version,
   prompt_version, ontology_version)` with the same `chunks_hash` (SHA-256 over the ordered
-  `document_chunks.content_hash` values), and every chunk has a usable raw answer in
+  `document_chunks.content_hash` values, each the SHA-256 of the composed chunk text including
+  the `document:`/`section:`/`context:` header, §5.1.2), and every chunk has a usable raw answer in
   `public.chunk_extractions`; extraction and description synthesis are skipped (zero provider
   calls), the cached answers are re-folded through the same parse/fold, consolidation/verdict/audit
   still run with cached raw extractions re-folded and replayed through consolidation idempotently
@@ -2512,15 +2563,19 @@ written):
   temperature, the effective `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT`, and the resolved OpenRouter
   provider block — `null` off an `openrouter.ai` endpoint, so raw `LLMWIKI_OPENROUTER_*` values on
   another host are inert) and the resolved ontology projection; changing any of them, or any
-  chunk's content hash, is a cache miss that re-extracts. The extraction prompt carries the Stack
-  name and chunk body only — the chunk index is not in the prompt, so identical bytes at any
-  position render one prompt and one `prompt_version`, and re-folded cached answers are attributed
-  to the current chunk index. Deliberately excluded because none alters
+  chunk's content hash (which includes the header), is a cache miss that re-extracts. The
+  extraction prompt framing is unchanged — `PROMPT_CHUNK_METADATA_TEMPLATE = "stack_name: {stack_name}\n\n{chunk_content}"` — and carries the Stack name and the stored chunk content only
+  (the header plus the section body); the chunk index is not in the prompt, so identical chunk
+  bytes at any position render one prompt and one `prompt_version` (prefix `prompt-v2:`), and
+  re-folded cached answers are attributed to the current chunk index. Deliberately excluded
+  because none alters
   a produced extraction: `TRANSIENT_ATTEMPTS` (retries resend byte-identical payloads),
   `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS` (a pre-request refusal brake), the endpoint URL and
   credentials, hard-coded request literals, and `response_format` (absent from the request). The
   skipped document keeps the graph rows its previous
-  compile wrote; explicit `mode=all` neither reads nor writes the ledger or the chunk extraction cache.
+  compile wrote; explicit `mode=all` neither reads nor writes the ledger or the chunk extraction cache
+  and, as §6.2 states, re-extracts the STORED chunks without re-chunking — a document stored
+  before the section-context header needs re-ingest or `replace_document`.
 - `totals` keeps exactly `documents`, `compiled`, `skipped`, `failed`, `findingsCreated`,
   `durationMs`, `reusedChunks`, `extractedChunks` and `skippedDocuments`, all present in every
   mode (`0` in explicit `mode=all` and on an empty Stack). `totals.skipped` stays the total across every
