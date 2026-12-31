@@ -12,7 +12,8 @@
 import { createHash } from "node:crypto";
 
 import { embedQuery as embedQueryVector, embedTexts } from "./llm_clients.js";
-import { splitText } from "./chunking.js";
+import { composeSectionChunks } from "./section-chunking.js";
+import type { ChunkContext } from "./section-chunking.js";
 import { countTokens } from "./tokenizer.js";
 import type { ChunkResult } from "./extraction-types.js";
 
@@ -28,26 +29,24 @@ import type { ChunkResult } from "./extraction-types.js";
  * whitespace-only file free, and is why the oracle answers such a document with
  * `chunks_created: 0` and every extraction count at zero.
  *
- * `content_hash` is the hex SHA-256 of the chunk text, matching
- * `hashlib.sha256(content.encode("utf-8")).hexdigest()`.
+ * The chunk context is REQUIRED so no caller can silently emit header-less
+ * chunks: every chunk content is `document:`/`section:`/`context:` header plus
+ * the section body, composed before hashing and embedding.
+ *
+ * `content_hash` is the hex SHA-256 of the composed chunk text (header
+ * included), matching `hashlib.sha256(content.encode("utf-8")).hexdigest()`.
  */
 export async function chunkAndEmbed(
   text: string,
   stackId: string,
   documentId: string,
+  context: ChunkContext,
 ): Promise<ChunkResult[]> {
   if (text.trim() === "") {
     return [];
   }
 
-  const texts = splitText(text);
-  if (texts.length === 0) {
-    return [];
-  }
-
-  // `split_text("")` only happens for empty input, already excluded above; a
-  // defensive filter keeps a lone empty chunk from being embedded and stored.
-  const embeddable = texts.filter((chunk) => chunk !== "");
+  const embeddable = composeSectionChunks(text, context);
   if (embeddable.length === 0) {
     return [];
   }

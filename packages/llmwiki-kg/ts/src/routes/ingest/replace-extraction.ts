@@ -67,6 +67,8 @@ export interface ReplacementExtraction {
 export interface ReplacementSource {
   readonly stackId: string;
   readonly documentId: string;
+  /** The document's stored filename, carried on the chunk header's `document:` line. */
+  readonly filename: string;
   readonly text: string;
   readonly stackName: string;
   /** The Stack's stored `ontology` column, or `null`; resolved to the default by the extractor. */
@@ -82,7 +84,9 @@ export interface ReplacementSource {
 export async function extractReplacement(
   source: ReplacementSource,
 ): Promise<ReplacementExtraction> {
-  const chunks = await chunkAndEmbed(source.text, source.stackId, source.documentId);
+  const chunks = await chunkAndEmbed(source.text, source.stackId, source.documentId, {
+    title: source.filename,
+  });
   const extracted = await extractGraphFromChunks(
     chunks,
     source.stackName,

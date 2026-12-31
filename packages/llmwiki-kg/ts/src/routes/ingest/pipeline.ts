@@ -75,6 +75,12 @@ import { stackTotals } from "./stack-totals.js";
 
 export type { TransactionRunner } from "./compile-chunks.js";
 
+/** The document text and the title the chunk header carries. */
+interface LoadedSource {
+  readonly loaded: LoadedText;
+  readonly filename: string;
+}
+
 /**
  * The read stage: the document row and the text on disk.
  *
@@ -86,19 +92,21 @@ export type { TransactionRunner } from "./compile-chunks.js";
  * @param tx - The transaction the runner opened.
  * @param params - The validated ingest request.
  * @param res - Response, used for the not-found and unreadable-file answers.
- * @returns The text phase two after this one will extract from, or `undefined`.
+ * @returns The text and title phase two will chunk from, or `undefined`.
  */
 async function loadDocumentText(
   tx: Database,
   params: IngestParams,
   res: Response,
-): Promise<LoadedText | undefined> {
+): Promise<LoadedSource | undefined> {
   const document = await findDocument(tx, params.stackId, params.docId);
   if (document === undefined) {
     sendDocumentNotFound(res, params);
     return undefined;
   }
-  return readDocumentText(res, document);
+  const loaded = await readDocumentText(res, document);
+  if (loaded === undefined) return undefined;
+  return { loaded, filename: document.filename };
 }
 
 /**
@@ -168,11 +176,13 @@ export async function ingestDocument(
     return;
   }
   // 1. READ: the document and its text. No provider call, nothing written.
-  const loaded = await run((tx) => loadDocumentText(tx, params, res));
-  if (loaded === undefined) return;
+  const source = await run((tx) => loadDocumentText(tx, params, res));
+  if (source === undefined) return;
   // 2. PROVIDER STAGE: chunk and embed. No transaction is open here.
-  const chunks = await chunkAndEmbed(loaded.text, params.stackId, params.docId);
+  const chunks = await chunkAndEmbed(source.loaded.text, params.stackId, params.docId, {
+    title: source.filename,
+  });
   // 3. WRITE: the chunk rows and the payload. The COMMIT lands before the answer.
-  const payload = await run((tx) => storeChunksAndReport(tx, params, loaded, chunks));
+  const payload = await run((tx) => storeChunksAndReport(tx, params, source.loaded, chunks));
   res.status(200).json(payload);
 }

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { setToolResponse } from "../../core/extraction-harness.js";
 import { computeSha256 } from "../../core/files.js";
+import { composeSectionChunks } from "../../core/section-chunking.js";
 import {
   insertStack,
   skipReason,
@@ -65,8 +66,10 @@ it.skipIf(skipReason !== false)("keeps the PUT 200 body, the same-hash no-op and
     wikiSourceUpdated: false,
     wikiSource: "not_linked",
   });
+  const chunks = composeSectionChunks(NEW_BODY, { title: "notes.txt" });
+  expect(chunks).toHaveLength(1);
   expect(await chunkRows(stackId, target.id)).toEqual([
-    { chunk_index: 0, content: "the replacement body" },
+    { chunk_index: 0, content: chunks[0] ?? "" },
   ]);
   const noop = await putFile(app, stackId, target.id, NEW_BODY, "notes.txt");
   expect(noop.status).toBe(200);

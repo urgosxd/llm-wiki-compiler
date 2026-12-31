@@ -8,9 +8,10 @@
  *
  * The vendored HTTP route's rows are allowed to carry embeddings; the host writes `embedding` NULL
  * by decision (no embedding-space change). So parity is pinned on the columns the host does write —
- * `(chunk_index, content, content_hash, token_count, chunker_strategy)` — against the SAME chunker
- * the host extraction uses: `splitText` over the ingested body, `countTokens` per chunk, a SHA-256
- * hex of the UTF-8 chunk text and strategy `"sentence"`. A different algorithm would fail it.
+ * `(chunk_index, content, content_hash, token_count, chunker_strategy)` — against the SAME composer
+ * the host extraction uses: `composeSectionChunks` over the ingested body with the document title
+ * (`titleFromFilename`), `countTokens` per chunk, a SHA-256 hex of the UTF-8 chunk text and strategy
+ * `"sentence"`. A different algorithm would fail it.
  *
  * ## Why the real host wire and not a unit double
  *
@@ -36,7 +37,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { sql } from "drizzle-orm";
-import { splitText } from "@repo/kg";
+import { composeSectionChunks } from "@repo/kg";
 import { countTokens } from "../../../llmwiki-kg/ts/src/core/tokenizer.js";
 import { withDatabase } from "./retraction-harness.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
@@ -146,7 +147,7 @@ async function assertLongBodyParity(): Promise<void> {
   const world = await bootLongBodyWorld("host-chunks-parity-");
   const documentId = await onlyDocumentId(world);
   const rows = await chunkRowsOf(world.stackId);
-  const expected = splitText(LONG_BODY).filter((chunk) => chunk !== "");
+  const expected = composeSectionChunks(LONG_BODY, { title: "long" });
   expect(expected.length).toBeGreaterThan(1);
   expect(rows.map((row) => ({
     documentId: row.documentId,
@@ -187,15 +188,18 @@ async function assertSingleChunkRow(): Promise<void> {
   );
   const documentId = await onlyDocumentId(world);
   const rows = await chunkRowsOf(world.stackId);
+  const expected = composeSectionChunks(SINGLE_BODY, { title: "hello" });
+  expect(expected).toHaveLength(1);
+  const content = expected[0] ?? "";
   expect(documentId).toMatch(/^[0-9a-f-]{36}$/);
   expect(rows).toEqual([{
     id: rows[0]?.id ?? "",
     documentId,
     stackId: world.stackId,
     chunkIndex: 0,
-    content: SINGLE_BODY,
-    contentHash: createHash("sha256").update(SINGLE_BODY, "utf8").digest("hex"),
-    tokenCount: countTokens(SINGLE_BODY),
+    content,
+    contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
+    tokenCount: countTokens(content),
     embedding: null,
     chunkerStrategy: "sentence",
   }]);
@@ -208,8 +212,8 @@ async function assertEditedReingest(): Promise<void> {
   await writeFile(world.source, EDITED_BODY, "utf-8");
   expectCleanReingest(await reingest(world));
   const after = await chunkRowsOf(world.stackId);
-  const expected = splitText(EDITED_BODY).filter((chunk) => chunk !== "");
-  expect(expected.length).toBe(splitText(LONG_BODY).filter((chunk) => chunk !== "").length);
+  const expected = composeSectionChunks(EDITED_BODY, { title: "long" });
+  expect(expected.length).toBe(composeSectionChunks(LONG_BODY, { title: "long" }).length);
   expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
   expect(after.map((row) => row.content)).toEqual(expected);
   expect(after.map((row) => row.contentHash)).toEqual(

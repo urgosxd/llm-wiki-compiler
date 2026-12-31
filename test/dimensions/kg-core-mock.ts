@@ -69,12 +69,13 @@ export function prepareCoreExports(core: CoreModule, databaseUrl: string) {
     findExtractionCredentialProblem: core.findExtractionCredentialProblem,
     prepareChatBackend: core.prepareChatBackend,
     withChatBackend: core.withChatBackend,
-    // The CHUNKER, forwarded REAL for a reason of its own: `prepare` counts chunks with
-    // it before any provider call — the request cap and the detect-only report both read
-    // that count — so a stub here would let a suite's count disagree with the paid path's
-    // boundaries. Re-exporting it here repairs every factory that spreads this helper at
-    // once, instead of four copies of the same line drifting apart.
+    // The CHUNKER and its section composer, forwarded REAL for a reason of their own:
+    // `prepare` counts chunks with them before any provider call — the request cap and the
+    // detect-only report both read that count — so a stub here would let a suite's count
+    // disagree with the paid path's boundaries. Re-exporting them here repairs every factory
+    // that spreads this helper at once, instead of four copies of the same line drifting apart.
     splitText: core.splitText,
+    composeSectionChunks: core.composeSectionChunks,
     // The block-entity writer the `kg` dimension's compile calls (phase 3, T3). Forwarded for the same
     // reason as the two readers above: the adapter reaches it through the BARREL, so a factory that
     // omitted it would answer `undefined` at ACCESS time rather than fail at the type level.

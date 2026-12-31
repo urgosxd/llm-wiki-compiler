@@ -34,8 +34,9 @@
  * ## The chunker is the host's, the embedding is NULL
  *
  * The rows a heal writes are the ones `chunkAndEmbed` computes before it embeds:
- * `splitText` at its default budget and overlap, `content_hash` = hex SHA-256 of the UTF-8
- * chunk text, `token_count` = `countTokens` of the chunk, `chunker_strategy` = `"sentence"`.
+ * `composeSectionChunks` (ATX sections, 1024/200 inside each, header prepended with the
+ * `source_documents.title`), `content_hash` = hex SHA-256 of the UTF-8 chunk text (header
+ * included), `token_count` = `countTokens` of the chunk, `chunker_strategy` = `"sentence"`.
  * The heal NEVER calls `chunkAndEmbed` — that would embed and cost a provider request. The
  * `embedding` column is written NULL, the same value the host ingest writes, so no embedding
  * space changes.
@@ -52,7 +53,7 @@ import { createHash } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 
-import { splitText } from "../../core/chunking.js";
+import { composeSectionChunks } from "../../core/section-chunking.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import { countTokens } from "../../core/tokenizer.js";
 import type { Database } from "../../db.js";
@@ -143,8 +144,14 @@ async function storagePathOf(
   return rows[0]?.storage_path;
 }
 
+/** The live corpus row's content and title, as the heal's header needs them. */
+type CorpusSource = {
+  readonly content: string;
+  readonly title: string;
+};
+
 /**
- * The full markdown of the live wiki corpus row matching one identity, or `undefined`.
+ * The full markdown and title of the live wiki corpus row matching one identity, or `undefined`.
  *
  * Runs under a savepoint because a deployment provisioned from the KG-only schema has no wiki
  * corpus at all: Postgres answers `42P01` and aborts the transaction the caller still needs.
@@ -152,23 +159,23 @@ async function storagePathOf(
  * @param tx - The caller's transaction, tenant already bound.
  * @param stackId - The Stack that owns both rows.
  * @param sourceIdentity - The document's `storage_path`.
- * @returns The corpus content, or `undefined` when no live row matches.
+ * @returns The corpus content and title, or `undefined` when no live row matches.
  */
 async function wikiContentOf(
   tx: Database,
   stackId: string,
   sourceIdentity: string,
-): Promise<string | undefined> {
+): Promise<CorpusSource | undefined> {
   await tx.execute(sql.raw(`savepoint ${CORPUS_SAVEPOINT}`));
   try {
-    const rows = await tx.execute<{ content: string }>(sql`
-      select content from wiki.source_documents
+    const rows = await tx.execute<CorpusSource>(sql`
+      select content, title from wiki.source_documents
       where stack_id = ${stackId} and source_identity = ${sourceIdentity}
         and retracted_at is null
       limit 1
     `);
     await tx.execute(sql.raw(`release savepoint ${CORPUS_SAVEPOINT}`));
-    return rows[0]?.content;
+    return rows[0];
   } catch (error) {
     if (sqlStateOf(error) !== UNDEFINED_TABLE) throw error;
     await tx.execute(sql.raw(`rollback to savepoint ${CORPUS_SAVEPOINT}`));
@@ -177,20 +184,19 @@ async function wikiContentOf(
 }
 
 /**
- * The chunk rows one body yields, with the host chunker's own values and no vector.
+ * The chunk rows one body yields, composed exactly as the host chunker does and with no vector.
  *
  * @param body - The document body, as the host ingest chunked it.
+ * @param title - The document title carried in the chunk header.
  * @returns The chunks a heal would write, in `chunk_index` order.
  */
-function chunksOf(body: string): readonly HealChunk[] {
-  return splitText(body)
-    .filter((content) => content !== "")
-    .map((content, index) => ({
-      index,
-      content,
-      contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
-      tokenCount: countTokens(content),
-    }));
+function chunksOf(body: string, title: string): readonly HealChunk[] {
+  return composeSectionChunks(body, { title }).map((content, index) => ({
+    index,
+    content,
+    contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
+    tokenCount: countTokens(content),
+  }));
 }
 
 /**
@@ -247,9 +253,9 @@ export async function planChunkHeal(
   await bindCallerStack(tx, stackId, null);
   const storagePath = await storagePathOf(tx, stackId, documentId);
   if (storagePath === undefined) return { kind: "unavailable" };
-  const document = await wikiContentOf(tx, stackId, storagePath);
-  if (document === undefined) return { kind: "unavailable" };
-  const chunks = chunksOf(sourceBodyOf(document));
+  const source = await wikiContentOf(tx, stackId, storagePath);
+  if (source === undefined) return { kind: "unavailable" };
+  const chunks = chunksOf(sourceBodyOf(source.content), source.title);
   if (chunks.length === 0) return { kind: "unavailable" };
   return { kind: "plan", chunks };
 }

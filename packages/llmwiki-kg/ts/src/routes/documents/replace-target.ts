@@ -62,6 +62,8 @@ export interface ReplacementTarget {
   readonly documentId: string;
   /** The path the document already stores its bytes at; never recomposed. */
   readonly storagePath: string;
+  /** The stored filename, the chunk header's `document:` value. */
+  readonly filename: string;
   /** The Stack's name, the extraction prompt's input. */
   readonly stackName: string;
   /** The Stack's declared ontology column, resolved by the extraction stage. */
@@ -84,6 +86,7 @@ export type TargetResolution =
 type TargetRow = {
   readonly id: string;
   readonly stack_id: string;
+  readonly filename: string;
   readonly storage_path: string;
   readonly source_hash: string;
   readonly forgotten: boolean;
@@ -122,7 +125,7 @@ async function targetRow(
   documentId: string,
 ): Promise<TargetRow | undefined> {
   const rows = await tx.execute<TargetRow>(sql`
-    select sd.id, sd.stack_id, sd.storage_path, sd.source_hash,
+    select sd.id, sd.stack_id, sd.filename, sd.storage_path, sd.source_hash,
            (sd.forgotten_at is not null) as forgotten,
            (sd.superseded_at is not null) as superseded,
            s.name as stack_name, s.ontology as stack_ontology
@@ -232,6 +235,7 @@ function replacementTarget(
     stackId: row.stack_id,
     documentId: row.id,
     storagePath: row.storage_path,
+    filename: row.filename,
     stackName: row.stack_name,
     ontology: row.stack_ontology,
     sourceHash,

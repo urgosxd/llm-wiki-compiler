@@ -16,6 +16,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { computeSha256 } from "../../core/files.js";
 import { setToolResponse } from "../../core/extraction-harness.js";
+import { composeSectionChunks } from "../../core/section-chunking.js";
 import {
   insertStack,
   skipReason,
@@ -52,13 +53,14 @@ interface Uploaded {
   readonly stackId: string;
   readonly id: string;
   readonly storagePath: string;
+  readonly filename: string;
 }
 
 /** A Stack with one uploaded document whose filename carries the given stored extension. */
 async function uploadedDoc(app: Express, filename: string): Promise<Uploaded> {
   const stackId = await insertStack(uniqueDomain("ext"));
   const uploaded = await uploadVia(app, stackId, ORIGINAL_BODY, filename);
-  return { stackId, ...uploaded };
+  return { stackId, filename, ...uploaded };
 }
 
 /** Asserts one accepted replacement's observable effects, with the storage path kept identical. */
@@ -81,8 +83,11 @@ async function expectAccepted(
   });
   const row = await documentRow(target.stackId, target.id);
   expect(row?.["storage_path"]).toBe(target.storagePath);
+  expect(row?.["filename"]).toBe(target.filename);
+  const chunks = composeSectionChunks(body, { title: target.filename });
+  expect(chunks).toHaveLength(1);
   expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: body.trim() },
+    { chunk_index: 0, content: chunks[0] ?? "" },
   ]);
   expect(await fileHash(target.storagePath)).toBe(computeSha256(Buffer.from(body)));
 }

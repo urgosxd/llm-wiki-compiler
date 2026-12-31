@@ -19,6 +19,7 @@
 
 export {
   splitText,
+  composeSectionChunks,
   chunkAndEmbed,
   extractGraphFromChunks,
   DEFAULT_CHUNK_SIZE,

@@ -27,6 +27,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { embeddingCalls, installFetchStub, setToolResponse, toolCalls, uninstallFetchStub } from "../../core/extraction-harness.js";
 import { computeSha256 } from "../../core/files.js";
+import { composeSectionChunks } from "../../core/section-chunking.js";
 import { createTransactionRunner } from "../../db.js";
 import type { Database } from "../../db.js";
 import { createDocumentsRouter } from "../documents.js";
@@ -249,8 +250,14 @@ async function expectUpdated(app: Express, doc: SourceDoc, body: string, filenam
     wikiSourceUpdated: true,
     wikiSource: "updated",
   });
-  expect((await documentRow(doc.stackId, doc.id))?.["storage_path"]).toBe(doc.storagePath);
-  expect(await chunkRows(doc.stackId, doc.id)).toEqual([{ chunk_index: 0, content: body.trim() }]);
+  const row = await documentRow(doc.stackId, doc.id);
+  expect(row?.["storage_path"]).toBe(doc.storagePath);
+  expect(row?.["filename"]).toBe("Guide");
+  const chunks = composeSectionChunks(body, { title: "Guide" });
+  expect(chunks).toHaveLength(1);
+  expect(await chunkRows(doc.stackId, doc.id)).toEqual([
+    { chunk_index: 0, content: chunks[0] ?? "" },
+  ]);
   expect(await pathExists(doc.storagePath)).toBe(false);
   await expectWikiUpdated(doc, body);
   return res;

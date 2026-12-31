@@ -77,6 +77,7 @@ export function queryValue(req: Request, key: string): unknown {
 export type DocumentRow = {
   id: string;
   stack_id: string;
+  filename: string;
   storage_path: string;
   stack_name: string;
   stack_synthesize_default: boolean;
@@ -234,7 +235,7 @@ export async function findDocument(
 ): Promise<DocumentRow | undefined> {
   await bindCallerStack(tx, stackId, null);
   const rows = await tx.execute<DocumentRow>(sql`
-    select sd.id, sd.stack_id, sd.storage_path,
+    select sd.id, sd.stack_id, sd.filename, sd.storage_path,
            s.name as stack_name,
            s.synthesize_descriptions as stack_synthesize_default,
            s.ontology as stack_ontology,

@@ -25,8 +25,8 @@
  * for free, so BOTH doors are there and both are before the first request:
  *
  * - a detect-only run (`KgDimensionOptions.dryRun`) computes the chunk count with the
- *   chunker ALONE — the same `splitText` call `chunkAndEmbed` makes internally — and
- *   returns a handle carrying what it WOULD have sent. It never reaches `embedTexts` and
+ *   section composer ALONE — the same `composeSectionChunks` call `chunkAndEmbed` makes
+ *   internally — and returns a handle carrying what it WOULD have sent. It never reaches `embedTexts` and
  *   never reaches the extraction model. `commit` needs no knowledge of it: the handle
  *   holds no chunks, so its existing empty-write branch is the right outcome, and the
  *   summary it renders carries the report.
@@ -79,6 +79,7 @@ import { defaultOntology, loadStoredOntology, withProsePass } from "@repo/kg";
 import {
   admittedExtraction,
   chunkAndEmbed,
+  composeSectionChunks,
   ConfigValidationError,
   configuresOwnChatBackend,
   configuresOwnEmbeddingBackend,
@@ -100,7 +101,6 @@ import {
   readFindingsOnTransaction,
   readStackOntology,
   refusalForFindings,
-  splitText,
   withChatBackend,
   withDefaultVocabulary,
   withEmbeddingBackend,
@@ -474,22 +474,23 @@ async function resolveOntology(options: KgDimensionOptions): Promise<{ ontology:
 /**
  * How many chunks the chunker would produce for `body`, without embedding anything.
  *
- * The SAME three steps `chunkAndEmbed` takes before it calls `embedTexts`: a blank body
- * yields nothing, the text is split with `splitText` at the chunker's default size and
- * overlap, and the empty piece a blank split can leave is dropped. Boundaries are
- * therefore byte-identical to the paid path's, which S2 requires, and the cost is a
- * tokenisation pass instead of a provider request.
+ * The SAME composition `chunkAndEmbed` performs before it calls `embedTexts`: a blank
+ * body yields nothing, the text is split by ATX sections with the header prepended per
+ * chunk (title and bounded preamble included). Boundaries and counts are therefore
+ * byte-identical to the paid path's, which S2 requires, and the cost is a tokenisation
+ * pass instead of a provider request.
  *
- * On the real path this runs IN ADDITION to `chunkAndEmbed`'s own split. That second pass
- * is the price of refusing a cap breach before the embedding batch has been paid for, and
- * it is CPU only: it performs no network call and reads no credential.
+ * On the real path this runs IN ADDITION to `chunkAndEmbed`'s own composition. That second
+ * pass is the price of refusing a cap breach before the embedding batch has been paid for,
+ * and it is CPU only: it performs no network call and reads no credential.
  *
  * @param body - Document body, exactly as `chunkAndEmbed` receives it.
+ * @param title - Document title carried in the chunk header, as the paid path receives it.
  * @returns The number of chunks `chunkAndEmbed` would return rows for; `0` for a blank body.
  */
-function chunkCountFor(body: string): number {
+function chunkCountFor(body: string, title: string): number {
   if (body.trim() === "") return 0;
-  return splitText(body).filter((chunk) => chunk !== "").length;
+  return composeSectionChunks(body, { title }).length;
 }
 
 /**
@@ -515,7 +516,7 @@ function beforeProviderSpend(
   // `@repo/foundation`, the bottom layer, which may not name the KG core this class comes
   // from — so the adapter that already knows the class raises it.
   if (capRun.kind === "invalid") throw new ConfigValidationError(capRun.problem);
-  const plannedChunks = chunkCountFor(input.body);
+  const plannedChunks = chunkCountFor(input.body, input.title);
   assertWithinExtractionRequestCap(plannedChunks, capRun.cap);
   if (options.dryRun !== true) return undefined;
   return {
@@ -1049,7 +1050,7 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       // credential and model of the requests chunking makes, and is cleared
       // again even when embedding fails.
       const chunks = await withEmbeddingBackend(backends.embedding.backend, () =>
-        chunkAndEmbed(input.body, options.stackId, chunkLabel),
+        chunkAndEmbed(input.body, options.stackId, chunkLabel, { title: input.title }),
       );
       // THE SKIP. Chunks this source was already extracted for are not sent again, and the
       // read happens strictly BEFORE the extraction call: a ledger read after the spend

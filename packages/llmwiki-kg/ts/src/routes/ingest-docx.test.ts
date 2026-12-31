@@ -40,6 +40,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakeVector } from "../core/extraction-harness.js";
 import { retrieveRelevantChunks } from "../core/retrieval.js";
+import { composeSectionChunks } from "../core/section-chunking.js";
 import { RESPONSE_KEYS, createDocument, createStack, database, ingestUrl, skipReason, storedChunks, useDomainPrefix, useIngestSuite } from "./ingest-harness.js";
 
 // This file owns its own domain namespace: the split suites run in parallel
@@ -87,7 +88,8 @@ async function ingestSource(app: Express, source: string | Uint8Array, filename:
   const documentId = await createDocument(stackId, source, filename);
   const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
   const chunks = await database().transaction((tx) => storedChunks(tx, stackId, documentId));
-  return { stackId, documentId, response, text: chunks.map((chunk) => chunk.content).join("\n") };
+  const contents = chunks.map((chunk) => chunk.content);
+  return { stackId, documentId, response, contents, text: contents.join("\n") };
 }
 
 // One setup for every case in this file: the suite shares it, so it lives in the harness
@@ -155,30 +157,28 @@ describe.skipIf(skipReason !== false)("ingest a docx: the same flow as the equiv
 
     expect(docx.response.body.chunks_created).toBeGreaterThanOrEqual(1);
     expect(markdown.response.body.chunks_created).toBeGreaterThanOrEqual(1);
-
-    // MEASURED, both sides: one chunk each. The document block — heading, paragraph and
-    // the three bullets — is the SAME five lines in the SAME order, which is what "the
-    // flow is the same" means here, stated as bytes rather than argued.
-    const shared = [
-      "# Quarterly Report",
-      "Revenue grew across every region this quarter.",
-      "- North region up",
-      "- South region flat",
-      "- West region down",
-    ];
-    const docxLines = lines(docx.text);
-    const mdLines = lines(markdown.text);
     expect(docx.response.body.chunks_created).toBe(markdown.response.body.chunks_created);
-    expect(docxLines.slice(0, shared.length)).toEqual(shared);
-    expect(mdLines.slice(0, shared.length)).toEqual(shared);
+
+    // MEASURED, both sides: one chunk each, header included. The composed chunk carries
+    // `document: <filename>`, the heading path and the bounded context line; the document
+    // block and table below it are the same lines in the same order for both sources.
+    const expectedDocx = composeSectionChunks(MD_SOURCE, { title: "structure.docx" });
+    const expectedMarkdown = composeSectionChunks(MD_SOURCE, { title: "quarterly.md" });
+    expect(expectedDocx).toHaveLength(1);
+    expect(expectedMarkdown).toHaveLength(1);
+    expect(docx.contents).toHaveLength(1);
+    expect(markdown.contents).toHaveLength(1);
+    expect(markdown.contents).toEqual(expectedMarkdown);
+    const docxLines = lines(docx.contents[0] ?? "");
+    const mdLines = lines(markdown.contents[0] ?? "");
+    expect(docxLines).toEqual(lines(expectedDocx[0] ?? ""));
 
     // The table region, asserted as bytes: the `.md` keeps the hand-written GFM table and the
     // converter emits the same three lines — first row promoted to the header and rendered once,
     // because Word marks no header row.
-    const tableHead = "| Region | Growth |";
-    const tableRule = "| --- | --- |";
-    expect(mdLines.slice(shared.length)).toEqual([tableHead, tableRule, "| North | 12% |"]);
-    expect(docxLines.slice(shared.length)).toEqual([tableHead, tableRule, "| North | 12% |"]);
+    const tableLines = ["| Region | Growth |", "| --- | --- |", "| North | 12% |"];
+    expect(mdLines.slice(-3)).toEqual(tableLines);
+    expect(docxLines.slice(-3)).toEqual(tableLines);
   });
 
   it("still ingests UTF-8 text with the unchanged response envelope", async () => {

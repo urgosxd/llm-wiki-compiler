@@ -15,7 +15,7 @@
  * | Shared shapes | `extraction-types.ts` |
  * | 1. Token counting | `tokenizer.ts` |
  * | 2. Sentence segmentation | `sentence-splitter.ts` |
- * | 3. Chunking | `chunking.ts` |
+ * | 3. Chunking | `chunking.ts`, `section-chunking.ts` |
  * | 4. Chunk and embed | `embedding.ts` |
  * | 5. Extraction prompt + tool | `graph-prompt.ts` |
  * | 5. Triplet parsing | `graph-parse.ts` |
@@ -45,6 +45,8 @@ export {
   splitText,
 } from "./chunking.js";
 export type { TokenCounter } from "./chunking.js";
+
+export { composeSectionChunks } from "./section-chunking.js";
 
 export { chunkAndEmbed, embedQuery } from "./embedding.js";
 

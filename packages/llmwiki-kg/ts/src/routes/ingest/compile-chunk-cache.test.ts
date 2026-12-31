@@ -230,8 +230,10 @@ test("an L1 miss with every chunk warm still synthesizes descriptions when reque
 test("an L1 miss with every chunk warm in L2 makes no LLM calls and records the ledger", async () => {
   const stackId = await createStack();
   await withFixtureTenant(database(), { stackId }, (tx) => declareCacheOntologyOn(tx, stackId));
-  const first = await ingestStored(app, stackId, CACHE_BODY, "first.txt");
-  const second = await ingestStored(app, stackId, CACHE_BODY, "second.txt");
+  // The chunk header carries the document title, so two same-body documents share L2 chunk keys
+  // only when they also share the title (`document:` line).
+  const first = await ingestStored(app, stackId, CACHE_BODY, "cache.txt");
+  const second = await ingestStored(app, stackId, CACHE_BODY, "cache.txt");
   const chunks = (await chunkRowsOf(stackId, first)).length;
   resetStub();
   queueCacheChunkResponders(chunks);

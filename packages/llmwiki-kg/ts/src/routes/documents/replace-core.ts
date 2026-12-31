@@ -178,6 +178,7 @@ async function extractInput(
     const extracted = await extractReplacement({
       stackId: target.stackId,
       documentId: target.documentId,
+      filename: target.filename,
       text,
       stackName: target.stackName,
       ontology: target.ontology,

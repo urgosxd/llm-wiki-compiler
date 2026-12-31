@@ -9,6 +9,8 @@ import "../../core/extraction-provider-env.js";
 import type { Express } from "express";
 import { describe, expect, it } from "vitest";
 
+import { composeSectionChunks } from "../../core/section-chunking.js";
+
 import { storedFindings } from "../contradiction-findings-fixtures.js";
 import { database, skipReason } from "../documents-harness.js";
 import { chunkRows, wikiRows } from "./replace-harness.js";
@@ -35,8 +37,10 @@ describe.skipIf(skipReason !== false)("a failed assessment still answers the com
     expect(String(response.body["assessment"]["error"]).length).toBeGreaterThan(0);
     expect(response.body["assessment"]["findingsCreated"]).toBeUndefined();
     expect(urls.length).toBeGreaterThanOrEqual(1);
+    const chunks = composeSectionChunks(NEW_DOC, { title: "Guide" });
+    expect(chunks).toHaveLength(1);
     expect(await chunkRows(doc.stackId, doc.id)).toEqual([
-      { chunk_index: 0, content: NEW_DOC.trim() },
+      { chunk_index: 0, content: chunks[0] ?? "" },
     ]);
     expect(await wikiRows(doc.stackId)).toMatchObject([
       { source_identity: doc.storagePath, content: NEW_DOC },

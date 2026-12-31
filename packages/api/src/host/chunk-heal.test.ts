@@ -44,7 +44,7 @@ import {
   removeChunkRows,
 } from "./chunk-ledger-fixtures.js";
 import { afterEach, expect, it } from "vitest";
-import { splitText } from "@repo/kg";
+import { composeSectionChunks } from "@repo/kg";
 import { noStoredChunksDetail } from "../../../llmwiki-kg/ts/src/routes/ingest/compile.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
 
@@ -93,7 +93,9 @@ async function ingestedNote(prefix: string): Promise<{
 
 it("chunk-heal: recreates the ingest-written rows byte for byte and compiles", async () => {
   const { world, documentId, ingested } = await ingestedNote("chunk-heal-legacy-");
-  expect(ingested.map((row) => row.content)).toEqual(splitText(NOTE_BODY));
+  const expected = composeSectionChunks(NOTE_BODY, { title: "note" });
+  expect(ingested.map((row) => row.content)).toEqual(expected);
+  expect(ingested[0]?.content.startsWith("document: note\nsection: —\ncontext: ")).toBe(true);
   expect(ingested.every((row) => row.embedding === null)).toBe(true);
   await declareWorldOntology(world.stackId, "cita");
   await removeChunkRows(world.stackId, documentId);

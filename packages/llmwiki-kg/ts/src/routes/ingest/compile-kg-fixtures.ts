@@ -25,7 +25,7 @@ import {
   rewriteChunkOn,
 } from "../../core/chunk-extraction-cache-test-fixtures.js";
 import type { CacheRow, LedgerRowOn } from "../../core/chunk-extraction-cache-test-fixtures.js";
-import { splitText } from "../../core/chunking.js";
+import { composeSectionChunks } from "../../core/section-chunking.js";
 import { countTokens } from "../../core/tokenizer.js";
 
 import { createRequireApiKey } from "../../auth.js";
@@ -285,9 +285,12 @@ export interface HealChunkRow {
   readonly embedding: string | null;
 }
 
+/** The title every seeded corpus row carries, and the heal's chunk header `document:` value. */
+const FIXTURE_TITLE = "Fixture";
+
 /** The frontmatter block `buildDocument` writes, so a seeded corpus row has the real shape. */
 const FIXTURE_FRONTMATTER =
-  '---\ntitle: "Fixture"\nsource: "manual:fixture"\ningestedAt: "2026-01-01T00:00:00.000Z"\n---';
+  `---\ntitle: "${FIXTURE_TITLE}"\nsource: "manual:fixture"\ningestedAt: "2026-01-01T00:00:00.000Z"\n---`;
 
 /** `wiki.source_documents.content` for one body: `` `${frontmatter}\n\n${body}\n` ``. */
 function wikiDocumentOf(body: string): string {
@@ -313,7 +316,7 @@ async function seedWikiSource(
       insert into wiki.source_documents
         (stack_id, source_identity, title, filename, content, content_hash, size_bytes,
          changed_at, retracted_at)
-      values (${stackId}, ${sourceIdentity}, 'Fixture', 'fixture.md', ${content}, ${hash},
+      values (${stackId}, ${sourceIdentity}, ${FIXTURE_TITLE}, 'fixture.md', ${content}, ${hash},
               ${Buffer.byteLength(content, "utf8")}, now(), ${retractedAt}::timestamptz)
     `),
   );
@@ -368,18 +371,16 @@ async function deleteChunkRows(stackId: string, documentId: string): Promise<voi
   );
 }
 
-/** The rows a heal must recreate for one body: the host chunker's literal output, no vector. */
-export function expectedChunkRows(body: string): HealChunkRow[] {
-  return splitText(body)
-    .filter((content) => content !== "")
-    .map((content, chunkIndex) => ({
-      chunkIndex,
-      content,
-      contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
-      tokenCount: countTokens(content),
-      chunkerStrategy: "sentence",
-      embedding: null,
-    }));
+/** The rows a heal must recreate for one body: the composed host chunks, no vector. */
+export function expectedChunkRows(body: string, title = FIXTURE_TITLE): HealChunkRow[] {
+  return composeSectionChunks(body, { title }).map((content, chunkIndex) => ({
+    chunkIndex,
+    content,
+    contentHash: createHash("sha256").update(content, "utf8").digest("hex"),
+    tokenCount: countTokens(content),
+    chunkerStrategy: "sentence",
+    embedding: null,
+  }));
 }
 
 /** A body long enough that the host chunker yields more than one row. */

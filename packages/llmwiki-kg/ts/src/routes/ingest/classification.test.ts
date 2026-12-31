@@ -53,6 +53,7 @@ import {
   deleteFixtureRows,
   ingestUrl,
   skipReason,
+  storedChunks,
   useDomainPrefix,
 } from "../ingest-harness.js";
 import {
@@ -342,8 +343,14 @@ describe.skipIf(skipReason !== false)("ingest records evidence and classificatio
     const committee = rows.find(
       (row) => row.evidence_text === "Comité de Cambios" && row.evidence_kind === "textual",
     );
-    // The offsets are into the stored chunk, so slicing it back proves the quote.
-    expect(BODY.slice(committee?.char_start ?? 0, committee?.char_end ?? 0)).toBe(
+    // The offsets are into the stored chunk (header included), so slicing it back proves the quote.
+    const stored = await withFixtureTenant(database(), { stackId }, (tx) =>
+      storedChunks(tx, stackId, documentId),
+    );
+    expect(stored).toHaveLength(1);
+    const storedContent = stored[0]?.content ?? "";
+    expect(storedContent.startsWith("document: fixture.txt\nsection: —\ncontext: ")).toBe(true);
+    expect(storedContent.slice(committee?.char_start ?? 0, committee?.char_end ?? 0)).toBe(
       "Comité de Cambios",
     );
     // The ref is the run-scoped candidate id, passed through verbatim: it names

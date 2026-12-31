@@ -223,7 +223,12 @@ describe("the kg dimension adapter", () => {
   it("passes the stack binding to chunking and extraction", async () => {
     await dimension().prepare(INPUT);
 
-    expect(chunkAndEmbed).toHaveBeenCalledWith(INPUT.body, "stack-1", expect.stringMatching(/^[0-9a-f]{32}$/));
+    expect(chunkAndEmbed).toHaveBeenCalledWith(
+      INPUT.body,
+      "stack-1",
+      expect.stringMatching(/^[0-9a-f]{32}$/),
+      { title: INPUT.title },
+    );
     // The third argument is the ontology in force: the Stack's own declaration
     // when it has one, the documented default otherwise. Either way extraction is
     // never called with only the name, which is how an undeclared Stack used to
