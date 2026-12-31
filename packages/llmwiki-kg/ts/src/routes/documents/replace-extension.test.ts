@@ -16,15 +16,14 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { computeSha256 } from "../../core/files.js";
 import { setToolResponse } from "../../core/extraction-harness.js";
-import { composeSectionChunks } from "../../core/section-chunking.js";
 import {
   insertStack,
   skipReason,
   uniqueDomain,
   useDomainPrefix,
 } from "../documents-harness.js";
+import { expectComposedChunkRow } from "./replace-chunk-test-helpers.js";
 import {
-  chunkRows,
   cleanReplaceSuite,
   documentRow,
   fileHash,
@@ -84,11 +83,7 @@ async function expectAccepted(
   const row = await documentRow(target.stackId, target.id);
   expect(row?.["storage_path"]).toBe(target.storagePath);
   expect(row?.["filename"]).toBe(target.filename);
-  const chunks = composeSectionChunks(body, { title: target.filename });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, body, target.filename);
   expect(await fileHash(target.storagePath)).toBe(computeSha256(Buffer.from(body)));
 }
 

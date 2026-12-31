@@ -23,11 +23,11 @@ import {
 import type { JevScriptStep } from "../../core/jev/doubles.js";
 import { ENTITY_CLASSIFICATION_QUESTIONS, SUPPORT_QUESTION_ID } from "../../core/jev/questions.js";
 import type { JevDecisionClient } from "../../core/jev/types.js";
-import { composeSectionChunks } from "../../core/section-chunking.js";
 import { classificationRuntime } from "../ingest/classify-stage.js";
 import { storedFindings } from "../contradiction-findings-fixtures.js";
 import { database, skipReason } from "../documents-harness.js";
-import { chunkRows, wikiRows } from "./replace-harness.js";
+import { expectComposedChunkRow } from "./replace-chunk-test-helpers.js";
+import { wikiRows } from "./replace-harness.js";
 import {
   classifierRuntime,
   classificationStates,
@@ -57,11 +57,7 @@ function classifierSteps(): readonly JevScriptStep[] {
 
 /** Asserts the committed replacement is applied: its chunks and its wiki corpus row. */
 async function expectApplied(doc: Class2World, body: string): Promise<void> {
-  const chunks = composeSectionChunks(body, { title: "Guide" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(doc.stackId, doc.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(doc.stackId, doc.id, body, "Guide");
   expect(await wikiRows(doc.stackId)).toMatchObject([
     { source_identity: doc.storagePath, content: body },
   ]);

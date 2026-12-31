@@ -20,7 +20,6 @@ import { afterEach, expect, it } from "vitest";
 
 import { computeSha256 } from "../../core/files.js";
 import { setToolResponse } from "../../core/extraction-harness.js";
-import { composeSectionChunks } from "../../core/section-chunking.js";
 import type { Database } from "../../db.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
@@ -30,6 +29,7 @@ import {
   uniqueDomain,
   useDomainPrefix,
 } from "../documents-harness.js";
+import { expectComposedChunkRow } from "./replace-chunk-test-helpers.js";
 import {
   chunkRows,
   cleanReplaceSuite,
@@ -321,11 +321,7 @@ it.skipIf(skipReason !== false)("S3: a live matching corpus row is rewritten and
   expect((await documentRow(target.stackId, target.id))?.["source_hash"]).toBe(
     computeSha256(Buffer.from(NEW_BODY)),
   );
-  const chunks = composeSectionChunks(NEW_BODY, { title: "notes.txt" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, NEW_BODY, "notes.txt");
 });
 
 it.skipIf(skipReason !== false)("S3: the collaborator gets the storage path as identity and the full text", async () => {

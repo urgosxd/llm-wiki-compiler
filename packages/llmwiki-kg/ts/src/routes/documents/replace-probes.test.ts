@@ -20,7 +20,6 @@ import { createRequireApiKey } from "../../auth.js";
 import { parseConfig } from "../../config.js";
 import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
 import { setToolResponse } from "../../core/extraction-harness.js";
-import { composeSectionChunks } from "../../core/section-chunking.js";
 import { createDocumentsRouter } from "../documents.js";
 import {
   database,
@@ -29,6 +28,7 @@ import {
   uniqueDomain,
   useDomainPrefix,
 } from "../documents-harness.js";
+import { expectComposedChunkRow } from "./replace-chunk-test-helpers.js";
 import {
   chunkRows,
   cleanReplaceSuite,
@@ -110,11 +110,7 @@ it.skipIf(skipReason !== false)("S2: a different extension CASE is accepted (low
   expect((await documentRow(target.stackId, target.id))?.["storage_path"]).toBe(
     before?.["storage_path"],
   );
-  const chunks = composeSectionChunks("new body\n", { title: "notes.txt" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, "new body\n", "notes.txt");
 });
 
 it.skipIf(skipReason !== false)("S2: an extensionless document keeps its path and accepts .md", async () => {
@@ -126,11 +122,7 @@ it.skipIf(skipReason !== false)("S2: an extensionless document keeps its path an
   expect((await documentRow(target.stackId, target.id))?.["storage_path"]).toBe(
     target.storagePath,
   );
-  const chunks = composeSectionChunks("third body\n", { title: "README" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, "third body\n", "README");
 });
 
 it.skipIf(skipReason !== false)("S2: a hash held by a FORGOTTEN sibling is 409 hash_conflict", async () => {
@@ -188,9 +180,5 @@ it.skipIf(skipReason !== false)("S2: a different basename with the same extensio
   setToolResponse([ANSWER]);
   const r = await putFile(app, target.stackId, target.id, "new body\n", "renamed.txt");
   expect(r.status).toBe(200);
-  const chunks = composeSectionChunks("new body\n", { title: "notes.txt" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, "new body\n", "notes.txt");
 });

@@ -43,7 +43,7 @@ import {
   stackLedgerRows,
   useCompileKgSuite,
 } from "./compile-kg-fixtures.js";
-import type { CacheWorld } from "./compile-kg-fixtures.js";
+import type { CacheWorld, CompileKgBody } from "./compile-kg-fixtures.js";
 import {
   SKIPPED_ENTRY_KEYS,
   compileDocumentOk,
@@ -80,6 +80,14 @@ function versionsOf(row: VersionedRow | undefined): readonly (string | undefined
 /** The stored content hash contract: SHA-256 hex of the UTF-8 chunk content. */
 function sha256(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
+/** Compiles the Stack in changed mode and asserts its first document compiled cleanly. */
+async function compileChangedCompiled(stackId: string): Promise<CompileKgBody> {
+  const body = await compileKgOk(app, stackId, "?mode=changed");
+  expect(body.documents[0]?.status).toBe("compiled");
+  expect(body.documents[0]?.reason).toBeUndefined();
+  return body;
 }
 
 /** Creates a seeded world, cold-compiles it in changed mode, and empties the call recorder. */
@@ -119,10 +127,8 @@ test("renaming the document changes every header and misses L2 while L1 updates 
   resetStub();
   queueCacheChunkResponders(world.chunks);
 
-  const body = await compileKgOk(app, world.stackId, "?mode=changed");
+  const body = await compileChangedCompiled(world.stackId);
 
-  expect(body.documents[0]?.status).toBe("compiled");
-  expect(body.documents[0]?.reason).toBeUndefined();
   expect(toolCalls()).toBe(world.chunks);
   expectTotals(body.totals, {
     documents: 1, compiled: 1, skipped: 0, failed: 0, findingsCreated: 0,
@@ -222,10 +228,8 @@ test("an L1 hit with one unusable L2 raw row compiles instead of skipping unchan
   resetStub();
   queueCacheChunkResponders(1, () => cacheAnswerFor(0));
 
-  const body = await compileKgOk(app, world.stackId, "?mode=changed");
+  const body = await compileChangedCompiled(world.stackId);
 
-  expect(body.documents[0]?.status).toBe("compiled");
-  expect(body.documents[0]?.reason).toBeUndefined();
   expect(toolCalls()).toBe(1);
   expectTotals(body.totals, {
     documents: 1, compiled: 1, skipped: 0, failed: 0, findingsCreated: 0,

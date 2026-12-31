@@ -27,7 +27,6 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { MAX_UPLOAD_BYTES, computeSha256 } from "../../core/files.js";
 import { setToolResponse } from "../../core/extraction-harness.js";
-import { composeSectionChunks } from "../../core/section-chunking.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 import {
   database,
@@ -36,6 +35,7 @@ import {
   uniqueDomain,
   useDomainPrefix,
 } from "../documents-harness.js";
+import { expectComposedChunkRow } from "./replace-chunk-test-helpers.js";
 import {
   chunkRows,
   cleanReplaceSuite,
@@ -149,11 +149,7 @@ it.skipIf(skipReason !== false)("answers 200 and rewrites bytes and content-deri
     truncated: false,
     original_length: null,
   });
-  const chunks = composeSectionChunks(NEW_BODY, { title: "notes.txt" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, NEW_BODY, "notes.txt");
 });
 
 it.skipIf(skipReason !== false)("keeps the document id, filename and storage path", async () => {
@@ -309,11 +305,7 @@ it.skipIf(skipReason !== false)("deletes surplus chunks so no stale chunk conten
   const response = await putFile(app, target.stackId, target.id, NEW_BODY, "long.txt");
   expect(response.status).toBe(200);
   expect(response.body["chunks"]).toBe(1);
-  const chunks = composeSectionChunks(NEW_BODY, { title: "long.txt" });
-  expect(chunks).toHaveLength(1);
-  expect(await chunkRows(target.stackId, target.id)).toEqual([
-    { chunk_index: 0, content: chunks[0] ?? "" },
-  ]);
+  await expectComposedChunkRow(target.stackId, target.id, NEW_BODY, "long.txt");
 });
 
 it.skipIf(skipReason !== false)("forgets the chunk-reuse ledger marks of the replaced source", async () => {
