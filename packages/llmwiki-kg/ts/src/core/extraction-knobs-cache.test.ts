@@ -40,6 +40,13 @@ const BASE_ENV: NodeJS.ProcessEnv = {
   GATEWAY_URL: "https://gateway.invalid/v1",
   GATEWAY_API_KEY: "test-key",
 };
+/** One environment per OpenRouter routing knob, each moving the resolved provider block. */
+const OPENROUTER_KNOB_ENVS: readonly NodeJS.ProcessEnv[] = [
+  { LLMWIKI_OPENROUTER_ONLY: "deepinfra" },
+  { LLMWIKI_OPENROUTER_PROVIDER_ORDER: "deepinfra,cohere" },
+  { LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "false" },
+  { LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "true" },
+];
 
 /** The generation ingredient a parsed environment resolves to, through the pure resolver. */
 function generationFor(
@@ -110,6 +117,18 @@ async function expectInvalidation(a: ChunkExtractionVersions, b: ChunkExtraction
   expect(port.keys()).toHaveLength(2);
 }
 
+/** Asserts every variant moves only promptVersion, leaving model and ontology versions alone. */
+function expectPromptOnlyMoves(
+  base: ChunkExtractionVersions,
+  variants: readonly ChunkExtractionVersions[],
+) {
+  for (const variant of variants) {
+    expect(variant.promptVersion).not.toBe(base.promptVersion);
+    expect(variant.modelVersion).toBe(base.modelVersion);
+    expect(variant.ontologyVersion).toBe(base.ontologyVersion);
+  }
+}
+
 describe("the resolved extraction budget and effort", () => {
   it("hashes the effective max tokens: unset, blank and explicit 4096 are one identity", () => {
     const base = generationFor();
@@ -155,13 +174,9 @@ describe("the resolved OpenRouter provider block", () => {
 
   it("keeps the identity invariant to LLMWIKI_OPENROUTER_* on a non-OpenRouter host", () => {
     const base = generationFor({}, GATEWAY_ENDPOINT);
-    const envs = [
-      { LLMWIKI_OPENROUTER_ONLY: "deepinfra" },
-      { LLMWIKI_OPENROUTER_PROVIDER_ORDER: "deepinfra,cohere" },
-      { LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "false" },
-      { LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "true" },
-    ];
-    for (const env of envs) expect(generationFor(env, GATEWAY_ENDPOINT)).toEqual(base);
+    for (const env of OPENROUTER_KNOB_ENVS) {
+      expect(generationFor(env, GATEWAY_ENDPOINT)).toEqual(base);
+    }
   });
 });
 
@@ -205,13 +220,7 @@ describe("the prompt version includes the generation ingredient", () => {
 
   it("changes with each LLMWIKI_OPENROUTER_* variable on an OpenRouter endpoint", () => {
     const base = promptVersionFor();
-    const envs = [
-      { LLMWIKI_OPENROUTER_ONLY: "deepinfra" },
-      { LLMWIKI_OPENROUTER_PROVIDER_ORDER: "deepinfra,cohere" },
-      { LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "false" },
-      { LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "true" },
-    ];
-    for (const env of envs) expect(promptVersionFor(env)).not.toBe(base);
+    for (const env of OPENROUTER_KNOB_ENVS) expect(promptVersionFor(env)).not.toBe(base);
   });
 
   it("stays invariant to LLMWIKI_OPENROUTER_* on a non-OpenRouter endpoint", () => {
@@ -232,16 +241,9 @@ describe("the document compile versions bundle includes the generation ingredien
       versionsFor({ LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "2048" }),
       versionsFor({}, OPENROUTER_ENDPOINT, 0.2),
       versionsFor({ LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "low" }),
-      versionsFor({ LLMWIKI_OPENROUTER_ONLY: "deepinfra" }),
-      versionsFor({ LLMWIKI_OPENROUTER_PROVIDER_ORDER: "deepinfra,cohere" }),
-      versionsFor({ LLMWIKI_OPENROUTER_ALLOW_FALLBACKS: "false" }),
-      versionsFor({ LLMWIKI_OPENROUTER_REQUIRE_PARAMETERS: "true" }),
+      ...OPENROUTER_KNOB_ENVS.map((env) => versionsFor(env)),
     ];
-    for (const variant of variants) {
-      expect(variant.promptVersion).not.toBe(base.promptVersion);
-      expect(variant.modelVersion).toBe(base.modelVersion);
-      expect(variant.ontologyVersion).toBe(base.ontologyVersion);
-    }
+    expectPromptOnlyMoves(base, variants);
     expect(versionsFor({ LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "4096" }).promptVersion).toBe(
       base.promptVersion,
     );
@@ -393,5 +395,45 @@ describe("the chunk cache treats lookalike OpenRouter hosts as non-OpenRouter", 
       expect(generationFor(env, endpoint).openRouterProvider).toBeNull();
       expect(promptVersionFor(env, endpoint)).toBe(gateway);
     }
+  });
+});
+
+describe("the generation identity boundary probes", () => {
+  it("collapses invalid max-token spellings to 4096 and misses 4096 vs 4097", async () => {
+    const spellings = ["", "0", "-1", "1.5", "abc", " 4096 "];
+    const base = versionsFor();
+    for (const spelling of spellings) {
+      const env = { LLMWIKI_KG_EXTRACTION_MAX_TOKENS: spelling };
+      expect(generationFor(env)).toEqual(generationFor());
+      expect(versionsFor(env)).toEqual(base);
+    }
+    await expectInvalidation(
+      versionsFor({ LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "4096" }),
+      versionsFor({ LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "4097" }),
+    );
+  });
+
+  it("keeps one promptVersion across endpoint URLs on the same scheme", () => {
+    const otherUrl = "https://other-gateway.invalid/v1";
+    const otherEndpoint = `${otherUrl}/chat/completions`;
+    const moved = versionsFor({ GATEWAY_URL: otherUrl }, otherEndpoint);
+    expect(moved).toEqual(versionsFor({}, GATEWAY_ENDPOINT));
+    expect(promptVersionFor({ GATEWAY_URL: otherUrl }, otherEndpoint)).toBe(
+      promptVersionFor({}, GATEWAY_ENDPOINT),
+    );
+    expect(promptVersionFor({}, "https://openrouter.ai/api/v2/chat/completions")).toBe(
+      promptVersionFor(),
+    );
+  });
+
+  it("moves the L1 promptVersion for every hashed knob, including reasoning none", () => {
+    const base = versionsFor();
+    const variants = [
+      versionsFor({ LLMWIKI_KG_EXTRACTION_MAX_TOKENS: "2048" }),
+      versionsFor({}, OPENROUTER_ENDPOINT, 0.2),
+      versionsFor({ LLMWIKI_KG_EXTRACTION_REASONING_EFFORT: "none" }),
+      ...OPENROUTER_KNOB_ENVS.map((env) => versionsFor(env)),
+    ];
+    expectPromptOnlyMoves(base, variants);
   });
 });
