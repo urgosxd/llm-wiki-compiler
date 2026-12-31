@@ -628,9 +628,11 @@ What the three values do to the extraction:
 - `open` takes the extractor's open path (`interpretOpenChunk`,
   `packages/llmwiki-kg/ts/src/core/chunk-extraction-cache-replay.ts:172`): the Stack's
   declaration orients the model instead of admitting, so a candidate outside it is admitted with
-  the type and predicate the model proposed. When the declaration describes types, the open
-  prompt renders the same *Type guidance (when to use each declared type)* block and *Examples*
-  block the `strict` prompt renders, from the same declaration; the type positions stay free
+  the type and predicate the model proposed. The open prompt renders the same *Type guidance
+  (when to use each declared type)* block and *Examples* block the `strict` prompt renders,
+  from the resolved ontology: a declared description prevails, a default entity type the
+  declaration leaves silent gains the default vocabulary's guidance at read time, and silent
+  custom entity types or relationship types render no line. The type positions stay free
   strings. A relationship type the declaration lists in `antisymmetricRelationshipTypes` and
   describes also carries the generated direction sentence `subject happens BEFORE / precedes
   object` — emitted only for described antisymmetric types, and only when the description does
@@ -1819,13 +1821,15 @@ lookup: `persist` is what the host path already did before the parameter existed
 default would break every existing caller unasked. A caller that wants `open` on `POST /api/ingest`
 sends `?ontology_contract=open`.
 
-**What `open` renders beside the catalog.** When the Stack's declaration describes its types, the
-open prompt carries the same *Type guidance (when to use each declared type)* block and *Examples*
-block the `strict` prompt carries, rendered from that declaration and placed immediately after the
-`Catalog (orientation only)` line (`buildOpenExtractionPrompt`,
-`packages/llmwiki-kg/ts/src/core/graph-prompt.ts`). The type positions stay free strings — no
-`enum` — and a proposal outside the declaration is still admitted with the model's own wording.
-A declaration without descriptions renders the prompt exactly as before.
+**What `open` renders beside the catalog.** The open prompt carries the same *Type guidance (when
+to use each declared type)* block and *Examples* block the `strict` prompt carries, rendered from
+the resolved ontology and placed immediately after the `Catalog (orientation only)` line
+(`buildOpenExtractionPrompt`, `packages/llmwiki-kg/ts/src/core/graph-prompt.ts`): a declared
+description prevails, and a default entity type the declaration leaves silent gains the default
+vocabulary's guidance at read time. A declaration without descriptions therefore still renders
+guidance for its default entity types; only silent custom entity types and silent relationship
+types render no guidance line. The type positions stay free strings — no `enum` — and a proposal
+outside the declaration is still admitted with the model's own wording.
 
 **The generated direction sentence.** A relationship type the declaration lists in
 `antisymmetricRelationshipTypes` and describes carries the direction convention
@@ -1834,9 +1838,11 @@ rendered from one canonical constant shared with the default vocabulary's own de
 (`ANTISYMMETRIC_DIRECTION`, `packages/llmwiki-kg/ts/src/core/ontology-descriptions.ts:46`;
 appended at `:202`). The renderer appends it to that type's guidance line only when its
 description does not already contain the phrase, so it appears exactly once. It is emitted only
-for described antisymmetric types: an antisymmetric type the declaration gives no description
-renders no guidance line at all, and a declaration with no descriptions renders the prompt
-exactly as before.
+for described antisymmetric types: an antisymmetric relationship type the declaration gives no
+description renders no guidance line of its own, because relationship descriptions are not
+merged from the default vocabulary. A declaration with no descriptions still renders the
+default vocabulary's guidance for its default entity types under the resolved ontology, so the
+prompt is no longer byte-identical to the unguided one.
 
 **Pending decision:** `PUT /stacks/:stackId/documents/:documentId` still hardcodes the `open`
 contract (`packages/llmwiki-kg/ts/src/routes/ingest/replace-extraction.ts:86`, §6.3), so the

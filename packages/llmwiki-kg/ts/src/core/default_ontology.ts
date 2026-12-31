@@ -306,13 +306,17 @@ export function defaultOntology(): Ontology {
 }
 
 /**
- * Widens an ontology's vocabulary with the default entity types.
+ * Widens an ontology's vocabulary with the default entity types and fills their guidance.
  *
  * The default list is a FLOOR under a declaration, never a replacement: a Stack that
  * declares its own ontology still admits every default type, and keeps the hierarchy,
- * relationship types and constraints it declared. Only the vocabulary moves, so a
- * declared subtype edge, a pair constraint or a declared axiom (acyclicity, antisymmetry)
- * is untouched: the default's `PRECEDES` never reaches a Stack that did not name it.
+ * relationship types and constraints it declared. A default entity type the declaration
+ * leaves silent also gains its when-to-use sentence from the default vocabulary, so the
+ * model sees guidance for the labels it may choose; a declared description always
+ * prevails, and custom entity types and relationship descriptions gain nothing. The
+ * merge is pure and never mutates the input or its maps, and a declared subtype edge, a
+ * pair constraint or a declared axiom (acyclicity, antisymmetry) is untouched: the
+ * default's `PRECEDES` never reaches a Stack that did not name it.
  *
  * Why a merge rather than a fallback: `CODE` and `DIAGRAM` are the two entity types a
  * captured fenced block can carry, and the block's own writer does not travel through
@@ -323,14 +327,28 @@ export function defaultOntology(): Ontology {
  *
  * Declared types keep their declaration order and the missing defaults are appended,
  * so the vocabulary advertised to a model stays the one the human wrote, with the
- * floor after it.
+ * floor after it. Default guidance is filled only where the description map has no
+ * entry for a default entity type, including when the map itself is absent.
  *
  * @param ontology - The resolved ontology, declared or default.
- * @returns The same object when it already lists every default, otherwise a copy with
- *   the missing defaults appended to `entityTypes`.
+ * @returns The same object only when it already lists every default entity type and
+ *   carries an entry for each; otherwise a copy with the missing defaults appended to
+ *   `entityTypes` and the missing default entity descriptions merged into a fresh map.
  */
 export function withDefaultVocabulary(ontology: Ontology): Ontology {
   const missing = DEFAULT_ENTITY_TYPES.filter((type) => !ontology.entityTypes.includes(type));
-  if (missing.length === 0) return ontology;
-  return { ...ontology, entityTypes: [...ontology.entityTypes, ...missing] };
+  const descriptions = new Map(ontology.entityTypeDescriptions ?? []);
+  let descriptionsChanged = false;
+  for (const [type, description] of Object.entries(DEFAULT_ENTITY_TYPE_DESCRIPTIONS)) {
+    if (descriptions.has(type)) continue;
+    descriptions.set(type, description);
+    descriptionsChanged = true;
+  }
+  if (missing.length === 0 && !descriptionsChanged) return ontology;
+  return {
+    ...ontology,
+    entityTypes:
+      missing.length === 0 ? ontology.entityTypes : [...ontology.entityTypes, ...missing],
+    ...(descriptionsChanged ? { entityTypeDescriptions: descriptions } : {}),
+  };
 }
