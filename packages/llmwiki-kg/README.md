@@ -288,7 +288,12 @@ set was built from.
 (`public.kg_document_compiles`) and the L2 chunk extraction cache (`public.chunk_extractions`).
 An L1-unchanged document (a ledger hit) skips description synthesis and semantic assessment,
 and skips extraction when every chunk also has a usable cached raw answer (zero provider
-calls). A document with no L1 ledger hit is extracted (reusing warm chunks from L2), and still
+calls). The version tuple's `prompt_version` hashes the extraction prompt/schema identities, the
+chunk metadata framing template (`PROMPT_CHUNK_METADATA_TEMPLATE`) and the resolved generation
+knobs (effective max tokens, sampling temperature, reasoning effort and the resolved OpenRouter
+provider block), so changing any of them invalidates both caches; the extraction prompt carries
+no `chunk_index`, so identical chunk bytes share one `prompt_version` at any position and
+re-folded cached answers attribute to the current chunk index. A document with no L1 ledger hit is extracted (reusing warm chunks from L2), and still
 runs description synthesis when requested and semantic assessment even when every chunk was
 replayed from the cache — so a previously withheld document is withheld again on retry rather
 than committed. The KG compile default moved from `all` to `changed`: absent `mode` is incremental,

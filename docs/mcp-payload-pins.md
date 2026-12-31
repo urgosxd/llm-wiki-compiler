@@ -773,6 +773,13 @@ branch an unchanged `mode: "changed"` compile answers a `CompileResultDto` with
 (`chunks_read` = stored chunk count, `extraction_pending: false`,
 `contradiction_assessment: "not-assessed"`, `contradiction_reason: null`).
 
+The version tuple's `prompt_version` hashes the prompt/schema identities plus the chunk metadata
+framing template (`PROMPT_CHUNK_METADATA_TEMPLATE`) and the resolved generation knobs — effective
+max tokens, sampling temperature, reasoning effort and the resolved OpenRouter provider block —
+so changing any of them invalidates the ledger row and every L2 row. The extraction prompt
+carries no `chunk_index`, so identical chunk bytes at any position share one `prompt_version` and
+re-folded cached answers are attributed to the current chunk index.
+
 With `documentId` and `dryRun` absent or `false` the body is `CompileResultDto`, fifteen keys in
 this declared order:
 

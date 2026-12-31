@@ -1711,7 +1711,12 @@ compile. Explicit `all` is the full compile: it re-extracts every chunk of every
 branch compiles and neither reads nor writes the document compile ledger or the L2 chunk extraction
 cache (`public.chunk_extractions`). `changed`: an L1-unchanged document
 whose stored chunk state and `(model_version, prompt_version, ontology_version)` tuple match its
-ledger row skips description synthesis and semantic assessment; when its chunks also all have a
+ledger row (the tuple's `prompt_version` hashes the prompt/schema identities, the chunk metadata
+framing template `PROMPT_CHUNK_METADATA_TEMPLATE` and the resolved generation knobs — effective
+max tokens, sampling temperature, reasoning effort and the resolved OpenRouter provider block —
+and the extraction prompt carries no `chunk_index`, so identical chunk bytes at any position
+share one `prompt_version` and re-folded cached answers attribute to the current chunk index)
+skips description synthesis and semantic assessment; when its chunks also all have a
 usable cached raw answer it skips extraction too (zero provider calls), re-folds the cached answers
 through the same parse/fold with the current chunk index, still runs
 consolidation/verdict/audit (cached raw extractions are re-folded and replayed through
