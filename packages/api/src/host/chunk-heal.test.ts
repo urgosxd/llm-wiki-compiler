@@ -43,10 +43,12 @@ import {
   persistedChunksOf,
   removeChunkRows,
 } from "./chunk-ledger-fixtures.js";
+import { sql } from "drizzle-orm";
 import { afterEach, expect, it } from "vitest";
 import { composeSectionChunks } from "@repo/kg";
 import { noStoredChunksDetail } from "../../../llmwiki-kg/ts/src/routes/ingest/compile.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
+import { withDatabase } from "./retraction-harness.js";
 
 // One Stack per case, installed in `process.env` and restored afterwards.
 useStackEnv("chunk-heal");
@@ -169,6 +171,36 @@ it("chunk-heal: answers an empty list and zero totals with no document rows", as
     },
   });
 }, 60_000);
+
+/** The stored document filename joined to its live wiki corpus title, read through SQL. */
+async function storedTitlePair(
+  stackId: string,
+  documentId: string,
+): Promise<{ filename: string; title: string } | undefined> {
+  return await withDatabase(async (db) => {
+    const rows = await db.execute<{ filename: string; title: string }>(sql`
+      select d.filename as filename, w.title as title
+      from stack_documents d
+      join wiki.source_documents w
+        on w.stack_id = d.stack_id and w.source_identity = d.storage_path
+      where d.stack_id = ${stackId} and d.id = ${documentId}::uuid
+    `);
+    const row = rows[0];
+    return row === undefined ? undefined : { filename: row.filename, title: row.title };
+  });
+}
+
+it("chunk-heal: pins document filename, corpus title and chunk header to one title", async () => {
+  const { world, documentId, ingested } = await ingestedNote("chunk-heal-title-");
+  const titles = await storedTitlePair(world.stackId, documentId);
+  const header = ingested[0]?.content.split("\n").find((line) => line.startsWith("document: "));
+
+  expect(titles).toEqual({ filename: "note", title: "note" });
+  expect(header).toBe("document: note");
+  expect(
+    ingested.every((row) => row.content.startsWith("document: note\nsection: ")),
+  ).toBe(true);
+}, 180_000);
 
 it("chunk-heal: keeps one row set across a second compile-kg and doc compile", async () => {
   const { world, documentId, ingested } = await ingestedNote("chunk-heal-twice-");
