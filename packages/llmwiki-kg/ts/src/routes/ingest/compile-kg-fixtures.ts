@@ -170,6 +170,23 @@ export async function rewriteChunkAt(
   );
 }
 
+/** Renames one stored document, then re-ingests it through the route so its chunks recompose. */
+export async function renameDocumentAndReingest(
+  app: Express,
+  stackId: string,
+  documentId: string,
+  filename: string,
+): Promise<void> {
+  await withFixtureTenant(database(), { stackId }, (tx) =>
+    tx.execute(sql`
+      update stack_documents set filename = ${filename}
+      where id = ${documentId} and stack_id = ${stackId}
+    `),
+  );
+  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  resetStub();
+}
+
 /** Every ledger row of one Stack, read under its tenant binding. */
 export async function stackLedgerRows(stackId: string): Promise<LedgerRowOn[]> {
   return await withFixtureTenant(database(), { stackId }, (tx) => ledgerRowsOn(tx, stackId));
