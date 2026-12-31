@@ -388,6 +388,7 @@ const NO_DATABASE_SKIP_INVENTORY: Readonly<Record<string, number>> = {
   "test/compiler/rule-state-default-stack.test.ts": 1,
   "test/concept-merged-emission.test.ts": 7,
   "test/dimensions/block-capture-backfill.test.ts": 1,
+  "test/dimensions/chunk-section-context-reuse.test.ts": 3,
   "test/dimensions/compile-config-isolation.test.ts": 1,
   "test/dimensions/coordinator.test.ts": 1,
   "test/dimensions/default-stack-both-dimensions.test.ts": 1,

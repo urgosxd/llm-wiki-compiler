@@ -28,7 +28,6 @@
     "packages/llmwiki-kg/ts/src/core/eval/scorer.test.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/core/evidence/locate.test.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/core/evidence/provenance.test.ts max-lines-per-function": 1,
-    "packages/llmwiki-kg/ts/src/core/extraction-chunking.test.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/core/extraction-failure-counts.test.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/core/extraction-graph.test.ts max-lines-per-function": 2,
     "packages/llmwiki-kg/ts/src/core/extraction-splitting.test.ts max-lines-per-function": 1,

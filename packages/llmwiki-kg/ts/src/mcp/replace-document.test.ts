@@ -21,6 +21,7 @@ import { expect, it } from "vitest";
 
 import { setToolResponse, toolCalls, embeddingCalls } from "../core/extraction-harness.js";
 import { computeSha256 } from "../core/files.js";
+import { composeSectionChunks } from "../core/section-chunking.js";
 import {
   expectReplacedBody,
   expectSingleChunk,
@@ -91,6 +92,13 @@ async function replaceTarget(
   );
 }
 
+/** The exact stored chunk text of the replacement body under one filename title. */
+function replacementChunk(title: string): string {
+  const chunks = composeSectionChunks(NEW_BODY, { title });
+  expect(chunks).toHaveLength(1);
+  return chunks[0] ?? "";
+}
+
 it.skipIf(skipReason !== false)("S1/S2/S10: replaces a Class I document and answers the full PUT shape", async () => {
   const target = await uploaded();
   setToolResponse([ANSWER]);
@@ -103,7 +111,11 @@ it.skipIf(skipReason !== false)("S1/S2/S10: replaces a Class I document and answ
     wikiSourceUpdated: false,
     wikiSource: "not_linked",
   });
-  await expectSingleChunk(target.stackId, target.id, "the replacement body");
+  await expectSingleChunk(
+    target.stackId,
+    target.id,
+    replacementChunk("notes.txt"),
+  );
   expect(await documentRow(target.stackId, target.id)).toMatchObject({
     filename: "notes.txt",
     storage_path: target.storagePath,
@@ -122,7 +134,11 @@ it.skipIf(skipReason !== false)("S1: the omitted filename classifies as .md and 
   expect(answer.isError).toBe(false);
   expect(answer.payload["sourceHash"]).toBe(computeSha256(Buffer.from(NEW_BODY)));
   expect(answer.payload["chunks"]).toBe(1);
-  await expectSingleChunk(target.stackId, target.id, "the replacement body");
+  await expectSingleChunk(
+    target.stackId,
+    target.id,
+    replacementChunk("guide.markdown"),
+  );
 });
 
 it.skipIf(skipReason !== false)("S1: a supplied filename is extension-classified and normalised like HTTP", async () => {
@@ -131,7 +147,11 @@ it.skipIf(skipReason !== false)("S1: a supplied filename is extension-classified
   const answer = await replaceTarget(target, { filename: "UPPER.TXT" });
   expect(answer.isError).toBe(false);
   expect(answer.payload["wikiSource"]).toBe("not_linked");
-  await expectSingleChunk(target.stackId, target.id, "the replacement body");
+  await expectSingleChunk(
+    target.stackId,
+    target.id,
+    replacementChunk("notes.txt"),
+  );
 });
 
 it.skipIf(skipReason !== false)("S2: identical content is a no-op with wikiSource unchanged and no provider call", async () => {
