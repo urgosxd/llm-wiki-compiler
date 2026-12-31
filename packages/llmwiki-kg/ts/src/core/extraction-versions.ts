@@ -12,12 +12,15 @@
  *   Two deployments billing different models — or the same id through the Anthropic messages body
  *   instead of the OpenAI-compatible chat body — produce different versions.
  * - `promptVersion` hashes what the extraction prompt, tool schema and request body depend on:
- *   both prompt templates (`EXTRACTION_PROMPT`, `OPEN_EXTRACTION_PROMPT`), the admission contract,
- *   the per-chunk triplet budget, the strict-schema flag, the Stack name (the prompt's metadata
- *   line) and the RESOLVED generation ingredient (`ExtractionGenerationIdentity` — effective max
- *   tokens, sampling temperature, reasoning effort as `string | null`, and the resolved OpenRouter
+ *   both prompt templates (`EXTRACTION_PROMPT`, `OPEN_EXTRACTION_PROMPT`), the chunk metadata
+ *   framing template (`PROMPT_CHUNK_METADATA_TEMPLATE` — Stack name line, blank line, chunk body),
+ *   the admission contract, the per-chunk triplet budget, the strict-schema flag, the Stack name
+ *   and the RESOLVED generation ingredient (`ExtractionGenerationIdentity` — effective max tokens,
+ *   sampling temperature, reasoning effort as `string | null`, and the resolved OpenRouter
  *   provider block, `null` off the `openrouter.ai` host). The templates are the module's own
- *   exported constants, never a copy.
+ *   exported constants, never a copy. The prompt carries no chunk position (`chunk_index` was
+ *   removed), so the same bytes at any position render one prompt and share one `promptVersion`;
+ *   attribution uses the current chunk index when folding or replaying.
  * - `ontologyVersion` hashes the RESOLVED ontology projection — the fields the prompt, the tool
  *   schema and the example-admission check actually read, in a fixed order — and never the raw
  *   `stacks.ontology` column, so two spellings of one declaration that resolve to the same
@@ -32,10 +35,10 @@
  * `core/catalog/stack-catalog.ts` derives a content version as `prefix + 12 hex chars` of the
  * SHA-256 over a canonical `JSON.stringify` object. The three version identities use that same
  * idiom (`<family>-v1:<12 hex>` for model and ontology; `prompt-v2:<12 hex>` because folding the
- * generation ingredient into the prompt identity changed its hashed shape), so a stored version
- * string says which family derived it and a shape change stays distinguishable. The chunk hash is
- * the full 64-character hex digest because it is a content fingerprint compared for equality, not
- * a display version.
+ * generation and chunk-framing ingredients into the prompt identity changed its hashed shape), so
+ * a stored version string says which family derived it and a shape change stays distinguishable.
+ * The chunk hash is the full 64-character hex digest because it is a content fingerprint compared
+ * for equality, not a display version.
  *
  * ## Generation knobs are covered, and what is not
  *
@@ -67,7 +70,11 @@
 import { createHash } from "node:crypto";
 
 import type { ExtractionContract } from "./graph-extraction.js";
-import { EXTRACTION_PROMPT, OPEN_EXTRACTION_PROMPT } from "./graph-prompt.js";
+import {
+  EXTRACTION_PROMPT,
+  OPEN_EXTRACTION_PROMPT,
+  PROMPT_CHUNK_METADATA_TEMPLATE,
+} from "./graph-prompt.js";
 import type { ExtractionModelIdentity } from "./llm/endpoints.js";
 import type { ExtractionGenerationIdentity } from "./llm/extraction-generation.js";
 import type { OpenRouterProviderBlock } from "./llm/openrouter-provider.js";
@@ -85,6 +92,8 @@ const ONTOLOGY_VERSION_PREFIX = "ontology-v1:";
 export interface ExtractionPromptIdentity {
   readonly strictTemplate: string;
   readonly openTemplate: string;
+  /** The chunk metadata framing template, required so no caller can silently skip the framing. */
+  readonly chunkMetadataTemplate: string;
   readonly contract: ExtractionContract;
   readonly strictSchema: boolean;
   readonly maxTripletsPerChunk: number;
@@ -183,14 +192,15 @@ function generationProjection(generation: ExtractionGenerationIdentity): {
 /**
  * The version identity of one extraction prompt/schema/generation configuration.
  *
- * @param identity - Both templates, the admission contract, the remaining prompt ingredients and
- *   the resolved generation ingredient.
+ * @param identity - Both templates, the chunk metadata framing template, the admission contract,
+ *   the remaining prompt ingredients and the resolved generation ingredient.
  * @returns `prompt-v2:<12 hex>`.
  */
 export function extractionPromptVersion(identity: ExtractionPromptIdentity): string {
   return versionDigest(PROMPT_VERSION_PREFIX, {
     strictTemplate: identity.strictTemplate,
     openTemplate: identity.openTemplate,
+    chunkMetadataTemplate: identity.chunkMetadataTemplate,
     contract: identity.contract,
     strictSchema: identity.strictSchema,
     maxTripletsPerChunk: identity.maxTripletsPerChunk,
@@ -315,6 +325,7 @@ export function documentCompileVersions(
     promptVersion: extractionPromptVersion({
       strictTemplate: EXTRACTION_PROMPT,
       openTemplate: OPEN_EXTRACTION_PROMPT,
+      chunkMetadataTemplate: PROMPT_CHUNK_METADATA_TEMPLATE,
       contract: input.contract,
       strictSchema: input.strictSchema,
       maxTripletsPerChunk: input.maxTripletsPerChunk,

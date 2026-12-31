@@ -401,15 +401,16 @@ describe("extractGraphFromChunks", () => {
 });
 
 describe("extraction prompt", () => {
-  it("renders the node content exactly as llama_index does", async () => {
-    // Captured from the live LlamaIndex call: metadata lines, a blank line, then
-    // the chunk body. The metadata is visible to the model, so its exact form is
-    // part of the prompt.
+  it("renders the Stack metadata and chunk body with no position line", async () => {
+    // The prompt carries the Stack name, a blank line, then the chunk body. The chunk
+    // position is deliberately absent so identical bytes render one prompt at any
+    // index; attribution uses the current index when folding or replaying.
     setToolResponse([{ triplets: [] }]);
     try {
       await extractGraphFromChunks([chunk(7, "AKS servers run on Kubernetes.")], "demo");
       const prompt = lastToolPrompt();
-      expect(prompt).toContain("chunk_index: 7\nstack_name: demo\n\nAKS servers run on Kubernetes.");
+      expect(prompt).toContain("stack_name: demo\n\nAKS servers run on Kubernetes.");
+      expect(prompt).not.toContain("chunk_index");
     } finally {
       restoreToolCall();
     }

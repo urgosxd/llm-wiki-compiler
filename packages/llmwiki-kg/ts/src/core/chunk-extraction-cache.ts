@@ -24,9 +24,9 @@
  *
  * The key covers the effective content hash and the three version identities. The extraction
  * generation knobs (max tokens, temperature, reasoning effort and the resolved OpenRouter provider
- * block) are covered through `prompt_version`, which hashes their resolved values. The prompt's
- * `chunk_index` metadata line is not in the key, as recorded by `core/extraction-versions.ts`
- * (`stack_name` is covered through `prompt_version`).
+ * block) are covered through `prompt_version`, which hashes their resolved values. The prompt no
+ * longer carries `chunk_index`; its framing (`stack_name` plus the chunk body) is hashed through
+ * `prompt_version`, and re-folded cached answers are attributed to the current `chunkIndex`.
  */
 import { sql } from "drizzle-orm";
 

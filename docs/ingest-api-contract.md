@@ -2500,12 +2500,16 @@ written):
   with existing findings persisting. A missing or malformed cache row falls back to extraction and
   synthesis and the entry reports `compiled`. The version identity hashes the extraction model
   identity (model id and provider scheme), the extraction prompt/schema/generation ingredients
-  (both prompt templates, the admission contract, the per-chunk triplet budget, the strict-schema
-  flag, the Stack name, the effective `LLMWIKI_KG_EXTRACTION_MAX_TOKENS`, the sampling
+  (both prompt templates, the chunk metadata framing template `PROMPT_CHUNK_METADATA_TEMPLATE`,
+  the admission contract, the per-chunk triplet budget, the strict-schema flag, the Stack name,
+  the effective `LLMWIKI_KG_EXTRACTION_MAX_TOKENS`, the sampling
   temperature, the effective `LLMWIKI_KG_EXTRACTION_REASONING_EFFORT`, and the resolved OpenRouter
   provider block — `null` off an `openrouter.ai` endpoint, so raw `LLMWIKI_OPENROUTER_*` values on
   another host are inert) and the resolved ontology projection; changing any of them, or any
-  chunk's content hash, is a cache miss that re-extracts. Deliberately excluded because none alters
+  chunk's content hash, is a cache miss that re-extracts. The extraction prompt carries the Stack
+  name and chunk body only — the chunk index is not in the prompt, so identical bytes at any
+  position render one prompt and one `prompt_version`, and re-folded cached answers are attributed
+  to the current chunk index. Deliberately excluded because none alters
   a produced extraction: `TRANSIENT_ATTEMPTS` (retries resend byte-identical payloads),
   `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS` (a pre-request refusal brake), the endpoint URL and
   credentials, hard-coded request literals, and `response_format` (absent from the request). The

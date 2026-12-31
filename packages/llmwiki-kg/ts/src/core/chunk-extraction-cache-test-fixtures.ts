@@ -3,7 +3,7 @@
  * @description Shared fixture values and catalog readers for the L2 chunk extraction cache suites:
  * one multi-chunk body and its per-chunk answers (an entity spanning two chunks, a relationship
  * carrying predicate and force, a standalone entity, a declared ontology and a rejected triplet),
- * a chunk-index-aware responder queue, and the normalized graph/event/ledger readers the
+ * a chunk-content-aware responder queue, and the normalized graph/event/ledger readers the
  * differential and snapshot assertions compare.
  *
  * Fixtures only: nothing here asserts a claim about the code under test.
@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../db.js";
+import { splitText } from "./chunking.js";
 import { chatResponses, toolCallResponse } from "./extraction-harness.js";
 
 /** The declared ontology every cache fixture Stack carries. */
@@ -75,9 +76,34 @@ function promptText(body: Record<string, unknown>): string {
   return messages?.[0]?.content ?? "";
 }
 
+/** The fixture body's chunks, in the order the host chunker produces them. */
+const CACHE_CHUNKS = splitText(CACHE_BODY);
+
+/** The node text the final `-------` separators wrap in one rendered prompt. */
+function nodeTextOfPrompt(prompt: string): string {
+  const separator = "\n-------\n";
+  if (!prompt.endsWith(separator)) return "";
+  const beforeTail = prompt.slice(0, prompt.length - separator.length);
+  const openAt = beforeTail.lastIndexOf(separator);
+  return openAt === -1 ? "" : beforeTail.slice(openAt + separator.length);
+}
+
 /**
- * Queues `count` chat responders that answer by the chunk index the request prompt names, so the
- * stub's answer follows the chunk rather than the call order.
+ * The index of the fixture chunk whose exact body a prompt carries, or the call slot when the body
+ * is an edited fixture chunk. The prompt no longer names a chunk position, so the responder
+ * follows the body it sees (an edited body has no fixture index and falls back to extraction order).
+ */
+function chunkIndexOfPrompt(prompt: string, slot: number): number {
+  const node = nodeTextOfPrompt(prompt);
+  const contentAt = node.indexOf("\n\n");
+  const body = contentAt === -1 ? node : node.slice(contentAt + 2);
+  const index = CACHE_CHUNKS.indexOf(body);
+  return index === -1 ? slot : index;
+}
+
+/**
+ * Queues `count` chat responders that answer by the fixture chunk body the request prompt carries,
+ * so the stub's answer follows the chunk rather than the call order.
  *
  * @param count - How many extraction requests the run is expected to make.
  * @param answerFor - Per-chunk answer selector; defaults to {@link cacheAnswerFor}.
@@ -87,11 +113,9 @@ export function queueCacheChunkResponders(
   answerFor: (chunkIndex: number) => unknown = cacheAnswerFor,
 ): void {
   for (let slot = 0; slot < count; slot += 1) {
-    chatResponses.push((body) => {
-      const match = /chunk_index: (\d+)/.exec(promptText(body));
-      const index = match === null ? 0 : Number(match[1]);
-      return toolCallResponse(answerFor(index));
-    });
+    chatResponses.push((body) =>
+      toolCallResponse(answerFor(chunkIndexOfPrompt(promptText(body), slot))),
+    );
   }
 }
 

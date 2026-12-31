@@ -83,7 +83,6 @@ export const DEFAULT_STRICT_EXTRACTION_PROMPT =
     "- DOCUMENT Runbook CONTAINS ORDER WorkOrder",
     "Try to limit to the output 20 extracted triplets",
     "-------",
-    "chunk_index: 0",
     "stack_name: demo",
     "",
     "body",

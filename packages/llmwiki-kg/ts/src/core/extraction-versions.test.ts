@@ -5,8 +5,9 @@
  *
  * Every rule is observed through the pure public helpers: a version string is stable across calls
  * over the same ingredients, and changing ANY ingredient the extraction depends on changes the
- * derived version — the prompt templates, the admission contract, the per-chunk budget, the strict
- * schema flag, the Stack name, the resolved generation ingredient (max tokens, temperature,
+ * derived version — the prompt templates, the chunk metadata framing template, the admission
+ * contract, the per-chunk budget, the strict schema flag, the Stack name, the resolved generation
+ * ingredient (max tokens, temperature,
  * reasoning effort, OpenRouter provider block), the model identity, or the resolved ontology
  * projection. The chunk hash is a full SHA-256 hex of the ordered content hashes, so order and
  * content both matter.
@@ -17,6 +18,7 @@ import {
   DEFAULT_MAX_TRIPLETS_PER_CHUNK,
   EXTRACTION_PROMPT,
   OPEN_EXTRACTION_PROMPT,
+  PROMPT_CHUNK_METADATA_TEMPLATE,
 } from "./graph-prompt.js";
 import {
   documentChunksHash,
@@ -48,6 +50,7 @@ const GENERATION = {
 const PROMPT = {
   strictTemplate: EXTRACTION_PROMPT,
   openTemplate: OPEN_EXTRACTION_PROMPT,
+  chunkMetadataTemplate: PROMPT_CHUNK_METADATA_TEMPLATE,
   contract: "open" as const,
   strictSchema: false,
   maxTripletsPerChunk: DEFAULT_MAX_TRIPLETS_PER_CHUNK,
@@ -79,6 +82,7 @@ describe("the extraction prompt version", () => {
     const variants = [
       { ...PROMPT, strictTemplate: `${EXTRACTION_PROMPT} extra` },
       { ...PROMPT, openTemplate: `${OPEN_EXTRACTION_PROMPT} extra` },
+      { ...PROMPT, chunkMetadataTemplate: "stack_name: {stack_name}\n\nchunk:\n{chunk_content}" },
       { ...PROMPT, contract: "strict" as const },
       { ...PROMPT, maxTripletsPerChunk: PROMPT.maxTripletsPerChunk + 1 },
       { ...PROMPT, strictSchema: true },

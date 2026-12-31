@@ -26,6 +26,7 @@ import {
   DEFAULT_MAX_TRIPLETS_PER_CHUNK,
   EXTRACTION_PROMPT,
   OPEN_EXTRACTION_PROMPT,
+  PROMPT_CHUNK_METADATA_TEMPLATE,
 } from "./graph-prompt.js";
 import { EXTRACTION_TEMPERATURE } from "./llm/constants.js";
 import { extractionModelIdentity } from "./llm/endpoints.js";
@@ -167,6 +168,7 @@ describe("the resolved OpenRouter provider block", () => {
 const PROMPT_BASE = {
   strictTemplate: EXTRACTION_PROMPT,
   openTemplate: OPEN_EXTRACTION_PROMPT,
+  chunkMetadataTemplate: PROMPT_CHUNK_METADATA_TEMPLATE,
   contract: "strict" as const,
   strictSchema: false,
   maxTripletsPerChunk: DEFAULT_MAX_TRIPLETS_PER_CHUNK,

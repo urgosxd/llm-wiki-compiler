@@ -671,43 +671,52 @@ export function capTripletsPerChunk<T>(
 }
 
 /**
+ * The metadata framing every chunk prompt shares: the Stack name, a blank line, then the chunk body.
+ *
+ * Exported because the extraction version identity hashes this exact template: editing the framing
+ * must move `promptVersion`, or cached extractions would stay warm for a different prompt.
+ */
+export const PROMPT_CHUNK_METADATA_TEMPLATE = "stack_name: {stack_name}\n\n{chunk_content}";
+
+/**
  * Renders the extraction prompt for one chunk.
  *
- * `text` is the node's `MetadataMode.LLM` content, which is the metadata lines
- * followed by a blank line and the chunk body. Captured example:
+ * `text` is the node's `MetadataMode.LLM` content: the metadata framing from
+ * {@link PROMPT_CHUNK_METADATA_TEMPLATE}, followed by the chunk body. Example:
  *
  * ```
- * chunk_index: 0
  * stack_name: demo
  *
  * AKS servers run on Kubernetes.
  * ```
  *
  * The metadata is visible to the model, so it is part of the prompt's meaning —
- * it is why the model can refer to the Stack by name.
+ * it is why the model can refer to the Stack by name. The chunk's position is
+ * deliberately absent, so identical bytes render one prompt at any index and a
+ * cached answer is reusable across positions; attribution uses the current index.
  */
 export function buildExtractionPrompt(
   chunkContent: string,
-  chunkIndex: number,
+  _chunkIndex: number,
   stackName: string,
   ontology?: Ontology,
   options: TripletBudgetOptions = {},
 ): string {
   const guidance = typeGuidance(ontology);
-  const template =
-    guidance === "" ? EXTRACTION_PROMPT : EXTRACTION_PROMPT_HEAD + guidance + EXTRACTION_PROMPT_TAIL;
-  return renderPrompt(template, nodeContent(chunkContent, chunkIndex, stackName), "", options);
+  const template = guidance === "" ? EXTRACTION_PROMPT : EXTRACTION_PROMPT_HEAD + guidance + EXTRACTION_PROMPT_TAIL;
+  return renderPrompt(template, nodeContent(chunkContent, stackName), "", options);
 }
 
 /**
- * `text` as the model reads it: the metadata lines, a blank line, the chunk body.
+ * `text` as the model reads it: the metadata framing, then the chunk body.
  *
  * Shared by both renderers so a chunk is presented identically whether the
  * catalog is enforced or only offered as orientation — the two contracts must
- * differ in what they permit, never in what they show.
+ * differ in what they permit, never in what they show. The position is not
+ * rendered: the partition only decides where a chunk sits, not what it says.
  */
-function nodeContent(chunkContent: string, chunkIndex: number, stackName: string): string {
-  return `chunk_index: ${String(chunkIndex)}\nstack_name: ${stackName}\n\n${chunkContent}`;
+function nodeContent(chunkContent: string, stackName: string): string {
+  return PROMPT_CHUNK_METADATA_TEMPLATE.replace(/\{(stack_name|chunk_content)\}/g, (_match: string, field: string) => (field === "stack_name" ? stackName : chunkContent));
 }
 
 /** Substitutes the three placeholders both templates may carry. */
@@ -786,8 +795,9 @@ function catalogOrientation(ontology: Ontology | undefined): string {
  * Renders the open extraction prompt for one chunk.
  *
  * Same chunk presentation as {@link buildExtractionPrompt} — the model sees the
- * `chunk_index` and `stack_name` metadata lines in both, because the Stack's name is
- * part of what the text means — with the admission rule inverted.
+ * `stack_name` metadata framing in both, because the Stack's name is part of what
+ * the text means, and neither prompt renders the chunk position — with the admission
+ * rule inverted.
  *
  * The `{catalog}` slot carries the catalog orientation line FOLLOWED by the same
  * {@link typeGuidance} block the strict prompt renders: a declaration's when-to-use
@@ -798,7 +808,7 @@ function catalogOrientation(ontology: Ontology | undefined): string {
  * alone, so a guidanceless render keeps its exact previous bytes.
  *
  * @param chunkContent - The stored chunk body, exactly as `document_chunks` holds it.
- * @param chunkIndex - The chunk's position inside its document.
+ * @param _chunkIndex - Retained in the signature for callers; the position is not rendered.
  * @param stackName - The Stack the document belongs to.
  * @param ontology - The declared catalog, offered as orientation when supplied.
  * @param options - The per-chunk triplet budget.
@@ -806,14 +816,14 @@ function catalogOrientation(ontology: Ontology | undefined): string {
  */
 export function buildOpenExtractionPrompt(
   chunkContent: string,
-  chunkIndex: number,
+  _chunkIndex: number,
   stackName: string,
   ontology?: Ontology,
   options: TripletBudgetOptions = {},
 ): string {
   return renderPrompt(
     OPEN_EXTRACTION_PROMPT,
-    nodeContent(chunkContent, chunkIndex, stackName),
+    nodeContent(chunkContent, stackName),
     catalogOrientation(ontology) + typeGuidance(ontology),
     options,
   );

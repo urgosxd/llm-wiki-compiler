@@ -153,7 +153,7 @@ describe("the open extraction prompt treats the catalog as orientation", () => {
     expect(prompt).toContain("Catalog (orientation only)");
     expect(prompt).toContain("'ORGANIZATION'");
     expect(prompt).toContain("'WORKS_AT'");
-    expect(prompt).toContain("chunk_index: 0\nstack_name: demo\n\nbody");
+    expect(prompt).toContain("stack_name: demo\n\nbody");
   });
 
   it("honours a configured per-chunk triplet budget", () => {

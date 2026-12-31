@@ -47,7 +47,7 @@ const PRE_GUIDANCE_OPEN_PROMPT =
   "Report entities that take part in no relation in the entities array.\n" +
   "Try to limit to the output 20 extracted triplets\n" +
   "-------\n" +
-  "chunk_index: 0\nstack_name: demo\n\nbody\n" +
+  "stack_name: demo\n\nbody\n" +
   "-------\n";
 
 /**
@@ -71,7 +71,7 @@ const PRE_GUIDANCE_OPEN_PROMPT_WITH_CATALOG =
   "relation types typing.Literal['WORKS_AT'].\n" +
   "Try to limit to the output 20 extracted triplets\n" +
   "-------\n" +
-  "chunk_index: 0\nstack_name: demo\n\nbody\n" +
+  "stack_name: demo\n\nbody\n" +
   "-------\n";
 
 /** A guidanceless declaration: two entity kinds and one edge kind, no descriptions. */
@@ -256,7 +256,7 @@ describe("independent verification probes: guidance mirrors the strict block", (
     expect(guidanceBlock(strict)).not.toContain("Entity types:");
   });
 
-  it("S1/S2: honours budget override and chunk metadata beside the guidance", () => {
+  it("S1/S2: honours budget override and stack metadata beside the guidance", () => {
     const strict = buildExtractionPrompt("body", 0, "demo", defaultOntology());
     const prompt = buildOpenExtractionPrompt("body", 3, "demo", defaultOntology(), {
       maxTripletsPerChunk: 7,
@@ -264,7 +264,8 @@ describe("independent verification probes: guidance mirrors the strict block", (
 
     expect(prompt).toContain(guidanceBlock(strict));
     expect(prompt).toContain("Try to limit to the output 7 extracted triplets");
-    expect(prompt).toContain("chunk_index: 3\nstack_name: demo\n\nbody");
+    expect(prompt).toContain("stack_name: demo\n\nbody");
+    expect(prompt).not.toContain("chunk_index");
   });
 
   it("S4: an undescribed ontology omits the guidance heading entirely", () => {

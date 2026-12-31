@@ -53,7 +53,7 @@ const PRE_GUIDANCE_PROMPT =
   "Any admitted polarity and modality pair is accepted; never leave polarity or modality unstated. " +
   "Try to limit to the output 20 extracted triplets\n" +
   "-------\n" +
-  "chunk_index: 0\nstack_name: demo\n\nbody\n" +
+  "stack_name: demo\n\nbody\n" +
   "-------\n";
 
 /** A described ontology declaring one example family, to prove the filtering. */
