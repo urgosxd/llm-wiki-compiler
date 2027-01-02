@@ -88,6 +88,7 @@ import "./load-environment.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createDimensionsPort } from "./dimensions/port.js";
+import { compileJobMcpPortFor } from "./host/compile-jobs/compile-job-mcp-port.js";
 import { MCP_HTTP_PATH } from "./host/mcp-http.js";
 import {
   configuredKgBaseUrl,
@@ -98,7 +99,9 @@ import {
 } from "./host/mcp-union.js";
 import { startHost, type McpBoundAddress } from "./host/server.js";
 import { buildViewerSnapshot } from "@repo/wiki/viewer-snapshot";
+import { createIngestJobMirrorQueue } from "@repo/wiki/job-durable-registry";
 import { hasNoResolvableStack } from "@repo/wiki/dimensions-stack-authority";
+import type { CompileJobCreatePort } from "@repo/wiki/mcp";
 import { buildReadyUrl, registerShutdown, resolveBindConfig, type BindOptions } from "./serve-bind.js";
 import { seedDeclaredStacks, STACKS_DECLARATION_FLAG } from "./host/stacks-declaration.js";
 
@@ -306,6 +309,49 @@ function resolveVersion(): string {
   }
 }
 
+/** The optional compile-job port spread; empty when this deployment is file-backed. */
+function compileJobOption(port: CompileJobCreatePort | undefined): {
+  readonly compileJobCreate?: CompileJobCreatePort;
+} {
+  return port === undefined ? {} : { compileJobCreate: port };
+}
+
+/**
+ * Build the per-request MCP-over-HTTP factory for one host bind.
+ *
+ * Built HERE because this module is imported by nothing: it is the one place a host→mcp edge
+ * cannot close a cycle. `graphDisabled` removes the graph tools from the same inventory;
+ * `kgBaseUrl` points the graph tools at the listener `startHost` is about to bind unless the
+ * operator configured `AKS_BASE_URL`.
+ */
+function mcpServerFactoryFor(
+  root: string,
+  version: string,
+  dimensionsPort: ReturnType<typeof createDimensionsPort>,
+  compileJob: { readonly compileJobCreate?: CompileJobCreatePort },
+  graphDisabled: boolean,
+): (bound: McpBoundAddress) => ReturnType<typeof createUnionMcpServer> {
+  return (bound) => {
+    if (graphDisabled) {
+      return createUnionMcpServer({
+        root,
+        version,
+        dimensionsPort,
+        includeGraph: false,
+        ...compileJob,
+      });
+    }
+    const kgBaseUrl = selfServedKgBaseUrl(bound);
+    return createUnionMcpServer({
+      root,
+      version,
+      dimensionsPort,
+      ...(kgBaseUrl === undefined ? {} : { kgBaseUrl }),
+      ...compileJob,
+    });
+  };
+}
+
 /**
  * Start the unified HTTP listener and stay alive until a signal closes it.
  *
@@ -347,6 +393,13 @@ async function runHost(parsed: LauncherArguments): Promise<void> {
   // dimensions -- and this is the line that makes the container's launcher possess a
   // port at all.
   const dimensionsPort = createDimensionsPort();
+  // ONE mirror queue for the process: the HTTP compile-job route and the MCP create
+  // tool share it (and the process-wide compile lock), so a job's transitions flush
+  // through the same queue the host drains on shutdown.
+  const jobMirrorQueue = createIngestJobMirrorQueue();
+  // Composed on the same database and the process-wide PostgreSQL advisory lock
+  // (`defaultCompileLock`); file mode yields no port, so the tool answers `jobs_unavailable`.
+  const compileJob = compileJobOption(compileJobMcpPortFor(process.env, jobMirrorQueue));
   // `--no-graph` switches the graph SURFACE off, so it has to switch the graph TOOLS off with it.
   // Read once here: the flag decides both what `startHost` mounts and what the union advertises.
   const graphDisabled = parsed.flags.has(NO_GRAPH);
@@ -357,29 +410,8 @@ async function runHost(parsed: LauncherArguments): Promise<void> {
     projectRoot: root,
     version,
     dimensionsPort,
-    // The MCP-over-HTTP factory is built HERE because this module is imported by
-    // nothing: it is the one place a host→mcp edge cannot close a cycle. It serves the
-    // UNION — the wiki tools plus the graph tools — because one image that advertised
-    // different tool sets over its two transports would be the defect this feature closes.
-    mcpServerFactory: (bound: McpBoundAddress) => {
-      // With the graph surface off there is nothing a graph tool could call, and `GET /stacks`
-      // answers 404 in this mode — so the union is built WITHOUT the graph tools. Advertising
-      // them here was the defect: three dead tools a client has no way to tell from three broken
-      // ones. Absent, never present and failing.
-      if (graphDisabled) {
-        return createUnionMcpServer({ root, version, dimensionsPort, includeGraph: false });
-      }
-      // Otherwise the graph API the graph tools call IS the listener `startHost` is about to
-      // bind, so with no `AKS_BASE_URL` configured they are pointed at it. A configured value
-      // always wins, and `selfServedKgBaseUrl` is the one reader of that rule.
-      const kgBaseUrl = selfServedKgBaseUrl(bound);
-      return createUnionMcpServer({
-        root,
-        version,
-        dimensionsPort,
-        ...(kgBaseUrl === undefined ? {} : { kgBaseUrl }),
-      });
-    },
+    jobMirrorQueue,
+    mcpServerFactory: mcpServerFactoryFor(root, version, dimensionsPort, compileJob, graphDisabled),
     ...(graphDisabled ? { includeGraph: false } : {}),
   });
   // The stop path is armed BEFORE the readiness line is written. "Ready" has to
@@ -445,6 +477,11 @@ async function selfServedGraph(): Promise<SelfServedGraph | undefined> {
  */
 async function runServe(parsed: LauncherArguments): Promise<void> {
   const graph = await selfServedGraph();
+  // The stdio process owns its own mirror queue; file mode yields no port, so the tool
+  // still answers `jobs_unavailable` exactly as the HTTP route answers 503 when unwired.
+  const compileJob = compileJobOption(
+    compileJobMcpPortFor(process.env, createIngestJobMirrorQueue()),
+  );
   try {
     await startUnionMcpServer({
       root: parsed.values.get("--root") ?? process.cwd(),
@@ -454,6 +491,7 @@ async function runServe(parsed: LauncherArguments): Promise<void> {
       // fails loudly before it advertises tools it cannot honour.
       dimensionsPort: createDimensionsPort(),
       ...(graph === undefined ? {} : { kgBaseUrl: graph.kgBaseUrl, onSessionEnd: graph.close }),
+      ...compileJob,
     });
   } catch (error) {
     // A session that never started must not leave the port it was given open.

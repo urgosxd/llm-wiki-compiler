@@ -11,8 +11,8 @@ are labelled as measurements.
 ## The current shape, in one paragraph
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
-`docker/entry.sh:104`) starts the **union** server: the wiki's 19 tools plus the graph's
-twenty-one, with `list_stacks` advertised once — **39 names** in all
+`docker/entry.sh:104`) starts the **union** server: the wiki's 20 tools plus the graph's
+twenty-one, with `list_stacks` advertised once — **40 names** in all
 (`packages/api/src/host/mcp-union.ts:137`, `createUnionMcpServer`). Four of the graph tools
 are HTTP clients of a graph API rather than database clients
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:365-369`): `query_stack`, `traverse_stack`,
@@ -26,7 +26,7 @@ answer them: `startGraphListener`
 with an OS-assigned port (`:378`, `:396`) and dispatches **only** `/aks/v1`
 (`packages/api/src/host/mcp-union.ts:333`, predicate at `:341-344`). The bound address is
 announced on **stderr** as `[kg] serving the graph tools from http://127.0.0.1:<port>`
-(`packages/api/src/main.ts:432`), and the listener is closed when the session ends
+(`packages/api/src/main.ts:464`), and the listener is closed when the session ends
 (`packages/api/src/host/mcp-union.ts:288-290`), so `serve` still exits 0 when its client
 closes stdin.
 
@@ -79,7 +79,7 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — the graph registry's twenty-one tools where the image already answers 39 — so it stays
+surface — the graph registry's twenty-one tools where the image already answers 40 — so it stays
 where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
@@ -113,7 +113,7 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Decisions dissolved, and the one that survives
 
 1. **Where the entrypoint lives** — dissolved. `serve` exists and serves the union
-   (`packages/api/src/main.ts:147` documents it as "an MCP server exposing the wiki and
+   (`packages/api/src/main.ts:150` documents it as "an MCP server exposing the wiki and
    knowledge-graph tools over stdio"). The graph package's own `index.ts` still parses no
    argv (`packages/llmwiki-kg/ts/src/index.ts:9-27` reads `process.env["PORT"]` and nothing
    else), which is correct for a test composition.
@@ -159,7 +159,7 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Options considered and rejected, kept because the reasoning still holds
 
 **A — wire a subcommand to the existing `runStdio()`.** Rejected: it would ship a narrower
-stdio surface (the graph registry's twenty-one tools) beside the one `serve` already provides (39), and
+stdio surface (the graph registry's twenty-one tools) beside the one `serve` already provides (40), and
 imply a service dependency had been removed when it had only been relocated.
 
 **B — an in-process fetch adapter**, so stdio dispatches into the app without a socket.

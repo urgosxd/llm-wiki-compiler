@@ -51,6 +51,7 @@ import { scratchProjectRoot } from "../fixtures/host-scratch.js";
 
 /** The Stack-scoped tools that must carry a REQUIRED Stack: the whole Stack-scoped surface. */
 const STACK_SCOPED_TOOLS = [
+  "compile_job_create",
   "compile_job_status",
   "compile_jobs_list",
   "compile_wiki",

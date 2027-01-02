@@ -14,7 +14,7 @@
  *
  * ## Why both transports go through this composition
  *
- * An image that advertises 19 tools over stdio and 14 over HTTP is the defect this feature
+ * An image that advertises 20 tools over stdio and 14 over HTTP is the defect this feature
  * exists to close, one transport at a time. `serve` (stdio) and the host's `/mcp`
  * (streamable HTTP) therefore both start from {@link createUnionMcpServer}: one function,
  * two transports, so a tool added here cannot reach one of them and miss the other.
@@ -120,7 +120,7 @@ export interface UnionServerOptions extends ServerOptions {
    * `false` is how `host --no-graph` says "this deployment has no graph surface": the graph
    * tools are then NOT registered, so no graph-only name can be advertised (the wiki still answers
    * `list_stacks`), and no caller can reach a tool whose only route this process does not mount.
-   * The default is the union, so a caller that says nothing keeps the 36-name surface.
+   * The default is the union, so a caller that says nothing keeps the 40-name surface.
    */
   readonly includeGraph?: boolean;
 }

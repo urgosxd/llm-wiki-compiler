@@ -84,13 +84,14 @@ function getRegisteredResourceTemplates(server: McpServer): Record<string, unkno
 }
 
 describe("MCP server tool registration", () => {
-  it("registers all 19 expected tools", () => {
+  it("registers all 20 expected tools", () => {
     const server = buildServer();
     const names = Object.keys(getRegisteredTools(server)).sort();
     // The shared fixture registers the OKF export tool too, so this is the whole
     // surface a client sees — `export_okf` included. There is no `import_okf`: it
     // could only ever stage, and staging is retired.
     expect(names).toEqual([
+      "compile_job_create",
       "compile_job_status",
       "compile_jobs_list",
       "compile_wiki",

@@ -10,7 +10,7 @@
  *
  * ## Why the server is built by a factory rather than inside the starter
  *
- * The same 14 tools have to be reachable two ways. stdio is what a local CLI
+ * The same tool set has to be reachable two ways. stdio is what a local CLI
  * client spawns; streamable HTTP is what a REMOTE consumer uses when it must not
  * ship this binary inside its own image. Two starters that each built their own
  * `McpServer` would register the tools twice in two places, and the second copy is
@@ -29,6 +29,7 @@ import type { DimensionsPort } from "@repo/foundation";
 import type { Dimension } from "../dimensions/index.js";
 import { INGEST_DIMENSIONS } from "../services/ingest/service.js";
 import { registerWikiTools } from "./tools.js";
+import type { CompileJobCreatePort } from "./compile-job-tools.js";
 import { registerOkfTools } from "./okf-tools.js";
 import { registerWikiResources } from "./resources.js";
 
@@ -41,6 +42,7 @@ import { registerWikiResources } from "./resources.js";
  * so. Re-exporting it here is the one line that gives it a name.
  */
 export { WIKI_MCP_TOOL_NAMES } from "./tool-names.js";
+export type { CompileJobCreatePort } from "./compile-job-tools.js";
 
 export interface ServerOptions {
   /** Project root directory the server operates on. */
@@ -58,6 +60,12 @@ export interface ServerOptions {
    * refused at construction rather than discovered mid-ingest.
    */
   dimensionsPort?: DimensionsPort<Dimension>;
+  /**
+   * Host compile-job acceptance port, declared structurally so this package never imports
+   * the host. Registered unconditionally: an absent port answers the seam's own
+   * `jobs_unavailable` refusal with the same message text.
+   */
+  compileJobCreate?: CompileJobCreatePort;
 }
 
 /**
@@ -69,7 +77,7 @@ export interface ServerOptions {
  * @returns A server that has not been connected to a transport yet.
  */
 export function createWikiMcpServer(options: ServerOptions): McpServer {
-  const { root, version, dimensionsPort } = options;
+  const { root, version, dimensionsPort, compileJobCreate } = options;
   const server = new McpServer({ name: "llmwiki", version }, {
     instructions:
       "llmwiki is a knowledge compiler. Use ingest_source to add raw sources, " +
@@ -82,7 +90,7 @@ export function createWikiMcpServer(options: ServerOptions): McpServer {
       "making progress, so a job that can never finish can be cleared.",
   });
 
-  registerWikiTools(server, root, dimensionsPort);
+  registerWikiTools(server, root, dimensionsPort, compileJobCreate);
   registerOkfTools(server, root);
   registerWikiResources(server, root);
   return server;

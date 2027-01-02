@@ -40,7 +40,7 @@ import {
 } from "../utils/provider-guard.js";
 import { COMPILE_MODES, DEFAULT_COMPILE_MODE } from "../utils/types.js";
 import { jsonResult, errorResult } from "./result.js";
-import { registerCompileJobTools } from "./compile-job-tools.js";
+import { registerCompileJobTools, type CompileJobCreatePort } from "./compile-job-tools.js";
 import { registerJobTools } from "./job-tools.js";
 import { registerResolutionTools } from "./resolution-tools.js";
 import { ingestBlockedRefusal } from "./resolution-tools.js";
@@ -54,13 +54,14 @@ export function registerWikiTools(
   server: McpServer,
   root: string,
   dimensionsPort?: DimensionsPort<Dimension>,
+  compileJobCreate?: CompileJobCreatePort,
 ): void {
   registerIngestTool(server, root, dimensionsPort);
   registerCompileTool(server, root);
   registerWikiReadTools(server, root);
   registerEvalTool(server, root);
   registerJobTools(server);
-  registerCompileJobTools(server);
+  registerCompileJobTools(server, root, compileJobCreate);
   registerStackTools(server);
   registerResolutionTools(server, root);
 }

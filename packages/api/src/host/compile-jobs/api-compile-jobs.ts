@@ -27,6 +27,7 @@ import {
   type CompileLock,
   type HeldCompileLocks,
 } from "../../../../llmwiki-kg/ts/src/core/compile-lock.js";
+import { COMPILE_JOBS_UNAVAILABLE_MESSAGE } from "../../../../wiki/src/services/compile-jobs/messages.js";
 import { createCompileJobMirror } from "../../../../wiki/src/services/compile-jobs/mirror.js";
 import { createCompileJob } from "../../../../wiki/src/services/compile-jobs/store.js";
 import type { CompileJob } from "../../../../wiki/src/services/compile-jobs/types.js";
@@ -36,8 +37,8 @@ import {
   type CompileJobAccepted,
 } from "../../../../wiki/src/services/compile-jobs/view.js";
 
-/** What the host answers when it cannot track compile jobs. */
-export const COMPILE_JOBS_UNAVAILABLE_MESSAGE = "this host does not track compile jobs";
+/** What the host answers when it cannot track compile jobs; re-exported so imports stay identical. */
+export { COMPILE_JOBS_UNAVAILABLE_MESSAGE };
 
 /** What a held compile lock answers with, matching `POST /api/compile`. */
 const BUSY_MESSAGE = "another compile is in progress";

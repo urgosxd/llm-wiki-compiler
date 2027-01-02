@@ -6,7 +6,7 @@
  *
  * stdio is the default surface and it is invisible to a remote consumer: reaching it
  * means spawning this binary, which a consumer that has decided not to embed this
- * service cannot do. The host therefore serves the same 16 tools at `/mcp`. That is the
+ * service cannot do. The host therefore serves the same 20 tools at `/mcp`. That is the
  * set `createWikiMcpServer` registers — the factory this suite injects, and the exact
  * population the `tools/list` assertion below compares the endpoint against. Nothing
  * pinned that, and the failure mode is silent — the tools exist, the listener is up,

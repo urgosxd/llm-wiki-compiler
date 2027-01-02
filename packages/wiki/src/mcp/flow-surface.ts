@@ -376,7 +376,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /api/ingest is dispatched at packages/api/src/host/api.ts:880, and ingest_source is" +
-        " registered at packages/wiki/src/mcp/tool-names.ts:48.",
+        " registered at packages/wiki/src/mcp/tool-names.ts:49.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/ingest" }] },
       mcp: { kind: "present", tools: ["ingest_source"] },
     },
@@ -386,9 +386,10 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /api/compile is dispatched at packages/api/src/host/api.ts:885, and compile_wiki is" +
-        " registered at packages/wiki/src/mcp/tool-names.ts:42.",
+        " registered at packages/wiki/src/mcp/tool-names.ts:43; compile_job_create is registered" +
+        " at packages/wiki/src/mcp/tool-names.ts:40.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/compile" }] },
-      mcp: { kind: "present", tools: ["compile_wiki"] },
+      mcp: { kind: "present", tools: ["compile_wiki", "compile_job_create"] },
     },
     {
       // SERVED on both transports: S0's "el linter también vía api" is this dimension's HTTP twin
@@ -397,7 +398,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "lint_wiki is registered (packages/wiki/src/mcp/tool-names.ts:49) and answers over MCP" +
+        "lint_wiki is registered (packages/wiki/src/mcp/tool-names.ts:50) and answers over MCP" +
         " today; its HTTP twin is POST /api/lint, claimed and answered at" +
         " packages/api/src/host/api.ts:586.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/lint" }] },

@@ -188,7 +188,7 @@ Bind defaults and how they are set:
 | Port (library default, only when `port` is `undefined`) | `4173` | `packages/api/src/host/server.ts:104-105` (`DEFAULT_HOST_PORT`) |
 | CLI host default | `127.0.0.1` (`LOOPBACK_HOST`) | `packages/api/src/serve-bind.ts:27`, `:62` |
 | CLI port default when `--port` is absent | `0` → **OS-assigned ephemeral port** | `packages/api/src/serve-bind.ts:101-108` |
-| CLI wiring | `resolveBindConfig` → `startHost({host, port})` | `packages/api/src/main.ts:326`, `:353-356` |
+| CLI wiring | `resolveBindConfig` → `startHost({host, port})` | `packages/api/src/main.ts:372`, `:406-409` |
 | Container port | `4173` unless `LLMWIKI_PORT` overrides it | `docker/entry.sh:81` |
 | Container host | `LLMWIKI_HOST`, else the container's default-route IPv4 (else `127.0.0.1`) | `docker/entry.sh:82`, `default_route_host` at `:56-72` |
 
@@ -522,7 +522,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
 | 16 | KG | PUT | `"/stacks/:stackId/documents/:documentId"` | `PUT /stacks/:stackId/documents/:documentId` | `createReplaceHandler`, `packages/llmwiki-kg/ts/src/routes/documents/router.ts:105` | **Adjacent, not part of the 13**: replace a source in place (new bytes, same `documentId`), reconcile the graph subjects the document no longer states, and update the matching `wiki.source_documents` row in the same transaction (§6.3) |
 | 17 | KG | POST | `"/stacks/:stackId/compile-kg"` | `POST /stacks/:stackId/compile-kg` | `createCompileKgHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:199` | Whole-stack compile: every live document of the Stack, sequentially, under the compile lock; optional `?mode=changed\|all` (default `changed`, `all` full; invalid answers `400 invalid_request`), answering the `{error:{code,message}}` contract envelope (§6.4) |
-| 18 | host | POST | `"/api/compile/jobs"` | `POST /api/compile/jobs` | `claimCompileJobRoutes` → `handleCompileJobCreate`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:118` (accepted through `acceptAsyncCompile`, `api-compile-jobs.ts:204`) | Accept a whole-Stack recompile as a durable compile job: optional `?mode=changed\|all` (default `changed`, invalid `400 invalid_request`), `202` with five queued steps, `409 busy` without creating a job, `503 jobs_unavailable` unwired (§5.11) |
+| 18 | host | POST | `"/api/compile/jobs"` | `POST /api/compile/jobs` | `claimCompileJobRoutes` → `handleCompileJobCreate`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:118` (accepted through `acceptAsyncCompile`, `api-compile-jobs.ts:267`) | Accept a whole-Stack recompile as a durable compile job: optional `?mode=changed\|all` (default `changed`, invalid `400 invalid_request`), `202` with five queued steps, `409 busy` without creating a job, `503 jobs_unavailable` unwired (§5.11) |
 | 19 | host | GET | `"/api/compile/jobs"` | `GET /api/compile/jobs` | `handleCompileJobList`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:171` | List a Stack's compile jobs, newest transition first, capped at 50 (§5.11) |
 | 20 | host | GET | `COMPILE_JOB_PATH_PREFIX` (`"/api/compile/jobs/"`, `compile-job-routes.ts:37`) | `GET /api/compile/jobs/:jobId` | `handleCompileJobRead`, `packages/api/src/host/compile-jobs/compile-job-routes.ts:195` | One compile job's derived view, with `statusReason`/`stalledSince` attached on read (§5.11) |
 
@@ -1670,8 +1670,19 @@ resolved compile mode (`changed` by default, or the explicit `all`), persisted o
 `steps` is the five queued step snapshots in execution order (`wiki`, `kg`, `lintKg`, `lintCorpus`,
 `prose`). The durable row exists before the response is sent (`createCompileJob`,
 `packages/wiki/src/services/compile-jobs/store.ts:156`, records it `running` with its mode), and
-the detached run starts after the `202` (`acceptAsyncCompile`,
-`packages/api/src/host/compile-jobs/api-compile-jobs.ts:204`).
+the detached run is launched without being awaited by the seam (`acceptCompileJob`,
+`packages/api/src/host/compile-jobs/api-compile-jobs.ts:229`, launch at `:216`) before the HTTP
+adapter writes the `202` (`acceptAsyncCompile`, `api-compile-jobs.ts:267-276`).
+
+**MCP twin `compile_job_create`.** The wiki MCP tool (`packages/wiki/src/mcp/compile-job-tools.ts`)
+mirrors `POST /api/compile/jobs` through the same `acceptCompileJob` seam via an injected host
+port: `stackId` is required, `mode` is the optional `changed|all` enum (default `changed`), and an
+accepted call returns the bare `CompileJobAccepted` body. The seam's refusals become the
+`compile_kg`-style payload `{outcome:"refused", reason, message}` with `isError` unset, carried
+in the wiki `jsonResult` envelope — `busy` and `jobs_unavailable` — while an unknown or malformed
+`stackId` answers the shared Stack error and an omitted `stackId` or invalid `mode` is refused at
+schema validation. The tool is always registered; an absent host port answers `jobs_unavailable`
+with the same message.
 
 *Shape derived from code, values illustrative:*
 
@@ -1774,13 +1785,13 @@ no in-memory registry path for compile jobs).
 
 | Status | Body / code | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track compile jobs"}}` | `writeCompileJobsUnavailable`, `compile-job-routes.ts:62`; `api-compile-jobs.ts:36`, `:211` | **Must branch** — this host tracks no compile jobs | Nothing; settled BEFORE Stack settlement, mode and the lock |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track compile jobs"}}` | `writeCompileJobsUnavailable`, `compile-job-routes.ts:62`; `api-compile-jobs.ts:41`, `:235-241` | **Must branch** — this host tracks no compile jobs | Nothing; settled BEFORE Stack settlement, mode and the lock |
 | `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `passesOriginPolicy`, `packages/api/src/host/api.ts:489` | Fatal | Nothing; runs first |
 | `400` | `invalid_request` / `<stackIdProblem>` | `queryStackOf` → `namedStackOf`, `api.ts:565-572`, `:359-368` | Fatal | Nothing |
 | `400` | `invalid_request` / `` `mode` must be one of changed, all; any other value names no compile mode, so nothing was compiled. `` (`POST` only) | `settleCompileMode`, `packages/api/src/host/api-compile-mode.ts:91`, called from `handleCompileJobCreate`, `compile-job-routes.ts:118` after Stack settlement and before the lock | Fatal — retry with `changed` or `all` | Nothing; no lock, no job row |
 | `409` | `stack_unnamed` | the same prologue (`settledStackOf`, `compile-job-routes.ts:75`, `writeStackRefusal`) | **Must branch** — retry with `?stackId=` | Nothing |
 | `404`/`404`/`503` | `unknown_stack` / `stack_inactive` / `stack_lookup_failed` | `respond.ts:82-113` via `stackRefusalFor` | **Must branch** | Nothing |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` (`POST` only) | `acceptAsyncCompile`, `api-compile-jobs.ts:217` | **Must branch** — retryable; **no job is created** | Nothing |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` (`POST` only) | `acceptCompileJob`, `api-compile-jobs.ts:246` | **Must branch** — retryable; **no job is created** | Nothing |
 | `404` | `{"error":{"code":"job_not_found","message":"no compile job '<jobId>'"}}` (`GET` one only; empty id → `no compile job ''`) | `handleCompileJobRead`, `compile-job-routes.ts:195-208` | **Must branch** — stop polling this id | Nothing |
 | `500` | `internal_error`, OR the dispatcher's empty-bodied fallback | `respondToThrow`, `api-resolutions.ts:148-159`; `writeFallbackError`, `server.ts:704-707` | Fatal | Possibly |
 

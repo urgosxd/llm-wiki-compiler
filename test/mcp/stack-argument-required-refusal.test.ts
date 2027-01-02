@@ -93,6 +93,7 @@ const MISSING_STACK_CALLS: ReadonlyArray<{ name: string; args: Record<string, un
   { name: "ingest_job_delete", args: { jobId: "ing_01ARYZ6S41TSV4RRFFQ69G5FAV" } },
   { name: "ingest_job_status", args: { jobId: "ing_01ARYZ6S41TSV4RRFFQ69G5FAV" } },
   { name: "ingest_jobs_list", args: {} },
+  { name: "compile_job_create", args: {} },
   { name: "compile_job_status", args: { jobId: "cmp_01ARYZ6S41TSV4RRFFQ69G5FAV" } },
   { name: "compile_jobs_list", args: {} },
 ];

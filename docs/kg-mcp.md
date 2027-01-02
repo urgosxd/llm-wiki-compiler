@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 39 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 40 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,13 +67,16 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 39 tools, and `list_stacks` answered by the wiki
+## The union: 40 tools, and `list_stacks` answered by the wiki
 
-The surface is the union of the wiki's 19 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts`), which include the two read-only compile-job readers
-`compile_jobs_list` and `compile_job_status` (`packages/wiki/src/mcp/compile-job-tools.ts` —
+The surface is the union of the wiki's 20 tools (`WIKI_MCP_TOOL_NAMES`,
+`packages/wiki/src/mcp/tool-names.ts`), which include the compile-job tool group — the two
+read-only readers `compile_jobs_list` and `compile_job_status` (`packages/wiki/src/mcp/compile-job-tools.ts` —
 the MCP face of `GET /api/compile/jobs` and `GET /api/compile/jobs/:jobId`, publishing those
-routes' own `{ jobs }` and `CompileJobView` bodies under the fixed 50-job cap), and the graph's
+routes' own `{ jobs }` and `CompileJobView` bodies under the fixed 50-job cap) and the write
+tool `compile_job_create` (the MCP face of `POST /api/compile/jobs`: it starts the Stack's
+recompile-all job through the host's acceptance seam, returns the bare `CompileJobAccepted`
+body, and answers the seam's `busy` and `jobs_unavailable` refusals as JSON payloads) — and the graph's
 twenty-one (`MCP_TOOLS`,
 `packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose five contradiction tools are declared in
 `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`, whose derived veracity view is declared in
@@ -82,11 +85,11 @@ twenty-one (`MCP_TOOLS`,
 `packages/llmwiki-kg/ts/src/mcp/override-tools.ts`, whose `replace_document` is declared in
 `packages/llmwiki-kg/ts/src/mcp/replace-document-tools.ts` and whose `compile_kg` is declared in
 `packages/llmwiki-kg/ts/src/mcp/compile-kg-tools.ts`), minus
-the name both declare: **39 names**, with `list_stacks` advertised **once**. Those two counts are
-measured, not carried: 19 is the length of the `WIKI_MCP_TOOL_NAMES` array
-(`packages/wiki/src/mcp/tool-names.ts`) and 39 is the length of `EXPECTED_UNION_TOOLS`
+the name both declare: **40 names**, with `list_stacks` advertised **once**. Those two counts are
+measured, not carried: 20 is the length of the `WIKI_MCP_TOOL_NAMES` array
+(`packages/wiki/src/mcp/tool-names.ts`) and 40 is the length of `EXPECTED_UNION_TOOLS`
 (`test/mcp/union-inventory.ts`), which `test/mcp/union-inventory-matches-registries.test.ts`
-derives from BOTH live registries with `UNION_YIELDS_TO_WIKI` applied — 19 + 21 − 1.
+derives from BOTH live registries with `UNION_YIELDS_TO_WIKI` applied — 20 + 21 − 1.
 Four of the twenty-one graph tools are
 HTTP clients of the graph API; the other seventeen work on the Stack's stored rows or through the
 route handler instead — `lint_kg`,
@@ -215,7 +218,7 @@ plus its own metadata. The verdicts live per row in `ontology_entities` and
 `ontology_relationships` (`packages/llmwiki-kg/db/schema.sql:403-404`, `:424-425`), so a
 Stack listing has no class to narrow. The argument is absent rather than accepted and
 ignored, and this is the same implementation the union yields
-([above](#the-union-39-tools-and-list_stacks-answered-by-the-wiki)).
+([above](#the-union-40-tools-and-list_stacks-answered-by-the-wiki)).
 
 Two graph surfaces are not MCP tools and keep their own positions, both stated at their
 own declaration rather than inherited: `GET /domain/kg/stacks/{stackId}/graph` defaults to
@@ -1949,7 +1952,7 @@ Three properties are structural rather than configured:
 - **The announcement goes to stderr**, never stdout: in this mode stdout IS the protocol
   channel. The line is
   `[kg] serving the graph tools from http://127.0.0.1:<port>`
-  (`packages/api/src/main.ts:432`), and stdout stays parseable JSON-RPC byte for byte.
+  (`packages/api/src/main.ts:464`), and stdout stays parseable JSON-RPC byte for byte.
 - **An explicit `AKS_BASE_URL` still wins and binds nothing.** `configuredKgBaseUrl`
   (`packages/api/src/host/mcp-union.ts:305`) is the single reader of that rule and
   `selfServedKgBaseUrl` refuses to answer when it is set
@@ -2202,8 +2205,8 @@ not a zero-cost change and is a decision for whoever retires the recipe.
 The acceptance criterion has two parts, and the second one is the one that catches a
 wrong answer:
 
-1. `tools/list` on the **built artifact** enumerates the 39 names, with `list_stacks` once
-   — the count and the exact set, not "more than 39".
+1. `tools/list` on the **built artifact** enumerates the 40 names, with `list_stacks` once
+   — the count and the exact set, not "more than 40".
 2. One real `tools/call` succeeds end to end through the same transport a client uses.
 
 Enumeration alone is not evidence: a surface can advertise a tool whose every call dies at
@@ -2214,14 +2217,14 @@ self-served listener, its stderr announcement, and an `AKS_BASE_URL` that wins a
 nothing) and `test/mcp/mcp-auth-policy.test.ts` (the six request outcomes above). The
 container-level gate is `.github/scripts/docker-images-check.sh`: it runs the built root
 image in `host` mode against the viewer's origin gate and in `serve` mode over one stdio
-MCP session, asserting `initialize` and then that `tools/list` advertises all 39 names with
+MCP session, asserting `initialize` and then that `tools/list` advertises all 40 names with
 `list_stacks` exactly once.
 
 **Both gates carry this inventory now, and saying how each one checks is what makes the
 agreement mean something.** `test/mcp/union-inventory.ts` (`EXPECTED_UNION_TOOLS`) is a
-39-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
+40-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
 compare with `toEqual`, so a missing name, an extra name and a changed order each fail
-there; `.github/scripts/docker-images-check.sh` (`UNION_TOOL_NAMES`) carries the same 39
+there; `.github/scripts/docker-images-check.sh` (`UNION_TOOL_NAMES`) carries the same 40
 names and compares the container's `tools/list` against them in both directions, so a name
 recorded but served nowhere and a name served but unrecorded each fail the image gate.
 The suite is the exactness gate; the container script is the reachability gate, and

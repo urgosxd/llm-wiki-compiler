@@ -45,6 +45,7 @@ import {
 import { registerWikiTools } from "../../packages/wiki/src/mcp/tools.js";
 import { registerOkfTools } from "../../packages/wiki/src/mcp/okf-tools.js";
 import { registerWikiResources } from "../../packages/wiki/src/mcp/resources.js";
+import type { CompileJobCreatePort } from "../../packages/wiki/src/mcp/compile-job-tools.js";
 
 /**
  * The surviving executable, whose `serve` subcommand IS the stdio MCP server.
@@ -205,9 +206,15 @@ export function parseToolPayload<T>(result: CallToolResult): T {
  * read — which is why the OKF call coverage lives in
  * `test/mcp/tools-required-stack-okf-ingest.test.ts`.
  */
-export function buildServer(root: string): McpServer {
+/** Optional ports the shared fixture may inject, mirroring the production factory. */
+export interface BuildServerOptions {
+  /** Compile-job create port; absent keeps the tool registered and unavailable. */
+  readonly compileJobCreate?: CompileJobCreatePort;
+}
+
+export function buildServer(root: string, options: BuildServerOptions = {}): McpServer {
   const server = new McpServer({ name: "llmwiki-test", version: "0.0.0" });
-  registerWikiTools(server, root);
+  registerWikiTools(server, root, undefined, options.compileJobCreate);
   registerOkfTools(server, root);
   registerWikiResources(server, root);
   return server;
@@ -219,8 +226,31 @@ export interface ListedTool {
   description?: string;
   inputSchema: {
     required?: string[];
-    properties?: Record<string, { type?: string; description?: string }>;
+    properties?: Record<string, { type?: string; description?: string; enum?: unknown }>;
   };
+}
+
+/**
+ * Run `work` against a real SDK client connected to `server` over the in-memory transport.
+ *
+ * @param server - The server whose registered surface the client exercises.
+ * @param work - Case body receiving the connected client.
+ * @returns Whatever `work` returned.
+ */
+export async function withMcpClient<T>(
+  server: McpServer,
+  work: (client: Client) => Promise<T>,
+): Promise<T> {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "mcp-test-env", version: "0" });
+  await client.connect(clientTransport);
+  try {
+    return await work(client);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 }
 
 /**

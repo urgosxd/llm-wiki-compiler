@@ -951,6 +951,44 @@ compiler's `changed`/`all` behaviour and resolved `mode`;
 `packages/api/src/host/compile-dimension-report.test.ts` pins the `POST /api/compile` 200 key set
 including `mode`.
 
+## The `compile_job_create` payload and refusal contract
+
+`compile_job_create` is the MCP face of `POST /api/compile/jobs`: it creates the Stack's
+recompile-all compile job (the five ordered steps `wiki`, `kg`, `lintKg`, `lintCorpus`, `prose`)
+through the host's `acceptCompileJob` seam and returns the route's bare `CompileJobAccepted`
+body — `{jobId, kind, stackId, status, mode, createdAt, steps}` — never wrapped in an envelope.
+It is a WRITE tool, and deliberately not an `async` parameter on `compile_wiki` or `compile_kg`:
+those stay synchronous for wiki-only, kg-only and single-document compiles, which are not this
+job model.
+
+**Arguments: `stackId` is required, `mode` is an optional `changed` | `all` enum (default
+`changed`).** The enum comes from the wiki-owned `COMPILE_MODES` (`@repo/wiki/utils-types`), so a
+value outside it is refused by the SDK before the handler runs with the same `-32602` input
+validation error `compile_wiki` answers, and no port call or job row happens. An omitted `mode`
+forwards NO `mode` key to the port, leaving the acceptance seam to persist its `changed` default
+and echo `mode: "changed"` in the accepted body; explicit `all` persists and echoes `all`.
+
+**Domain refusals are the JSON payload `{ outcome: "refused", reason, message }` with `isError`
+unset**, carried in the wiki `jsonResult` envelope (text JSON plus `structuredContent.result`):
+`reason` is the seam's own token — `busy` when another compile holds the Stack compile lock (no
+job row is created) or `jobs_unavailable` when the host has no compile-job store or runner (no
+port injected, or an unwired host). The `jobs_unavailable` message is the single
+`COMPILE_JOBS_UNAVAILABLE_MESSAGE` declaration in
+`packages/wiki/src/services/compile-jobs/messages.ts`, shared with the HTTP `503` bytes.
+An unknown or malformed `stackId` is not a domain refusal: the shared `withRequestEnv` tenant
+check answers the plain-text `isError: true` refusal naming the Stack, before the port is called.
+Guard order mirrors the route — unwired/absent port, then Stack, then the seam lock. The tool is
+always registered so `tools/list` stays static; only its answer changes when unwired.
+
+**Pins.** `test/mcp/compile-job-create-surface.test.ts` pins the `tools/list` description and
+schema; `test/mcp/compile-job-create.test.ts` pins the accepted/refused envelopes and malformed
+Stack refusal; `test/mcp/compile-job-create-store.test.ts` pins the unknown Stack refusal, the
+absent-port refusal leaving the store unchanged and the SDK `-32602` invalid-mode refusal through
+a real client; `packages/api/src/host/compile-jobs/compile-job-mcp-port.test.ts` pins the port
+over the real seam (exact accepted body, changed default and explicit `all`, detached runner
+launch and lock release, busy and unavailable refusals creating no row, union forwarding and
+file-mode port absence).
+
 ## A refuted finding names its retired edges, and a refusal never closes a block
 
 `list_contradictions` and its HTTP twin `GET /stacks/:stackId/contradictions` serve the finding DTO
