@@ -5,6 +5,7 @@
  * schema validation through a real MCP client before any port call or job row.
  */
 import { beforeEach, expect, it } from "vitest";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { listCompileJobs } from "../../packages/wiki/src/services/compile-jobs/store.js";
 import type { CompileJobAccepted } from "../../packages/wiki/src/services/compile-jobs/view.js";
 import { queuedCompileSteps } from "../../packages/wiki/src/services/compile-jobs/types.js";
@@ -115,7 +116,8 @@ it("refuses an invalid mode at schema validation, calls no port and creates no j
         arguments: { stackId, mode },
       });
       expect(result.isError, mode).toBe(true);
-      expect(textOf(result), mode).toBe(INVALID_MODE_REFUSAL);
+      // `callTool` may answer the task-augmented variant, which carries no `content`.
+      expect(textOf(result as CallToolResult), mode).toBe(INVALID_MODE_REFUSAL);
     }
   });
 
