@@ -1721,7 +1721,7 @@ async function claimLintRoute(root: string, req: IncomingMessage, res: ServerRes
 ### 2. MCP tool — `lint_wiki` (computed per call)
 
 Registration `packages/wiki/src/mcp/wiki-read-tools.ts:370-408`; name declared in
-`packages/wiki/src/mcp/tool-names.ts:47`. Input `{ stackId }`; the handler is
+`WIKI_MCP_TOOL_NAMES` (`packages/wiki/src/mcp/tool-names.ts`). Input `{ stackId }`; the handler is
 `withRequestEnv(stackId, (env) => lint(root, env))` and answers `jsonResult(summary)` — the same
 `LintSummary`. Computed per call; nothing stored.
 
@@ -1865,8 +1865,8 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
   `core/rdf/rules.ts`
 - `packages/llmwiki-kg/ts/src/mcp/lint-kg.ts` (`:265-285`), `mcp/tools.ts` (`:457-500`),
   `mcp/accept-finding.ts`, `mcp/list-findings.ts`
-- `packages/wiki/src/mcp/wiki-read-tools.ts` (`:370-408`), `mcp/tool-names.ts` (`:47`),
-  `mcp/flow-surface.ts`
+- `packages/wiki/src/mcp/wiki-read-tools.ts` (`:370-408`), `mcp/tool-names.ts`
+  (`WIKI_MCP_TOOL_NAMES`), `mcp/flow-surface.ts`
 - `packages/wiki/src/sdk/core.ts` (`:31`, `:205-207`), `sdk/core-types.ts` (`:202-204`)
 - `packages/wiki/src/viewer/health.ts` (`:20-46`), `viewer/respond.ts` (`:27-37`),
   `viewer/api-ingest-jobs.ts` (`:53`, `:220-344`)

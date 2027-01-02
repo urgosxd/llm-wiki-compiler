@@ -15,9 +15,9 @@
  */
 
 /**
- * The union the one image must advertise, sorted: the 17 wiki tools this server registers plus the
+ * The union the one image must advertise, sorted: the 19 wiki tools this server registers plus the
  * twenty-one KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 37 names and not 38. The three KG
+ * implementation is the one that answers, so the union is 39 names and not 40. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
  * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
  * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
@@ -39,6 +39,12 @@
  */
 export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "accept_finding",
+  // The MCP face of `GET /api/compile/jobs/:jobId`: one durable compile-job view, read-only
+  // (`packages/wiki/src/mcp/compile-job-tools.ts`).
+  "compile_job_status",
+  // The MCP face of `GET /api/compile/jobs`: this Stack's recent compile jobs, capped at 50,
+  // read-only (`packages/wiki/src/mcp/compile-job-tools.ts`).
+  "compile_jobs_list",
   // The MCP face of `POST /stacks/:stackId/compile-kg`, through the route's exported handler:
   // compiles one Stack's knowledge graph and does not compile the wiki (`mcp/compile-kg.ts`).
   "compile_kg",

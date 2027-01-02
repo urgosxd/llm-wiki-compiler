@@ -20,6 +20,9 @@
  *   - `callTool(server, name, args)` invokes a registered tool's
  *     handler directly (no stdio transport) and returns its raw
  *     `{ content, structuredContent }` envelope.
+ *   - `withListedToolsAt(root, read, build?)` drives a real `tools/list`
+ *     handshake over the SDK's in-memory transport and hands the advertised
+ *     tools to `read`, so schema-pin suites share one handshake.
  *   - `snapshotWorkspace(root)` walks the temp root and returns the
  *     sorted relative-path list so tests can assert "this tool did
  *     not mutate the workspace".
@@ -32,6 +35,7 @@ import os from "os";
 import { afterEach, beforeEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { testDotenvEnv } from "./test-dotenv.js";
 import {
@@ -207,6 +211,42 @@ export function buildServer(root: string): McpServer {
   registerOkfTools(server, root);
   registerWikiResources(server, root);
   return server;
+}
+
+/** The subset of a `tools/list` entry the schema-pin suites read. */
+export interface ListedTool {
+  name: string;
+  description?: string;
+  inputSchema: {
+    required?: string[];
+    properties?: Record<string, { type?: string; description?: string }>;
+  };
+}
+
+/**
+ * Drive a real `tools/list` handshake and hand the advertised tools to `read`.
+ *
+ * @param root - Project root the server factory is built against.
+ * @param read - Receives every registered tool, keyed by name.
+ * @param build - Server factory; defaults to the shared fixture.
+ * @returns Whatever `read` returned.
+ */
+export async function withListedToolsAt<T>(
+  root: string,
+  read: (tools: Map<string, ListedTool>) => T,
+  build: (root: string) => McpServer = buildServer,
+): Promise<T> {
+  const server: McpServer = build(root);
+  const transport = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "listed-tools", version: "0" });
+  await Promise.all([server.connect(transport[1]), client.connect(transport[0])]);
+  try {
+    const { tools } = await client.listTools();
+    const listed = new Map(tools.map((tool) => [tool.name, tool as ListedTool]));
+    return read(listed);
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
 }
 
 /** MCP envelope shape returned by every registered tool handler. */

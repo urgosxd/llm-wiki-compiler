@@ -40,27 +40,21 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 // without widening the core's surface.
 import { listIngestJobs, readIngestJob } from "../services/ingest/jobs/job-store.js";
 import { deleteRecoverableJob } from "../services/ingest/jobs/delete.js";
-import { resolveIngestJobStuckAfterMs, withStatusReason } from "../services/ingest/jobs/status.js";
-import type { JobStatusOptions } from "../services/ingest/jobs/status.js";
+import { withStatusReason } from "../services/ingest/jobs/status.js";
+import { jobStatusOptions, listJobToolResult, readJobToolResult } from "./job-tool-read.js";
 import { jsonResult, errorResult } from "./result.js";
 import { STACK_ARG_REQUIRED_NOTE, STACK_ID_SCHEMA } from "./stack-arg.js";
 import { isRefusal, refusalResult, withTenantDatabase } from "./tenant-db.js";
 
-/**
- * The clock and the stuck bound a tool answer is described with.
- *
- * Resolved per call rather than at module load: a long-lived server would otherwise keep
- * describing rows against the bound it started with, and an operator who tuned the env
- * var would see no change without a restart. `new Date()` is the real instant for a
- * tool call — unlike the viewer route there is no host seam to pin, and the derivation
- * itself takes its clock as an argument.
- */
-function statusOptions(): JobStatusOptions {
-  return { now: new Date(), stuckAfterMs: resolveIngestJobStuckAfterMs() };
-}
-
 /** Register the durable job read tools. */
 export function registerJobTools(server: McpServer): void {
+  registerIngestJobStatusTool(server);
+  registerIngestJobsListTool(server);
+  registerIngestJobDeleteTool(server);
+}
+
+/** Register `ingest_job_status`: one durable ingest job with its derived status reason. */
+function registerIngestJobStatusTool(server: McpServer): void {
   server.registerTool(
     "ingest_job_status",
     {
@@ -81,17 +75,18 @@ export function registerJobTools(server: McpServer): void {
         stackId: STACK_ID_SCHEMA,
       },
     },
-    async ({ jobId, stackId }) => {
-      const result = await withTenantDatabase(
-        (db, resolved) => readIngestJob(db, resolved, jobId),
+    async ({ jobId, stackId }) =>
+      await readJobToolResult(
         stackId,
-      );
-      if (isRefusal(result)) return refusalResult(result);
-      if (result === undefined) return errorResult(`No ingest job '${jobId}' for this Stack.`);
-      return jsonResult(withStatusReason(result, statusOptions()));
-    },
+        (db, resolved) => readIngestJob(db, resolved, jobId),
+        `No ingest job '${jobId}' for this Stack.`,
+        (job, options) => withStatusReason(job, options),
+      ),
   );
+}
 
+/** Register `ingest_jobs_list`: the Stack's recent ingest jobs with their derived reasons. */
+function registerIngestJobsListTool(server: McpServer): void {
   server.registerTool(
     "ingest_jobs_list",
     {
@@ -115,20 +110,22 @@ export function registerJobTools(server: McpServer): void {
         stackId: STACK_ID_SCHEMA,
       },
     },
-    async ({ limit, stackId }) => {
-      const result = await withTenantDatabase(
-        (db, resolved) => listIngestJobs(db, resolved, limit ?? 50),
+    async ({ limit, stackId }) =>
+      await listJobToolResult(
         stackId,
-      );
-      if (isRefusal(result)) return refusalResult(result);
-      // One instant and one bound for the whole answer: two rows of the same listing must
-      // not disagree about whether the same silence counts as stuck.
-      const options = statusOptions();
-      const jobs = result.map((job) => withStatusReason(job, options));
-      return jsonResult({ jobs, count: jobs.length });
-    },
+        (db, resolved) => listIngestJobs(db, resolved, limit ?? 50),
+        (jobs, options) => {
+          // One instant and one bound for the whole answer: two rows of the same listing
+          // must not disagree about whether the same silence counts as stuck.
+          const viewed = jobs.map((job) => withStatusReason(job, options));
+          return { jobs: viewed, count: viewed.length };
+        },
+      ),
   );
+}
 
+/** Register `ingest_job_delete`: remove one settled or abandoned ingest job record. */
+function registerIngestJobDeleteTool(server: McpServer): void {
   server.registerTool(
     "ingest_job_delete",
     {
@@ -147,7 +144,7 @@ export function registerJobTools(server: McpServer): void {
     },
     async ({ jobId, stackId }) => {
       const result = await withTenantDatabase(
-        (db, resolved) => deleteRecoverableJob(db, resolved, jobId, statusOptions()),
+        (db, resolved) => deleteRecoverableJob(db, resolved, jobId, jobStatusOptions()),
         stackId,
       );
       if (isRefusal(result)) return refusalResult(result);

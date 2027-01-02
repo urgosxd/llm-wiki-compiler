@@ -142,7 +142,6 @@
     "packages/wiki/src/dimensions/wiki/wiki-state-source.ts max-lines-per-function": 1,
     "packages/wiki/src/eval/thresholds.ts max-lines-per-function": 1,
     "packages/wiki/src/export/collect.ts max-lines-per-function": 1,
-    "packages/wiki/src/mcp/job-tools.ts max-lines-per-function": 1,
     "packages/wiki/src/mcp/tools.ts max-lines-per-function": 1,
     "packages/wiki/src/mcp/wiki-read-tools.ts max-lines-per-function": 1,
     "packages/wiki/src/sdk/core.ts max-lines-per-function": 1,

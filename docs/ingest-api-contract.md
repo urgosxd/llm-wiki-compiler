@@ -484,8 +484,9 @@ is simply absent; `/mcp` then falls through to the viewer's `404`
 
 **Why it counts as ingest-capable.** The tool union it serves names the ingest tools themselves —
 `ingest_source`, `compile_wiki`, `ingest_jobs_list`, `ingest_job_status`, `ingest_job_delete`
-(`WIKI_MCP_TOOL_NAMES`, `packages/wiki/src/mcp/tool-names.ts:39-46`), registered at
-`packages/wiki/src/mcp/tools.ts:71-72` (`ingest_source`) and `:114-116` (`compile_wiki`), and
+(`WIKI_MCP_TOOL_NAMES`, `packages/wiki/src/mcp/tool-names.ts`), registered in
+`packages/wiki/src/mcp/tools.ts` (`registerIngestTool` for `ingest_source`,
+`registerCompileTool` for `compile_wiki`), and
 composed into the union server. An `ingest_source`
 call reaches the same service `POST /api/ingest` reaches; it is a different **transport**, not a
 different capability.

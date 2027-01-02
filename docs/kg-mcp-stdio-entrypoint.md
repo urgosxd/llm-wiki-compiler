@@ -11,8 +11,8 @@ are labelled as measurements.
 ## The current shape, in one paragraph
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
-`docker/entry.sh:104`) starts the **union** server: the wiki's 17 tools plus the graph's
-twenty-one, with `list_stacks` advertised once — **37 names** in all
+`docker/entry.sh:104`) starts the **union** server: the wiki's 19 tools plus the graph's
+twenty-one, with `list_stacks` advertised once — **39 names** in all
 (`packages/api/src/host/mcp-union.ts:137`, `createUnionMcpServer`). Four of the graph tools
 are HTTP clients of a graph API rather than database clients
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:365-369`): `query_stack`, `traverse_stack`,
@@ -79,7 +79,7 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — the graph registry's twenty-one tools where the image already answers 37 — so it stays
+surface — the graph registry's twenty-one tools where the image already answers 39 — so it stays
 where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
@@ -159,7 +159,7 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Options considered and rejected, kept because the reasoning still holds
 
 **A — wire a subcommand to the existing `runStdio()`.** Rejected: it would ship a narrower
-stdio surface (the graph registry's twenty-one tools) beside the one `serve` already provides (37), and
+stdio surface (the graph registry's twenty-one tools) beside the one `serve` already provides (39), and
 imply a service dependency had been removed when it had only been relocated.
 
 **B — an in-process fetch adapter**, so stdio dispatches into the app without a socket.

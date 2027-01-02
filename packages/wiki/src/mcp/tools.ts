@@ -40,6 +40,7 @@ import {
 } from "../utils/provider-guard.js";
 import { COMPILE_MODES, DEFAULT_COMPILE_MODE } from "../utils/types.js";
 import { jsonResult, errorResult } from "./result.js";
+import { registerCompileJobTools } from "./compile-job-tools.js";
 import { registerJobTools } from "./job-tools.js";
 import { registerResolutionTools } from "./resolution-tools.js";
 import { ingestBlockedRefusal } from "./resolution-tools.js";
@@ -48,7 +49,7 @@ import { registerWikiReadTools } from "./wiki-read-tools.js";
 import { STACK_ARG_REQUIRED_NOTE, STACK_ID_SCHEMA } from "./stack-arg.js";
 import { isRefusal, refusalResult, withRequestEnv } from "./tenant-db.js";
 
-/** Register all 12 wiki tools on the given MCP server instance. */
+/** Register every wiki tool on the given MCP server instance. */
 export function registerWikiTools(
   server: McpServer,
   root: string,
@@ -59,6 +60,7 @@ export function registerWikiTools(
   registerWikiReadTools(server, root);
   registerEvalTool(server, root);
   registerJobTools(server);
+  registerCompileJobTools(server);
   registerStackTools(server);
   registerResolutionTools(server, root);
 }

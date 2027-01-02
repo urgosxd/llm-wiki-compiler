@@ -25,7 +25,7 @@
 #     is mandatory rather than defaulted;
 #   * root image, `serve` mode — one MCP SESSION over ONE stdin (`initialize`, its
 #     `initialized` notification, then `tools/list`) reaches a live server that names
-#     itself `llmwiki`, advertises exactly the 37 union tool names (the wiki's 17 plus the
+#     itself `llmwiki`, advertises exactly the 39 union tool names (the wiki's 19 plus the
 #     twenty-one the graph contributes, with `list_stacks` counted once because it exists in
 #     both surfaces) and exits 0 when stdin closes. That last assertion is the requirement
 #     feature exists for, turned into a gate on the BUILT image rather than on `src`;
@@ -81,7 +81,7 @@ INITIALIZE_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 INITIALIZED_NOTIFICATION='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
-# The 37 names the one published image's MCP surface must advertise: the wiki's 17 plus
+# The 39 names the one published image's MCP surface must advertise: the wiki's 19 plus
 # the twenty-one the graph contributes. `list_stacks` exists in BOTH surfaces and is resolved
 # in favour of the wiki implementation, so it is counted ONCE — a duplicated name in one
 # `tools/list` is a defect, not a union. Written as a literal list on purpose: a gate
@@ -95,8 +95,9 @@ TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 # and the check passed anyway because it only walked the list — which is why the compare
 # below is now an exact set both ways instead of a presence loop.
 UNION_TOOL_NAMES=(
-  compile_wiki compile_kg export_okf get_context_pack ingest_job_delete ingest_job_status
-  ingest_jobs_list ingest_source lint_wiki list_pages list_pending_resolutions list_stacks query_wiki
+  compile_job_status compile_jobs_list compile_wiki compile_kg export_okf get_context_pack
+  ingest_job_delete ingest_job_status ingest_jobs_list ingest_source lint_wiki list_pages
+  list_pending_resolutions list_stacks query_wiki
   read_page resolve_pending_resolution run_eval search_pages wiki_status query_stack
   traverse_stack get_entities lint_kg accept_finding list_findings graph_health
   kg_maintenance list_link_candidates list_contradictions resolve_contradiction
@@ -227,7 +228,7 @@ assert_http() {
   fi
 }
 
-# Assert the union `tools/list` reply carries EXACTLY the 37 recorded names, in both
+# Assert the union `tools/list` reply carries EXACTLY the 39 recorded names, in both
 # directions: nothing recorded may be absent, and nothing served may be unrecorded.
 #
 # The second direction is the whole point. A loop that only walks the list proves the
@@ -276,13 +277,13 @@ assert_union_tools_list() {
   missing="$(LC_ALL=C comm -23 "$expected" "$served" | tr '\n' ' ')"
   unexpected="$(LC_ALL=C comm -13 "$expected" "$served" | tr '\n' ' ')"
   if [ -n "$missing" ]; then
-    fail "root serve mode: tools/list advertises all 37 union tool names" \
+    fail "root serve mode: tools/list advertises all 39 union tool names" \
       "one tool per name, for all of: ${UNION_TOOL_NAMES[*]}" \
       "recorded but served nowhere: ${missing}"
   fi
   if [ -n "$unexpected" ]; then
     fail "root serve mode: tools/list advertises nothing the record omits" \
-      'exactly the 37 recorded names, no others' \
+      'exactly the 39 recorded names, no others' \
       "served but unrecorded: ${unexpected}"
   fi
   count="$(grep -o '"name":"list_stacks"' "$tools_dump" | wc -l | tr -d ' ')" || count=0
@@ -290,7 +291,7 @@ assert_union_tools_list() {
     fail "root serve mode: list_stacks is advertised exactly once" \
       '1 occurrence of "name":"list_stacks"' "${count} occurrences"
   fi
-  note "  tools/list: exactly the 37 recorded union names served, list_stacks exactly once"
+  note "  tools/list: exactly the 39 recorded union names served, list_stacks exactly once"
 }
 
 check_root_host_mode() {
@@ -392,4 +393,4 @@ check_root_host_mode
 check_root_serve_mode
 check_kg_image
 print_summary
-note "OK: the published image builds, runs, and advertises exactly the 37 recorded union tools; the KG reference recipe still builds and boots."
+note "OK: the published image builds, runs, and advertises exactly the 39 recorded union tools; the KG reference recipe still builds and boots."

@@ -376,7 +376,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /api/ingest is dispatched at packages/api/src/host/api.ts:880, and ingest_source is" +
-        " registered at packages/wiki/src/mcp/tool-names.ts:46.",
+        " registered at packages/wiki/src/mcp/tool-names.ts:48.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/ingest" }] },
       mcp: { kind: "present", tools: ["ingest_source"] },
     },
@@ -386,7 +386,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /api/compile is dispatched at packages/api/src/host/api.ts:885, and compile_wiki is" +
-        " registered at packages/wiki/src/mcp/tool-names.ts:40.",
+        " registered at packages/wiki/src/mcp/tool-names.ts:42.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/compile" }] },
       mcp: { kind: "present", tools: ["compile_wiki"] },
     },
@@ -397,7 +397,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "lint_wiki is registered (packages/wiki/src/mcp/tool-names.ts:47) and answers over MCP" +
+        "lint_wiki is registered (packages/wiki/src/mcp/tool-names.ts:49) and answers over MCP" +
         " today; its HTTP twin is POST /api/lint, claimed and answered at" +
         " packages/api/src/host/api.ts:586.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/lint" }] },
@@ -564,6 +564,19 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reason:
         "Deletes a finished job record: cleanup of the job bookkeeping the ingest left behind, not" +
         " a flow operation.",
+    },
+    {
+      tool: "compile_job_status",
+      reason:
+        "Reports one asynchronous compile job's progress from the durable row the host writes:" +
+        " polling a job the compile already started is bookkeeping over the flow, not an" +
+        " operation of it.",
+    },
+    {
+      tool: "compile_jobs_list",
+      reason:
+        "Lists a Stack's recent compile jobs for an operator to watch: it neither performs nor" +
+        " decides a compile.",
     },
     {
       tool: "list_pages",

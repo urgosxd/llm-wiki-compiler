@@ -252,7 +252,7 @@ it("V6 — nineteen kinds, twenty-one tools, one writer row and the docs pins ag
   expect(pins).toContain('{ outcome: "refused", documentId, reason, message }');
   const guide = docText("kg-mcp.md");
   expect(guide).toContain("#### `supersede_document`");
-  expect(guide).toContain("37 tools");
+  expect(guide).toContain("39 tools");
   expect(guide).toContain("twenty");
 });
 
