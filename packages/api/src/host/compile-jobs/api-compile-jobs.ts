@@ -2,10 +2,13 @@
  * @file packages/api/src/host/compile-jobs/api-compile-jobs.ts
  * @description Host-side async acceptance seam for a compile job.
  *
- * It follows the ingest acceptance route's order: refuse before a job exists, take the
- * compile lock first, create the durable row, answer 202, and only then run the work
- * detached from the response. The five-step orchestrator is a SEAM (`runCompileJob`) so
- * this module names no T4 code; the host supplies it once T4 exists.
+ * `acceptCompileJob` is the `ServerResponse`-free seam: unwired check, compile lock,
+ * durable row, accepted payload and detached launch. `acceptAsyncCompile` is the thin HTTP
+ * adapter that maps the seam outcome onto the exact 202 or refusal bytes. It follows the
+ * ingest acceptance route's order: refuse before a job exists, take the compile lock first,
+ * create the durable row, answer 202, and only then run the work detached from the
+ * response. The five-step orchestrator is a SEAM (`runCompileJob`) so this module names no
+ * T4 code; the host supplies it once T4 exists.
  *
  * The lock is the KG stack compile lock: `packages/api` is the sanctioned joiner, so the
  * wiki and KG sides stay independent and the compile job excludes a concurrent
@@ -30,6 +33,7 @@ import type { CompileJob } from "../../../../wiki/src/services/compile-jobs/type
 import {
   compileJobAcceptedOf,
   compileJobViewOf,
+  type CompileJobAccepted,
 } from "../../../../wiki/src/services/compile-jobs/view.js";
 
 /** What the host answers when it cannot track compile jobs. */
@@ -75,21 +79,42 @@ export interface CompileJobAcceptDeps {
   readonly onError?: (error: unknown) => void;
 }
 
-/** One request to accept a compile job for a Stack. */
-export interface CompileJobAcceptRequest {
+/** The HTTP-free input one compile-job acceptance needs. */
+export interface CompileJobAcceptInput {
   /** Project root the run mutates. */
   readonly root: string;
   /** Stack that owns the job; the caller settles its authority first. */
   readonly stackId: string;
   /** Explicit compile mode; absent lets the store apply the `changed` default. */
   readonly mode?: CompileMode;
+}
+
+/** One request to accept a compile job for a Stack. */
+export interface CompileJobAcceptRequest extends CompileJobAcceptInput {
   /** Response the 202 or refusal is written to. */
   readonly res: ServerResponse;
 }
 
+/** The accepted outcome: the 202 payload derived from the freshly stored row. */
+export interface CompileJobAcceptedOutcome {
+  readonly outcome: "accepted";
+  readonly accepted: CompileJobAccepted;
+}
+
+/** A structured refusal carrying the HTTP status, token and message the route maps. */
+export interface CompileJobRefusedOutcome {
+  readonly outcome: "refused";
+  readonly status: 409 | 503;
+  readonly reason: "busy" | "jobs_unavailable";
+  readonly message: string;
+}
+
+/** What accepting a compile job produced: an accepted payload or a refusal. */
+export type CompileJobAcceptOutcome = CompileJobAcceptedOutcome | CompileJobRefusedOutcome;
+
 /** Everything the detached half needs, narrowed non-optional by the caller. */
 interface DetachedRun {
-  readonly request: CompileJobAcceptRequest;
+  readonly request: CompileJobAcceptInput;
   readonly deps: CompileJobAcceptDeps;
   readonly db: DatabaseHandle;
   readonly runner: CompileJobRunner;
@@ -172,26 +197,63 @@ function statusOptionsOf(now: Date, deps: CompileJobAcceptDeps): JobStatusOption
   return { now, stuckAfterMs: deps.stuckAfterMs ?? resolveIngestJobStuckAfterMs() };
 }
 
-/** Create the durable job, answer 202, and start the detached run holding the lock. */
+/** Create the durable job, project the accepted payload, and start the detached run. */
 async function acceptUnderLock(
-  request: CompileJobAcceptRequest,
+  request: CompileJobAcceptInput,
   deps: CompileJobAcceptDeps,
   db: DatabaseHandle,
   runner: CompileJobRunner,
   held: HeldCompileLocks,
-): Promise<void> {
+): Promise<CompileJobAcceptedOutcome> {
   const now = (deps.now ?? (() => new Date()))();
   const job = await createCompileJob(db, request.stackId, {
     now,
     ...(request.mode === undefined ? {} : { mode: request.mode }),
   });
   const view = compileJobViewOf(job, request.stackId, statusOptionsOf(now, deps));
-  writeJson(request.res, 202, compileJobAcceptedOf(view));
+  const accepted = compileJobAcceptedOf(view);
   launchDetached({ request, deps, db, runner, job, held });
+  return { outcome: "accepted", accepted };
 }
 
 /**
- * Accept a compile request: lock, create the durable job, answer 202, run detached.
+ * Accept a compile job without touching an HTTP response: refuse an unwired host, take
+ * the Stack compile lock (409 `busy` when held, creating no row), create the durable job,
+ * launch the runner detached, and release the lock when a throw aborts acceptance.
+ *
+ * @param request - Project root, Stack and optional mode; no response is written.
+ * @param deps - Database, lock, runner and optional queue/clock seams.
+ * @returns The accepted payload, or the structured refusal the HTTP adapter maps.
+ */
+export async function acceptCompileJob(
+  request: CompileJobAcceptInput,
+  deps: CompileJobAcceptDeps,
+): Promise<CompileJobAcceptOutcome> {
+  const db = deps.db;
+  const runner = deps.runCompileJob;
+  if (db === undefined || runner === undefined) {
+    return {
+      outcome: "refused",
+      status: 503,
+      reason: "jobs_unavailable",
+      message: COMPILE_JOBS_UNAVAILABLE_MESSAGE,
+    };
+  }
+  const lock = deps.compileLock ?? defaultCompileLock;
+  const held = await lock.tryAcquire([stackCompileLockKey(request.stackId)]);
+  if (held === undefined) {
+    return { outcome: "refused", status: 409, reason: "busy", message: BUSY_MESSAGE };
+  }
+  try {
+    return await acceptUnderLock(request, deps, db, runner, held);
+  } catch (error) {
+    await releaseQuietly(held, deps.onError);
+    throw error;
+  }
+}
+
+/**
+ * Accept a compile request: map the seam outcome to the exact 202 or refusal bytes.
  *
  * A held lock answers 409 `busy` and creates NO job. A host without a durable store or
  * runner seam answers 503 before the lock is even asked. The 202 body is the accepted
@@ -205,22 +267,10 @@ export async function acceptAsyncCompile(
   request: CompileJobAcceptRequest,
   deps: CompileJobAcceptDeps,
 ): Promise<void> {
-  const db = deps.db;
-  const runner = deps.runCompileJob;
-  if (db === undefined || runner === undefined) {
-    writeJsonError(request.res, 503, "jobs_unavailable", COMPILE_JOBS_UNAVAILABLE_MESSAGE);
+  const outcome = await acceptCompileJob(request, deps);
+  if (outcome.outcome === "accepted") {
+    writeJson(request.res, 202, outcome.accepted);
     return;
   }
-  const lock = deps.compileLock ?? defaultCompileLock;
-  const held = await lock.tryAcquire([stackCompileLockKey(request.stackId)]);
-  if (held === undefined) {
-    writeJsonError(request.res, 409, "busy", BUSY_MESSAGE);
-    return;
-  }
-  try {
-    await acceptUnderLock(request, deps, db, runner, held);
-  } catch (error) {
-    await releaseQuietly(held, deps.onError);
-    throw error;
-  }
+  writeJsonError(request.res, outcome.status, outcome.reason, outcome.message);
 }

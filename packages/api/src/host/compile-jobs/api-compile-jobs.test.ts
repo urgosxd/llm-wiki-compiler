@@ -7,10 +7,12 @@
  * repo's own boundary rule states: a `test/` file is wiki-side and may not import
  * `packages/api/src`. Every assertion still goes through the seam's public surface.
  */
+import type { ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { createClient, createDatabase } from "@repo/kg/db";
 import {
   acceptAsyncCompile,
+  type CompileJobAcceptDeps,
   type CompileJobRunContext,
 } from "./api-compile-jobs.js";
 import {
@@ -52,6 +54,37 @@ const STEP_NAMES = ["wiki", "kg", "lintKg", "lintCorpus", "prose"] as const;
 
 /** The refusal envelope a held compile lock answers with. */
 const BUSY = { error: { code: "busy", message: "another compile is in progress" } };
+
+/**
+ * A response double that records status, headers and the raw body bytes.
+ *
+ * @returns The fake response and what the route wrote to it.
+ */
+function headerRecordingResponse() {
+  let status = 0;
+  let body = "";
+  const headers: Record<string, string> = {};
+  const fake = {
+    get statusCode(): number {
+      return status;
+    },
+    set statusCode(value: number) {
+      status = value;
+    },
+    setHeader: (name: string, value: string): void => {
+      headers[name.toLowerCase()] = value;
+    },
+    end: (chunk: string): void => {
+      body = chunk;
+    },
+  };
+  return {
+    res: fake as unknown as ServerResponse,
+    statusCode: () => status,
+    header: (name: string) => headers[name.toLowerCase()],
+    body: () => body,
+  };
+}
 
 /**
  * A lock double that grants the requested keys and counts its release.
@@ -152,9 +185,12 @@ describe("compile job acceptance lock contention", () => {
 });
 
 /** The exact 202 body a freshly accepted job answers with for one Stack. */
-function expectedAccepted(stackId: string): Record<string, unknown> {
+function expectedAccepted(
+  stackId: string,
+  jobId: unknown = expect.stringMatching(/^cmp_[0-9A-HJKMNP-TV-Z]{26}$/),
+): Record<string, unknown> {
   return {
-    jobId: expect.stringMatching(/^cmp_[0-9A-HJKMNP-TV-Z]{26}$/),
+    jobId,
     kind: "compile",
     stackId,
     status: "queued",
@@ -244,6 +280,77 @@ describe("compile job mirrored persistence", () => {
     });
   }, 60_000);
 });
+
+it("keeps the 202 status, Content-Type and raw JSON bytes identical", async () => {
+  await withCompileStack(async (harness) => {
+    requireDatabase(harness);
+    const recorded = headerRecordingResponse();
+    let released = 0;
+    const lock = grantingLock(() => {
+      released += 1;
+    });
+    await acceptAsyncCompile(
+      { root: ROOT, stackId: harness.stackId, res: recorded.res },
+      { db: harness.db, compileLock: lock, runCompileJob: async () => undefined, now: () => new Date(AT) },
+    );
+    const body = recorded.body();
+    const jobId = (JSON.parse(body) as { jobId: string }).jobId;
+    expect(recorded.statusCode()).toBe(202);
+    expect(recorded.header("content-type")).toBe("application/json; charset=utf-8");
+    expect(body).toBe(JSON.stringify(expectedAccepted(harness.stackId, jobId)));
+    await vi.waitFor(() => expect(released).toBe(1));
+  });
+}, 60_000);
+
+it("keeps the 409 busy status, Content-Type and raw JSON bytes identical", async () => {
+  await withCompileStack(async (harness) => {
+    requireDatabase(harness);
+    const recorded = headerRecordingResponse();
+    const lock = {
+      tryAcquire: async () => undefined,
+    };
+    await acceptAsyncCompile(
+      { root: ROOT, stackId: harness.stackId, res: recorded.res },
+      { db: harness.db, compileLock: lock, runCompileJob: async () => undefined },
+    );
+    expect(recorded.statusCode()).toBe(409);
+    expect(recorded.header("content-type")).toBe("application/json; charset=utf-8");
+    expect(recorded.body()).toBe(
+      '{"error":{"code":"busy","message":"another compile is in progress"}}',
+    );
+    expect(await listCompileJobs(harness.db, harness.stackId)).toEqual([]);
+  });
+}, 60_000);
+
+it("keeps the 503 jobs_unavailable bytes identical without a database or a runner", async () => {
+  await withCompileStack(async (harness) => {
+    requireDatabase(harness);
+    const expected =
+      '{"error":{"code":"jobs_unavailable","message":"this host does not track compile jobs"}}';
+    let asked = 0;
+    const lock = {
+      tryAcquire: async () => {
+        asked += 1;
+        return undefined;
+      },
+    };
+    const variants: readonly CompileJobAcceptDeps[] = [
+      { compileLock: lock },
+      { db: harness.db, compileLock: lock },
+    ];
+    for (const deps of variants) {
+      const recorded = headerRecordingResponse();
+      await acceptAsyncCompile({ root: ROOT, stackId: harness.stackId, res: recorded.res }, deps);
+      expect([recorded.statusCode(), recorded.header("content-type"), recorded.body()]).toEqual([
+        503,
+        "application/json; charset=utf-8",
+        expected,
+      ]);
+    }
+    expect(asked).toBe(0);
+    expect(await listCompileJobs(harness.db, harness.stackId)).toEqual([]);
+  });
+}, 60_000);
 
 describe("compile job acceptance prerequisites", () => {
   it("answers 503 without taking the lock or writing a job when no runner is wired", async () => {
